@@ -126,6 +126,11 @@ pub fn load_merge_base(
     dialect: Dialect,
     ignore_conflicts: bool,
 ) -> Result<MergeBase, HistoryError> {
+    if dialect == Dialect::PostgreSQL {
+        // A new migration's snapshot is drizzle-kit's format 10, a diff
+        // from the snapshots before it, which must be format 9 or 10 too.
+        crate::postgres::reconstruct::check_folder_writable(out_dir)?;
+    }
     let nodes = load_nodes(out_dir, dialect)?;
     let Some(latest) = nodes.last() else {
         return Ok(MergeBase {

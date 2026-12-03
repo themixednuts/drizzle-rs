@@ -48,9 +48,11 @@ impl Snapshot {
 
     /// Reads a `dialect` snapshot from the JSON file at `path`.
     ///
-    /// SQLite and PostgreSQL files must already be in the current format
-    /// (run `drizzle up` first); MySQL v5 files are upgraded in memory, and
-    /// MySQL snapshots are validated.
+    /// SQLite files must already be in the current format (run `drizzle up`
+    /// first). A PostgreSQL file of drizzle-kit's format 9 or 10 holds the
+    /// changes from the snapshots before it, so its state is reconstructed
+    /// from the migrations folder that holds `<folder>/snapshot.json`. MySQL
+    /// v5 files are upgraded in memory, and MySQL snapshots are validated.
     ///
     /// # Errors
     ///
@@ -60,7 +62,31 @@ impl Snapshot {
     pub fn load(path: &std::path::Path, dialect: Dialect) -> std::io::Result<Self> {
         match dialect {
             Dialect::SQLite => Ok(Self::Sqlite(SQLiteSnapshot::load(path)?)),
-            Dialect::PostgreSQL => Ok(Self::Postgres(PostgresSnapshot::load(path)?)),
+            Dialect::PostgreSQL => {
+                // drizzle-kit's format 9 and 10 snapshots store changes; the
+                // state needs the migrations folder that holds the snapshot.
+                let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path)?)
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+                if crate::postgres::reconstruct::is_delta_snapshot(&json) {
+                    let id = json
+                        .get("id")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default();
+                    let out = path
+                        .parent()
+                        .and_then(std::path::Path::parent)
+                        .ok_or_else(|| {
+                            std::io::Error::new(
+                                std::io::ErrorKind::InvalidData,
+                                "a format 10 snapshot is read from its migrations folder",
+                            )
+                        })?;
+                    return Ok(Self::Postgres(
+                        crate::postgres::reconstruct::reconstruct_folder(out, id)?,
+                    ));
+                }
+                Ok(Self::Postgres(PostgresSnapshot::load(path)?))
+            }
             Dialect::MySQL => Ok(Self::MySQL(crate::mysql::snapshot::load(path)?)),
         }
     }

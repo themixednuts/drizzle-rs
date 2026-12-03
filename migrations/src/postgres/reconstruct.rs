@@ -1,4 +1,5 @@
-//! Reading drizzle-kit's format 9 and 10 `PostgreSQL` snapshots.
+//! drizzle-kit's format 9 and 10 `PostgreSQL` snapshots: reading them, and
+//! writing format 10.
 //!
 //! From format 9 on, drizzle-kit stores the full schema only in the first
 //! snapshot of a migrations folder (`"type": "base"`, with `ddl`). Every
@@ -16,6 +17,7 @@
 //! order.
 
 use super::PostgresSnapshot;
+use super::footprint::Footprint;
 use crate::version::{ORIGIN_UUID, POSTGRES_SNAPSHOT_VERSION};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -957,6 +959,566 @@ fn collision(error: io::Error, snapshot: &Value) -> io::Error {
     ))
 }
 
+// =============================================================================
+// Writing
+// =============================================================================
+
+/// The snapshot format this crate writes for `PostgreSQL`.
+pub(crate) const WRITE_VERSION: &str = "10";
+
+/// How a field of drizzle-kit's DDL takes a missing value.
+enum Kind {
+    /// Nullable: a missing value is `null`.
+    Nullable,
+    /// Required, with drizzle-kit's default for a missing value.
+    Required(&'static str),
+    /// A nested object, or `null`.
+    Object(&'static [(&'static str, Kind)]),
+    /// A list of nested objects.
+    Objects(&'static [(&'static str, Kind)]),
+}
+
+use Kind::{Nullable, Object, Objects, Required};
+
+const OPCLASS: &[(&str, Kind)] = &[("name", Required("\"\"")), ("default", Required("false"))];
+
+const INDEX_COLUMN: &[(&str, Kind)] = &[
+    ("value", Required("\"\"")),
+    ("isExpression", Required("false")),
+    ("asc", Required("true")),
+    ("nullsFirst", Required("false")),
+    ("opclass", Object(OPCLASS)),
+];
+
+const GENERATED: &[(&str, Kind)] = &[("type", Required("\"stored\"")), ("as", Required("\"\""))];
+
+const IDENTITY: &[(&str, Kind)] = &[
+    ("name", Required("\"\"")),
+    ("type", Required("\"always\"")),
+    ("increment", Nullable),
+    ("minValue", Nullable),
+    ("maxValue", Nullable),
+    ("startWith", Nullable),
+    ("cache", Nullable),
+    ("cycle", Nullable),
+];
+
+const VIEW_WITH: &[(&str, Kind)] = &[
+    ("checkOption", Nullable),
+    ("securityBarrier", Nullable),
+    ("securityInvoker", Nullable),
+    ("fillfactor", Nullable),
+    ("toastTupleTarget", Nullable),
+    ("parallelWorkers", Nullable),
+    ("autovacuumEnabled", Nullable),
+    ("vacuumIndexCleanup", Nullable),
+    ("vacuumTruncate", Nullable),
+    ("autovacuumVacuumThreshold", Nullable),
+    ("autovacuumVacuumScaleFactor", Nullable),
+    ("autovacuumVacuumCostDelay", Nullable),
+    ("autovacuumVacuumCostLimit", Nullable),
+    ("autovacuumFreezeMinAge", Nullable),
+    ("autovacuumFreezeMaxAge", Nullable),
+    ("autovacuumFreezeTableAge", Nullable),
+    ("autovacuumMultixactFreezeMinAge", Nullable),
+    ("autovacuumMultixactFreezeMaxAge", Nullable),
+    ("autovacuumMultixactFreezeTableAge", Nullable),
+    ("logAutovacuumMinDuration", Nullable),
+    ("userCatalogTable", Nullable),
+];
+
+/// drizzle-kit's fields of each entity type (`createDDL` in
+/// `dialects/postgres/ddl.ts`), which its format 10 validator requires,
+/// every one present.
+fn definition(entity_type: &str) -> Option<&'static [(&'static str, Kind)]> {
+    Some(match entity_type {
+        "schemas" => &[("name", Required("\"\""))],
+        "tables" => &[
+            ("schema", Required("\"public\"")),
+            ("name", Required("\"\"")),
+            ("isRlsEnabled", Required("false")),
+        ],
+        "enums" => &[
+            ("schema", Required("\"public\"")),
+            ("name", Required("\"\"")),
+            ("values", Required("[]")),
+        ],
+        "columns" => &[
+            ("schema", Required("\"public\"")),
+            ("table", Required("\"\"")),
+            ("name", Required("\"\"")),
+            ("type", Required("\"\"")),
+            ("typeSchema", Nullable),
+            ("notNull", Required("false")),
+            ("dimensions", Required("0")),
+            ("default", Nullable),
+            ("generated", Object(GENERATED)),
+            ("identity", Object(IDENTITY)),
+        ],
+        "indexes" => &[
+            ("schema", Required("\"public\"")),
+            ("table", Required("\"\"")),
+            ("name", Required("\"\"")),
+            ("nameExplicit", Required("false")),
+            ("columns", Objects(INDEX_COLUMN)),
+            ("isUnique", Required("false")),
+            ("where", Nullable),
+            ("with", Required("\"\"")),
+            ("method", Required("\"btree\"")),
+        ],
+        "fks" => &[
+            ("schema", Required("\"public\"")),
+            ("table", Required("\"\"")),
+            ("name", Required("\"\"")),
+            ("nameExplicit", Required("false")),
+            ("columns", Required("[]")),
+            ("schemaTo", Required("\"public\"")),
+            ("tableTo", Required("\"\"")),
+            ("columnsTo", Required("[]")),
+            ("onUpdate", Nullable),
+            ("onDelete", Nullable),
+        ],
+        "pks" => &[
+            ("schema", Required("\"public\"")),
+            ("table", Required("\"\"")),
+            ("name", Required("\"\"")),
+            ("columns", Required("[]")),
+            ("nameExplicit", Required("false")),
+        ],
+        "uniques" => &[
+            ("schema", Required("\"public\"")),
+            ("table", Required("\"\"")),
+            ("name", Required("\"\"")),
+            ("nameExplicit", Required("false")),
+            ("columns", Required("[]")),
+            ("nullsNotDistinct", Required("false")),
+        ],
+        "checks" => &[
+            ("schema", Required("\"public\"")),
+            ("table", Required("\"\"")),
+            ("name", Required("\"\"")),
+            ("value", Required("\"\"")),
+        ],
+        "sequences" => &[
+            ("schema", Required("\"public\"")),
+            ("name", Required("\"\"")),
+            ("incrementBy", Nullable),
+            ("minValue", Nullable),
+            ("maxValue", Nullable),
+            ("startWith", Nullable),
+            ("cacheSize", Nullable),
+            ("cycle", Nullable),
+        ],
+        "roles" => &[
+            ("name", Required("\"\"")),
+            ("superuser", Nullable),
+            ("createDb", Nullable),
+            ("createRole", Nullable),
+            ("inherit", Nullable),
+            ("canLogin", Nullable),
+            ("replication", Nullable),
+            ("bypassRls", Nullable),
+            ("connLimit", Nullable),
+            ("password", Nullable),
+            ("validUntil", Nullable),
+        ],
+        "privileges" => &[
+            ("grantor", Required("\"\"")),
+            ("grantee", Required("\"\"")),
+            ("schema", Required("\"\"")),
+            ("table", Required("\"\"")),
+            ("type", Required("\"ALL\"")),
+            ("isGrantable", Required("false")),
+        ],
+        "policies" => &[
+            ("schema", Required("\"public\"")),
+            ("table", Required("\"\"")),
+            ("name", Required("\"\"")),
+            ("as", Required("\"PERMISSIVE\"")),
+            ("for", Required("\"ALL\"")),
+            ("roles", Required("[\"public\"]")),
+            ("using", Nullable),
+            ("withCheck", Nullable),
+        ],
+        "views" => &[
+            ("schema", Required("\"public\"")),
+            ("name", Required("\"\"")),
+            ("definition", Nullable),
+            ("with", Object(VIEW_WITH)),
+            ("withNoData", Nullable),
+            ("using", Nullable),
+            ("tablespace", Nullable),
+            ("materialized", Required("false")),
+        ],
+        _ => return None,
+    })
+}
+
+/// Whether a value of a field drizzle-kit does not have is worth keeping:
+/// a drizzle-rs feature in use (a comment, `UNLOGGED`, ...), not its unset
+/// default.
+fn is_set(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::String(text) => !text.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(fields) => !fields.is_empty(),
+        Value::Number(_) | Value::Bool(true) => true,
+    }
+}
+
+/// `row` with exactly drizzle-kit's fields of its entity type, missing ones
+/// filled as drizzle-kit fills them. drizzle-rs's own fields stay only when
+/// set, so a schema drizzle-orm can express stays readable by drizzle-kit.
+fn project(fields: &[(&str, Kind)], row: &Row) -> Row {
+    let mut out = Row::new();
+    for (field, kind) in fields {
+        let value = row.get(*field).cloned().unwrap_or(Value::Null);
+        let value = match (kind, value) {
+            (Nullable, value) => value,
+            (Required(default), Value::Null) => {
+                serde_json::from_str(default).expect("a JSON default")
+            }
+            (Required(_), value) => value,
+            (Object(nested), Value::Object(object)) => Value::Object(project(nested, &object)),
+            (Object(_), _) => Value::Null,
+            (Objects(nested), Value::Array(items)) => Value::Array(
+                items
+                    .iter()
+                    .map(|item| match item {
+                        Value::Object(object) => Value::Object(project(nested, object)),
+                        other => other.clone(),
+                    })
+                    .collect(),
+            ),
+            (Objects(_), _) => Value::Array(Vec::new()),
+        };
+        out.insert((*field).to_string(), value);
+    }
+    for (field, value) in row {
+        // Format 10 dropped `concurrently` from indexes: it changes how the
+        // SQL runs, not the schema. A pulled column's position only orders
+        // the generated code.
+        let dropped = matches!(
+            field.as_str(),
+            "entityType" | "concurrently" | "ordinalPosition"
+        );
+        if !dropped && !out.contains_key(field) && is_set(value) {
+            out.insert(field.clone(), value.clone());
+        }
+    }
+    out
+}
+
+/// The rows of `snapshot` as drizzle-kit's format 10 stores them, listed by
+/// entity type like drizzle-kit lists them.
+pub(crate) fn kit_rows(snapshot: &PostgresSnapshot) -> io::Result<Vec<Row>> {
+    let mut rows = Vec::with_capacity(snapshot.ddl.len());
+    for entity in &snapshot.ddl {
+        let Value::Object(row) =
+            serde_json::to_value(entity).map_err(|e| invalid(e.to_string()))?
+        else {
+            continue;
+        };
+        let entity_type = row
+            .get("entityType")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let fields = definition(&entity_type).ok_or_else(|| {
+            invalid(format!(
+                "drizzle-kit snapshots have no \"{entity_type}\" entities"
+            ))
+        })?;
+        let mut projected = project(fields, &row);
+        // drizzle-kit's identity sequence lives in its column's schema.
+        if let Some(Value::Object(identity)) = projected.get_mut("identity")
+            && identity.get("schema") == row.get("schema")
+        {
+            identity.remove("schema");
+        }
+        projected.insert("entityType".into(), Value::String(entity_type));
+        rows.push(projected);
+    }
+    rows.sort_by_key(|row| {
+        let entity_type = row.get("entityType").and_then(Value::as_str);
+        ENTITY_TYPES
+            .iter()
+            .position(|known| Some(*known) == entity_type)
+    });
+    Ok(rows)
+}
+
+/// The format 10 document of the snapshot `current`, the state after a new
+/// migration in `out_dir` whose statements have `footprints`.
+///
+/// With no parents (`prevIds` is the origin), it is a base snapshot holding
+/// the whole state. Otherwise it is a diff snapshot whose deltas turn the
+/// parents' state, as drizzle-kit reconstructs it, into `current`:
+/// `renames` (rename deltas, applied in order), then a drop, create or
+/// alter for each entity that still differs.
+///
+/// # Errors
+///
+/// Returns an [`io::Error`] when the folder holds a `PostgreSQL` snapshot of
+/// an older format (run `drizzle up`), a parent does not reconstruct, or
+/// the deltas do not give `current` (a bug).
+pub(crate) fn kit_document(
+    out_dir: &Path,
+    current: &PostgresSnapshot,
+    renames: &[Value],
+    footprints: &[Footprint],
+) -> io::Result<Value> {
+    if is_base(current) {
+        return base_document(current, footprints);
+    }
+    let (order, snapshots) = folder_snapshots(out_dir)?;
+    diff_document(&order, &snapshots, current, renames, Some(footprints))
+}
+
+fn is_base(snapshot: &PostgresSnapshot) -> bool {
+    snapshot.prev_ids.iter().all(|id| id == ORIGIN_UUID)
+}
+
+fn base_document(current: &PostgresSnapshot, footprints: &[Footprint]) -> io::Result<Value> {
+    Ok(serde_json::json!({
+        "type": "base",
+        "version": WRITE_VERSION,
+        "dialect": "postgres",
+        "id": current.id,
+        "prevIds": [ORIGIN_UUID],
+        "footprints": serde_json::to_value(footprints).map_err(|e| invalid(e.to_string()))?,
+        "ddl": kit_rows(current)?,
+    }))
+}
+
+/// The diff document of `current` among `snapshots` (format 9 and 10, in
+/// folder order, with their ids in `order`). Without `footprints`, they are
+/// the footprints of the statements from the parents' state to `current`.
+fn diff_document(
+    order: &[String],
+    snapshots: &[Value],
+    current: &PostgresSnapshot,
+    renames: &[Value],
+    footprints: Option<&[Footprint]>,
+) -> io::Result<Value> {
+    let rows = kit_rows(current)?;
+    let mut parents: Vec<String> = current
+        .prev_ids
+        .iter()
+        .filter(|id| id.as_str() != ORIGIN_UUID)
+        .cloned()
+        .collect();
+    // drizzle-kit's first parent is the leaf with the newest folder name.
+    parents.sort_by_key(|id| std::cmp::Reverse(order.iter().position(|known| known == id)));
+    let history = History::new(snapshots)?;
+    let mut states = HashMap::new();
+    let mut state = history.reconstruct(&parents[0], &mut states)?;
+    if parents.len() > 1 {
+        history.apply_other_parents(&mut state, &parents)?;
+    }
+    let footprints = match footprints {
+        Some(footprints) => footprints.to_vec(),
+        None => {
+            let start: PostgresSnapshot = serde_json::from_value(full_snapshot(
+                &serde_json::json!({ "id": "", "prevIds": [] }),
+                state.clone(),
+            ))
+            .map_err(|e| invalid(e.to_string()))?;
+            footprints_between(&start, current)
+        }
+    };
+
+    let mut deltas: Vec<Value> = renames.to_vec();
+    let mut renamed = state.clone();
+    renamed.apply(&serde_json::json!({ "id": current.id, "deltas": renames }))?;
+    deltas.extend(state_deltas(&renamed, &rows)?);
+
+    // The deltas must give exactly `current` back.
+    state.apply(&serde_json::json!({ "id": current.id, "deltas": deltas }))?;
+    let reconstructed: HashMap<String, Row> = state.rows.into_iter().collect();
+    let expected = keyed(&rows)?;
+    if reconstructed.len() != expected.len()
+        || expected.iter().any(|(key, row)| {
+            reconstructed
+                .get(key)
+                .is_none_or(|stored| !same_row(stored, row))
+        })
+    {
+        return Err(invalid(format!(
+            "the deltas of snapshot {} do not reconstruct its schema; please report this",
+            current.id
+        )));
+    }
+
+    Ok(serde_json::json!({
+        "type": "diff",
+        "version": WRITE_VERSION,
+        "dialect": "postgres",
+        "id": current.id,
+        "prevIds": parents,
+        "footprints": serde_json::to_value(footprints).map_err(|e| invalid(e.to_string()))?,
+        "deltas": deltas,
+    }))
+}
+
+/// The footprints of the statements that turn `prev` into `current`, no
+/// renames guessed.
+fn footprints_between(prev: &PostgresSnapshot, current: &PostgresSnapshot) -> Vec<Footprint> {
+    let prev = super::PostgresDDL::from_entities(prev.ddl.clone());
+    let current = super::PostgresDDL::from_entities(current.ddl.clone());
+    super::diff::compute_migration_with_inference(&prev, &current, false).footprints
+}
+
+/// drizzle-kit's `up` for the `PostgreSQL` snapshots of one migrations
+/// folder, in folder-name order: each becomes a format 10 document. A full
+/// snapshot (format 8, after [`upgrade_to_latest`](crate::upgrade::upgrade_to_latest))
+/// becomes a base snapshot when it follows the origin, otherwise a diff
+/// snapshot of the changes from its parents, with the footprints of the
+/// statements that make them. Format 9 becomes 10; format 10 stays.
+///
+/// # Errors
+///
+/// Returns an [`io::Error`] when a snapshot does not parse, names a parent
+/// that no earlier snapshot is, or does not reconstruct.
+pub fn upgrade_folder_to_v10(snapshots: Vec<Value>) -> io::Result<Vec<Value>> {
+    let mut order: Vec<String> = Vec::with_capacity(snapshots.len());
+    let mut done: Vec<Value> = Vec::with_capacity(snapshots.len());
+    for json in snapshots {
+        let document = if is_delta_snapshot(&json) {
+            up_to_v10(json)
+        } else {
+            check_version(&json).map_err(invalid)?;
+            let current: PostgresSnapshot =
+                serde_json::from_value(json).map_err(|e| invalid(e.to_string()))?;
+            if is_base(&current) {
+                let empty = PostgresSnapshot::new();
+                base_document(&current, &footprints_between(&empty, &current))?
+            } else {
+                diff_document(&order, &done, &current, &[], None)?
+            }
+        };
+        order.push(id_of(&document).to_string());
+        done.push(document);
+    }
+    Ok(done)
+}
+
+/// The ids of the folder's snapshots in folder-name order, and the format
+/// 9 and 10 ones. An older `PostgreSQL` snapshot is an error: the folder
+/// needs `drizzle up` first, as drizzle-kit asks.
+fn folder_snapshots(out_dir: &Path) -> io::Result<(Vec<String>, Vec<Value>)> {
+    let mut folders = Vec::new();
+    if out_dir.is_dir() {
+        for entry in std::fs::read_dir(out_dir)? {
+            let entry = entry?;
+            let path = entry.path().join("snapshot.json");
+            let name = entry.file_name();
+            let hidden = name.to_string_lossy().starts_with('.') || name == "meta";
+            if entry.file_type()?.is_dir() && !hidden && path.is_file() {
+                folders.push((name, path));
+            }
+        }
+    }
+    folders.sort();
+    let mut order = Vec::new();
+    let mut snapshots = Vec::new();
+    for (_, path) in folders {
+        let json: Value = serde_json::from_str(&std::fs::read_to_string(&path)?)
+            .map_err(|e| invalid(format!("{}: {e}", path.display())))?;
+        if !is_delta_snapshot(&json) {
+            check_version(&json).map_err(|e| invalid(format!("{}: {e}", path.display())))?;
+            return Err(invalid(format!(
+                "{} is a snapshot of an older format; run `drizzle up` to upgrade the \
+                 migrations folder to format {WRITE_VERSION} first",
+                path.display()
+            )));
+        }
+        order.push(id_of(&json).to_string());
+        snapshots.push(json);
+    }
+    Ok((order, snapshots))
+}
+
+/// Fails, asking for `drizzle up`, when the migrations folder `out_dir` holds
+/// a `PostgreSQL` snapshot older than format 9, which a new format 10
+/// snapshot cannot follow.
+pub(crate) fn check_folder_writable(out_dir: &Path) -> io::Result<()> {
+    folder_snapshots(out_dir).map(drop)
+}
+
+fn keyed(rows: &[Row]) -> io::Result<HashMap<String, Row>> {
+    rows.iter()
+        .map(|row| Ok((State::key_of(row)?, row.clone())))
+        .collect()
+}
+
+/// Whether two rows hold the same values, a missing field counting as
+/// `null`.
+fn same_row(a: &Row, b: &Row) -> bool {
+    a.keys()
+        .chain(b.keys())
+        .all(|field| get(a, field) == get(b, field))
+}
+
+/// The drop, create and alter deltas that turn `state` into `rows`, by entity
+/// type in drizzle-kit's order.
+fn state_deltas(state: &State, rows: &[Row]) -> io::Result<Vec<Value>> {
+    let before: HashMap<&str, &Row> = state
+        .rows
+        .iter()
+        .map(|(key, row)| (key.as_str(), row))
+        .collect();
+    let after = keyed(rows)?;
+    let mut deltas = Vec::new();
+    for entity_type in ENTITY_TYPES {
+        let of_type = |key: &str| key.split_once('\0').is_some_and(|(t, _)| t == entity_type);
+        for (key, _) in state.rows.iter().filter(|(key, _)| of_type(key)) {
+            if !after.contains_key(key) {
+                deltas.push(serde_json::json!({ "op": "drop", "key": key }));
+            }
+        }
+        for row in rows {
+            let key = State::key_of(row)?;
+            if !of_type(&key) {
+                continue;
+            }
+            match before.get(key.as_str()) {
+                None => deltas.push(serde_json::json!({ "op": "create", "row": row })),
+                Some(stored) => {
+                    let set: Row = stored
+                        .keys()
+                        .chain(row.keys())
+                        .filter(|field| field.as_str() != "entityType")
+                        .filter(|field| get(stored, field) != get(row, field))
+                        .map(|field| (field.clone(), get(row, field)))
+                        .collect();
+                    if !set.is_empty() {
+                        deltas.push(serde_json::json!({ "op": "alter", "key": key, "set": set }));
+                    }
+                }
+            }
+        }
+    }
+    Ok(deltas)
+}
+
+/// A rename delta: the entity `entity_type` identified by `identity` gets
+/// the field values `set`.
+pub(crate) fn rename_delta(entity_type: &str, identity: &[&str], set: Row) -> Value {
+    let identity = Value::Array(
+        identity
+            .iter()
+            .map(|part| Value::String((*part).to_string()))
+            .collect(),
+    );
+    serde_json::json!({
+        "op": "rename",
+        "key": qualified(entity_type, &identity.to_string()),
+        "set": set,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1115,5 +1677,211 @@ mod tests {
         let error = to_full_snapshots(vec![base("a", json!([procedure]))]).expect_err("procedures");
 
         assert!(error.to_string().contains("\"procedures\""), "{error}");
+    }
+
+    /// A full snapshot, as drizzle-rs keeps them in memory.
+    fn full(id: &str, prev_ids: &[&str], ddl: Value) -> PostgresSnapshot {
+        let mut json = json!({
+            "version": POSTGRES_SNAPSHOT_VERSION, "dialect": "postgresql", "id": id,
+            "prevIds": prev_ids, "ddl": ddl, "renames": [],
+        });
+        crate::upgrade::patch_postgres_required_nulls(&mut json);
+        serde_json::from_value(json).expect("a snapshot")
+    }
+
+    fn keys(row: &Row) -> Vec<&str> {
+        let mut keys: Vec<&str> = row.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    /// drizzle-kit validates that a row has every field of its entity type
+    /// and nothing else, so each is written, `null` when unset.
+    #[test]
+    fn written_rows_have_drizzle_kits_fields() {
+        let snapshot = full(
+            "a",
+            &[ORIGIN_UUID],
+            json!([
+                {"entityType": "tables", "schema": "public", "name": "users", "isUnlogged": true},
+                {
+                    "entityType": "columns", "schema": "public", "table": "users", "name": "id",
+                    "type": "integer", "notNull": true, "ordinalPosition": 1,
+                    "identity": {"name": "users_id_seq", "schema": "public", "type": "always"},
+                },
+                {
+                    "entityType": "indexes", "schema": "public", "table": "users",
+                    "name": "users_id_idx", "concurrently": true,
+                    "columns": [{"value": "id", "isExpression": false}],
+                },
+            ]),
+        );
+
+        let rows = kit_rows(&snapshot).expect("projects");
+
+        let [table, column, index] = rows.as_slice() else {
+            panic!("three rows: {rows:?}");
+        };
+        // A drizzle-rs feature in use stays.
+        assert_eq!(
+            keys(table),
+            ["entityType", "isRlsEnabled", "isUnlogged", "name", "schema"]
+        );
+        assert_eq!(
+            keys(column),
+            [
+                "default",
+                "dimensions",
+                "entityType",
+                "generated",
+                "identity",
+                "name",
+                "notNull",
+                "schema",
+                "table",
+                "type",
+                "typeSchema",
+            ]
+        );
+        let identity = column["identity"].as_object().expect("an identity");
+        assert_eq!(
+            keys(identity),
+            [
+                "cache",
+                "cycle",
+                "increment",
+                "maxValue",
+                "minValue",
+                "name",
+                "startWith",
+                "type"
+            ]
+        );
+        assert_eq!(
+            keys(index),
+            [
+                "columns",
+                "entityType",
+                "isUnique",
+                "method",
+                "name",
+                "nameExplicit",
+                "schema",
+                "table",
+                "where",
+                "with",
+            ]
+        );
+        assert_eq!(
+            index["columns"],
+            json!([{"value": "id", "isExpression": false, "asc": true, "nullsFirst": false, "opclass": null}])
+        );
+    }
+
+    /// `drizzle up`: a chain of full snapshots becomes a base snapshot and
+    /// diff snapshots that reconstruct the same states, merges included.
+    #[test]
+    fn upgraded_snapshots_reconstruct_the_same_states() {
+        let users = json!({"entityType": "tables", "schema": "public", "name": "users"});
+        let posts = json!({"entityType": "tables", "schema": "public", "name": "posts"});
+        let tags = json!({"entityType": "tables", "schema": "public", "name": "tags"});
+        let chain = [
+            full("a", &[ORIGIN_UUID], json!([users, column("users", "id")])),
+            full("b", &["a"], json!([users, column("users", "id"), posts])),
+            full("c", &["a"], json!([users, column("users", "name"), tags])),
+            full(
+                "d",
+                &["b", "c"],
+                json!([
+                    users,
+                    column("users", "name"),
+                    posts,
+                    tags,
+                    column("tags", "id")
+                ]),
+            ),
+        ];
+        let json: Vec<Value> = chain
+            .iter()
+            .map(|snapshot| serde_json::to_value(snapshot).unwrap())
+            .collect();
+
+        let upgraded = upgrade_folder_to_v10(json).expect("upgrades");
+
+        assert_eq!(upgraded[0]["type"], "base");
+        assert!(upgraded[1..].iter().all(|doc| doc["type"] == "diff"));
+        // The newest leaf is the merge's first parent, as drizzle-kit has it.
+        assert_eq!(upgraded[3]["prevIds"], json!(["c", "b"]));
+        assert!(!upgraded[1]["footprints"].as_array().unwrap().is_empty());
+        for (snapshot, original) in to_full_snapshots(upgraded.clone())
+            .expect("reconstructs")
+            .iter()
+            .zip(&chain)
+        {
+            let read: PostgresSnapshot = serde_json::from_value(snapshot.clone()).unwrap();
+            assert_eq!(
+                keyed(&kit_rows(&read).unwrap()).unwrap(),
+                keyed(&kit_rows(original).unwrap()).unwrap()
+            );
+        }
+        // Upgrading again changes nothing.
+        assert_eq!(upgrade_folder_to_v10(upgraded.clone()).unwrap(), upgraded);
+    }
+
+    /// `generate` with rename hints writes rename deltas, which drizzle-kit
+    /// applies to the entities that point at the renamed one.
+    #[test]
+    fn generated_snapshots_store_renames_as_rename_deltas() {
+        use crate::{Snapshot, TableRenameHint};
+
+        let dir = tempfile::tempdir().unwrap();
+        let first = full(
+            "a",
+            &[ORIGIN_UUID],
+            json!([table("users"), column("users", "id")]),
+        );
+        let renamed = full(
+            "b",
+            &[],
+            json!([table("accounts"), column("accounts", "id")]),
+        );
+
+        let empty = Snapshot::empty(drizzle_types::Dialect::PostgreSQL);
+        let plan = crate::diff(&empty, &Snapshot::Postgres(first.clone())).unwrap();
+        plan.save_snapshot(dir.path(), &dir.path().join("1_init"))
+            .unwrap();
+        let mut options = crate::DiffOptions::default();
+        options.renames.table_renames.push(TableRenameHint {
+            schema: None,
+            from: "users".into(),
+            to: "accounts".into(),
+        });
+        let plan = crate::diff_with(
+            &Snapshot::Postgres(reconstruct_folder(dir.path(), &first.id).unwrap()),
+            &Snapshot::Postgres(renamed.clone()),
+            &options,
+        )
+        .unwrap();
+        plan.save_snapshot(dir.path(), &dir.path().join("2_rename"))
+            .unwrap();
+
+        let written: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join("2_rename/snapshot.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(written["type"], "diff");
+        assert_eq!(
+            written["deltas"],
+            json!([{"op": "rename", "key": "tables\u{0}[\"public\",\"users\"]", "set": {"name": "accounts"}}])
+        );
+        assert_eq!(
+            written["footprints"][0]["statementType"],
+            json!("rename_table")
+        );
+        let read = reconstruct_folder(dir.path(), plan.snapshot.id()).unwrap();
+        assert_eq!(
+            keyed(&kit_rows(&read).unwrap()).unwrap(),
+            keyed(&kit_rows(&renamed).unwrap()).unwrap()
+        );
     }
 }

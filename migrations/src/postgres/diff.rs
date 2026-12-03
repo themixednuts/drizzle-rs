@@ -164,6 +164,8 @@ pub struct MigrationDiff {
     /// [`PreservedName`]). The snapshot written for this migration should
     /// record the kept names.
     pub preserved_names: Vec<PreservedName>,
+    /// The footprint of each statement, for a format 10 snapshot.
+    pub(crate) footprints: Vec<super::footprint::Footprint>,
 }
 
 /// The kind of entity a [`PreservedName`] is about.
@@ -264,15 +266,12 @@ pub fn compute_migration_with_inference(
 
     let schema_diff = diff_collections(&prev_normalized, cur);
     let generator = Generator::new();
-    let mut sql_statements = rename_statements
-        .into_iter()
-        .flat_map(Generator::statement_to_sqls)
-        .collect::<Vec<_>>();
-    sql_statements.extend(generator.generate_with_context(
-        &schema_diff.diffs,
-        Some(&prev_normalized),
-        Some(cur),
-    ));
+    let (mut sql_statements, mut footprints) =
+        Generator::statements_with_footprints(rename_statements, Some(prev), Some(cur));
+    let (diff_statements, diff_footprints) =
+        generator.generate_with_footprints(&schema_diff.diffs, Some(&prev_normalized), Some(cur));
+    sql_statements.extend(diff_statements);
+    footprints.extend(diff_footprints);
     collect_enum_removal_warnings(&mut warnings, &schema_diff);
     collect_new_enum_value_use_warnings(&mut warnings, &schema_diff);
     collect_generated_recreate_warnings(&mut warnings, &schema_diff);
@@ -283,6 +282,7 @@ pub fn compute_migration_with_inference(
         renames: prepare_migration_renames(&schema_renames, &table_renames, &column_renames),
         warnings,
         preserved_names,
+        footprints,
     }
 }
 

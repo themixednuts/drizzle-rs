@@ -5,6 +5,7 @@ use super::ddl::{
     CheckConstraint, Column, Enum, ForeignKey, Index, Policy, PostgresEntity, PrimaryKey, Role,
     Schema, Sequence, Table, TableSql, UniqueConstraint, View,
 };
+use super::footprint::{ConstraintKind, Footprint, KitStatement, check_columns};
 use crate::traits::EntityKind;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -361,6 +362,29 @@ struct RecreateExtras {
     implicitly_dropped: HashSet<(EntityKind, String)>,
 }
 
+/// The SQL of a migration and the footprint of each of its statements.
+#[derive(Default)]
+struct Emitted {
+    sqls: Vec<String>,
+    footprints: Vec<Footprint>,
+}
+
+impl Emitted {
+    /// Adds `sqls`, the SQL of `statements`.
+    fn push(&mut self, sqls: Vec<String>, statements: &[KitStatement<'_>]) {
+        self.footprints.extend(
+            statements
+                .iter()
+                .map(|statement| statement.footprint(&sqls)),
+        );
+        self.sqls.extend(sqls);
+    }
+
+    fn push_one(&mut self, sql: String, statement: &KitStatement<'_>) {
+        self.push(vec![sql], std::slice::from_ref(statement));
+    }
+}
+
 struct GenContext<'a> {
     diff: &'a [EntityDiff],
     index: DiffIndex<'a>,
@@ -575,6 +599,195 @@ impl<'a> GenContext<'a> {
         })
     }
 
+    /// The columns of a check's table that its expression names, in `ddl`.
+    fn check_columns_in(ddl: Option<&PostgresDDL>, check: &CheckConstraint) -> Vec<String> {
+        ddl.map(|ddl| {
+            check_columns(
+                &check.value,
+                ddl.columns
+                    .for_table(&check.schema, &check.table)
+                    .into_iter()
+                    .map(|column| column.name.as_ref()),
+            )
+        })
+        .unwrap_or_default()
+    }
+
+    /// drizzle-kit's statements for `stmt`, for their footprints.
+    #[allow(clippy::too_many_lines)]
+    fn kit_statements<'s>(&'s self, stmt: &'s JsonStatement) -> Vec<KitStatement<'s>> {
+        let kit = match stmt {
+            JsonStatement::CreateTable { .. } | JsonStatement::AlterTable { .. } => {
+                return Vec::new();
+            }
+            JsonStatement::DropTable { table, .. } => KitStatement::DropTable {
+                schema: &table.schema,
+                name: &table.name,
+            },
+            JsonStatement::RenameTable { schema, from, to } => {
+                KitStatement::RenameTable { schema, from, to }
+            }
+            JsonStatement::AddColumn { column, .. } => KitStatement::AddColumn(column),
+            JsonStatement::DropColumn { column } => KitStatement::DropColumn(column),
+            JsonStatement::AlterColumn { from, to, .. } => KitStatement::AlterColumn { from, to },
+            JsonStatement::RecreateColumn { new_column, .. } => {
+                KitStatement::RecreateColumn(new_column)
+            }
+            JsonStatement::RenameColumn { from, to } => KitStatement::RenameColumn {
+                schema: &from.schema,
+                table: &from.table,
+                from: &from.name,
+                to: &to.name,
+            },
+            JsonStatement::RenameConstraint {
+                schema,
+                table,
+                from,
+                to,
+            } => {
+                let Some(cur) = self.cur else {
+                    return Vec::new();
+                };
+                let (kind, columns) = if let Some(pk) = cur.pks.one(schema, to) {
+                    let columns = pk.columns.iter().map(ToString::to_string).collect();
+                    (ConstraintKind::PrimaryKey, columns)
+                } else if let Some(unique) = cur.uniques.one(schema, to) {
+                    let columns = unique.columns.iter().map(ToString::to_string).collect();
+                    (ConstraintKind::Unique, columns)
+                } else if let Some(fk) = cur.fks.one(schema, to) {
+                    let columns = fk.columns.iter().map(ToString::to_string).collect();
+                    (ConstraintKind::ForeignKey, columns)
+                } else if let Some(check) = cur.checks.one(schema, to) {
+                    (
+                        ConstraintKind::Check,
+                        Self::check_columns_in(self.cur, check),
+                    )
+                } else {
+                    return Vec::new();
+                };
+                KitStatement::RenameConstraint {
+                    schema,
+                    table,
+                    from,
+                    to,
+                    kind,
+                    columns,
+                }
+            }
+            JsonStatement::RenameIndex { schema, from, to } => {
+                let Some(index) = self.cur.and_then(|cur| cur.indexes.one(schema, to)) else {
+                    return Vec::new();
+                };
+                KitStatement::RenameIndex {
+                    schema,
+                    table: &index.table,
+                    from,
+                    to,
+                    columns: index
+                        .columns
+                        .iter()
+                        .filter(|column| !column.is_expression)
+                        .map(|column| column.value.as_ref())
+                        .collect(),
+                }
+            }
+            JsonStatement::CreateIndex { index } => KitStatement::CreateIndex(index),
+            JsonStatement::DropIndex { index } => KitStatement::DropIndex(index),
+            JsonStatement::RecreateIndex {
+                old_index,
+                new_index,
+            } => KitStatement::RecreateIndex {
+                from: old_index,
+                to: new_index,
+            },
+            JsonStatement::CreateFk { fk } => KitStatement::CreateFk(fk),
+            JsonStatement::DropFk { fk } => KitStatement::DropFk(fk),
+            JsonStatement::RecreateFk { new_fk, .. } => KitStatement::RecreateFk(new_fk),
+            JsonStatement::AddPk { pk } => KitStatement::AddPk(pk),
+            JsonStatement::DropPk { pk } => KitStatement::DropPk(pk),
+            JsonStatement::RecreatePk { old_pk, new_pk } => KitStatement::AlterPk {
+                from: old_pk,
+                to: new_pk,
+                // A dropped column took the old key with it.
+                deleted: old_pk.columns.iter().any(|column| {
+                    self.cur.is_some_and(|cur| {
+                        cur.columns
+                            .one(&old_pk.schema, &old_pk.table, column)
+                            .is_none()
+                    })
+                }),
+            },
+            JsonStatement::AddUnique { unique } => KitStatement::AddUnique(unique),
+            JsonStatement::DropUnique { unique } => KitStatement::DropUnique(unique),
+            JsonStatement::RecreateUnique {
+                old_unique,
+                new_unique,
+            } => KitStatement::AlterUnique {
+                from: old_unique,
+                to: new_unique,
+            },
+            JsonStatement::AddCheck { check } => KitStatement::AddCheck {
+                check,
+                columns: Self::check_columns_in(self.cur, check),
+            },
+            JsonStatement::DropCheck { check } => KitStatement::DropCheck {
+                check,
+                columns: Self::check_columns_in(self.prev, check),
+            },
+            JsonStatement::RecreateCheck {
+                old_check,
+                new_check,
+            } => KitStatement::AlterCheck {
+                to: new_check,
+                new_columns: Self::check_columns_in(self.cur, new_check),
+                old_columns: Self::check_columns_in(self.prev, old_check),
+            },
+            JsonStatement::CreateSchema { name } => KitStatement::CreateSchema(name),
+            JsonStatement::DropSchema { name } => KitStatement::DropSchema(name),
+            JsonStatement::RenameSchema { from, to } => KitStatement::RenameSchema {
+                from: &from.name,
+                to: &to.name,
+            },
+            JsonStatement::CreateEnum { enum_ } => KitStatement::CreateEnum(enum_),
+            JsonStatement::DropEnum { enum_ } => KitStatement::DropEnum(enum_),
+            JsonStatement::AlterEnum { to, .. } => KitStatement::AlterEnum(to),
+            JsonStatement::RecreateEnum {
+                new_enum, columns, ..
+            } => KitStatement::RecreateEnum {
+                to: new_enum,
+                columns: columns.iter().collect(),
+            },
+            JsonStatement::CreateSequence { sequence } => KitStatement::CreateSequence(sequence),
+            JsonStatement::DropSequence { sequence } => KitStatement::DropSequence(sequence),
+            JsonStatement::AlterSequence { new_sequence, .. } => {
+                KitStatement::AlterSequence(new_sequence)
+            }
+            JsonStatement::CreateView { view } => KitStatement::CreateView(view),
+            JsonStatement::DropView { view } => KitStatement::DropView(view),
+            JsonStatement::AlterView { new_view, .. } => KitStatement::AlterView(new_view),
+            JsonStatement::CreateRole { role } => KitStatement::CreateRole(&role.name),
+            JsonStatement::DropRole { role } => KitStatement::DropRole(&role.name),
+            JsonStatement::AlterRole { new_role, .. } => KitStatement::AlterRole(&new_role.name),
+            JsonStatement::CreatePolicy { policy } => KitStatement::CreatePolicy(policy),
+            JsonStatement::DropPolicy { policy } => KitStatement::DropPolicy(policy),
+            JsonStatement::RecreatePolicy {
+                old_policy,
+                new_policy,
+            } => {
+                // drizzle-kit alters a policy in place unless its `AS` or
+                // `FOR` changes.
+                if old_policy.as_clause == new_policy.as_clause
+                    && old_policy.for_clause == new_policy.for_clause
+                {
+                    KitStatement::AlterPolicy(new_policy)
+                } else {
+                    KitStatement::RecreatePolicy(new_policy)
+                }
+            }
+        };
+        vec![kit]
+    }
+
     fn implicitly_dropped(&self, kind: EntityKind, schema: &str, name: &str) -> bool {
         self.recreate
             .implicitly_dropped
@@ -620,7 +833,7 @@ impl<'a> GenContext<'a> {
     /// inside a reference cycle, and FKs to a surviving table whose columns
     /// or keys change later in this migration (the referenced unique key may
     /// not exist yet).
-    fn push_created_tables(&self, sqls: &mut Vec<String>) -> Vec<ForeignKey> {
+    fn push_created_tables(&self, out: &mut Emitted) -> Vec<ForeignKey> {
         let sorted = topological_sort_tables_for_create(&self.created_tables, self.diff);
         let mut deferred_fks = Vec::new();
         let mut rich_tables = Vec::new();
@@ -638,15 +851,29 @@ impl<'a> GenContext<'a> {
                 });
             rich_table.foreign_keys = inline_fks;
             deferred_fks.extend(later_fks);
-            sqls.push(Generator::create_table_sql(&rich_table));
+            out.push_one(
+                Generator::create_table_sql(&rich_table),
+                &KitStatement::CreateTable {
+                    schema: &rich_table.schema,
+                    name: &rich_table.name,
+                    pk: rich_table.pk.as_ref().map(|pk| pk.name.as_ref()),
+                    uniques: rich_table.uniques.iter().map(|u| u.name.as_ref()).collect(),
+                    columns: rich_table.columns.iter().collect(),
+                },
+            );
+            // drizzle-kit adds every new foreign key with a statement of its
+            // own; these are part of `CREATE TABLE`.
+            for fk in &rich_table.foreign_keys {
+                out.push(Vec::new(), &[KitStatement::CreateFk(fk)]);
+            }
             if sorted.cycle_tables.is_empty() {
-                Generator::push_created_table_extras(sqls, &rich_table);
+                Generator::push_created_table_extras(out, &rich_table);
             } else {
                 rich_tables.push(rich_table);
             }
         }
         for rich_table in &rich_tables {
-            Generator::push_created_table_extras(sqls, rich_table);
+            Generator::push_created_table_extras(out, rich_table);
         }
         deferred_fks
     }
@@ -985,6 +1212,22 @@ impl Generator {
         self
     }
 
+    /// The SQL and footprints of statements that run before the diff's own,
+    /// such as renames.
+    pub(crate) fn statements_with_footprints(
+        statements: Vec<JsonStatement>,
+        prev_ddl: Option<&PostgresDDL>,
+        cur_ddl: Option<&PostgresDDL>,
+    ) -> (Vec<String>, Vec<Footprint>) {
+        let ctx = GenContext::new(&[], prev_ddl, cur_ddl);
+        let mut out = Emitted::default();
+        for statement in statements {
+            let sqls = Self::statement_to_sqls(statement.clone());
+            out.push(sqls, &ctx.kit_statements(&statement));
+        }
+        (out.sqls, out.footprints)
+    }
+
     /// Generates SQL statements from entity diffs; same as
     /// [`generate_with_ddl`](Self::generate_with_ddl) without the current DDL.
     #[must_use]
@@ -1033,12 +1276,25 @@ impl Generator {
         prev_ddl: Option<&PostgresDDL>,
         cur_ddl: Option<&PostgresDDL>,
     ) -> Vec<String> {
-        let ctx = GenContext::new(diff, prev_ddl, cur_ddl);
-        let mut sqls = Vec::new();
+        self.generate_with_footprints(diff, prev_ddl, cur_ddl).0
+    }
 
-        let push_diff = |sqls: &mut Vec<String>, d: &EntityDiff| {
+    /// [`generate_with_context`](Self::generate_with_context) with the
+    /// footprint of each statement, for a format 10 snapshot.
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn generate_with_footprints(
+        &self,
+        diff: &[EntityDiff],
+        prev_ddl: Option<&PostgresDDL>,
+        cur_ddl: Option<&PostgresDDL>,
+    ) -> (Vec<String>, Vec<Footprint>) {
+        let ctx = GenContext::new(diff, prev_ddl, cur_ddl);
+        let mut sqls = Emitted::default();
+
+        let push_diff = |out: &mut Emitted, d: &EntityDiff| {
             if let Some(stmt) = ctx.statement_for(d) {
-                sqls.extend(Self::statement_to_sqls(stmt));
+                let sqls = Self::statement_to_sqls(stmt.clone());
+                out.push(sqls, &ctx.kit_statements(&stmt));
             }
         };
         let of = |kind: EntityKind, diff_type: DiffType| {
@@ -1079,7 +1335,7 @@ impl Generator {
                 (&d.left, &d.right)
                 && Self::view_needs_recreate(old, new)
             {
-                sqls.push(Self::drop_view_sql(old));
+                sqls.push_one(Self::drop_view_sql(old), &KitStatement::DropView(old));
             }
         }
 
@@ -1112,7 +1368,10 @@ impl Generator {
             }
         }
         for fk in &ctx.recreate.drop_fks {
-            sqls.push(Self::drop_constraint_sql(&fk.schema, &fk.table, &fk.name));
+            sqls.push_one(
+                Self::drop_constraint_sql(&fk.schema, &fk.table, &fk.name),
+                &KitStatement::DropFk(fk),
+            );
         }
 
         // 6. Table drops.
@@ -1126,7 +1385,14 @@ impl Generator {
 
         // 7. Table alters: row-level security toggles, then the rest.
         for (schema, name, enable) in ctx.rls_toggles() {
-            sqls.push(Self::alter_rls_sql(&schema, &name, enable));
+            sqls.push_one(
+                Self::alter_rls_sql(&schema, &name, enable),
+                &KitStatement::AlterRls {
+                    schema: &schema,
+                    name: &name,
+                    enabled: enable,
+                },
+            );
         }
         for d in of(EntityKind::Table, DiffType::Alter) {
             push_diff(&mut sqls, d);
@@ -1169,7 +1435,7 @@ impl Generator {
             push_diff(&mut sqls, d);
         }
         for pk in &ctx.recreate.add_pks {
-            sqls.push(Self::add_pk_sql(pk));
+            sqls.push_one(Self::add_pk_sql(pk), &KitStatement::AddPk(pk));
         }
         for d in of(EntityKind::Column, DiffType::Alter) {
             if !ctx.is_column_recreate(d) {
@@ -1189,7 +1455,10 @@ impl Generator {
             }
         }
         for unique in &ctx.recreate.add_uniques {
-            sqls.push(Self::add_unique_sql(unique));
+            sqls.push_one(
+                Self::add_unique_sql(unique),
+                &KitStatement::AddUnique(unique),
+            );
         }
         for d in of(EntityKind::UniqueConstraint, DiffType::Alter) {
             push_diff(&mut sqls, d);
@@ -1200,7 +1469,10 @@ impl Generator {
             }
         }
         for index in &ctx.recreate.create_indexes {
-            sqls.push(Self::create_index_sql(index));
+            sqls.push_one(
+                Self::create_index_sql(index),
+                &KitStatement::CreateIndex(index),
+            );
         }
         for d in of(EntityKind::ForeignKey, DiffType::Create) {
             if !ctx.on_created_table(d) {
@@ -1208,7 +1480,7 @@ impl Generator {
             }
         }
         for fk in deferred_fks.iter().chain(&ctx.recreate.create_fks) {
-            sqls.push(Self::add_fk_sql(fk));
+            sqls.push_one(Self::add_fk_sql(fk), &KitStatement::CreateFk(fk));
         }
         for d in of(EntityKind::ForeignKey, DiffType::Alter) {
             push_diff(&mut sqls, d);
@@ -1232,7 +1504,7 @@ impl Generator {
                 (&d.left, &d.right)
                 && Self::view_needs_recreate(old, new)
             {
-                sqls.push(Self::create_view_sql(new));
+                sqls.push_one(Self::create_view_sql(new), &KitStatement::CreateView(new));
             }
         }
         for d in of(EntityKind::Policy, DiffType::Create) {
@@ -1259,7 +1531,7 @@ impl Generator {
             }
         }
 
-        sqls
+        (sqls.sqls, sqls.footprints)
     }
 
     /// A view whose definition (or another property `PostgreSQL` cannot
@@ -1321,24 +1593,35 @@ impl Generator {
             && cycle_tables.contains(&Self::table_key(&fk.schema_to, &fk.table_to))
     }
 
-    fn push_created_table_extras(sqls: &mut Vec<String>, table: &RichTable) {
-        sqls.extend(Self::created_table_comments_sql(table));
+    fn push_created_table_extras(out: &mut Emitted, table: &RichTable) {
+        out.push(Self::created_table_comments_sql(table), &[]);
 
         for index in &table.indexes {
-            sqls.push(Self::create_index_sql(index));
+            out.push_one(
+                Self::create_index_sql(index),
+                &KitStatement::CreateIndex(index),
+            );
         }
 
         // Policies only take effect with row-level security on; drizzle-kit
         // enables it for every table that has one.
+        // drizzle-kit's `CREATE TABLE` enables it, with no statement of its
+        // own.
         if table.is_rls_enabled.unwrap_or(false) || !table.policies.is_empty() {
-            sqls.push(format!(
-                "ALTER TABLE {} ENABLE ROW LEVEL SECURITY;",
-                Self::qualified_name(&table.schema, &table.name)
-            ));
+            out.push(
+                vec![format!(
+                    "ALTER TABLE {} ENABLE ROW LEVEL SECURITY;",
+                    Self::qualified_name(&table.schema, &table.name)
+                )],
+                &[],
+            );
         }
 
         for policy in &table.policies {
-            sqls.push(Self::create_policy_sql(policy));
+            out.push_one(
+                Self::create_policy_sql(policy),
+                &KitStatement::CreatePolicy(policy),
+            );
         }
     }
 

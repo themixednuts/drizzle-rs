@@ -3712,21 +3712,29 @@ pub fn run_introspection(
         ))
     })?;
 
-    // Save snapshot JSON: {out}/{tag}/snapshot.json
+    // Generate initial migration SQL by diffing against empty snapshot
+    let base_dialect = connection.dialect.to_base();
+    let empty_snapshot = Snapshot::empty(base_dialect);
+    // Serial columns are stored as `serial`, as drizzle-kit's pull stores
+    // them, so the next `generate` from the pulled schema plans nothing.
+    let mut stored = result.snapshot.clone();
+    if let Snapshot::Postgres(snapshot) = &mut stored {
+        snapshot.normalize_columns_for_push();
+    }
+    let plan = drizzle_migrations::diff(&empty_snapshot, &stored)
+        .map_err(|error| CliError::MigrationError(error.to_string()))?;
+
+    // Save snapshot JSON: {out}/{tag}/snapshot.json, with the footprints of
+    // the initial migration's statements.
     let snapshot_path = migration_dir.join("snapshot.json");
-    result.snapshot.save(&snapshot_path).map_err(|e| {
+    plan.save_snapshot(out_dir, &migration_dir).map_err(|e| {
         CliError::Other(format!(
             "Failed to write snapshot file '{}': {}",
             snapshot_path.display(),
             e
         ))
     })?;
-
-    // Generate initial migration SQL by diffing against empty snapshot
-    let base_dialect = connection.dialect.to_base();
-    let empty_snapshot = Snapshot::empty(base_dialect);
-    let sql_statements =
-        generate_introspect_migration(&empty_snapshot, &result.snapshot, breakpoints)?;
+    let sql_statements = plan.statements;
 
     // Write migration.sql: {out}/{tag}/migration.sql. Without `--init` the
     // database is not marked as migrated, so the SQL is commented out (as
@@ -4117,16 +4125,6 @@ async fn init_postgres_async_inner(
 }
 
 /// Generate migration SQL from snapshot diff (for introspection)
-fn generate_introspect_migration(
-    prev: &Snapshot,
-    current: &Snapshot,
-    _breakpoints: bool,
-) -> Result<Vec<String>, CliError> {
-    drizzle_migrations::diff(prev, current)
-        .map(|plan| plan.statements)
-        .map_err(|error| CliError::MigrationError(error.to_string()))
-}
-
 fn format_migration_sql(sql_statements: &[String], breakpoints: bool) -> String {
     if sql_statements.is_empty() {
         "-- No tables to create (empty database)\n".to_string()

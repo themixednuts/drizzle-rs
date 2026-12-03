@@ -239,6 +239,18 @@ pub fn run(
                     dir.display()
                 )));
             }
+            Some((dir, Layout::Folders))
+                if dialect.to_base() == drizzle_types::Dialect::PostgreSQL =>
+            {
+                let upgraded = crate::commands::upgrade::upgrade_postgres_folder(dir)?;
+                if upgraded > 0 {
+                    say.line("");
+                    say.line(output::success(&format!(
+                        "Upgraded {upgraded} snapshot(s) in {} to version 10",
+                        dir.display()
+                    )));
+                }
+            }
             _ => say.line(output::warning(
                 "--upgrade: the snapshot is not in a journal-layout folder; nothing to convert",
             )),

@@ -750,8 +750,7 @@ pub fn run(config: &Config) -> Result<Output, BuildError> {
             std::fs::write(staging.join("migration.sql"), &sql)
                 .map_err(|error| crate::writer::MigrationError::IoError(error.to_string()))?;
             generated
-                .snapshot
-                .save(&staging.join("snapshot.json"))
+                .save_snapshot(&config.out_dir, staging)
                 .map_err(|error| crate::writer::MigrationError::SnapshotError(error.to_string()))?;
             Ok(())
         })?;
