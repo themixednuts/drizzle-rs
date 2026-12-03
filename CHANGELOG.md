@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0](https://github.com/themixednuts/drizzle-rs/compare/v0.4.3...v0.5.0) - 2026-12-03
+
+### Added
+
+- *(migrations)* [**breaking**] write drizzle-kit format 10 PostgreSQL snapshots
+- *(postgres)* [**breaking**] run postgres-sync queries through &self, like tokio-postgres
+- select scalar subqueries such as count() as columns
+- *(postgres)* declare timestamp and time precision with TIMESTAMP(p), TIMESTAMPTZ(p) and TIME(p)
+- *(postgres)* support `Vec<Option<T>>` array columns
+- *(core)* make the substr length optional
+- add count(source) to database and transaction handles
+- *(sqlite)* add row_id() for the rowid of a row
+- *(seed)* bind PostgreSQL dates and times as jiff values
+- *(cli)* write jiff date and time types on PostgreSQL pull, import and new
+- *(postgres)* add bulk_insert to the tokio-postgres and postgres-sync drivers
+- *(postgres)* add pooler mode for transaction-mode poolers
+- *(migrations)* read drizzle-kit format 9 and 10 PostgreSQL snapshots
+- *(cli)* import drizzle-kit format 10 PostgreSQL migration folders
+
+### Fixed
+
+- *(postgres)* read and write PostgreSQL date and time text outside years 1-9999
+- *(sqlite)* decode integers stored as TEXT or REAL in selected columns
+- send zero and negative LIMIT/OFFSET to the database instead of panicking
+- *(migrations)* allow a MySQL foreign key to a table outside the schema
+- *(migrations)* compare PostgreSQL defaults without their inner casts
+- *(migrations)* skip dropping a PostgreSQL check its dropped column took
+- *(migrations)* drop a PostgreSQL identity before altering the column
+- *(postgres)* run Data API CONCURRENTLY migrations after their transaction commits
+- *(migrations)* find CONCURRENTLY indexes behind comments and in shared chunks
+- *(migrations)* keep timestamp and time precision on PostgreSQL pull
+- *(migrations)* leave pulled defaults whose operators read differently in Rust to the user
+- *(migrations)* flag PostgreSQL defaults whose casts carry meaning
+- *(migrations)* read jiff date and time fields like the macros do
+- *(cli)* stop push re-creating the sequences of PostgreSQL serial columns
+
 ## [0.4.3](https://github.com/themixednuts/drizzle-rs/compare/v0.4.2...v0.4.3) - 2026-10-23
 
 ### Fixed
