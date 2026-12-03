@@ -79,20 +79,24 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &UpgradeOptions) -> Res
             output::success(&format!(
                 "Converted {} migration(s) to the folder layout (snapshots at version {})",
                 converted,
-                snapshot_version(dialect)
+                latest_version(dialect)
             ))
         );
         return Ok(());
     }
 
-    let upgraded = upgrade_snapshots(out_dir, dialect)?;
+    let upgraded = if dialect == Dialect::PostgreSQL {
+        upgrade_postgres_folder(out_dir)?
+    } else {
+        upgrade_snapshots(out_dir, dialect)?
+    };
 
     if upgraded == 0 {
         println!(
             "{}",
             output::success(&format!(
                 "All snapshots are already at the latest version ({})",
-                snapshot_version(dialect)
+                latest_version(dialect)
             ))
         );
     } else {
@@ -101,7 +105,7 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &UpgradeOptions) -> Res
             output::success(&format!(
                 "Upgraded {} snapshot(s) to version {}",
                 upgraded,
-                snapshot_version(dialect)
+                latest_version(dialect)
             ))
         );
     }
@@ -272,6 +276,12 @@ pub(crate) fn convert_legacy_layout(out_dir: &Path, dialect: Dialect) -> Result<
     }
     fs::remove_dir_all(&meta_dir).map_err(|e| CliError::IoError(e.to_string()))?;
 
+    // PostgreSQL snapshots then become drizzle-kit's format 10, which
+    // stores each migration's changes from the one before.
+    if dialect == Dialect::PostgreSQL {
+        upgrade_postgres_folder(out_dir)?;
+    }
+
     Ok(converted.len())
 }
 
@@ -303,9 +313,74 @@ fn validated_pretty_snapshot(
     serde_json::to_string_pretty(upgraded).map_err(|e| CliError::Other(e.to_string()))
 }
 
+/// The snapshot version `drizzle up` leaves: drizzle-kit's format 10 for
+/// `PostgreSQL`, whose snapshots store changes and footprints.
+fn latest_version(dialect: Dialect) -> &'static str {
+    match dialect {
+        Dialect::PostgreSQL => "10",
+        _ => snapshot_version(dialect),
+    }
+}
+
 // =============================================================================
 // In-place upgrades (v1-beta layout with old snapshot versions)
 // =============================================================================
+
+/// Upgrades the `PostgreSQL` snapshots of a migrations folder to drizzle-kit's
+/// format 10, as drizzle-kit's `up` does: the first snapshot becomes a base
+/// snapshot, each later one a diff snapshot of the changes from the
+/// snapshots it follows, with the footprints of their statements, which
+/// drizzle-kit's conflict check reads. Every snapshot converts in memory
+/// before any file is written. Returns how many files changed.
+pub(crate) fn upgrade_postgres_folder(out_dir: &Path) -> Result<usize, CliError> {
+    let mut paths = find_v3_snapshots(out_dir)?;
+    paths.retain(|path| {
+        path.parent()
+            .and_then(Path::file_name)
+            .is_some_and(|name| !name.to_string_lossy().starts_with('.'))
+    });
+    paths.sort();
+
+    let mut originals = Vec::with_capacity(paths.len());
+    let mut snapshots = Vec::with_capacity(paths.len());
+    for path in &paths {
+        let contents = fs::read_to_string(path).map_err(|e| CliError::IoError(e.to_string()))?;
+        let json: serde_json::Value = serde_json::from_str(&contents)
+            .map_err(|e| CliError::Other(format!("Invalid JSON in {}: {}", path.display(), e)))?;
+        originals.push(json.clone());
+        snapshots.push(
+            if drizzle_migrations::postgres::reconstruct::is_delta_snapshot(&json) {
+                json
+            } else {
+                upgrade_to_latest(json, Dialect::PostgreSQL)
+            },
+        );
+    }
+
+    let upgraded = drizzle_migrations::postgres::reconstruct::upgrade_folder_to_v10(snapshots)
+        .map_err(|e| {
+            CliError::Other(format!(
+                "The snapshots of {} did not convert to format 10: {e}",
+                out_dir.display()
+            ))
+        })?;
+
+    let mut changed = 0;
+    for ((path, original), document) in paths.iter().zip(&originals).zip(&upgraded) {
+        if original == document {
+            continue;
+        }
+        println!(
+            "{}",
+            output::info(&format!("Upgrading {} to version 10", path.display()))
+        );
+        let json =
+            serde_json::to_string_pretty(document).map_err(|e| CliError::Other(e.to_string()))?;
+        fs::write(path, json).map_err(|e| CliError::IoError(e.to_string()))?;
+        changed += 1;
+    }
+    Ok(changed)
+}
 
 /// Upgrade all snapshots in a migrations folder
 fn upgrade_snapshots(out_dir: &Path, dialect: Dialect) -> Result<usize, CliError> {

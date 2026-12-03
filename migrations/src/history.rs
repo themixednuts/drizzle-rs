@@ -126,6 +126,11 @@ pub fn load_merge_base(
     dialect: Dialect,
     ignore_conflicts: bool,
 ) -> Result<MergeBase, HistoryError> {
+    if dialect == Dialect::PostgreSQL {
+        // A new migration's snapshot is drizzle-kit's format 10, a diff
+        // from the snapshots before it, which must be format 9 or 10 too.
+        crate::postgres::reconstruct::check_folder_writable(out_dir)?;
+    }
     let nodes = load_nodes(out_dir, dialect)?;
     let Some(latest) = nodes.last() else {
         return Ok(MergeBase {
@@ -406,10 +411,25 @@ fn load_nodes(out_dir: &Path, dialect: Dialect) -> Result<Vec<Node>, HistoryErro
     }
     folders.sort();
 
+    let snapshots: Vec<Snapshot> = if dialect == Dialect::PostgreSQL {
+        // drizzle-kit's format 9 and 10 snapshots store deltas, which only
+        // the whole folder turns into states.
+        let paths: Vec<PathBuf> = folders.iter().map(|(_, path)| path.clone()).collect();
+        crate::postgres::reconstruct::load_snapshots(&paths)?
+            .into_iter()
+            .map(Snapshot::Postgres)
+            .collect()
+    } else {
+        folders
+            .iter()
+            .map(|(_, path)| Snapshot::load(path, dialect))
+            .collect::<Result<_, _>>()?
+    };
+
     folders
         .into_iter()
-        .map(|(folder, path)| {
-            let snapshot = Snapshot::load(&path, dialect)?;
+        .zip(snapshots)
+        .map(|((folder, _), snapshot)| {
             let json = to_json(&snapshot)?;
             let prev_ids = json
                 .get("prevIds")

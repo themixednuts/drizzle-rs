@@ -316,8 +316,7 @@ fn write_migration_files(
         std::fs::write(folder.join("migration.sql"), &sql_content)
             .map_err(|error| drizzle_migrations::MigrationError::IoError(error.to_string()))?;
         generated
-            .snapshot
-            .save(&folder.join("snapshot.json"))
+            .save_snapshot(out_dir, folder)
             .map_err(|error| drizzle_migrations::MigrationError::SnapshotError(error.to_string()))
     })
     .map_err(map_migration_error)

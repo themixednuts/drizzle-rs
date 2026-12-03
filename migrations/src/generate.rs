@@ -66,6 +66,10 @@
 
 use crate::mysql::collection::MySQLDDL;
 use crate::postgres::collection::PostgresDDL;
+use crate::postgres::footprint::{
+    ConstraintKind as KitConstraintKind, Footprint, KitStatement, check_columns,
+};
+use crate::postgres::reconstruct::rename_delta;
 use crate::renames::CreateHint;
 use crate::schema::{Schema, Snapshot};
 use crate::sqlite::collection::SQLiteDDL;
@@ -86,6 +90,48 @@ pub struct Plan {
     /// The tables and columns the statements drop. Each loses data when the
     /// database holds rows in it, which is why drizzle-kit's push asks first.
     pub data_loss: Vec<DataLoss>,
+    /// What drizzle-kit's `PostgreSQL` snapshot stores beside the schema.
+    kit: KitChange,
+}
+
+/// The rename deltas and statement footprints of a `PostgreSQL` diff, which
+/// drizzle-kit's format 10 snapshot stores.
+#[derive(Clone, Debug, Default)]
+struct KitChange {
+    renames: Vec<serde_json::Value>,
+    footprints: Vec<Footprint>,
+}
+
+impl Plan {
+    /// Writes [`snapshot`](Self::snapshot) to `folder/snapshot.json`, for a
+    /// new migration folder in the migrations folder `out`, in the format
+    /// drizzle-kit writes.
+    ///
+    /// A `PostgreSQL` snapshot is drizzle-kit's format 10: a base snapshot
+    /// holding the whole schema for the first migration, otherwise a diff
+    /// snapshot holding the changes from the migrations it follows, read
+    /// from `out`, with the footprints of its statements that drizzle-kit's
+    /// conflict check reads.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`io::Error`] if a file cannot be read or written, or a
+    /// `PostgreSQL` snapshot in `out` is of a format older than 9 (upgrade
+    /// the folder first, as `drizzle up` does).
+    pub fn save_snapshot(&self, out: &std::path::Path, folder: &std::path::Path) -> io::Result<()> {
+        let Snapshot::Postgres(snapshot) = &self.snapshot else {
+            return self.snapshot.save(&folder.join("snapshot.json"));
+        };
+        let document = crate::postgres::reconstruct::kit_document(
+            out,
+            snapshot,
+            &self.kit.renames,
+            &self.kit.footprints,
+        )?;
+        let json = serde_json::to_string_pretty(&document).map_err(io::Error::other)?;
+        std::fs::create_dir_all(folder)?;
+        std::fs::write(folder.join("snapshot.json"), json)
+    }
 }
 
 /// A table or column a [`Plan`] drops.
@@ -936,6 +982,7 @@ pub fn diff_with(
         return Err(MigrationError::UnansweredRenames(unanswered));
     }
     let mut preserved_names = Vec::new();
+    let mut kit = KitChange::default();
     let (statements, warnings) = match (prev, current) {
         (Snapshot::Sqlite(p), Snapshot::Sqlite(c)) => {
             if options.mysql_catalog_defaults.is_some() {
@@ -975,11 +1022,15 @@ pub fn diff_with(
             }
             let mut prev_ddl = PostgresDDL::from_entities(p.ddl.clone());
             let cur_ddl = PostgresDDL::from_entities(c.ddl.clone());
-            let mut statements = apply_postgres_rename_hints(&mut prev_ddl, &cur_ddl, options)?;
+            let renames = apply_postgres_rename_hints(&mut prev_ddl, &cur_ddl, options)?;
             let diff =
                 crate::postgres::diff::compute_migration_with_inference(&prev_ddl, &cur_ddl, false);
+            let mut statements = renames.statements;
             statements.extend(diff.sql_statements);
             preserved_names = diff.preserved_names;
+            kit.renames = renames.deltas;
+            kit.footprints = renames.footprints;
+            kit.footprints.extend(diff.footprints);
             (statements, diff.warnings)
         }
         (Snapshot::MySQL(p), Snapshot::MySQL(c)) => {
@@ -1029,6 +1080,7 @@ pub fn diff_with(
         warnings,
         snapshot,
         data_loss: data_loss(prev, current, &options.renames),
+        kit,
     })
 }
 
@@ -1350,12 +1402,39 @@ pub(crate) fn apply_sqlite_rename_hints(
     Ok(statements)
 }
 
+/// The renames of a `PostgreSQL` diff's hints: their SQL, and for
+/// drizzle-kit's format 10 snapshot their rename deltas and footprints.
+#[derive(Default)]
+pub(crate) struct PostgresRenames {
+    pub(crate) statements: Vec<String>,
+    pub(crate) deltas: Vec<serde_json::Value>,
+    pub(crate) footprints: Vec<Footprint>,
+}
+
+impl PostgresRenames {
+    fn push(
+        &mut self,
+        sql: String,
+        statement: &KitStatement<'_>,
+        entity_type: &str,
+        identity: &[&str],
+        to: &str,
+    ) {
+        let sqls = [sql];
+        self.footprints.push(statement.footprint(&sqls));
+        let [sql] = sqls;
+        self.statements.push(sql);
+        let set = serde_json::Map::from_iter([("name".to_string(), to.into())]);
+        self.deltas.push(rename_delta(entity_type, identity, set));
+    }
+}
+
 pub(crate) fn apply_postgres_rename_hints(
     prev: &mut PostgresDDL,
     cur: &PostgresDDL,
     options: &DiffOptions,
-) -> Result<Vec<String>, MigrationError> {
-    let mut statements = Vec::new();
+) -> Result<PostgresRenames, MigrationError> {
+    let mut renames = PostgresRenames::default();
 
     for hint in &options.renames.schema_renames {
         if !valid_rename_name(&hint.from) || !valid_rename_name(&hint.to) || hint.from == hint.to {
@@ -1382,10 +1461,16 @@ pub(crate) fn apply_postgres_rename_hints(
             continue;
         }
 
-        statements.push(format!(
-            "ALTER SCHEMA \"{}\" RENAME TO \"{}\";",
-            hint.from, hint.to
-        ));
+        renames.push(
+            format!("ALTER SCHEMA \"{}\" RENAME TO \"{}\";", hint.from, hint.to),
+            &KitStatement::RenameSchema {
+                from: &hint.from,
+                to: &hint.to,
+            },
+            "schemas",
+            &[&hint.from],
+            &hint.to,
+        );
         apply_postgres_schema_rename(prev, &hint.from, &hint.to);
     }
 
@@ -1408,11 +1493,21 @@ pub(crate) fn apply_postgres_rename_hints(
             continue;
         }
 
-        statements.push(format!(
-            "ALTER TYPE {} RENAME TO {};",
-            pg_qualified(schema, &hint.from),
-            pg_ident(&hint.to)
-        ));
+        renames.push(
+            format!(
+                "ALTER TYPE {} RENAME TO {};",
+                pg_qualified(schema, &hint.from),
+                pg_ident(&hint.to)
+            ),
+            &KitStatement::RenameEnum {
+                schema,
+                from: &hint.from,
+                to: &hint.to,
+            },
+            "enums",
+            &[schema, &hint.from],
+            &hint.to,
+        );
         apply_postgres_enum_rename(prev, schema, &hint.from, &hint.to);
     }
 
@@ -1446,11 +1541,21 @@ pub(crate) fn apply_postgres_rename_hints(
             continue;
         }
 
-        statements.push(format!(
-            "ALTER TABLE {} RENAME TO {};",
-            pg_qualified(schema, &hint.from),
-            pg_ident(&hint.to)
-        ));
+        renames.push(
+            format!(
+                "ALTER TABLE {} RENAME TO {};",
+                pg_qualified(schema, &hint.from),
+                pg_ident(&hint.to)
+            ),
+            &KitStatement::RenameTable {
+                schema,
+                from: &hint.from,
+                to: &hint.to,
+            },
+            "tables",
+            &[schema, &hint.from],
+            &hint.to,
+        );
         apply_postgres_table_rename(prev, schema, &hint.from, &hint.to);
     }
 
@@ -1485,12 +1590,23 @@ pub(crate) fn apply_postgres_rename_hints(
             continue;
         }
 
-        statements.push(format!(
-            "ALTER TABLE {} RENAME COLUMN {} TO {};",
-            pg_qualified(schema, &hint.table),
-            pg_ident(&hint.from),
-            pg_ident(&hint.to)
-        ));
+        renames.push(
+            format!(
+                "ALTER TABLE {} RENAME COLUMN {} TO {};",
+                pg_qualified(schema, &hint.table),
+                pg_ident(&hint.from),
+                pg_ident(&hint.to)
+            ),
+            &KitStatement::RenameColumn {
+                schema,
+                table: &hint.table,
+                from: &hint.from,
+                to: &hint.to,
+            },
+            "columns",
+            &[schema, &hint.table, &hint.from],
+            &hint.to,
+        );
         apply_postgres_column_rename(prev, schema, &hint.table, &hint.from, &hint.to);
     }
 
@@ -1515,12 +1631,27 @@ pub(crate) fn apply_postgres_rename_hints(
             continue;
         }
 
-        statements.push(format!(
-            "ALTER TABLE {} RENAME CONSTRAINT {} TO {};",
-            pg_qualified(schema, table),
-            pg_ident(from),
-            pg_ident(to)
-        ));
+        let (kit_kind, entity_type, columns) =
+            postgres_constraint_columns(prev, hint.kind, schema, table, from);
+        renames.push(
+            format!(
+                "ALTER TABLE {} RENAME CONSTRAINT {} TO {};",
+                pg_qualified(schema, table),
+                pg_ident(from),
+                pg_ident(to)
+            ),
+            &KitStatement::RenameConstraint {
+                schema,
+                table,
+                from,
+                to,
+                kind: kit_kind,
+                columns,
+            },
+            entity_type,
+            &[schema, table, from],
+            to,
+        );
         rename_postgres_constraint(prev, hint.kind, schema, table, from, to);
     }
 
@@ -1547,11 +1678,35 @@ pub(crate) fn apply_postgres_rename_hints(
             continue;
         }
 
-        statements.push(format!(
-            "ALTER INDEX {} RENAME TO {};",
-            pg_qualified(schema, &hint.from),
-            pg_ident(&hint.to)
-        ));
+        let columns = prev
+            .indexes
+            .one(schema, &hint.from)
+            .map(|index| {
+                index
+                    .columns
+                    .iter()
+                    .filter(|column| !column.is_expression)
+                    .map(|column| column.value.as_ref())
+                    .collect()
+            })
+            .unwrap_or_default();
+        renames.push(
+            format!(
+                "ALTER INDEX {} RENAME TO {};",
+                pg_qualified(schema, &hint.from),
+                pg_ident(&hint.to)
+            ),
+            &KitStatement::RenameIndex {
+                schema,
+                table: &hint.table,
+                from: &hint.from,
+                to: &hint.to,
+                columns,
+            },
+            "indexes",
+            &[schema, &hint.from],
+            &hint.to,
+        );
         if let Some(index) = prev
             .indexes
             .list_mut()
@@ -1588,11 +1743,21 @@ pub(crate) fn apply_postgres_rename_hints(
         } else {
             "VIEW"
         };
-        statements.push(format!(
-            "ALTER {kind} {} RENAME TO {};",
-            pg_qualified(schema, &hint.from),
-            pg_ident(&hint.to)
-        ));
+        renames.push(
+            format!(
+                "ALTER {kind} {} RENAME TO {};",
+                pg_qualified(schema, &hint.from),
+                pg_ident(&hint.to)
+            ),
+            &KitStatement::RenameView {
+                schema,
+                from: &hint.from,
+                to: &hint.to,
+            },
+            "views",
+            &[schema, &hint.from],
+            &hint.to,
+        );
         if let Some(previous) = prev
             .views
             .list_mut()
@@ -1603,7 +1768,70 @@ pub(crate) fn apply_postgres_rename_hints(
         }
     }
 
-    Ok(statements)
+    Ok(renames)
+}
+
+/// drizzle-kit's kind, entity type and columns of the constraint `name` of
+/// `kind` on `schema.table`, for the footprint of its rename.
+fn postgres_constraint_columns(
+    ddl: &PostgresDDL,
+    kind: ConstraintKind,
+    schema: &str,
+    table: &str,
+    name: &str,
+) -> (KitConstraintKind, &'static str, Vec<String>) {
+    let here = |s: &str, t: &str, n: &str| s == schema && t == table && n == name;
+    let names = |columns: &[Cow<'static, str>]| columns.iter().map(ToString::to_string).collect();
+    match kind {
+        ConstraintKind::Unique => (
+            KitConstraintKind::Unique,
+            "uniques",
+            ddl.uniques
+                .list()
+                .iter()
+                .find(|c| here(&c.schema, &c.table, &c.name))
+                .map(|c| names(&c.columns))
+                .unwrap_or_default(),
+        ),
+        ConstraintKind::PrimaryKey => (
+            KitConstraintKind::PrimaryKey,
+            "pks",
+            ddl.pks
+                .list()
+                .iter()
+                .find(|c| here(&c.schema, &c.table, &c.name))
+                .map(|c| names(&c.columns))
+                .unwrap_or_default(),
+        ),
+        ConstraintKind::ForeignKey => (
+            KitConstraintKind::ForeignKey,
+            "fks",
+            ddl.fks
+                .list()
+                .iter()
+                .find(|c| here(&c.schema, &c.table, &c.name))
+                .map(|c| names(&c.columns))
+                .unwrap_or_default(),
+        ),
+        ConstraintKind::Check => (
+            KitConstraintKind::Check,
+            "checks",
+            ddl.checks
+                .list()
+                .iter()
+                .find(|c| here(&c.schema, &c.table, &c.name))
+                .map(|c| {
+                    check_columns(
+                        &c.value,
+                        ddl.columns
+                            .for_table(schema, table)
+                            .into_iter()
+                            .map(|column| column.name.as_ref()),
+                    )
+                })
+                .unwrap_or_default(),
+        ),
+    }
 }
 
 fn apply_sqlite_table_rename(ddl: &mut SQLiteDDL, from: &str, to: &str) {
