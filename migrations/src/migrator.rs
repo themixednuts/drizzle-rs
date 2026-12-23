@@ -120,6 +120,20 @@ impl<'a> SqliteMigrationExecution<'a> {
                 .then_some(statement.as_str())
         })
     }
+
+    /// Where the adapter must save the live triggers, and which, so that the
+    /// migration's table rebuilds do not lose them. `None` when nothing is
+    /// rebuilt.
+    ///
+    /// Right before running the statement at
+    /// [`TriggerGuard::index`](crate::sqlite::triggers::TriggerGuard::index),
+    /// read the triggers and run
+    /// [`SavedTriggers::drops`](crate::sqlite::triggers::SavedTriggers::drops);
+    /// after the last statement, run its `restores`.
+    #[must_use]
+    pub fn trigger_guard(self) -> Option<crate::sqlite::triggers::TriggerGuard> {
+        crate::sqlite::triggers::TriggerGuard::new(self.statements())
+    }
 }
 
 /// Invalid SQLite foreign-key suspension sentinels in a migration.

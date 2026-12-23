@@ -670,11 +670,7 @@ async fn run_migration_transaction(
             let execution = migration
                 .sqlite_execution()
                 .map_err(|error| DrizzleError::Other(error.to_string().into()))?;
-            for stmt in execution.statements() {
-                if !stmt.trim().is_empty() {
-                    tx.execute(stmt, ()).await.map_err(DrizzleError::from)?;
-                }
-            }
+            run_sqlite_statements(&tx, execution).await?;
             tx.execute(&set.record_migration_sql(migration), ())
                 .await
                 .map_err(DrizzleError::from)?;
@@ -699,6 +695,56 @@ async fn run_migration_transaction(
             Err(error)
         }
     }
+}
+
+/// Runs a migration's statements in the open transaction, keeping the
+/// triggers its table rebuilds would lose.
+async fn run_sqlite_statements(
+    conn: &libsql::Connection,
+    execution: drizzle_migrations::SqliteMigrationExecution<'_>,
+) -> drizzle_core::error::Result<()> {
+    let guard = execution.trigger_guard();
+    let mut restores = Vec::new();
+    for (index, statement) in execution.statements().enumerate() {
+        if let Some(guard) = guard.as_ref().filter(|guard| guard.index() == index) {
+            let saved = guard.save(&live_triggers(conn).await?);
+            for statement in &saved.drops {
+                conn.execute(statement, ())
+                    .await
+                    .map_err(DrizzleError::from)?;
+            }
+            restores = saved.restores;
+        }
+        if !statement.trim().is_empty() {
+            conn.execute(statement, ())
+                .await
+                .map_err(DrizzleError::from)?;
+        }
+    }
+    for statement in &restores {
+        conn.execute(statement, ())
+            .await
+            .map_err(DrizzleError::from)?;
+    }
+    Ok(())
+}
+
+async fn live_triggers(
+    conn: &libsql::Connection,
+) -> drizzle_core::error::Result<Vec<drizzle_migrations::sqlite::triggers::LiveTrigger>> {
+    let mut rows = conn
+        .query(drizzle_migrations::sqlite::triggers::TRIGGERS_QUERY, ())
+        .await
+        .map_err(DrizzleError::from)?;
+    let mut triggers = Vec::new();
+    while let Some(row) = rows.next().await.map_err(DrizzleError::from)? {
+        triggers.push(drizzle_migrations::sqlite::triggers::LiveTrigger {
+            name: row.get::<String>(0).map_err(DrizzleError::from)?,
+            table: row.get::<String>(1).map_err(DrizzleError::from)?,
+            sql: row.get::<String>(2).map_err(DrizzleError::from)?,
+        });
+    }
+    Ok(triggers)
 }
 
 async fn verify_sqlite_foreign_keys(conn: &libsql::Connection) -> drizzle_core::error::Result<()> {
@@ -1115,14 +1161,7 @@ impl<Schema> common::Drizzle<Connection, Schema> {
                 .await
                 .map_err(DrizzleError::from)?;
             let transaction_result = async {
-                for statement in execution
-                    .statements()
-                    .filter(|statement| !statement.trim().is_empty())
-                {
-                    tx.execute(statement, ())
-                        .await
-                        .map_err(DrizzleError::from)?;
-                }
+                run_sqlite_statements(&tx, execution).await?;
                 if execution.suspends_foreign_keys() {
                     verify_sqlite_foreign_keys(&tx).await?;
                 }

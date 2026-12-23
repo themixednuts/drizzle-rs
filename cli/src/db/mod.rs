@@ -2133,6 +2133,57 @@ fn query_sqlite_counts(path: &str, queries: &[String]) -> Result<Vec<i64>, CliEr
         .collect()
 }
 
+/// Runs a migration's statements in the open transaction, keeping the
+/// triggers its table rebuilds would lose. `failed` words the error of a
+/// statement.
+#[cfg(feature = "rusqlite")]
+fn run_statements_sqlite(
+    conn: &rusqlite::Connection,
+    execution: drizzle_migrations::SqliteMigrationExecution<'_>,
+    failed: impl Fn(&rusqlite::Error, &str) -> CliError,
+) -> Result<(), CliError> {
+    let guard = execution.trigger_guard();
+    let mut restores = Vec::new();
+    for (index, statement) in execution.statements().enumerate() {
+        if let Some(guard) = guard.as_ref().filter(|guard| guard.index() == index) {
+            let saved = guard.save(&live_triggers_sqlite(conn)?);
+            for statement in &saved.drops {
+                conn.execute(statement, [])
+                    .map_err(|error| failed(&error, statement))?;
+            }
+            restores = saved.restores;
+        }
+        if !statement.trim().is_empty() {
+            conn.execute(statement, [])
+                .map_err(|error| failed(&error, statement))?;
+        }
+    }
+    for statement in &restores {
+        conn.execute(statement, [])
+            .map_err(|error| failed(&error, statement))?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "rusqlite")]
+fn live_triggers_sqlite(
+    conn: &rusqlite::Connection,
+) -> Result<Vec<drizzle_migrations::sqlite::triggers::LiveTrigger>, CliError> {
+    let error = |error: rusqlite::Error| CliError::MigrationError(error.to_string());
+    conn.prepare(drizzle_migrations::sqlite::triggers::TRIGGERS_QUERY)
+        .map_err(error)?
+        .query_map([], |row| {
+            Ok(drizzle_migrations::sqlite::triggers::LiveTrigger {
+                name: row.get(0)?,
+                table: row.get(1)?,
+                sql: row.get(2)?,
+            })
+        })
+        .map_err(error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(error)
+}
+
 #[cfg(feature = "rusqlite")]
 fn execute_sqlite_statements_on_connection(
     conn: &rusqlite::Connection,
@@ -2153,14 +2204,9 @@ fn execute_sqlite_statements_on_connection(
     let result = (|| -> Result<(), CliError> {
         conn.execute("BEGIN IMMEDIATE", [])
             .map_err(|error| CliError::MigrationError(error.to_string()))?;
-        for statement in execution
-            .statements()
-            .filter(|statement| !statement.trim().is_empty())
-        {
-            conn.execute(statement, []).map_err(|error| {
-                CliError::MigrationError(format!("Statement failed: {error}\n{statement}"))
-            })?;
-        }
+        run_statements_sqlite(conn, execution, |error, statement| {
+            CliError::MigrationError(format!("Statement failed: {error}\n{statement}"))
+        })?;
         if execution.suspends_foreign_keys() {
             verify_sqlite_foreign_keys_cli(conn)?;
         }
@@ -2237,17 +2283,12 @@ fn run_sqlite_migrations_on_connection(
 
         let mut applied = Vec::with_capacity(pending.len());
         for (migration, execution) in pending {
-            for statement in execution
-                .statements()
-                .filter(|statement| !statement.trim().is_empty())
-            {
-                conn.execute(statement, []).map_err(|error| {
-                    CliError::MigrationError(format!(
-                        "Migration '{}' failed: {error}",
-                        migration.hash()
-                    ))
-                })?;
-            }
+            run_statements_sqlite(conn, execution, |error, _| {
+                CliError::MigrationError(format!(
+                    "Migration '{}' failed: {error}",
+                    migration.hash()
+                ))
+            })?;
             conn.execute(&set.record_migration_sql(migration), [])
                 .map_err(|e| CliError::MigrationError(e.to_string()))?;
             applied.push(migration.hash().to_string());
@@ -3087,6 +3128,61 @@ async fn execute_libsql_local_inner(path: &str, statements: &[String]) -> Result
     execute_libsql_sqlite_statements_on_connection(&conn, statements).await
 }
 
+/// Runs a migration's statements in the open transaction, keeping the
+/// triggers its table rebuilds would lose. `failed` words the error of a
+/// statement.
+#[cfg(any(feature = "libsql", feature = "turso"))]
+async fn run_statements_libsql(
+    conn: &libsql::Connection,
+    execution: drizzle_migrations::SqliteMigrationExecution<'_>,
+    failed: impl Fn(&libsql::Error, &str) -> CliError,
+) -> Result<(), CliError> {
+    let guard = execution.trigger_guard();
+    let mut restores = Vec::new();
+    for (index, statement) in execution.statements().enumerate() {
+        if let Some(guard) = guard.as_ref().filter(|guard| guard.index() == index) {
+            let saved = guard.save(&live_triggers_libsql(conn).await?);
+            for statement in &saved.drops {
+                conn.execute(statement, ())
+                    .await
+                    .map_err(|error| failed(&error, statement))?;
+            }
+            restores = saved.restores;
+        }
+        if !statement.trim().is_empty() {
+            conn.execute(statement, ())
+                .await
+                .map_err(|error| failed(&error, statement))?;
+        }
+    }
+    for statement in &restores {
+        conn.execute(statement, ())
+            .await
+            .map_err(|error| failed(&error, statement))?;
+    }
+    Ok(())
+}
+
+#[cfg(any(feature = "libsql", feature = "turso"))]
+async fn live_triggers_libsql(
+    conn: &libsql::Connection,
+) -> Result<Vec<drizzle_migrations::sqlite::triggers::LiveTrigger>, CliError> {
+    let error = |error: libsql::Error| CliError::MigrationError(error.to_string());
+    let mut rows = conn
+        .query(drizzle_migrations::sqlite::triggers::TRIGGERS_QUERY, ())
+        .await
+        .map_err(error)?;
+    let mut triggers = Vec::new();
+    while let Some(row) = rows.next().await.map_err(error)? {
+        triggers.push(drizzle_migrations::sqlite::triggers::LiveTrigger {
+            name: row.get(0).map_err(error)?,
+            table: row.get(1).map_err(error)?,
+            sql: row.get(2).map_err(error)?,
+        });
+    }
+    Ok(triggers)
+}
+
 #[cfg(any(feature = "libsql", feature = "turso"))]
 async fn execute_libsql_sqlite_statements_on_connection(
     conn: &libsql::Connection,
@@ -3112,14 +3208,10 @@ async fn execute_libsql_sqlite_statements_on_connection(
             .await
             .map_err(|error| CliError::MigrationError(error.to_string()))?;
         let transaction_result = async {
-            for statement in execution
-                .statements()
-                .filter(|statement| !statement.trim().is_empty())
-            {
-                tx.execute(statement, ()).await.map_err(|error| {
-                    CliError::MigrationError(format!("Statement failed: {error}\n{statement}"))
-                })?;
-            }
+            run_statements_libsql(&tx, execution, |error, statement| {
+                CliError::MigrationError(format!("Statement failed: {error}\n{statement}"))
+            })
+            .await?;
             if execution.suspends_foreign_keys() {
                 verify_sqlite_foreign_keys_libsql_cli(&tx).await?;
             }
@@ -3289,17 +3381,13 @@ async fn run_libsql_sqlite_migrations_on_connection(
 
             let mut applied = Vec::with_capacity(pending.len());
             for (migration, execution) in pending {
-                for statement in execution
-                    .statements()
-                    .filter(|statement| !statement.trim().is_empty())
-                {
-                    tx.execute(statement, ()).await.map_err(|error| {
-                        CliError::MigrationError(format!(
-                            "Migration '{}' failed: {error}",
-                            migration.hash()
-                        ))
-                    })?;
-                }
+                run_statements_libsql(&tx, execution, |error, _| {
+                    CliError::MigrationError(format!(
+                        "Migration '{}' failed: {error}",
+                        migration.hash()
+                    ))
+                })
+                .await?;
                 tx.execute(&set.record_migration_sql(migration), ())
                     .await
                     .map_err(|error| CliError::MigrationError(error.to_string()))?;
@@ -5886,6 +5974,101 @@ mod tests {
             .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
             .expect("read restored foreign-key mode");
         assert_eq!(foreign_keys, 1);
+    }
+
+    /// Old and new `notes` for the trigger tests: `body` becomes `NOT NULL`,
+    /// which takes a rebuild.
+    #[cfg(any(feature = "rusqlite", feature = "libsql"))]
+    fn notes_rebuild() -> Vec<String> {
+        [
+            "PRAGMA foreign_keys=OFF;",
+            "CREATE TABLE `__new_notes` (`id` INTEGER PRIMARY KEY, `body` TEXT NOT NULL);",
+            "INSERT INTO `__new_notes`(`id`, `body`) SELECT `id`, `body` FROM `notes`;",
+            "DROP TABLE `notes`;",
+            "ALTER TABLE `__new_notes` RENAME TO `notes`;",
+            "PRAGMA foreign_keys=ON;",
+        ]
+        .map(String::from)
+        .to_vec()
+    }
+
+    #[cfg(any(feature = "rusqlite", feature = "libsql"))]
+    const NOTES_SETUP: &str = "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT);
+         CREATE TABLE audit (body TEXT);
+         CREATE TRIGGER audit_notes AFTER INSERT ON notes
+         BEGIN INSERT INTO audit VALUES (new.body); END;";
+
+    #[cfg(feature = "rusqlite")]
+    #[test]
+    fn sqlite_push_and_migrate_rebuilds_keep_triggers() {
+        for migrate in [false, true] {
+            let conn = rusqlite::Connection::open_in_memory().expect("open sqlite");
+            conn.execute_batch(NOTES_SETUP).expect("set up trigger");
+            if migrate {
+                let migration = drizzle_migrations::Migration::with_hash(
+                    "20260825000000_notes",
+                    "",
+                    1,
+                    notes_rebuild(),
+                );
+                let set = Migrations::new(vec![migration], drizzle_types::Dialect::SQLite);
+                run_sqlite_migrations_on_connection(&set, &conn, false).expect("migrate");
+            } else {
+                execute_sqlite_statements_on_connection(&conn, &notes_rebuild()).expect("push");
+            }
+            conn.execute("INSERT INTO notes VALUES (1, 'x')", [])
+                .expect("fire trigger");
+            let audited: String = conn
+                .query_row("SELECT body FROM audit", [], |row| row.get(0))
+                .expect("trigger fired");
+            assert_eq!(audited, "x", "migrate: {migrate}");
+        }
+    }
+
+    // libsql and rusqlite cannot both set up SQLite in one process.
+    #[cfg(all(feature = "libsql", not(feature = "rusqlite")))]
+    #[tokio::test]
+    async fn libsql_push_and_migrate_rebuilds_keep_triggers() {
+        for migrate in [false, true] {
+            let conn = libsql::Builder::new_local(":memory:")
+                .build()
+                .await
+                .expect("open libsql")
+                .connect()
+                .expect("connect");
+            conn.execute_batch(NOTES_SETUP)
+                .await
+                .expect("set up trigger");
+            if migrate {
+                let migration = drizzle_migrations::Migration::with_hash(
+                    "20260825000000_notes",
+                    "",
+                    1,
+                    notes_rebuild(),
+                );
+                let set = Migrations::new(vec![migration], drizzle_types::Dialect::SQLite);
+                run_libsql_sqlite_migrations_on_connection(&set, &conn, false)
+                    .await
+                    .expect("migrate");
+            } else {
+                execute_libsql_sqlite_statements_on_connection(&conn, &notes_rebuild())
+                    .await
+                    .expect("push");
+            }
+            conn.execute("INSERT INTO notes VALUES (1, 'x')", ())
+                .await
+                .expect("fire trigger");
+            let mut rows = conn
+                .query("SELECT body FROM audit", ())
+                .await
+                .expect("read audit");
+            let row = rows.next().await.expect("row").expect("trigger fired");
+            assert_eq!(
+                row.get::<String>(0).expect("body"),
+                "x",
+                "migrate: {migrate}"
+            );
+        }
     }
 
     #[cfg(feature = "rusqlite")]

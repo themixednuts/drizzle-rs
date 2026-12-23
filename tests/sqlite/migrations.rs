@@ -183,6 +183,162 @@ async fn turso_rebuild_preserves_cascade_children_and_restores_foreign_keys() {
     assert!(rows.next().await.expect("read violation row").is_none());
 }
 
+/// `rebuild_parent` with a trigger of its own, and one on another table that
+/// writes to it.
+#[cfg(any(feature = "rusqlite", feature = "libsql", feature = "turso"))]
+const REBUILD_TRIGGERS_SETUP: [&str; 6] = [
+    "CREATE TABLE rebuild_parent (id INTEGER PRIMARY KEY)",
+    "CREATE TABLE rebuild_source (id INTEGER PRIMARY KEY)",
+    "CREATE TABLE rebuild_log (id INTEGER)",
+    "INSERT INTO rebuild_parent VALUES (1)",
+    "CREATE TRIGGER log_parent AFTER INSERT ON rebuild_parent BEGIN INSERT INTO rebuild_log VALUES (new.id); END",
+    "CREATE TRIGGER copy_source AFTER INSERT ON rebuild_source BEGIN INSERT INTO rebuild_parent VALUES (new.id); END",
+];
+
+/// Both triggers fire once: the first writes to the table the second is on.
+#[cfg(any(feature = "rusqlite", feature = "libsql", feature = "turso"))]
+const REBUILD_TRIGGERS_FIRE: &str = "INSERT INTO rebuild_source VALUES (7)";
+
+#[cfg(any(feature = "rusqlite", feature = "libsql", feature = "turso"))]
+const REBUILD_TRIGGERS_LOG: &str =
+    "SELECT count(*) FROM rebuild_log WHERE id = 7 AND (SELECT count(*) FROM rebuild_log) = 1";
+
+#[cfg(feature = "rusqlite")]
+#[test]
+fn rusqlite_rebuild_keeps_triggers() {
+    let connection = rusqlite::Connection::open_in_memory().expect("open sqlite");
+    for statement in REBUILD_TRIGGERS_SETUP {
+        connection.execute(statement, []).expect("set up triggers");
+    }
+    let (db, ()) = drizzle::sqlite::rusqlite::Drizzle::<()>::new(connection);
+    db.migrate(&[generated_style_rebuild_migration()], Tracking::SQLITE)
+        .expect("rebuild a table with triggers");
+
+    db.conn()
+        .execute(REBUILD_TRIGGERS_FIRE, [])
+        .expect("fire triggers");
+    let logged: i64 = db
+        .conn()
+        .query_row(REBUILD_TRIGGERS_LOG, [], |row| row.get(0))
+        .expect("read log");
+    assert_eq!(logged, 1);
+}
+
+#[cfg(feature = "libsql")]
+#[tokio::test]
+async fn libsql_rebuild_keeps_triggers() {
+    let db = crate::common::helpers::libsql_setup::setup_empty().await;
+    for statement in REBUILD_TRIGGERS_SETUP {
+        db.conn()
+            .execute(statement, ())
+            .await
+            .expect("set up triggers");
+    }
+    db.migrate(&[generated_style_rebuild_migration()], Tracking::SQLITE)
+        .await
+        .expect("rebuild a table with triggers");
+
+    db.conn()
+        .execute(REBUILD_TRIGGERS_FIRE, ())
+        .await
+        .expect("fire triggers");
+    let mut rows = db
+        .conn()
+        .query(REBUILD_TRIGGERS_LOG, ())
+        .await
+        .expect("read log");
+    let row = rows.next().await.expect("read row").expect("count row");
+    assert_eq!(row.get::<i64>(0).expect("count"), 1);
+}
+
+#[cfg(feature = "turso")]
+#[tokio::test]
+async fn turso_rebuild_keeps_triggers() {
+    let mut db = crate::common::helpers::turso_setup::setup_empty().await;
+    for statement in REBUILD_TRIGGERS_SETUP {
+        db.conn()
+            .execute(statement, ())
+            .await
+            .expect("set up triggers");
+    }
+    db.migrate(&[generated_style_rebuild_migration()], Tracking::SQLITE)
+        .await
+        .expect("rebuild a table with triggers");
+
+    db.conn()
+        .execute(REBUILD_TRIGGERS_FIRE, ())
+        .await
+        .expect("fire triggers");
+    let mut rows = db
+        .conn()
+        .query(REBUILD_TRIGGERS_LOG, ())
+        .await
+        .expect("read log");
+    let row = rows.next().await.expect("read row").expect("count row");
+    assert_eq!(row.get::<i64>(0).expect("count"), 1);
+}
+
+/// `push_users` as an older version of [`PushSchema`] had it: `name` was
+/// nullable, which only a rebuild changes, and there was a `nickname`.
+#[cfg(feature = "rusqlite")]
+fn push_users_predecessor(trigger: &str) -> rusqlite::Connection {
+    let connection = rusqlite::Connection::open_in_memory().expect("open sqlite");
+    connection
+        .execute_batch(&format!(
+            "CREATE TABLE push_users (id INTEGER PRIMARY KEY, name TEXT, email TEXT, nickname TEXT);
+             CREATE TABLE push_log (value TEXT);
+             INSERT INTO push_users VALUES (1, 'a', NULL, NULL);
+             {trigger}"
+        ))
+        .expect("create predecessor");
+    connection
+}
+
+#[cfg(feature = "rusqlite")]
+#[test]
+fn rusqlite_push_rebuild_keeps_triggers() {
+    // The log table is not in the schema; keep push from dropping it.
+    #[SQLiteTable(NAME = "push_log")]
+    struct PushLog {
+        value: Option<String>,
+    }
+    #[derive(SQLiteSchema)]
+    struct Schema {
+        push_user: PushUser,
+        push_log: PushLog,
+    }
+
+    let trigger = "CREATE TRIGGER log_name AFTER UPDATE ON push_users BEGIN INSERT INTO push_log VALUES (new.name); END;";
+    let connection = push_users_predecessor(trigger);
+    let (db, schema) = drizzle::sqlite::rusqlite::Drizzle::<Schema>::new(connection);
+    db.push(&schema).expect("push a rebuild");
+    db.conn()
+        .execute("UPDATE push_users SET name = 'b'", [])
+        .expect("fire trigger");
+    let logged: String = db
+        .conn()
+        .query_row("SELECT value FROM push_log", [], |row| row.get(0))
+        .expect("trigger logged");
+    assert_eq!(logged, "b");
+
+    // The trigger reads a column the rebuild removes: say so and change
+    // nothing, instead of leaving every later update to fail.
+    let trigger = trigger.replace("new.name", "new.nickname");
+    let connection = push_users_predecessor(&trigger);
+    let (db, schema) = drizzle::sqlite::rusqlite::Drizzle::<Schema>::new(connection);
+    let error = db
+        .push(&schema)
+        .expect_err("trigger no longer fits")
+        .to_string();
+    assert!(
+        error.contains("log_name") && error.contains("new.nickname"),
+        "{error}"
+    );
+    db.conn()
+        .execute("UPDATE push_users SET nickname = 'c'", [])
+        .expect("table and trigger are untouched");
+}
+
 #[cfg(feature = "turso")]
 #[tokio::test]
 async fn turso_ignores_invalid_sentinels_in_applied_history() {

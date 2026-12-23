@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 /// marker).
 pub const BREAKPOINT: &str = "--> statement-breakpoint";
 
-fn quote_ident(ident: &str) -> String {
+pub(super) fn quote_ident(ident: &str) -> String {
     format!("`{}`", ident.replace('`', "``"))
 }
 

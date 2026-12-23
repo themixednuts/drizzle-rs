@@ -618,11 +618,7 @@ impl<Schema> common::Drizzle<Connection, Schema> {
                 let execution = migration
                     .sqlite_execution()
                     .map_err(|error| DrizzleError::Other(error.to_string().into()))?;
-                for stmt in execution.statements() {
-                    if !stmt.trim().is_empty() {
-                        self.conn.execute(stmt, [])?;
-                    }
-                }
+                run_sqlite_statements(&self.conn, execution)?;
                 self.conn
                     .execute(&set.record_migration_sql(migration), [])?;
                 applied.push(migration.tag().to_string());
@@ -688,6 +684,46 @@ fn set_sqlite_foreign_keys(
         ));
     }
     Ok(())
+}
+
+/// Runs a migration's statements in the open transaction, keeping the
+/// triggers its table rebuilds would lose.
+fn run_sqlite_statements(
+    conn: &rusqlite::Connection,
+    execution: drizzle_migrations::SqliteMigrationExecution<'_>,
+) -> drizzle_core::error::Result<()> {
+    let guard = execution.trigger_guard();
+    let mut restores = Vec::new();
+    for (index, statement) in execution.statements().enumerate() {
+        if let Some(guard) = guard.as_ref().filter(|guard| guard.index() == index) {
+            let saved = guard.save(&live_triggers(conn)?);
+            for statement in &saved.drops {
+                conn.execute(statement, [])?;
+            }
+            restores = saved.restores;
+        }
+        if !statement.trim().is_empty() {
+            conn.execute(statement, [])?;
+        }
+    }
+    for statement in &restores {
+        conn.execute(statement, [])?;
+    }
+    Ok(())
+}
+
+fn live_triggers(
+    conn: &rusqlite::Connection,
+) -> drizzle_core::error::Result<Vec<drizzle_migrations::sqlite::triggers::LiveTrigger>> {
+    let mut statement = conn.prepare(drizzle_migrations::sqlite::triggers::TRIGGERS_QUERY)?;
+    let rows = statement.query_map([], |row| {
+        Ok(drizzle_migrations::sqlite::triggers::LiveTrigger {
+            name: row.get(0)?,
+            table: row.get(1)?,
+            sql: row.get(2)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 fn verify_sqlite_foreign_keys(conn: &rusqlite::Connection) -> drizzle_core::error::Result<()> {
@@ -1084,12 +1120,7 @@ impl<Schema> common::Drizzle<Connection, Schema> {
 
         let result = (|| -> drizzle_core::error::Result<()> {
             self.conn.execute("BEGIN IMMEDIATE", [])?;
-            for statement in execution
-                .statements()
-                .filter(|statement| !statement.trim().is_empty())
-            {
-                self.conn.execute(statement, [])?;
-            }
+            run_sqlite_statements(&self.conn, execution)?;
             if execution.suspends_foreign_keys() {
                 verify_sqlite_foreign_keys(&self.conn)?;
             }

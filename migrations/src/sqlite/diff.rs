@@ -559,7 +559,7 @@ fn append_drop_column_stmts(
 
 /// Whether `definition` mentions `table` as a whole identifier (quoted or
 /// not, any case). A false match only recreates a view unnecessarily.
-fn view_mentions_table(definition: &str, table: &str) -> bool {
+pub(super) fn view_mentions_table(definition: &str, table: &str) -> bool {
     let definition = definition.to_ascii_lowercase();
     let table = table.to_ascii_lowercase();
     let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';

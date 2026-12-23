@@ -234,6 +234,39 @@ fn tokenize(text: &str) -> Vec<Token<'_>> {
     tokens
 }
 
+/// The first `limit` bare words, quoted identifiers (unquoted) and dots of
+/// `sql`, up to anything else.
+pub(crate) fn leading_identifiers(sql: &str, limit: usize) -> Vec<String> {
+    let bytes = sql.as_bytes();
+    let mut words = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() && words.len() < limit {
+        if bytes[i].is_ascii_whitespace() {
+            i += 1;
+        } else if skip_comment(bytes, i) != i {
+            i = skip_comment(bytes, i);
+        } else if bytes[i] == b'.' {
+            words.push(".".to_string());
+            i += 1;
+        } else {
+            let end = match bytes[i] {
+                quote @ (b'"' | b'`') => skip_quoted(bytes, i, quote),
+                b'[' => skip_quoted(bytes, i, b']'),
+                _ => bytes[i..]
+                    .iter()
+                    .position(|&b| !(b.is_ascii_alphanumeric() || b"_$".contains(&b) || b >= 0x80))
+                    .map_or(bytes.len(), |length| i + length),
+            };
+            let Some(word) = tokenize(&sql[i..end]).first().and_then(Token::identifier) else {
+                break;
+            };
+            words.push(word);
+            i = end;
+        }
+    }
+    words
+}
+
 /// The column names in a `UNIQUE (...)` / `FOREIGN KEY (...)` list.
 fn column_list(group: &str) -> Vec<String> {
     split_top_level(group)

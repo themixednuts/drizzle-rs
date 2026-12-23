@@ -639,18 +639,12 @@ async fn run_migration_statements(
         })?;
 
     let mut executed = 0usize;
-    for stmt in execution.statements() {
-        if stmt.trim().is_empty() {
-            continue;
-        }
-        if let Err(error) = tx.execute(stmt, ()).await {
-            let _ = tx.rollback().await;
-            return Err(StatementRunError {
-                error: DrizzleError::from(error),
-                failed_first_statement: executed == 0,
-            });
-        }
-        executed += 1;
+    if let Err(error) = run_sqlite_statements(&tx, execution, &mut executed).await {
+        let _ = tx.rollback().await;
+        return Err(StatementRunError {
+            error,
+            failed_first_statement: executed == 0,
+        });
     }
 
     if verify_foreign_keys {
@@ -683,6 +677,59 @@ async fn run_migration_statements(
         // dirty marker.
         failed_first_statement: false,
     })
+}
+
+/// Runs a migration's statements in the open transaction, keeping the
+/// triggers its table rebuilds would lose. Counts what ran in `executed`.
+async fn run_sqlite_statements(
+    conn: &turso::Connection,
+    execution: drizzle_migrations::SqliteMigrationExecution<'_>,
+    executed: &mut usize,
+) -> drizzle_core::error::Result<()> {
+    let guard = execution.trigger_guard();
+    let mut restores = Vec::new();
+    for (index, statement) in execution.statements().enumerate() {
+        if let Some(guard) = guard.as_ref().filter(|guard| guard.index() == index) {
+            let saved = guard.save(&live_triggers(conn).await?);
+            for statement in &saved.drops {
+                conn.execute(statement, ())
+                    .await
+                    .map_err(DrizzleError::from)?;
+                *executed += 1;
+            }
+            restores = saved.restores;
+        }
+        if !statement.trim().is_empty() {
+            conn.execute(statement, ())
+                .await
+                .map_err(DrizzleError::from)?;
+            *executed += 1;
+        }
+    }
+    for statement in &restores {
+        conn.execute(statement, ())
+            .await
+            .map_err(DrizzleError::from)?;
+    }
+    Ok(())
+}
+
+async fn live_triggers(
+    conn: &turso::Connection,
+) -> drizzle_core::error::Result<Vec<drizzle_migrations::sqlite::triggers::LiveTrigger>> {
+    let mut rows = conn
+        .query(drizzle_migrations::sqlite::triggers::TRIGGERS_QUERY, ())
+        .await
+        .map_err(DrizzleError::from)?;
+    let mut triggers = Vec::new();
+    while let Some(row) = rows.next().await.map_err(DrizzleError::from)? {
+        triggers.push(drizzle_migrations::sqlite::triggers::LiveTrigger {
+            name: row.get::<String>(0).map_err(DrizzleError::from)?,
+            table: row.get::<String>(1).map_err(DrizzleError::from)?,
+            sql: row.get::<String>(2).map_err(DrizzleError::from)?,
+        });
+    }
+    Ok(triggers)
 }
 
 async fn sqlite_foreign_keys_enabled(
@@ -1177,14 +1224,7 @@ impl<Schema> common::Drizzle<Connection, Schema> {
                 .await
                 .map_err(DrizzleError::from)?;
             let transaction_result = async {
-                for statement in execution
-                    .statements()
-                    .filter(|statement| !statement.trim().is_empty())
-                {
-                    tx.execute(statement, ())
-                        .await
-                        .map_err(DrizzleError::from)?;
-                }
+                run_sqlite_statements(&tx, execution, &mut 0).await?;
                 if execution.suspends_foreign_keys() {
                     let mut rows = tx
                         .query("PRAGMA foreign_key_check", ())
