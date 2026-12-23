@@ -9,8 +9,8 @@ error[E0277]: SQL type `drizzle::sqlite::types::Text` is not compatible with `dr
 help: `drizzle::sqlite::types::Text` implements trait `Compatible<Rhs>`
   --> types/src/sql/coerce.rs
    |
-   |           $(impl Compatible<$ty> for $ty {})+
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Compatible`
+   |               impl Compatible<$ty> for $ty {}
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Compatible`
 ...
    |               impl Compatible<$rest> for $first {}
    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Compatible<drizzle::sqlite::types::Blob>`
@@ -21,7 +21,7 @@ help: `drizzle::sqlite::types::Text` implements trait `Compatible<Rhs>`
    |               impl Compatible<crate::Placeholder> for $ty {}
    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Compatible<drizzle::core::types::Placeholder>`
 ...
-   | / impl_reflexive_compat!(
+   | / impl_reflexive!(
    | |     crate::sqlite::types::Integer,
    | |     crate::sqlite::types::Text,
    | |     crate::sqlite::types::Real,
@@ -58,4 +58,4 @@ note: required by a bound in `drizzle::core::expr::cast`
 ...
    |     (): CastTypePolicy<V::DialectMarker, E::SQLType, Target>,
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `cast`
-   = note: this error originates in the macro `impl_reflexive_compat` which comes from the expansion of the macro `impl_placeholder_compat` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the macro `impl_reflexive` which comes from the expansion of the macro `impl_placeholder_compat` (in Nightly builds, run with -Z macro-backtrace for more info)

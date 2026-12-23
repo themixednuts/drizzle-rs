@@ -9,8 +9,8 @@ error[E0277]: SQL type `drizzle::postgres::types::Boolean` is not compatible wit
 help: `drizzle::postgres::types::Boolean` implements trait `Compatible<Rhs>`
   --> types/src/sql/coerce.rs
    |
-   |           $(impl Compatible<$ty> for $ty {})+
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Compatible`
+   |               impl Compatible<$ty> for $ty {}
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Compatible`
 ...
    |               impl Compatible<$any> for $ty {}
    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Compatible<drizzle::postgres::types::Any>`
@@ -18,7 +18,7 @@ help: `drizzle::postgres::types::Boolean` implements trait `Compatible<Rhs>`
    |               impl Compatible<crate::Placeholder> for $ty {}
    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Compatible<drizzle::core::types::Placeholder>`
 ...
-   | / impl_reflexive_compat!(
+   | / impl_reflexive!(
    | |     crate::sqlite::types::Integer,
    | |     crate::sqlite::types::Text,
    | |     crate::sqlite::types::Real,
@@ -52,4 +52,4 @@ note: required by a bound in `drizzle::core::expr::cast`
 ...
    |     (): CastTypePolicy<V::DialectMarker, E::SQLType, Target>,
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `cast`
-   = note: this error originates in the macro `impl_reflexive_compat` which comes from the expansion of the macro `impl_placeholder_compat` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the macro `impl_reflexive` which comes from the expansion of the macro `impl_placeholder_compat` (in Nightly builds, run with -Z macro-backtrace for more info)

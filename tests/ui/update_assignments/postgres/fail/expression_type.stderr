@@ -11,8 +11,8 @@ error[E0277]: SQL type `Int8` is not assignable from `drizzle::postgres::types::
 help: `Int8` implements trait `Assignable<Rhs>`
   --> types/src/sql/coerce.rs
    |
-   |           $(impl Assignable<$ty> for $ty {})+
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Assignable`
+   |               impl Assignable<$ty> for $ty {}
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Assignable`
 ...
    |           $(impl Assignable<$src> for $target {})+
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -20,7 +20,7 @@ help: `Int8` implements trait `Assignable<Rhs>`
    |             `Assignable<Int2>`
    |             `Assignable<Int4>`
 ...
-   | / impl_reflexive_assign!(
+   | / impl_reflexive!(
    | |     crate::sqlite::types::Integer,
    | |     crate::sqlite::types::Text,
    | |     crate::sqlite::types::Real,
@@ -40,7 +40,7 @@ note: required by a bound in `UpdateUsers::<'a, S>::with_visits`
    | ^^^^^^^^^^^^^^^^ required by this bound in `UpdateUsers::<'a, S>::with_visits`
  7 | struct Users {
  8 |     visits: i64,
-   = note: this error originates in the macro `impl_reflexive_assign` which comes from the expansion of the attribute macro `PostgresTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the macro `impl_reflexive` which comes from the expansion of the attribute macro `PostgresTable` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: a nullable expression cannot be assigned to a non-null column
   --> tests/ui/update_assignments/postgres/fail/expression_type.rs:17:48

@@ -125,20 +125,18 @@ pub trait Assignable<Rhs: DataType = Self>: DataType {}
 // Core macros
 // =============================================================================
 
-macro_rules! impl_reflexive_compat {
+/// Every type is `Compatible` with and `Assignable` from itself.
+macro_rules! impl_reflexive {
     ($($ty:ty),+ $(,)?) => {
-        $(impl Compatible<$ty> for $ty {})+
-    };
-}
-
-macro_rules! impl_reflexive_assign {
-    ($($ty:ty),+ $(,)?) => {
-        $(impl Assignable<$ty> for $ty {})+
+        $(
+            impl Compatible<$ty> for $ty {}
+            impl Assignable<$ty> for $ty {}
+        )+
     };
 }
 
 /// Generate mutual (bidirectional) `Compatible` impls for all unique cross-pairs in a group.
-/// Does NOT generate reflexive impls (those come from `impl_reflexive_compat!`).
+/// Does NOT generate reflexive impls (those come from `impl_reflexive!`).
 ///
 /// `mutual_compat!(A, B, C)` expands to:
 ///   Compatible<B> for A, Compatible<A> for B,
@@ -189,7 +187,7 @@ macro_rules! assign_to {
 }
 
 /// Generate bidirectional `Assignable` for all cross-pairs in a group (mutual assignment).
-/// Does NOT generate reflexive impls (those come from `impl_reflexive_assign!`).
+/// Does NOT generate reflexive impls (those come from `impl_reflexive!`).
 macro_rules! mutual_assign {
     ($($ty:ty),+ $(,)?) => {
         mutual_assign!(@pairs [] $($ty),+);
@@ -220,86 +218,7 @@ impl Compatible<Self> for crate::Placeholder {}
 impl<T: DataType> Assignable<Self> for crate::Array<T> {}
 
 // Reflexive compat & assign for all concrete types
-impl_reflexive_compat!(
-    crate::sqlite::types::Integer,
-    crate::sqlite::types::Text,
-    crate::sqlite::types::Real,
-    crate::sqlite::types::Blob,
-    crate::sqlite::types::Numeric,
-    crate::sqlite::types::Any,
-    crate::postgres::types::Int2,
-    crate::postgres::types::Int4,
-    crate::postgres::types::Int8,
-    crate::postgres::types::Float4,
-    crate::postgres::types::Float8,
-    crate::postgres::types::Varchar,
-    crate::postgres::types::Text,
-    crate::postgres::types::Char,
-    crate::postgres::types::Bytea,
-    crate::postgres::types::Boolean,
-    crate::postgres::types::Timestamptz,
-    crate::postgres::types::Timestamp,
-    crate::postgres::types::Date,
-    crate::postgres::types::Time,
-    crate::postgres::types::Timetz,
-    crate::postgres::types::Numeric,
-    crate::postgres::types::Uuid,
-    crate::postgres::types::Json,
-    crate::postgres::types::Jsonb,
-    crate::postgres::types::Any,
-    crate::postgres::types::Interval,
-    crate::postgres::types::Inet,
-    crate::postgres::types::Cidr,
-    crate::postgres::types::MacAddr,
-    crate::postgres::types::MacAddr8,
-    crate::postgres::types::Point,
-    crate::postgres::types::LineString,
-    crate::postgres::types::Rect,
-    crate::postgres::types::BitString,
-    crate::postgres::types::Line,
-    crate::postgres::types::LineSegment,
-    crate::postgres::types::Polygon,
-    crate::postgres::types::Circle,
-    crate::postgres::types::Enum,
-    crate::mysql::types::TinyInt,
-    crate::mysql::types::TinyIntUnsigned,
-    crate::mysql::types::SmallInt,
-    crate::mysql::types::SmallIntUnsigned,
-    crate::mysql::types::MediumInt,
-    crate::mysql::types::MediumIntUnsigned,
-    crate::mysql::types::Int,
-    crate::mysql::types::IntUnsigned,
-    crate::mysql::types::BigInt,
-    crate::mysql::types::BigIntUnsigned,
-    crate::mysql::types::Float,
-    crate::mysql::types::Double,
-    crate::mysql::types::Decimal,
-    crate::mysql::types::Boolean,
-    crate::mysql::types::Char,
-    crate::mysql::types::Varchar,
-    crate::mysql::types::TinyText,
-    crate::mysql::types::Text,
-    crate::mysql::types::MediumText,
-    crate::mysql::types::LongText,
-    crate::mysql::types::Binary,
-    crate::mysql::types::Varbinary,
-    crate::mysql::types::TinyBlob,
-    crate::mysql::types::Blob,
-    crate::mysql::types::MediumBlob,
-    crate::mysql::types::LongBlob,
-    crate::mysql::types::Json,
-    crate::mysql::types::Date,
-    crate::mysql::types::Time,
-    crate::mysql::types::DateTime,
-    crate::mysql::types::Timestamp,
-    crate::mysql::types::Year,
-    crate::mysql::types::Enum,
-    crate::mysql::types::Set,
-    crate::mysql::types::Bit,
-    crate::mysql::types::Any,
-);
-
-impl_reflexive_assign!(
+impl_reflexive!(
     crate::sqlite::types::Integer,
     crate::sqlite::types::Text,
     crate::sqlite::types::Real,
