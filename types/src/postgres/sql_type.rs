@@ -404,15 +404,6 @@ impl PostgreSQLType {
         matches!(self, Self::Smallserial | Self::Serial | Self::Bigserial)
     }
 
-    /// Returns `true` if the type can be a primary key; `JSON` and `JSONB` cannot.
-    #[must_use]
-    pub const fn supports_primary_key(&self) -> bool {
-        core::cfg_select! {
-            feature = "serde" => !matches!(self, Self::Json | Self::Jsonb),
-            _ => true,
-        }
-    }
-
     /// Returns `true` if the column attribute flag (such as `"identity"`,
     /// `"json"` or `"enum"`) can be used with this type.
     ///

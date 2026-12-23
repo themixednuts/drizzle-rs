@@ -694,26 +694,6 @@ fn convert_rename_view(st: &RenameViewStatement) -> Vec<String> {
 // Statement Preparation Helpers
 // =============================================================================
 
-/// Prepare add column statements with FK associations
-#[must_use]
-pub fn prepare_add_columns(columns: &[Column], fks: &[ForeignKey]) -> Vec<AddColumnStatement> {
-    columns
-        .iter()
-        .map(|col| {
-            let fk = fks
-                .iter()
-                .find(|fk| {
-                    fk.columns.len() == 1 && fk.columns[0] == col.name && fk.table == col.table
-                })
-                .cloned();
-            AddColumnStatement {
-                column: col.clone(),
-                fk,
-            }
-        })
-        .collect()
-}
-
 // =============================================================================
 // Topological Sorting for Table Dependencies
 // =============================================================================

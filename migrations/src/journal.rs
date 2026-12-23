@@ -110,21 +110,6 @@ impl Journal {
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
 
-    /// Reads a journal from `path`, or returns an empty one if the file does
-    /// not exist.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the file exists but cannot be read or parsed as
-    /// valid journal JSON.
-    pub fn load_or_create(path: &std::path::Path, dialect: Dialect) -> std::io::Result<Self> {
-        if path.exists() {
-            Self::load(path)
-        } else {
-            Ok(Self::new(dialect))
-        }
-    }
-
     /// Writes the journal to `path`, creating parent folders.
     ///
     /// # Errors

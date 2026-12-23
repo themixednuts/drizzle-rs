@@ -262,16 +262,6 @@ impl EntityKey {
     pub fn simple(name: impl Into<String>) -> Self {
         Self::Simple(name.into())
     }
-
-    /// Creates a [`EntityKey::Composite2`] key.
-    pub fn composite2(a: impl Into<String>, b: impl Into<String>) -> Self {
-        Self::Composite2(a.into(), b.into())
-    }
-
-    /// Creates a [`EntityKey::Composite3`] key.
-    pub fn composite3(a: impl Into<String>, b: impl Into<String>, c: impl Into<String>) -> Self {
-        Self::Composite3(a.into(), b.into(), c.into())
-    }
 }
 
 /// A DDL entity type (table, column, index, ...) with a fixed [`EntityKind`].
@@ -281,12 +271,6 @@ pub trait Entity: Clone + PartialEq {
 
     /// Returns the key that identifies this entity.
     fn key(&self) -> EntityKey;
-
-    /// Returns the owning entity's key (for example the table of a column),
-    /// or `None` (the default).
-    fn parent_key(&self) -> Option<EntityKey> {
-        None
-    }
 }
 
 // =============================================================================
@@ -459,17 +443,6 @@ impl DiffResult {
         Self {
             sql_statements: Vec::new(),
             has_changes: false,
-            warnings: Vec::new(),
-        }
-    }
-
-    /// Creates a result from `sql_statements` with no warnings.
-    #[must_use]
-    pub const fn with_changes(sql_statements: Vec<String>) -> Self {
-        let has_changes = !sql_statements.is_empty();
-        Self {
-            sql_statements,
-            has_changes,
             warnings: Vec::new(),
         }
     }

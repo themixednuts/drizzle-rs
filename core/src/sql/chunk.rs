@@ -592,15 +592,6 @@ impl<'a, V: SQLParam> SQLChunk<'a, V> {
         Self::Column(ColumnSqlRef::from_column_ref(column))
     }
 
-    /// Creates a parameter chunk that borrows its value.
-    #[inline]
-    pub const fn param_borrowed(value: &'a V, placeholder: Placeholder) -> Self {
-        Self::Param(Param {
-            value: Some(Cow::Borrowed(value)),
-            placeholder,
-        })
-    }
-
     // ==================== non-const constructors ====================
 
     /// Creates a quoted identifier.

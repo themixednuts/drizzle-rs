@@ -62,11 +62,6 @@ where
         &self.query
     }
 
-    /// Returns the underlying query by value.
-    pub fn into_query(self) -> Query {
-        self.query
-    }
-
     /// Returns the typed columns of this source, each rendered as
     /// `"name"."column"`.
     pub fn fields(&self) -> Projection::Fields

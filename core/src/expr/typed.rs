@@ -93,16 +93,6 @@ impl<'a, V: SQLParam, T: DataType, N: Nullability, A: AggregateKind, S> SQLExpr<
         self.with_nullability::<Null>()
     }
 
-    /// Changes the aggregate marker.
-    #[inline]
-    #[allow(dead_code)]
-    pub(crate) fn with_aggregation<A2: AggregateKind>(self) -> SQLExpr<'a, V, T, N, A2, S> {
-        SQLExpr {
-            sql: self.sql,
-            _ty: PhantomData,
-        }
-    }
-
     /// Changes the SQL type marker.
     #[inline]
     #[allow(dead_code)]

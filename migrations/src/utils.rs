@@ -47,20 +47,6 @@ pub fn trim_char(s: &str, c: char) -> String {
     s.trim_start_matches(c).trim_end_matches(c).to_string()
 }
 
-/// Removes leading and trailing occurrences of each char in `chars`, one
-/// char at a time in order.
-#[must_use]
-pub fn trim_chars(s: &str, chars: &[char]) -> String {
-    let mut result = s.to_string();
-    for c in chars {
-        result = result
-            .trim_start_matches(*c)
-            .trim_end_matches(*c)
-            .to_string();
-    }
-    result
-}
-
 /// Escapes backslashes and single quotes (and, for
 /// [`EscapeMode::PgArray`], double quotes) for use in a SQL default.
 #[must_use]
@@ -795,17 +781,6 @@ fn skip_type_suffixes(input: &str) -> &str {
     rest
 }
 
-/// Reverses [`escape_for_sql_default`]. `''` is kept as-is in
-/// [`EscapeMode::Array`].
-#[must_use]
-pub fn unescape_from_sql_default(input: &str, mode: EscapeMode) -> String {
-    let mut res = input.replace("\\\"", "\"").replace("\\\\", "\\");
-    if !matches!(mode, EscapeMode::Array) {
-        res = res.replace("''", "'");
-    }
-    res
-}
-
 /// Context a SQL default value is escaped for.
 #[derive(Debug, Clone, Copy)]
 pub enum EscapeMode {
@@ -815,13 +790,6 @@ pub enum EscapeMode {
     Array,
     /// An element of a PostgreSQL array literal (also escapes `"`).
     PgArray,
-}
-
-/// Returns `input` as a JSON/TypeScript string literal.
-#[must_use]
-pub fn escape_for_ts_literal(input: &str) -> String {
-    // JSON.stringify equivalent
-    serde_json::to_string(input).unwrap_or_else(|_| format!("\"{input}\""))
 }
 
 /// Renders a numeric default for TypeScript: a plain number when it fits in
@@ -892,16 +860,6 @@ pub struct Rename<T> {
     pub from: T,
     /// New item.
     pub to: T,
-}
-
-/// A resolver that never detects renames: everything is a create or delete.
-#[must_use]
-pub const fn simple_resolver<T: Clone>(created: Vec<T>, deleted: Vec<T>) -> ResolverResult<T> {
-    ResolverResult {
-        created,
-        deleted,
-        renamed_or_moved: Vec::new(),
-    }
 }
 
 // =============================================================================

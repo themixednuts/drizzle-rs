@@ -87,15 +87,6 @@ impl SchemaDiff {
             .filter(|d| d.diff_type == DiffType::Create && d.kind == EntityKind::Schema)
             .collect()
     }
-
-    /// Get created enums
-    #[must_use]
-    pub fn created_enums(&self) -> Vec<&EntityDiff> {
-        self.diffs
-            .iter()
-            .filter(|d| d.diff_type == DiffType::Create && d.kind == EntityKind::Enum)
-            .collect()
-    }
 }
 
 /// Returns the entity-level differences between two PostgreSQL entity lists.
@@ -1134,17 +1125,6 @@ fn apply_column_rename(ddl: &mut PostgresDDL, schema: &str, table: &str, from: &
             }
         }
     }
-}
-
-/// Computes the migration (diff plus SQL) between two PostgreSQL snapshots.
-#[must_use]
-pub fn compute_migration_from_snapshots(
-    prev: &PostgresSnapshot,
-    cur: &PostgresSnapshot,
-) -> MigrationDiff {
-    let prev_ddl = PostgresDDL::from_entities(prev.ddl.clone());
-    let cur_ddl = PostgresDDL::from_entities(cur.ddl.clone());
-    compute_migration(&prev_ddl, &cur_ddl)
 }
 
 /// Prepare rename tracking strings for snapshot storage

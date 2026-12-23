@@ -183,12 +183,6 @@ impl<T: DataType, N: Nullability> TypedPlaceholder<T, N> {
     pub const fn name(self) -> Option<&'static str> {
         self.inner.name
     }
-
-    /// Drops the type, returning a plain [`Placeholder`].
-    #[must_use]
-    pub const fn into_placeholder(self) -> Placeholder {
-        self.inner
-    }
 }
 
 impl<T: DataType> TypedPlaceholder<T, Null> {
