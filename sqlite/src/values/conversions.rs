@@ -439,7 +439,15 @@ impl<const N: usize> From<&smallvec::SmallVec<[u8; N]>> for SQLiteValue<'_> {
     }
 }
 
-// --- Chrono Date/Time Types (stored as ISO-8601 text) ---
+// --- Date and time types ---
+//
+// SQLite has no date type and compares dates as text, so every crate writes
+// the text SQLite's own `CURRENT_TIMESTAMP` and `datetime()` write:
+// `YYYY-MM-DD HH:MM:SS[.fraction]`. An instant is written in UTC, without its
+// offset. Versions before 0.6.0 wrote instants (and `time`'s
+// `PrimitiveDateTime`) with ISO 8601's `T`, which the decoders still read.
+
+// --- chrono ---
 
 #[cfg(feature = "chrono")]
 impl From<chrono::NaiveDate> for SQLiteValue<'_> {
@@ -486,28 +494,28 @@ impl From<&chrono::NaiveDateTime> for SQLiteValue<'_> {
 #[cfg(feature = "chrono")]
 impl From<chrono::DateTime<chrono::FixedOffset>> for SQLiteValue<'_> {
     fn from(value: chrono::DateTime<chrono::FixedOffset>) -> Self {
-        SQLiteValue::Text(Cow::Owned(value.to_rfc3339()))
+        SQLiteValue::from(value.naive_utc())
     }
 }
 
 #[cfg(feature = "chrono")]
 impl From<&chrono::DateTime<chrono::FixedOffset>> for SQLiteValue<'_> {
     fn from(value: &chrono::DateTime<chrono::FixedOffset>) -> Self {
-        SQLiteValue::Text(Cow::Owned(value.to_rfc3339()))
+        SQLiteValue::from(value.naive_utc())
     }
 }
 
 #[cfg(feature = "chrono")]
 impl From<chrono::DateTime<chrono::Utc>> for SQLiteValue<'_> {
     fn from(value: chrono::DateTime<chrono::Utc>) -> Self {
-        SQLiteValue::Text(Cow::Owned(value.to_rfc3339()))
+        SQLiteValue::from(value.naive_utc())
     }
 }
 
 #[cfg(feature = "chrono")]
 impl From<&chrono::DateTime<chrono::Utc>> for SQLiteValue<'_> {
     fn from(value: &chrono::DateTime<chrono::Utc>) -> Self {
-        SQLiteValue::Text(Cow::Owned(value.to_rfc3339()))
+        SQLiteValue::from(value.naive_utc())
     }
 }
 
@@ -530,7 +538,25 @@ impl From<&chrono::Duration> for SQLiteValue<'_> {
     }
 }
 
-// --- Time crate Date/Time Types (stored as ISO-8601 text) ---
+// --- time ---
+
+/// `YYYY-MM-DD HH:MM:SS`, then the fraction if there is one.
+#[cfg(feature = "time")]
+fn time_datetime_text(value: time::PrimitiveDateTime) -> String {
+    let (year, month, day) = value.to_calendar_date();
+    let (hour, minute, second, nanosecond) = value.as_hms_nano();
+    let sign = if year < 0 { "-" } else { "" };
+    let mut text = format!(
+        "{sign}{:04}-{:02}-{day:02} {hour:02}:{minute:02}:{second:02}",
+        year.unsigned_abs(),
+        u8::from(month),
+    );
+    if nanosecond != 0 {
+        let fraction = format!(".{nanosecond:09}");
+        text.push_str(fraction.trim_end_matches('0'));
+    }
+    text
+}
 
 #[cfg(feature = "time")]
 impl From<time::Date> for SQLiteValue<'_> {
@@ -579,44 +605,38 @@ impl From<&time::Time> for SQLiteValue<'_> {
 #[cfg(feature = "time")]
 impl From<time::PrimitiveDateTime> for SQLiteValue<'_> {
     fn from(value: time::PrimitiveDateTime) -> Self {
-        SQLiteValue::Text(Cow::Owned(
-            value
-                .format(&time::format_description::well_known::Iso8601::DATE_TIME)
-                .unwrap_or_else(|_| value.to_string()),
-        ))
+        SQLiteValue::Text(Cow::Owned(time_datetime_text(value)))
     }
 }
 
 #[cfg(feature = "time")]
 impl From<&time::PrimitiveDateTime> for SQLiteValue<'_> {
     fn from(value: &time::PrimitiveDateTime) -> Self {
-        SQLiteValue::Text(Cow::Owned(
-            value
-                .format(&time::format_description::well_known::Iso8601::DATE_TIME)
-                .unwrap_or_else(|_| value.to_string()),
-        ))
+        Self::from(*value)
     }
 }
 
 #[cfg(feature = "time")]
 impl From<time::OffsetDateTime> for SQLiteValue<'_> {
     fn from(value: time::OffsetDateTime) -> Self {
-        SQLiteValue::Text(Cow::Owned(
-            value
-                .format(&time::format_description::well_known::Rfc3339)
-                .unwrap_or_else(|_| value.to_string()),
-        ))
+        // Only a value whose UTC date is past the last year `time` can hold
+        // keeps its offset.
+        let text = value.checked_to_offset(time::UtcOffset::UTC).map_or_else(
+            || {
+                value
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .unwrap_or_else(|_| value.to_string())
+            },
+            |utc| time_datetime_text(time::PrimitiveDateTime::new(utc.date(), utc.time())),
+        );
+        SQLiteValue::Text(Cow::Owned(text))
     }
 }
 
 #[cfg(feature = "time")]
 impl From<&time::OffsetDateTime> for SQLiteValue<'_> {
     fn from(value: &time::OffsetDateTime) -> Self {
-        SQLiteValue::Text(Cow::Owned(
-            value
-                .format(&time::format_description::well_known::Rfc3339)
-                .unwrap_or_else(|_| value.to_string()),
-        ))
+        Self::from(*value)
     }
 }
 
@@ -639,10 +659,6 @@ impl From<&time::Duration> for SQLiteValue<'_> {
 }
 
 // --- jiff ---
-//
-// ISO 8601 text, as SQLite's date and time functions read it. A civil
-// datetime puts a space between date and time, as `datetime()` and
-// `CURRENT_TIMESTAMP` do; a timestamp is RFC 3339 in UTC.
 
 #[cfg(feature = "jiff")]
 impl From<jiff::civil::Date> for SQLiteValue<'_> {
@@ -689,7 +705,7 @@ impl From<&jiff::civil::DateTime> for SQLiteValue<'_> {
 #[cfg(feature = "jiff")]
 impl From<jiff::Timestamp> for SQLiteValue<'_> {
     fn from(value: jiff::Timestamp) -> Self {
-        SQLiteValue::Text(Cow::Owned(value.to_string()))
+        Self::from(jiff::tz::Offset::UTC.to_datetime(value))
     }
 }
 

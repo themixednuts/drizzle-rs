@@ -52,6 +52,9 @@ pub enum FieldStorageKind {
     /// serde's `chrono`, `time` and `jiff` impls do not all read (years past
     /// 9999, ` BC` years, offsets with seconds).
     PostgresTemporal,
+    /// SQLite date or time, stored as text in SQLite's own form, which serde's
+    /// `chrono`, `time` and `jiff` impls do not all read.
+    SQLiteTemporal,
     /// Binary MySQL value read from the tagged hexadecimal JSON projection.
     MySQLBlob,
     /// MySQL text decoded through the same checked codec as a wire row.
@@ -350,9 +353,20 @@ fn generate_json_decoder(
                     is_nullable,
                     owned,
                 ),
-                FieldStorageKind::PostgresTemporal => {
-                    generate_postgres_temporal_decode(ident, col_name, &f.base_type, is_nullable)
-                }
+                FieldStorageKind::PostgresTemporal => generate_temporal_decode(
+                    ident,
+                    col_name,
+                    &f.base_type,
+                    is_nullable,
+                    &quote!(drizzle::postgres::values::decode_projected_temporal),
+                ),
+                FieldStorageKind::SQLiteTemporal => generate_temporal_decode(
+                    ident,
+                    col_name,
+                    &f.base_type,
+                    is_nullable,
+                    &quote!(drizzle::sqlite::traits::decode_projected_temporal),
+                ),
                 FieldStorageKind::MySQLBlob => {
                     generate_mysql_blob_decode(ident, col_name, &f.base_type, is_nullable)
                 }
@@ -760,14 +774,16 @@ fn generate_postgres_bytea_decode(
     generate_raw_json_decode(ident, col_name, is_nullable, &decode)
 }
 
-fn generate_postgres_temporal_decode(
+/// `decoder` is the path of the dialect's `decode_projected_temporal`.
+fn generate_temporal_decode(
     ident: &Ident,
     col_name: &str,
     base_type: &syn::Type,
     is_nullable: bool,
+    decoder: &TokenStream,
 ) -> TokenStream {
     let decode = quote! {
-        drizzle::postgres::values::decode_projected_temporal::<#base_type>(&raw)
+        #decoder::<#base_type>(&raw)
             .map_err(|e| {
                 <__A::Error as drizzle::core::serde::de::Error>::custom(
                     ::std::format!("field '{}': {e}", #col_name)

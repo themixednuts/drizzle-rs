@@ -323,18 +323,18 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for chrono::DateTime<chrono::Utc> {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         let s = String::from_row_at(row, offset)?;
-        // The SQLite conversion writes RFC 3339; text without an offset (as
-        // SQLite's own `CURRENT_TIMESTAMP` writes) is UTC.
+        // Text without an offset, as the SQLite conversion and SQLite's own
+        // `CURRENT_TIMESTAMP` write, is UTC.
         chrono_text::utc(&s).map_err(chrono_parse_error)
     }
 }
 
 /// Parsers for the text chrono values are stored as.
 ///
-/// The SQLite conversions write a `NaiveDateTime` with a space between date
-/// and time, as SQLite's own date and time functions do, and chrono's
-/// `FromStr` reads only ISO 8601's `T`. Each parser accepts both, and reads a
-/// date and time without an offset as UTC.
+/// The SQLite conversions write a space between date and time, as SQLite's own
+/// date and time functions do, and chrono's `FromStr` reads only ISO 8601's
+/// `T`, which versions before 0.6.0 wrote for a `DateTime`. Each parser accepts
+/// both, and reads a date and time without an offset as UTC.
 #[cfg(feature = "chrono")]
 mod chrono_text {
     use chrono::{DateTime, NaiveDateTime, ParseResult, Utc};

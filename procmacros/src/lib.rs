@@ -319,6 +319,10 @@ pub fn sqlite_enum_derive(input: TokenStream) -> TokenStream {
 /// other type must implement `DrizzleSQLiteColumn`, which supplies its SQL
 /// type.
 ///
+/// A date and time is stored as SQLite's own `CURRENT_TIMESTAMP` writes it
+/// (`YYYY-MM-DD HH:MM:SS`, plus any fraction), so both compare correctly. A
+/// type with a time zone or offset is stored in UTC and reads back in UTC.
+///
 /// # Nullability
 ///
 /// `Option<T>` makes a column nullable. Every other field gets `NOT NULL`.

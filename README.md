@@ -566,6 +566,43 @@ assert_eq!(rows[0].settings, dark);
 Selecting a JSON column on its own (`db.select(profiles.settings)`) yields
 `Json<Settings>`; use `.0` or `.into_inner()` to get the payload.
 
+### Dates and Times on SQLite
+
+SQLite has no date type: it stores dates as text and compares them as text. With
+the `chrono`, `time` or `jiff` feature, drizzle writes the same text as SQLite's
+own `CURRENT_TIMESTAMP` and `datetime()`, so a value from Rust, a
+`default = CURRENT_TIMESTAMP` and `datetime('now', '-1 day')` compare correctly.
+
+| Rust type | Stored as |
+|---|---|
+| `chrono::NaiveDateTime`, `time::PrimitiveDateTime`, `jiff::civil::DateTime` | `2026-12-23 03:37:53`, plus the fraction if there is one |
+| `chrono::DateTime<Utc>` / `DateTime<FixedOffset>`, `time::OffsetDateTime`, `jiff::Timestamp` | the same, in UTC |
+
+The offset is not stored, so a `DateTime<FixedOffset>` or `OffsetDateTime` reads
+back as the same instant in UTC.
+
+Before 0.6.0 the second row (and `time::PrimitiveDateTime`) was written in ISO
+8601 form, such as `2026-12-23T03:37:53+00:00`. Those rows still read correctly,
+but they do not compare correctly with new ones. Convert each such column once
+when you upgrade, for example in a `drizzle generate --custom` migration. Each
+statement only touches old values, and keeps every digit of the fraction:
+
+```sql
+-- Values ending in an offset such as +00:00 (chrono, and time when not in UTC)
+UPDATE events SET created_at =
+    strftime('%Y-%m-%d %H:%M:%S', substr(created_at, 1, 19) || substr(created_at, -6))
+    || substr(created_at, 20, length(created_at) - 25)
+WHERE created_at GLOB '????-??-??T*[+-]??:??';
+
+-- Values ending in Z (time and jiff)
+UPDATE events SET created_at = replace(rtrim(created_at, 'Z'), 'T', ' ')
+WHERE created_at GLOB '????-??-??T*Z';
+
+-- time::PrimitiveDateTime columns
+UPDATE events SET starts_at = rtrim(rtrim(replace(starts_at, 'T', ' '), '0'), '.')
+WHERE starts_at GLOB '????-??-??T*.?????????';
+```
+
 ## Querying
 
 Comparison and expression functions such as `eq`, `gt`, `and`, and `count` live
