@@ -371,6 +371,8 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
         self.run_execute(&sql, &params).await
     }
 
+    crate::builder::postgres::common::postgres_setting_method!(transaction [async], awaited);
+
     /// Runs any SQL value inside the transaction and decodes every row into
     /// `R` with `TryFrom<&Row>`, skipping the builder's compile-time checks.
     ///

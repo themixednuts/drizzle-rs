@@ -490,6 +490,8 @@ impl<Schema> Drizzle<Schema> {
             .with_query(|| QueryContext::new(&sql, &params))
     }
 
+    crate::builder::postgres::common::postgres_setting_method!(handle [async], awaited);
+
     /// Runs any SQL value and collects its rows into `C` (for example
     /// `Vec<R>`).
     ///

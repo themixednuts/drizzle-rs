@@ -189,6 +189,19 @@ impl<Schema> Drizzle<Schema> {
         Ok(out.number_of_records_updated.max(0).cast_unsigned())
     }
 
+    crate::builder::postgres::common::postgres_setting_method! { @define
+        /// Reads a [`setting`](crate::postgres::setting) with `.get()`.
+        ///
+        /// Changing one needs a transaction: the Data API runs each statement
+        /// on whichever connection is free.
+        ///
+        /// # Errors
+        ///
+        /// Returns an error when the request fails or the value cannot be
+        /// decoded.
+        [async] SessionStatement, LocalStatement => awaited
+    }
+
     /// Runs any SQL value and collects its rows into `C` (for example
     /// `Vec<R>`).
     ///

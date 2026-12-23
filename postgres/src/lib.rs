@@ -43,6 +43,7 @@ pub mod builder;
 pub mod common;
 pub mod expr;
 pub mod helpers;
+pub mod setting;
 pub mod traits;
 pub mod transaction;
 /// SQL type markers for `PostgreSQL` (`Int4`, `Text`, `Jsonb`, ...), from

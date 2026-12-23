@@ -246,6 +246,21 @@ impl<Schema> Transaction<Schema> {
         Ok(out.number_of_records_updated.max(0).cast_unsigned())
     }
 
+    crate::builder::postgres::common::postgres_setting_method! { @define
+        /// Runs a [`setting`](crate::postgres::setting) statement inside the
+        /// transaction and returns the value now in effect.
+        ///
+        /// Only `.get()` and `.set_local(value)` compile here: `.set(value)`
+        /// would stay in effect on a connection other callers share.
+        ///
+        /// # Errors
+        ///
+        /// Returns an error when PostgreSQL rejects the value, or when the
+        /// role may not change the setting. The transaction can then only be
+        /// rolled back.
+        [async] LocalStatement => awaited
+    }
+
     /// Runs any SQL value inside the transaction and collects its rows into
     /// `C` (for example `Vec<R>`).
     ///

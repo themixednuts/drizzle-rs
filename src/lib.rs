@@ -686,7 +686,7 @@ pub mod postgres {
     #[doc(inline)]
     pub use drizzle_postgres::{
         AccessMode, IsolationLevel, SnapshotId, TransactionConfig, attrs, builder, common, expr,
-        helpers, traits, transaction, types, values,
+        helpers, setting, traits, transaction, types, values,
     };
 
     #[cfg(any(

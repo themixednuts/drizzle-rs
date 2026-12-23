@@ -1987,3 +1987,79 @@ impl<Runner, Schema, T, M, R>
         }
     }
 }
+
+/// Defines the `setting` method of a driver's handle or transaction. The
+/// bounds are the marker traits a statement needs to run there.
+macro_rules! postgres_setting_method {
+    (@define $(#[$doc:meta])* [$($async:tt)?] $($bound:ident),+ => $rows:ident) => {
+        $(#[$doc])*
+        pub $($async)? fn setting<S>(
+            &self,
+            statement: S,
+        ) -> drizzle_core::error::Result<S::Output>
+        where
+            S: $(drizzle_postgres::setting::$bound +)+,
+        {
+            let rows = self.all::<_, drizzle_postgres::setting::SettingRow, Vec<_>>(
+                statement.statement(),
+            );
+            let rows = $crate::builder::postgres::common::postgres_setting_method!(@$rows rows)?;
+            statement.decode(rows.first().and_then(|row| row.0.as_deref()))
+        }
+    };
+    (@blocking $rows:ident) => { $rows };
+    (@awaited $rows:ident) => { $rows.await };
+    (handle [$($async:tt)?], $rows:ident) => {
+        $crate::builder::postgres::common::postgres_setting_method! { @define
+            /// Runs a [`setting`](crate::postgres::setting) statement on this
+            /// connection and returns the value now in effect.
+            ///
+            /// `.set(value)` lasts as long as the connection. Behind a
+            /// transaction-mode pooler the next statement may run on another
+            /// one; there, use `.set_local(value)` in a transaction.
+            ///
+            /// # Examples
+            ///
+            /// ```no_run
+            /// # #[cfg(feature = "postgres-sync")]
+            /// # fn main() -> drizzle::Result<()> {
+            /// use drizzle::postgres::setting::{self, SearchPath};
+            /// use drizzle::postgres::sync::Drizzle;
+            /// use std::time::Duration;
+            ///
+            /// let client = ::postgres::Client::connect("host=localhost", ::postgres::NoTls)?;
+            /// let (db, ()) = Drizzle::new(client);
+            ///
+            /// db.setting(setting::STATEMENT_TIMEOUT.set(Duration::from_secs(30)))?;
+            /// let path: SearchPath = db.setting(setting::SEARCH_PATH.get())?;
+            /// # Ok(())
+            /// # }
+            /// # #[cfg(not(feature = "postgres-sync"))]
+            /// # fn main() {}
+            /// ```
+            ///
+            /// # Errors
+            ///
+            /// Returns an error when PostgreSQL rejects the value, or when the
+            /// role may not change the setting.
+            [$($async)?] SessionStatement => $rows
+        }
+    };
+    (transaction [$($async:tt)?], $rows:ident) => {
+        $crate::builder::postgres::common::postgres_setting_method! { @define
+            /// Runs a [`setting`](crate::postgres::setting) statement inside
+            /// the transaction and returns the value now in effect.
+            ///
+            /// `.set_local(value)` ends with the transaction. `.set(value)`
+            /// stays in effect on the connection once the transaction commits.
+            ///
+            /// # Errors
+            ///
+            /// Returns an error when PostgreSQL rejects the value, or when the
+            /// role may not change the setting. The transaction can then only
+            /// be rolled back.
+            [$($async)?] SettingStatement => $rows
+        }
+    };
+}
+pub(crate) use postgres_setting_method;
