@@ -202,6 +202,8 @@ impl<Schema> common::Drizzle<DurableStorage, Schema> {
         Ok(cursor.rows_written() as u64)
     }
 
+    crate::builder::sqlite::common::sqlite_pragma_method!(handle [], |this, sql| this.all::<_, drizzle_sqlite::pragma::PragmaRow, _>(sql));
+
     /// Runs any SQL value and collects its rows into `C` (for example
     /// `Vec<R>`).
     ///

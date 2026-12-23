@@ -19,6 +19,7 @@ pub mod joins;
 pub mod json;
 pub mod migrations;
 pub mod parameters;
+pub mod pragma;
 #[cfg(feature = "query")]
 pub mod query;
 pub mod schema;

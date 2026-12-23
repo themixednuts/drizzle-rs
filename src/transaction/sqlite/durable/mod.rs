@@ -115,6 +115,8 @@ impl<Schema> Transaction<Schema> {
         Ok(cursor.rows_written() as u64)
     }
 
+    crate::builder::sqlite::common::sqlite_pragma_method!(transaction [], |this, sql| this.all::<_, drizzle_sqlite::pragma::PragmaRow, _>(sql));
+
     /// Runs any SQL value inside the transaction and deserializes its rows
     /// into `C` (for example `Vec<R>`). `R` must implement
     /// `serde::Deserialize` with field names matching the column names.

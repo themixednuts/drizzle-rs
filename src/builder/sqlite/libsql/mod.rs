@@ -176,7 +176,7 @@ pub(crate) async fn execute_sql(
     params: Vec<libsql::Value>,
     returns_rows: bool,
 ) -> libsql::Result<u64> {
-    if returns_rows {
+    if returns_rows || common::is_pragma(sql) {
         run_statement(&conn.prepare(sql).await?, params).await
     } else {
         conn.execute(sql, params).await
@@ -257,6 +257,8 @@ impl<Schema> common::Drizzle<Connection, Schema> {
             .map_err(drizzle_core::error::DrizzleError::from)
             .with_query(|| QueryContext::new(&sql, &params))
     }
+
+    crate::builder::sqlite::common::sqlite_pragma_method!(handle [async], |this, sql| match this.rows::<_, drizzle_sqlite::pragma::PragmaRow>(sql).await { Ok(rows) => rows.collect().await, Err(error) => Err(error) });
 
     /// Runs any SQL value and collects its rows into `C` (for example
     /// `Vec<R>`).

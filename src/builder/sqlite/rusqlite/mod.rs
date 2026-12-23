@@ -198,7 +198,7 @@ pub(crate) fn execute_sql<P: rusqlite::Params>(
     params: P,
     returns_rows: bool,
 ) -> rusqlite::Result<u64> {
-    if returns_rows {
+    if returns_rows || common::is_pragma(sql) {
         run_statement(&mut conn.prepare(sql)?, params)
     } else {
         // A row count fits in u64 on every target.
@@ -255,6 +255,8 @@ impl<Schema> common::Drizzle<Connection, Schema> {
         )
         .with_query(|| QueryContext::new(&sql_str, &params))
     }
+
+    crate::builder::sqlite::common::sqlite_pragma_method!(handle [], |this, sql| this.rows::<_, drizzle_sqlite::pragma::PragmaRow>(sql).and_then(|rows| rows.collect()));
 
     /// Runs any SQL value and collects its rows into `C` (for example
     /// `Vec<R>`).

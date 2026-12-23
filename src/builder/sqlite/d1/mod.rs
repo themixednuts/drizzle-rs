@@ -236,6 +236,26 @@ impl<Schema> common::Drizzle<D1Database, Schema> {
         Ok(changes as u64)
     }
 
+    crate::builder::sqlite::common::sqlite_pragma_method! { @define
+        /// Runs a [`pragma`](crate::sqlite::pragma) and returns its typed
+        /// result.
+        ///
+        /// D1 allows a [subset of PRAGMAs][d1], and one that changes a setting
+        /// ends with its request. To apply it to other statements, put it first
+        /// in a [`batch`](Self::batch), such as
+        /// [`DEFER_FOREIGN_KEYS.set(true)`](crate::sqlite::pragma::DEFER_FOREIGN_KEYS).
+        ///
+        /// [d1]: https://developers.cloudflare.com/d1/sql-api/sql-statements/#compatible-pragma-statements
+        ///
+        /// # Errors
+        ///
+        /// Returns an error when D1 rejects the PRAGMA or its result cannot be
+        /// decoded.
+        [async] PragmaStatement, |this, sql| this
+            .all::<_, drizzle_sqlite::pragma::PragmaRow, _>(sql)
+            .await
+    }
+
     /// Runs any SQL value and collects its rows into `C` (for example
     /// `Vec<R>`).
     ///

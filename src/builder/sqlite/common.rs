@@ -151,6 +151,100 @@ impl<'a, 'b, Runner, Schema, Table> DrizzleOnConflictBuilder<'a, 'b, Runner, Sch
     }
 }
 
+/// Whether `sql` is a PRAGMA. Many return a row when they change a setting,
+/// which the drivers' `execute` rejects after the change is made.
+#[cfg(any(feature = "rusqlite", feature = "libsql"))]
+pub(crate) fn is_pragma(sql: &str) -> bool {
+    sql.trim_start()
+        .get(..6)
+        .is_some_and(|keyword| keyword.eq_ignore_ascii_case("pragma"))
+}
+
+/// Defines the `pragma` method of a driver's handle or transaction.
+/// `$rows` runs the statement `$sql` and evaluates to its
+/// `Result<Vec<PragmaRow>>`.
+macro_rules! sqlite_pragma_method {
+    (@define $(#[$doc:meta])* [$($async:tt)?] $bound:ident, |$this:ident, $sql:ident| $rows:expr) => {
+        $(#[$doc])*
+        pub $($async)? fn pragma<P>(&self, pragma: P) -> drizzle_core::error::Result<P::Output>
+        where
+            P: drizzle_sqlite::pragma::$bound,
+        {
+            let $this = self;
+            if let Some(setup) = pragma.setup_sql() {
+                let $sql = drizzle_core::SQL::<SQLiteValue<'_>>::raw(setup);
+                let _: Vec<drizzle_sqlite::pragma::PragmaRow> = $rows?;
+            }
+            let $sql = drizzle_core::SQL::<SQLiteValue<'_>>::raw(pragma.query_sql());
+            pragma.decode($rows?)
+        }
+    };
+    (handle [$($async:tt)?], $($body:tt)+) => {
+        crate::builder::sqlite::common::sqlite_pragma_method! { @define
+            /// Runs a [`pragma`](crate::sqlite::pragma) and returns its typed
+            /// result.
+            ///
+            /// Settings such as
+            /// [`FOREIGN_KEYS`](crate::sqlite::pragma::FOREIGN_KEYS) are read
+            /// with `.get()` and changed with `.set(value)`, which returns the
+            /// value now in effect: SQLite reports no error for a change it
+            /// does not make. They apply to this connection only, unless SQLite
+            /// stores them in the file.
+            ///
+            /// # Examples
+            ///
+            /// ```
+            /// # #[cfg(feature = "rusqlite")]
+            /// # fn main() -> drizzle::Result<()> {
+            /// use drizzle::sqlite::pragma::{self, Synchronous};
+            /// use drizzle::sqlite::rusqlite::Drizzle;
+            /// use std::time::Duration;
+            ///
+            /// let (db, ()) = Drizzle::new(rusqlite::Connection::open_in_memory()?);
+            ///
+            /// assert!(db.pragma(pragma::FOREIGN_KEYS.set(true))?);
+            /// db.pragma(pragma::BUSY_TIMEOUT.set(Duration::from_secs(5)))?;
+            /// assert_eq!(db.pragma(pragma::SYNCHRONOUS.get())?, Synchronous::Full);
+            ///
+            /// db.execute(drizzle::sql!("CREATE TABLE notes (body TEXT NOT NULL)"))?;
+            /// let columns = db.pragma(pragma::table_info("notes"))?;
+            /// assert_eq!(columns[0].name, "body");
+            /// assert!(columns[0].not_null);
+            /// # Ok(())
+            /// # }
+            /// # #[cfg(not(feature = "rusqlite"))]
+            /// # fn main() {}
+            /// ```
+            ///
+            /// # Errors
+            ///
+            /// Returns an error when SQLite rejects the PRAGMA or its result
+            /// cannot be decoded, as when this SQLite build does not have it.
+            [$($async)?] PragmaStatement, $($body)+
+        }
+    };
+    (transaction [$($async:tt)?], $($body:tt)+) => {
+        crate::builder::sqlite::common::sqlite_pragma_method! { @define
+            /// Runs a [`pragma`](crate::sqlite::pragma) inside the transaction
+            /// and returns its typed result.
+            ///
+            /// SQLite ignores or rejects some settings inside a transaction,
+            /// such as changing
+            /// [`FOREIGN_KEYS`](crate::sqlite::pragma::FOREIGN_KEYS). Those do
+            /// not compile here; set them on the database handle first. To
+            /// postpone foreign key checks until commit, set
+            /// [`DEFER_FOREIGN_KEYS`](crate::sqlite::pragma::DEFER_FOREIGN_KEYS).
+            ///
+            /// # Errors
+            ///
+            /// Returns an error when SQLite rejects the PRAGMA or its result
+            /// cannot be decoded.
+            [$($async)?] TransactionPragma, $($body)+
+        }
+    };
+}
+pub(crate) use sqlite_pragma_method;
+
 #[cfg(feature = "libsql")]
 pub(crate) struct LibsqlCachedStatement {
     pub(crate) sql: Box<str>,

@@ -241,6 +241,8 @@ impl<Schema> common::Drizzle<Connection, Schema> {
             .with_query(|| QueryContext::new(&sql_str, &params))
     }
 
+    crate::builder::sqlite::common::sqlite_pragma_method!(handle [async], |this, sql| match this.rows::<_, drizzle_sqlite::pragma::PragmaRow>(sql).await { Ok(rows) => rows.collect().await, Err(error) => Err(error) });
+
     /// Runs any SQL value and collects its rows into `C` (for example
     /// `Vec<R>`).
     ///
