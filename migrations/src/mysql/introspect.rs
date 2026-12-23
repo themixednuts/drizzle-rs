@@ -1092,6 +1092,7 @@ ORDER BY v.TABLE_NAME"#;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mysql::codegen::{CodegenOptions, generate_rust_schema};
     use crate::mysql::{DiffOptions, compute_migration, compute_migration_with};
     use crate::{parser::SchemaParser, schema::Snapshot};
     use drizzle_types::{Dialect, mysql::ddl::MySQLEntity};
@@ -1604,6 +1605,80 @@ pub struct Users {
         assert_eq!(check.expression, "((`status` <> 'b''ad') and (`id` > 0))");
         // ENFORCED is the default and not part of the schema.
         assert_eq!(check.enforced, None);
+    }
+
+    #[test]
+    fn introspected_indexes_reach_the_generated_schema() {
+        let part =
+            |name: &str, column: &str, sequence, unique: bool, descending: bool| RawIndexPart {
+                database: "app".to_string(),
+                table: "users".to_string(),
+                name: name.to_string(),
+                non_unique: !unique,
+                sequence,
+                column_name: Some(column.to_string()),
+                expression: None,
+                prefix_length: None,
+                collation: Some(if descending { "D" } else { "A" }.to_string()),
+                index_type: Some("BTREE".to_string()),
+                comment: None,
+                // MySQL reports a visibility for every index.
+                visible: Some(true),
+            };
+        let mut raw = raw();
+        raw.columns.retain(|column| column.name == "id");
+        for name in ["age", "score"] {
+            let mut column = catalog_column(name, "int", "", "");
+            column.default_value = None;
+            raw.columns.push(column);
+        }
+        raw.indexes.extend([
+            part("users_age_idx", "age", 1, false, false),
+            part("users_age_score", "age", 1, true, false),
+            part("users_age_score", "score", 2, true, true),
+        ]);
+        let mut hidden = part("users_hidden", "score", 1, false, false);
+        hidden.visible = Some(false);
+        let live = assemble_ddl(raw.clone()).expect("valid catalog");
+
+        let generated = generate_rust_schema(&live, &CodegenOptions::default())
+            .expect("catalog is representable");
+        assert!(
+            !generated.warnings.iter().any(|w| w.contains("index")),
+            "{:#?}",
+            generated.warnings
+        );
+        assert_eq!(generated.indexes.len(), 2, "{}", generated.code);
+
+        let parsed = SchemaParser::parse(&generated.code);
+        assert!(parsed.errors.is_empty(), "{:#?}", parsed.errors);
+        let Snapshot::MySQL(snapshot) = Snapshot::from_parse_result(&parsed, Dialect::MySQL, None)
+        else {
+            panic!("expected MySQL snapshot")
+        };
+        let desired = MySQLDDL::try_from_entities(snapshot.ddl).expect("valid generated schema");
+        let migration = compute_migration(&live, &desired).expect("comparable");
+        assert!(
+            migration.sql_statements.is_empty(),
+            "{}\n{:#?}",
+            generated.code,
+            migration.sql_statements
+        );
+
+        // An invisible index has no attribute, so it is reported instead.
+        raw.indexes.push(hidden);
+        let live = assemble_ddl(raw).expect("valid catalog");
+        let generated = generate_rust_schema(&live, &CodegenOptions::default())
+            .expect("catalog is representable");
+        assert_eq!(generated.indexes.len(), 2);
+        assert!(
+            generated
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("invisible index users_hidden")),
+            "{:#?}",
+            generated.warnings
+        );
     }
 
     #[test]
