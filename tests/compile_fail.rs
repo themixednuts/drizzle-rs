@@ -334,7 +334,9 @@ fn setting_postgres_ui() {
     must_fail("tests/ui/setting_postgres/fail/*.rs");
 }
 
-#[cfg(feature = "mysql-async")]
+// With both drivers enabled there are two `Drizzle` types, and rustc prints
+// their full paths instead of the short name.
+#[cfg(all(feature = "mysql-async", not(feature = "mysql-sync")))]
 #[test]
 fn variable_mysql_ui() {
     must_fail("tests/ui/variable_mysql/fail/*.rs");

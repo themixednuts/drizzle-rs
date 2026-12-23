@@ -1,8 +1,8 @@
-error[E0599]: no method named `variable` found for struct `drizzle::mysql::mysql_async::Drizzle<Pool>` in the current scope
+error[E0599]: no method named `variable` found for struct `Drizzle<Pool>` in the current scope
  --> tests/ui/variable_mysql/fail/pool.rs:6:10
   |
 5 |     let _ = db
 6 |         .variable(variable::FOREIGN_KEY_CHECKS.set(false))
-  |          ^^^^^^^^ method not found in `drizzle::mysql::mysql_async::Drizzle<Pool>`
+  |          ^^^^^^^^ method not found in `Drizzle<Pool>`
   |
-  = note: the method was found for `drizzle::mysql::mysql_async::Drizzle<Conn, Schema>`
+  = note: the method was found for `Drizzle<Conn, Schema>`
