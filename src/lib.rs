@@ -843,7 +843,7 @@ pub mod mysql {
     pub use drizzle_mysql::{
         AccessMode, IndexKeyPart, IndexOrder, IsolationLevel, MySQLDialect, MySQLMutationResult,
         ParamBind, TransactionConfig, ViewAlgorithm, ViewCheckOption, ViewSqlSecurity, attrs,
-        builder, common, driver, helpers, index, traits, transaction, types, values,
+        builder, common, driver, helpers, index, traits, transaction, types, values, variable,
     };
 
     /// Blocking adapter backed by the `mysql` crate.

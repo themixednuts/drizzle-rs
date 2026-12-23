@@ -29,6 +29,7 @@ pub(crate) mod prelude {
     pub use alloc::{
         borrow::Cow,
         boxed::Box,
+        format,
         rc::Rc,
         string::{String, ToString},
         sync::Arc,
@@ -55,6 +56,7 @@ pub mod types {
 }
 
 pub mod values;
+pub mod variable;
 
 pub use common::MySQLViewInfo;
 pub use driver::{MySQLRow, MySQLRowAccess};

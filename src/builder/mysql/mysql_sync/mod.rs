@@ -502,6 +502,8 @@ impl<Connection: Queryable, Schema> Drizzle<Connection, Schema> {
         result
     }
 
+    crate::builder::mysql::driver_common::mysql_variable_method!([] [mut] self);
+
     /// Executes typed MySQL SQL and decodes every returned row.
     ///
     /// # Errors

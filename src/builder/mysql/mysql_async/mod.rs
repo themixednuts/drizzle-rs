@@ -511,6 +511,8 @@ impl<Schema> Drizzle<Conn, Schema> {
         result
     }
 
+    crate::builder::mysql::driver_common::mysql_variable_method!([async] [mut] self);
+
     /// Executes typed SQL and decodes every returned row.
     ///
     /// # Errors

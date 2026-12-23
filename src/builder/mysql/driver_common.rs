@@ -419,6 +419,59 @@ impl<'q> QueryOutput<'q> {
     }
 }
 
+/// Defines the `variable` method of a driver's connection or transaction.
+macro_rules! mysql_variable_method {
+    ([$($async:tt)?] [$($mutable:tt)?] $this:ident) => {
+        /// Reads or changes a session
+        /// [`variable`](crate::mysql::variable) and returns the value now in
+        /// effect.
+        ///
+        /// The change lasts as long as the connection. Rolling back a
+        /// transaction does not undo it.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// # #[cfg(feature = "mysql-sync")]
+        /// # fn main() -> drizzle::Result<()> {
+        /// use drizzle::mysql::{mysql_sync::Drizzle, variable};
+        /// use std::time::Duration;
+        ///
+        /// # let options = mysql::OptsBuilder::new();
+        /// let conn = mysql::Conn::new(options)
+        ///     .map_err(|error| drizzle::error::DrizzleError::driver("MySQL", error))?;
+        /// let (mut db, ()) = Drizzle::new(conn);
+        ///
+        /// db.variable(variable::MAX_EXECUTION_TIME.set(Duration::from_secs(5)))?;
+        /// let checked: bool = db.variable(variable::FOREIGN_KEY_CHECKS.get())?;
+        /// # Ok(())
+        /// # }
+        /// # #[cfg(not(feature = "mysql-sync"))]
+        /// # fn main() {}
+        /// ```
+        ///
+        /// # Errors
+        ///
+        /// Returns an error when MySQL rejects the value, or when the user may
+        /// not change the variable.
+        pub $($async)? fn variable<T>(
+            &$($mutable)? $this,
+            statement: drizzle_mysql::variable::VariableStatement<T>,
+        ) -> Result<T> {
+            if let Some(change) = statement.change_sql() {
+                $crate::builder::mysql::driver_common::mysql_variable_method!(@run [$($async)?] $this.execute(change))?;
+            }
+            let rows = $crate::builder::mysql::driver_common::mysql_variable_method!(
+                @run [$($async)?] $this.all::<String>(statement.read_sql())
+            )?;
+            statement.decode(&rows)
+        }
+    };
+    (@run [] $call:expr) => { $call };
+    (@run [async] $call:expr) => { $call.await };
+}
+pub(crate) use mysql_variable_method;
+
 #[cfg(test)]
 mod error_kind_tests {
     use super::server_error_kind;

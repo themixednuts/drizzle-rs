@@ -310,6 +310,8 @@ impl<'connection, Schema> Transaction<'connection, Schema> {
         result
     }
 
+    crate::builder::mysql::driver_common::mysql_variable_method!([] [] self);
+
     /// Executes typed MySQL SQL and decodes every returned row.
     ///
     /// # Errors

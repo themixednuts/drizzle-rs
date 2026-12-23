@@ -28,3 +28,5 @@ pub mod query;
 pub mod shared_contracts;
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 pub mod transaction;
+#[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
+pub mod variable;
