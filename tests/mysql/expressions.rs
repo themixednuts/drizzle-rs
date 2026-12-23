@@ -5,8 +5,8 @@
 //! PostgreSQL or SQLite.
 
 use drizzle::core::expr::{
-    count, eq, greatest, group_concat, gt, ifnull, instr, least, left, log2, lpad, pi, repeat,
-    reverse, right, rpad, stddev_pop, stddev_samp, var_pop, var_samp, variance,
+    count, eq, greatest, group_concat, gt, ifnull, instr, is_null, least, left, log2, lpad, not,
+    pi, repeat, reverse, right, rpad, stddev_pop, stddev_samp, var_pop, var_samp, variance,
 };
 use drizzle::mysql::prelude::*;
 
@@ -170,4 +170,31 @@ fn statistical_aggregates(db: &mut TestDb<ExpressionSchema>) {
         .r#where(eq(rows.id, 2))
         .get();
     assert_eq!(joined.as_deref(), Some("bob"));
+}
+
+/// `NOT x IS NULL` means `NOT (x IS NULL)`, so a condition used as an operand
+/// needs its own parentheses.
+#[drizzle::test]
+fn a_condition_can_be_an_operand(db: &mut TestDb<ExpressionSchema>) {
+    let ExpressionSchema { rows } = schema;
+    db.insert(rows)
+        .values([
+            InsertExpressionRow::new(1, "alice"),
+            InsertExpressionRow::new(2, "bob"),
+        ])
+        .execute();
+
+    let ids: Vec<i32> = db
+        .select(rows.id)
+        .from(rows)
+        .r#where(is_null(not(eq(rows.id, 1))))
+        .all();
+    assert_eq!(ids, Vec::<i32>::new());
+
+    let ids: Vec<i32> = db
+        .select(rows.id)
+        .from(rows)
+        .r#where(eq(eq(rows.id, 1), is_null(rows.quantity)))
+        .all();
+    assert_eq!(ids, [1]);
 }

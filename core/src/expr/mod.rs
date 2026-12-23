@@ -69,6 +69,8 @@ mod logical;
 mod math;
 mod null;
 mod ops;
+#[doc(hidden)]
+pub use ops::{comparison_operand_sql, raw_operator_sql};
 mod primitives;
 mod seq;
 mod set;

@@ -24,6 +24,7 @@ use crate::sql::{SQL, Token};
 use crate::traits::SQLParam;
 use crate::types::{Compatible, DataType, Textual};
 
+use super::ops::comparison_operand_sql;
 use super::{AggregateKind, Expr, ExprSources, NonNull, Nullability, SQLExpr};
 use crate::scope::{Arg, ScopeOnly};
 
@@ -65,19 +66,42 @@ where
     R: ComparisonOperand<'a, V, L>,
     L::SQLType: Compatible<<R as ComparisonOperand<'a, V, L>>::SQLType>,
 {
-    let left_sql = operand_sql(left);
-    let right_sql = ComparisonOperand::into_comparison_sql(right);
+    let left_sql = left_operand_sql::<V, L, R>(left);
+    let right_sql = right_operand_sql(right);
 
     left_sql.push(operator).append(right_sql)
 }
 
+/// Renders an operand that is not compared with another value (`IS NULL`).
 #[inline]
 fn operand_sql<'a, V, T>(value: T) -> SQL<'a, V>
 where
     V: SQLParam + 'a,
     T: Expr<'a, V>,
 {
-    value.into_expr_sql()
+    comparison_operand_sql(value.into_expr_sql())
+}
+
+/// Renders the left side of a comparison with an `R`.
+#[inline]
+pub(super) fn left_operand_sql<'a, V, L, R>(left: L) -> SQL<'a, V>
+where
+    V: SQLParam + 'a,
+    L: Expr<'a, V>,
+    R: ComparisonOperand<'a, V, L>,
+{
+    comparison_operand_sql(left.into_expr_sql())
+}
+
+/// Renders the right side of a comparison with an `L`.
+#[inline]
+fn right_operand_sql<'a, V, L, R>(right: R) -> SQL<'a, V>
+where
+    V: SQLParam + 'a,
+    L: Expr<'a, V>,
+    R: ComparisonOperand<'a, V, L>,
+{
+    comparison_operand_sql(right.into_comparison_sql())
 }
 
 /// A value that can be the right-hand side of a comparison with `L`.
@@ -499,9 +523,9 @@ where
     <R as ComparisonOperand<'a, V, L>>::SQLType: Textual,
 {
     SQLExpr::new(
-        operand_sql(left)
+        left_operand_sql::<V, L, R>(left)
             .push(Token::LIKE)
-            .append(ComparisonOperand::into_comparison_sql(pattern)),
+            .append(right_operand_sql::<V, L, _>(pattern)),
     )
 }
 
@@ -546,10 +570,10 @@ where
     <R as ComparisonOperand<'a, V, L>>::SQLType: Textual,
 {
     SQLExpr::new(
-        operand_sql(left)
+        left_operand_sql::<V, L, R>(left)
             .push(Token::NOT)
             .push(Token::LIKE)
-            .append(ComparisonOperand::into_comparison_sql(pattern)),
+            .append(right_operand_sql::<V, L, _>(pattern)),
     )
 }
 
@@ -603,11 +627,11 @@ where
 {
     SQLExpr::new(
         SQL::from(Token::LPAREN)
-            .append(operand_sql(expr))
+            .append(left_operand_sql::<V, E, L>(expr))
             .push(Token::BETWEEN)
-            .append(ComparisonOperand::into_comparison_sql(low))
+            .append(right_operand_sql::<V, E, _>(low))
             .push(Token::AND)
-            .append(ComparisonOperand::into_comparison_sql(high))
+            .append(right_operand_sql::<V, E, _>(high))
             .push(Token::RPAREN),
     )
 }
@@ -656,12 +680,12 @@ where
 {
     SQLExpr::new(
         SQL::from(Token::LPAREN)
-            .append(operand_sql(expr))
+            .append(left_operand_sql::<V, E, L>(expr))
             .push(Token::NOT)
             .push(Token::BETWEEN)
-            .append(ComparisonOperand::into_comparison_sql(low))
+            .append(right_operand_sql::<V, E, _>(low))
             .push(Token::AND)
-            .append(ComparisonOperand::into_comparison_sql(high))
+            .append(right_operand_sql::<V, E, _>(high))
             .push(Token::RPAREN),
     )
 }
@@ -803,8 +827,8 @@ where
     R: ComparisonOperand<'a, V, L>,
     L::SQLType: Compatible<<R as ComparisonOperand<'a, V, L>>::SQLType>,
 {
-    let left = operand_sql(left);
-    let right = ComparisonOperand::into_comparison_sql(right);
+    let left = left_operand_sql::<V, L, R>(left);
+    let right = right_operand_sql::<V, L, _>(right);
     let sql = match V::DIALECT {
         Dialect::MySQL => SQL::from(Token::NOT)
             .push(Token::LPAREN)
@@ -867,8 +891,8 @@ where
     R: ComparisonOperand<'a, V, L>,
     L::SQLType: Compatible<<R as ComparisonOperand<'a, V, L>>::SQLType>,
 {
-    let left = operand_sql(left);
-    let right = ComparisonOperand::into_comparison_sql(right);
+    let left = left_operand_sql::<V, L, R>(left);
+    let right = right_operand_sql::<V, L, _>(right);
     let sql = match V::DIALECT {
         Dialect::MySQL => left.append(SQL::raw("<=>")).append(right),
         Dialect::SQLite | Dialect::PostgreSQL => left

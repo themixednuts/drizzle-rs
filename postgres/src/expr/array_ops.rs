@@ -4,9 +4,11 @@
 use crate::prelude::*;
 use crate::values::PostgresValue;
 use drizzle_core::ToSQL;
-use drizzle_core::expr::{AggregateKind, Expr, ExprSources, NonNull, SQLExpr, Scalar};
+use drizzle_core::expr::{
+    AggregateKind, Expr, ExprSources, NonNull, SQLExpr, Scalar, raw_operator_sql,
+};
 use drizzle_core::scope::Arg;
-use drizzle_core::sql::{SQL, SQLChunk};
+use drizzle_core::sql::SQL;
 use drizzle_types::postgres::types::{Any, Boolean};
 use drizzle_types::{Array, Compatible, DataType, Placeholder};
 
@@ -142,11 +144,7 @@ where
     R: Expr<'a, PostgresValue<'a>>,
     L::SQLType: ArrayOperand<R::SQLType>,
 {
-    SQLExpr::new(
-        left.to_sql()
-            .push(SQLChunk::Raw("@>".into()))
-            .append(right.to_sql()),
-    )
+    SQLExpr::new(raw_operator_sql(left.to_sql(), "@>", right.to_sql()))
 }
 
 /// Tests whether every element of the left array is in the right array (`<@`).
@@ -184,11 +182,7 @@ where
     R: Expr<'a, PostgresValue<'a>>,
     L::SQLType: ArrayOperand<R::SQLType>,
 {
-    SQLExpr::new(
-        left.to_sql()
-            .push(SQLChunk::Raw("<@".into()))
-            .append(right.to_sql()),
-    )
+    SQLExpr::new(raw_operator_sql(left.to_sql(), "<@", right.to_sql()))
 }
 
 /// Tests whether two arrays share at least one element (`&&`).
@@ -226,11 +220,7 @@ where
     R: Expr<'a, PostgresValue<'a>>,
     L::SQLType: ArrayOperand<R::SQLType>,
 {
-    SQLExpr::new(
-        left.to_sql()
-            .push(SQLChunk::Raw("&&".into()))
-            .append(right.to_sql()),
-    )
+    SQLExpr::new(raw_operator_sql(left.to_sql(), "&&", right.to_sql()))
 }
 
 /// Method forms of the array operators, available on every `PostgreSQL` expression.

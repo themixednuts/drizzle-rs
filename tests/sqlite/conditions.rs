@@ -471,3 +471,64 @@ fn test_condition_edge_cases(db: &mut TestDb<SimpleSchema>) {
         .all();
     assert_eq!(result.len(), 1);
 }
+
+#[SQLiteTable]
+struct Flag {
+    #[column(primary)]
+    id: i32,
+    note: Option<String>,
+    on: bool,
+}
+
+#[derive(SQLiteSchema)]
+struct FlagSchema {
+    flag: Flag,
+}
+
+/// A condition compared with something stays one operand: `NOT x IS NULL`
+/// means `NOT (x IS NULL)`, which matches the opposite rows.
+#[drizzle::test]
+fn a_condition_can_be_an_operand(db: &mut TestDb<FlagSchema>) {
+    let FlagSchema { flag } = schema;
+    db.insert(flag)
+        .values([
+            InsertFlag::new(true).with_id(1),
+            InsertFlag::new(false).with_id(2),
+        ])
+        .execute();
+    db.insert(flag)
+        .values([InsertFlag::new(true).with_id(3).with_note("set")])
+        .execute();
+
+    let ids: Vec<i32> = db
+        .select(flag.id)
+        .from(flag)
+        .r#where(is_null(not(flag.on)))
+        .all();
+    assert_eq!(ids, Vec::<i32>::new());
+
+    let ids: Vec<i32> = db
+        .select(flag.id)
+        .from(flag)
+        .r#where(eq(flag.on, is_null(flag.note)))
+        .all();
+    assert_eq!(ids, [1]);
+
+    let ids: Vec<i32> = db
+        .select(flag.id)
+        .from(flag)
+        .r#where(eq(is_null(flag.note), eq(flag.on, false)))
+        .order_by(flag.id)
+        .all();
+    assert_eq!(ids, [2, 3]);
+
+    let ids: Vec<i32> = db
+        .select(flag.id)
+        .from(flag)
+        .r#where(in_array(not(flag.on), [true]))
+        .all();
+    assert_eq!(ids, [2]);
+
+    let deleted = db.delete(flag).r#where(is_null(not(flag.on))).execute();
+    assert_eq!(deleted, 0);
+}
