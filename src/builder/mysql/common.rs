@@ -133,6 +133,14 @@ where
     type Sources = Builder::Sources;
 }
 
+impl<Runner, Schema, Builder, State> drizzle_core::expr::HasAggStatus
+    for DrizzleBuilder<'_, Runner, Schema, Builder, State>
+where
+    Builder: drizzle_core::expr::HasAggStatus,
+{
+    type Status = Builder::Status;
+}
+
 impl<Runner, Schema, Builder, State> drizzle_core::ExprValueType
     for DrizzleBuilder<'_, Runner, Schema, Builder, State>
 where

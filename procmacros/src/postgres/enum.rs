@@ -1061,6 +1061,10 @@ pub fn generate_enum_impl(
             impl #core_expr::ExprSources for #name {
                 type Sources = ();
             }
+
+            impl #core_expr::HasAggStatus for #name {
+                type Status = #core_expr::AllScalar;
+            }
         }
     } else {
         quote! {}

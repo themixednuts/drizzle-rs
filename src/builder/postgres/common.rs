@@ -177,6 +177,14 @@ where
     type Sources = T::Sources;
 }
 
+impl<Runner, S, T, State> drizzle_core::expr::HasAggStatus
+    for DrizzleBuilder<'_, Runner, S, T, State>
+where
+    T: drizzle_core::expr::HasAggStatus,
+{
+    type Status = T::Status;
+}
+
 impl<Runner, S, T, State> drizzle_core::ExprValueType for DrizzleBuilder<'_, Runner, S, T, State>
 where
     T: drizzle_core::ExprValueType,

@@ -141,6 +141,10 @@ pub fn generate_enum_impl(
             impl drizzle::core::expr::ExprSources for #name {
                 type Sources = ();
             }
+
+            impl drizzle::core::expr::HasAggStatus for #name {
+                type Status = drizzle::core::expr::AllScalar;
+            }
         }
     } else {
         quote! {}

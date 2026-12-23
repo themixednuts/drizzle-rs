@@ -100,6 +100,10 @@ impl<T> ExprSources for PgArray<T> {
     type Sources = ();
 }
 
+impl<T> drizzle_core::expr::HasAggStatus for PgArray<T> {
+    type Status = drizzle_core::expr::AllScalar;
+}
+
 impl<'a, T> Expr<'a, PostgresValue<'a>> for PgArray<T>
 where
     T: Expr<'a, PostgresValue<'a>> + Into<PostgresValue<'a>> + Clone,

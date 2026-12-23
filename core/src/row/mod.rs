@@ -22,8 +22,8 @@
 //!
 //! - [`MarkerScopeValidFor`]: every table the query reads was added with
 //!   `.from(...)` or a join (see [`crate::scope`]).
-//! - [`MarkerAggValidFor`]: with GROUP BY, every non-aggregate selected
-//!   column is grouped.
+//! - [`MarkerAggValidFor`]: with GROUP BY, or next to an aggregate, every
+//!   plain column selected is grouped.
 //! - [`MarkerColumnCountValid`]: the decode target matches the selected
 //!   columns, with `Option` wherever an outer join can produce NULL.
 //! - [`StrictDecodeMarker`]: a raw `sql!` projection has an explicit type.
@@ -281,61 +281,6 @@ where
 }
 
 // =============================================================================
-// Aggregate status validation for SELECT lists
-// =============================================================================
-
-/// Combined aggregate status of a tuple of expressions.
-///
-/// A 1-tuple has its element's status. Longer tuples fold the statuses with
-/// [`CombineAggStatus`](crate::expr::CombineAggStatus).
-pub trait AggStatus {
-    /// The combined status.
-    type Status;
-}
-
-// 1-tuple base case
-impl<E: crate::expr::HasAggStatus> AggStatus for (E,) {
-    type Status = E::Status;
-}
-
-// Generate AggStatus for 2..N tuples.
-// The `with_col_sizes_*` macros call this incrementally as:
-//   callback!(T0; 0)  callback!(T0, T1; 0, 1)  callback!(T0, T1, T2; 0, 1, 2)  ...
-// We skip the 1-tuple (handled above) and implement 2+ tuples.
-macro_rules! impl_tuple_agg_status {
-    // 1-tuple: skip (already implemented above)
-    ($E0:ident; $i0:tt) => {};
-    // 2-tuple
-    ($E0:ident, $E1:ident; $i0:tt, $i1:tt) => {
-        impl<$E0, $E1> AggStatus for ($E0, $E1)
-        where
-            $E0: crate::expr::HasAggStatus,
-            $E1: crate::expr::HasAggStatus,
-            <$E0 as crate::expr::HasAggStatus>::Status:
-                crate::expr::CombineAggStatus<<$E1 as crate::expr::HasAggStatus>::Status>,
-        {
-            type Status = <<$E0 as crate::expr::HasAggStatus>::Status as
-                crate::expr::CombineAggStatus<<$E1 as crate::expr::HasAggStatus>::Status>>::Output;
-        }
-    };
-    // 3+ tuples: fold head element's status with the rest-tuple's status
-    ($E0:ident, $E1:ident, $($rest:ident),+; $i0:tt, $i1:tt, $($ri:tt),+) => {
-        impl<$E0, $E1, $($rest),+> AggStatus for ($E0, $E1, $($rest),+)
-        where
-            $E0: crate::expr::HasAggStatus,
-            ($E1, $($rest),+): AggStatus,
-            <$E0 as crate::expr::HasAggStatus>::Status:
-                crate::expr::CombineAggStatus<<($E1, $($rest),+) as AggStatus>::Status>,
-        {
-            type Status = <<$E0 as crate::expr::HasAggStatus>::Status as
-                crate::expr::CombineAggStatus<<($E1, $($rest),+) as AggStatus>::Status>>::Output;
-        }
-    };
-}
-
-with_col_sizes!(impl_tuple_agg_status);
-
-// =============================================================================
 // GROUP BY column tracking
 // =============================================================================
 
@@ -439,6 +384,10 @@ pub struct ScalarCheck<W>(core::marker::PhantomData<W>);
 /// table's primary key (functional dependency).
 pub struct PkDependent;
 
+/// GROUP BY proof: the scalar expression reads no column of the query, as `W`
+/// proves, so it has one value for every row.
+pub struct ConstantCheck<W>(core::marker::PhantomData<W>);
+
 // 1-tuple
 impl<E, Grouped, Proof> ScalarColumnsIn<Grouped, (Proof,)> for (E,) where
     E: SingleColGroupCheck<Grouped, Proof>
@@ -518,6 +467,15 @@ where
 {
 }
 
+// Scalar expressions next to an aggregate without GROUP BY → fine as long as
+// they read no column, that is, when their sources resolve in an empty scope.
+impl<E, W> SingleColGroupCheck<(), ConstantCheck<W>> for E
+where
+    E: crate::expr::HasAggStatus<Status = crate::expr::AllScalar> + crate::expr::ExprSources,
+    E::Sources: crate::scope::SourcesIn<Nil, W>,
+{
+}
+
 // N-tuple: check head element, recurse on tail
 // Uses (HeadProof, TailProof) witness structure, like ListIncludes.
 
@@ -547,16 +505,7 @@ macro_rules! impl_scalar_columns_in {
     };
 }
 
-with_col_sizes_8!(impl_scalar_columns_in);
-
-#[cfg(any(
-    feature = "col16",
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_16!(impl_scalar_columns_in);
+with_col_sizes!(impl_scalar_columns_in);
 
 // =============================================================================
 // MarkerAggValidFor — top-level bound on terminal methods
@@ -566,7 +515,10 @@ with_col_sizes_16!(impl_scalar_columns_in);
 ///
 /// `.all()`, `.get()` and `.rows()` require this bound.
 ///
-/// - `Grouped = ()` (no GROUP BY): any mix of columns is accepted.
+/// - `Grouped = ()` (no GROUP BY): an explicit SELECT list with an aggregate
+///   collapses to one row, so its other expressions must be aggregates too, or
+///   read no column of the query (constants, raw SQL, uncorrelated
+///   subqueries). A list without aggregates is always accepted.
 /// - `Grouped = Cons<...>`: each non-aggregate column of an explicit SELECT
 ///   list must be in the list.
 /// - `Grouped = PkGroup<T>`: each non-aggregate column must belong to `T`.
@@ -578,8 +530,43 @@ with_col_sizes_16!(impl_scalar_columns_in);
 )]
 pub trait MarkerAggValidFor<Grouped, Proof = ()> {}
 
-// No GROUP BY (Grouped = ()) → always valid, any mix is fine
-impl<Mk> MarkerAggValidFor<()> for Mk {}
+// A statement without a SELECT list, such as DELETE, has nothing to group.
+impl MarkerAggValidFor<()> for () {}
+
+// No GROUP BY: only an explicit SELECT list can be checked.
+impl<Scope, Used> MarkerAggValidFor<()> for Scoped<SelectStar, Scope, Used> {}
+
+impl<Scope, Used> MarkerAggValidFor<()> for Scoped<SelectExpr, Scope, Used> {}
+
+impl<Scope, Used, R> MarkerAggValidFor<()> for Scoped<SelectAs<R>, Scope, Used> {}
+
+impl<Scope, Used, Cols, Proof> MarkerAggValidFor<(), Proof>
+    for Scoped<SelectCols<Cols>, Scope, Used>
+where
+    Cols: crate::expr::HasAggStatus,
+    Cols::Status: UngroupedList<Cols, Proof>,
+{
+}
+
+/// A SELECT list `Cols` whose combined aggregate status is `Self` is valid
+/// without GROUP BY.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "aggregates and plain columns are selected together without GROUP BY",
+    label = "this query mixes aggregated and ungrouped columns",
+    note = "add the plain columns to `.group_by(...)`, or wrap them in an aggregate such as \
+            `max(...)`"
+)]
+pub trait UngroupedList<Cols, Proof> {}
+
+impl<Cols> UngroupedList<Cols, ()> for crate::expr::AllScalar {}
+
+impl<Cols> UngroupedList<Cols, ()> for crate::expr::AllAgg {}
+
+impl<Cols, Proof> UngroupedList<Cols, Proof> for crate::expr::MixedAgg where
+    Cols: ScalarColumnsIn<(), Proof>
+{
+}
 
 // SelectStar with GROUP BY: can't check at compile time, always passes
 impl<Scope, Used, Head, Tail> MarkerAggValidFor<Cons<Head, Tail>>
@@ -1168,6 +1155,42 @@ pub trait DecodeSelectedRef<RowRef, R> {
     /// Returns an error if the row cannot be decoded into the expected type
     /// (missing columns, type mismatch, or downstream conversion failure).
     fn decode(row: RowRef) -> Result<R, DrizzleError>;
+}
+
+/// A query whose rows can be decoded into `R`: every compile-time check that
+/// `.all()`, `.get()` and `.rows()` make, in one bound.
+///
+/// - [`MarkerScopeValidFor`]: every column read belongs to a table in the
+///   `FROM`/`JOIN` list.
+/// - [`MarkerAggValidFor`]: no selected column is left ungrouped.
+/// - [`StrictDecodeMarker`]: the selection says how to decode it.
+/// - [`MarkerColumnCountValid`]: `R` matches the selected columns.
+///
+/// `Inferred` is the row type the query infers and `Proof` a witness the
+/// compiler infers. Implemented for every select marker that passes.
+#[doc(hidden)]
+pub trait DecodeQuery<RowRef, Inferred, R, Grouped, Proof>: DecodeSelectedRef<RowRef, R> {}
+
+impl<Mk, RowRef, Inferred, R, Grouped, ScopeProof, AggProof>
+    DecodeQuery<RowRef, Inferred, R, Grouped, (ScopeProof, AggProof)> for Mk
+where
+    RowRef: core::ops::Deref,
+    Mk: DecodeSelectedRef<RowRef, R>
+        + MarkerScopeValidFor<ScopeProof>
+        + StrictDecodeMarker
+        + MarkerColumnCountValid<RowRef::Target, Inferred, R, ScopeProof>
+        + MarkerAggValidFor<Grouped, AggProof>,
+{
+}
+
+/// The part of [`DecodeQuery`] that does not depend on how rows decode, for
+/// drivers that decode rows with serde.
+#[doc(hidden)]
+pub trait CheckedQuery<Grouped, Proof> {}
+
+impl<Mk, Grouped, ScopeProof, AggProof> CheckedQuery<Grouped, (ScopeProof, AggProof)> for Mk where
+    Mk: MarkerScopeValidFor<ScopeProof> + MarkerAggValidFor<Grouped, AggProof>
+{
 }
 
 impl<RowRef, R> DecodeSelectedRef<RowRef, R> for SelectAs<R>

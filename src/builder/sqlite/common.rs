@@ -905,6 +905,14 @@ where
     type Sources = T::Sources;
 }
 
+impl<Runner, S, T, State> drizzle_core::expr::HasAggStatus
+    for DrizzleBuilder<'_, Runner, S, T, State>
+where
+    T: drizzle_core::expr::HasAggStatus,
+{
+    type Status = T::Status;
+}
+
 impl<Runner, S, T, State> drizzle_core::ExprValueType for DrizzleBuilder<'_, Runner, S, T, State>
 where
     T: drizzle_core::ExprValueType,
@@ -1235,7 +1243,7 @@ macro_rules! impl_select_methods {
         /// # let _ = (&users, &posts, &comments);
         /// let query = db.select(users.name).from(users).limit(2);
         /// assert_eq!(query.to_sql().sql(), r#"SELECT "users"."name" FROM "users" LIMIT 2"#);
-        /// assert_eq!(query.all::<String, _, _>()?.len(), 2);
+        /// assert_eq!(query.all::<String, _>()?.len(), 2);
         /// # Ok(())
         /// # }
         /// # #[cfg(not(feature = "rusqlite"))]

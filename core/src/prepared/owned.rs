@@ -80,6 +80,7 @@ impl<V: SQLParam> OwnedPreparedStatement<V> {
             param_binds,
             |p| p.placeholder.name,
             |p| p.value.as_ref(), // OwnedParam can store values
+            Clone::clone,
         )?;
 
         Ok((self.sql.as_str(), bound_params.into_iter()))

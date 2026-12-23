@@ -75,15 +75,17 @@ impl<V: SQLParam> core::fmt::Display for PreparedStatement<'_, V> {
 }
 
 /// Matches `param_binds` to `params` and returns the values to send, in
-/// order. See [`PreparedStatement::bind`] for the errors.
-pub(crate) fn bind_values_internal<'a, V, T, P>(
-    params: &[P],
+/// order. `embed` turns a value stored in the statement into one to send. See
+/// [`PreparedStatement::bind`] for the errors.
+pub(crate) fn bind_values_internal<'a, 'p, V, S: 'p, T, P>(
+    params: &'p [P],
     param_binds: impl IntoIterator<Item = ParamBind<'a, T>>,
     param_name_fn: impl Fn(&P) -> Option<&str>,
-    param_value_fn: impl Fn(&P) -> Option<&V>,
+    param_value_fn: impl Fn(&'p P) -> Option<&'p S>,
+    embed: impl Fn(&'p S) -> V,
 ) -> crate::error::Result<SmallVec<[V; 8]>>
 where
-    V: SQLParam + Clone,
+    V: SQLParam,
     T: SQLParam + Into<V>,
 {
     #[cfg(feature = "profiling")]
@@ -184,7 +186,7 @@ where
         // For parameters, prioritize internal values first, then external bindings
         if let Some(value) = param_value_fn(param) {
             // Use internal parameter value (from prepared statement)
-            bound_params.push(value.clone());
+            bound_params.push(embed(value));
         } else if let Some(name) = param_name_fn(param) {
             // If no internal value, try external binding for named parameters
             if !name.is_empty() {
@@ -244,10 +246,34 @@ impl<'a, V: SQLParam> PreparedStatement<'a, V> {
             &self.params,
             param_binds,
             |p| p.placeholder.name,
-            |p| p.value.as_ref().map(core::convert::AsRef::as_ref),
+            |p| p.value.as_deref(),
+            Clone::clone,
         )?;
 
         Ok((self.sql.as_str(), bound_params.into_iter()))
+    }
+
+    /// Binds like [`bind`](Self::bind), with values that need to live only as
+    /// long as this call: `embed` lends each value stored in the statement.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`bind`](Self::bind).
+    #[doc(hidden)]
+    pub fn bind_with<'b, W: SQLParam>(
+        &'b self,
+        param_binds: impl IntoIterator<Item = ParamBind<'b, W>>,
+        embed: impl Fn(&'b V) -> W,
+    ) -> crate::error::Result<(&'b str, SmallVec<[W; 8]>)> {
+        let bound_params = bind_values_internal(
+            &self.params,
+            param_binds,
+            |p| p.placeholder.name,
+            |p| p.value.as_deref(),
+            embed,
+        )?;
+
+        Ok((self.sql.as_str(), bound_params))
     }
 
     /// Returns the SQL text, with the dialect's placeholders.

@@ -117,6 +117,10 @@ impl<T> crate::expr::ExprSources for Json<T> {
     type Sources = ();
 }
 
+impl<T> crate::expr::HasAggStatus for Json<T> {
+    type Status = crate::expr::AllScalar;
+}
+
 impl<T> From<T> for Json<T> {
     #[inline]
     fn from(value: T) -> Self {

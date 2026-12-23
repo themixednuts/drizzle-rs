@@ -17,7 +17,7 @@ use crate::sql::SQL;
 use crate::traits::{SQLBytes, SQLParam};
 use crate::types::DataType;
 
-use super::{Expr, ExprSources, NonNull, Null, Nullability, Scalar};
+use super::{AllScalar, Expr, ExprSources, HasAggStatus, NonNull, Null, Nullability, Scalar};
 
 // =============================================================================
 // Integer Types
@@ -376,6 +376,10 @@ impl<T: ExprSources> ExprSources for Option<T> {
     type Sources = T::Sources;
 }
 
+impl<T: HasAggStatus> HasAggStatus for Option<T> {
+    type Status = T::Status;
+}
+
 impl<'a, V, T> Expr<'a, V> for Option<T>
 where
     V: SQLParam + 'a,
@@ -477,6 +481,21 @@ where
 
 // Lets a date or time value stand where an expression goes (`eq(col, value)`,
 // `gt(col, value)`), typed as the SQL type its dialect stores it as.
+/// A bound value or raw SQL: reads no column, and has one value for every row.
+macro_rules! impl_literal {
+    ($($(#[$meta:meta])* [$($generics:tt)*] $ty:ty;)+) => {$(
+        $(#[$meta])*
+        impl<$($generics)*> ExprSources for $ty {
+            type Sources = ();
+        }
+
+        $(#[$meta])*
+        impl<$($generics)*> HasAggStatus for $ty {
+            type Status = AllScalar;
+        }
+    )+};
+}
+
 #[cfg(any(feature = "chrono", feature = "time", feature = "jiff"))]
 macro_rules! impl_value_expr {
     ($($ty:ty),+ $(,)?) => {$(
@@ -490,9 +509,7 @@ macro_rules! impl_value_expr {
             type Aggregate = Scalar;
         }
 
-        impl ExprSources for $ty {
-            type Sources = ();
-        }
+        impl_literal! { [] $ty; }
     )+};
 }
 
@@ -537,131 +554,43 @@ where
     type Aggregate = Scalar;
 }
 
-// Literals and raw SQL read no source.
-impl ExprSources for i8 {
-    type Sources = ();
-}
-
-impl ExprSources for i16 {
-    type Sources = ();
-}
-
-impl ExprSources for i32 {
-    type Sources = ();
-}
-
-impl ExprSources for i64 {
-    type Sources = ();
-}
-
-impl ExprSources for isize {
-    type Sources = ();
-}
-
-impl ExprSources for u8 {
-    type Sources = ();
-}
-
-impl ExprSources for u16 {
-    type Sources = ();
-}
-
-impl ExprSources for u32 {
-    type Sources = ();
-}
-
-impl ExprSources for u64 {
-    type Sources = ();
-}
-
-impl ExprSources for usize {
-    type Sources = ();
-}
-
-impl ExprSources for f32 {
-    type Sources = ();
-}
-
-impl ExprSources for f64 {
-    type Sources = ();
-}
-
-impl ExprSources for bool {
-    type Sources = ();
-}
-
-impl ExprSources for &str {
-    type Sources = ();
-}
-
-impl ExprSources for String {
-    type Sources = ();
-}
-
-#[cfg(feature = "compact-str")]
-impl ExprSources for compact_str::CompactString {
-    type Sources = ();
-}
-
-#[cfg(feature = "bytes")]
-impl ExprSources for bytes::Bytes {
-    type Sources = ();
-}
-
-#[cfg(feature = "bytes")]
-impl ExprSources for bytes::BytesMut {
-    type Sources = ();
-}
-
-#[cfg(feature = "arrayvec")]
-impl<const N: usize> ExprSources for arrayvec::ArrayString<N> {
-    type Sources = ();
-}
-
-#[cfg(feature = "arrayvec")]
-impl<const N: usize> ExprSources for arrayvec::ArrayVec<u8, N> {
-    type Sources = ();
-}
-
-#[cfg(feature = "smallvec-types")]
-impl<const N: usize> ExprSources for smallvec::SmallVec<[u8; N]> {
-    type Sources = ();
-}
-
-impl<const N: usize> ExprSources for [char; N] {
-    type Sources = ();
-}
-
-impl ExprSources for &[u8] {
-    type Sources = ();
-}
-
-impl<const N: usize> ExprSources for [u8; N] {
-    type Sources = ();
-}
-
-impl ExprSources for Vec<u8> {
-    type Sources = ();
-}
-
-impl ExprSources for Cow<'_, [u8]> {
-    type Sources = ();
-}
-
-impl ExprSources for SQLBytes<'_> {
-    type Sources = ();
-}
-
-#[cfg(feature = "uuid")]
-impl ExprSources for uuid::Uuid {
-    type Sources = ();
-}
-
-#[cfg(feature = "rust-decimal")]
-impl ExprSources for rust_decimal::Decimal {
-    type Sources = ();
-}
-
-impl<V: SQLParam> ExprSources for crate::sql::SQL<'_, V> {
-    type Sources = ();
+impl_literal! {
+    [] i8;
+    [] i16;
+    [] i32;
+    [] i64;
+    [] isize;
+    [] u8;
+    [] u16;
+    [] u32;
+    [] u64;
+    [] usize;
+    [] f32;
+    [] f64;
+    [] bool;
+    [] &str;
+    [] String;
+    #[cfg(feature = "compact-str")]
+    [] compact_str::CompactString;
+    #[cfg(feature = "bytes")]
+    [] bytes::Bytes;
+    #[cfg(feature = "bytes")]
+    [] bytes::BytesMut;
+    #[cfg(feature = "arrayvec")]
+    [const N: usize] arrayvec::ArrayString<N>;
+    #[cfg(feature = "arrayvec")]
+    [const N: usize] arrayvec::ArrayVec<u8, N>;
+    #[cfg(feature = "smallvec-types")]
+    [const N: usize] smallvec::SmallVec<[u8; N]>;
+    [const N: usize] [char; N];
+    [] &[u8];
+    [const N: usize] [u8; N];
+    [] Vec<u8>;
+    [] Cow<'_, [u8]>;
+    [] SQLBytes<'_>;
+    #[cfg(feature = "uuid")]
+    [] uuid::Uuid;
+    #[cfg(feature = "rust-decimal")]
+    [] rust_decimal::Decimal;
+    [V: SQLParam] crate::sql::SQL<'_, V>;
 }

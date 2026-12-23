@@ -50,7 +50,7 @@
 //!   ([`scope`], [`MarkerScopeValidFor`]);
 //! - decodes a column from the nullable side of an outer join as `T`
 //!   instead of `Option<T>` ([`MarkerColumnCountValid`]);
-//! - selects a non-aggregate column that is not in GROUP BY
+//! - selects a plain column next to an aggregate without grouping it
 //!   ([`MarkerAggValidFor`]);
 //! - calls a clause out of order, such as `.r#where(...)` after
 //!   `.limit(...)` ([`ClauseAllowed`]);

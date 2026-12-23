@@ -235,9 +235,8 @@ impl<Lhs, Rhs, Op, D, SQLType, Nullable> super::HasAggStatus
 where
     Lhs: super::HasAggStatus,
     Rhs: super::HasAggStatus,
-    Lhs::Status: super::CombineAggStatus<Rhs::Status>,
 {
-    type Status = <Lhs::Status as super::CombineAggStatus<Rhs::Status>>::Output;
+    type Status = <Lhs::Status as super::AggStatus>::Combine<Rhs::Status>;
 }
 
 impl<Lhs, Rhs, Op, D, SQLType, Nullable> ArithmeticRhs<D>

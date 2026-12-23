@@ -221,8 +221,16 @@ impl crate::expr::ExprSources for Placeholder {
     type Sources = ();
 }
 
+impl crate::expr::HasAggStatus for Placeholder {
+    type Status = crate::expr::AllScalar;
+}
+
 impl<T: DataType, N: Nullability> crate::expr::ExprSources for TypedPlaceholder<T, N> {
     type Sources = ();
+}
+
+impl<T: DataType, N: Nullability> crate::expr::HasAggStatus for TypedPlaceholder<T, N> {
+    type Status = crate::expr::AllScalar;
 }
 
 impl<'a, V: SQLParam + 'a> Expr<'a, V> for Placeholder {
