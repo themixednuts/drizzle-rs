@@ -2,8 +2,8 @@
 
 use core::marker::PhantomData;
 
-use crate::drizzle_pg_builder_join_impl;
 use crate::drizzle_pg_builder_join_using_impl;
+use crate::{drizzle_builder_join_impl, drizzle_builder_lateral_join_impl};
 use drizzle_core::traits::{SQLModel, SQLTable, ToSQL};
 use drizzle_core::{ConflictTarget, NamedConstraint};
 use drizzle_postgres::builder::{
@@ -103,11 +103,7 @@ impl<'a, 'b, Runner, Schema, Table> DrizzleOnConflictBuilder<'a, 'b, Runner, Sch
         InsertBuilder<'b, Schema, InsertOnConflictSet, Table>,
         InsertOnConflictSet,
     > {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.do_nothing(),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.do_nothing())
     }
 
     /// Updates the existing row instead: `ON CONFLICT (target) DO UPDATE SET ...`.
@@ -124,11 +120,27 @@ impl<'a, 'b, Runner, Schema, Table> DrizzleOnConflictBuilder<'a, 'b, Runner, Sch
         InsertBuilder<'b, Schema, InsertDoUpdateSet, Table>,
         InsertDoUpdateSet,
     > {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.do_update(set),
+        DrizzleBuilder::new(self.runner, self.builder.do_update(set))
+    }
+}
+
+impl<'a, Runner, Schema, Builder, State> DrizzleBuilder<'a, Runner, Schema, Builder, State> {
+    #[inline]
+    pub(crate) const fn new(runner: Runner, builder: Builder) -> Self {
+        Self {
+            runner,
+            builder,
             state: PhantomData,
         }
+    }
+
+    /// Applies one clause to the dialect builder, keeping the runner.
+    #[inline]
+    pub(crate) fn map<Next, NextState>(
+        self,
+        clause: impl FnOnce(Builder) -> Next,
+    ) -> DrizzleBuilder<'a, Runner, Schema, Next, NextState> {
+        DrizzleBuilder::new(self.runner, clause(self.builder))
     }
 }
 
@@ -190,12 +202,7 @@ impl<'d, 'a, Runner, Schema>
     where
         T: ToSQL<'a, PostgresValue<'a>> + drizzle_core::IntoSelectTarget,
     {
-        let builder = self.builder.select(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select(query))
     }
 
     /// Starts the `SELECT DISTINCT` that follows the `WITH` clause.
@@ -213,12 +220,7 @@ impl<'d, 'a, Runner, Schema>
     where
         T: ToSQL<'a, PostgresValue<'a>> + drizzle_core::IntoSelectTarget,
     {
-        let builder = self.builder.select_distinct(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select_distinct(query))
     }
 
     /// Starts the `SELECT DISTINCT ON (on) ...` that follows the `WITH` clause.
@@ -228,7 +230,7 @@ impl<'d, 'a, Runner, Schema>
         on: On,
         columns: Columns,
     ) -> DrizzleBuilder<
-        'a,
+        'd,
         Runner,
         Schema,
         SelectBuilder<'a, Schema, builder::select::SelectInitial, (), Columns::Marker>,
@@ -238,12 +240,7 @@ impl<'d, 'a, Runner, Schema>
         On: ToSQL<'a, PostgresValue<'a>>,
         Columns: ToSQL<'a, PostgresValue<'a>> + drizzle_core::IntoSelectTarget,
     {
-        let builder = self.builder.select_distinct_on(on, columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select_distinct_on(on, columns))
     }
 
     /// Adds another common table expression to the `WITH` clause.
@@ -252,12 +249,7 @@ impl<'d, 'a, Runner, Schema>
     where
         C: builder::CTEDefinition<'a>,
     {
-        let builder = self.builder.with(cte);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.with(cte))
     }
 }
 
@@ -297,12 +289,7 @@ impl<'d, 'a, Runner, Schema, M>
         T: ToSQL<'a, PostgresValue<'a>> + drizzle_core::ScopeEntry,
         M: drizzle_core::ResolveRow<T>,
     {
-        let builder = self.builder.from(table);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.from(table))
     }
 }
 
@@ -339,8 +326,7 @@ macro_rules! impl_select_methods {
             E: drizzle_core::expr::Expr<'a, PostgresValue<'a>>,
             E::SQLType: drizzle_core::types::BooleanLike,
         {
-            let builder = self.builder.r#where(condition);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.r#where(condition))
         }
     };
 
@@ -357,8 +343,7 @@ macro_rules! impl_select_methods {
             M: drizzle_core::HasScope,
             Gr: drizzle_core::IntoGroupBy<'a, PostgresValue<'a>>,
         {
-            let builder = self.builder.group_by(columns);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.group_by(columns))
         }
     };
 
@@ -373,8 +358,7 @@ macro_rules! impl_select_methods {
             E: drizzle_core::expr::Expr<'a, PostgresValue<'a>>,
             E::SQLType: drizzle_core::types::BooleanLike,
         {
-            let builder = self.builder.having(condition);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.having(condition))
         }
     };
 
@@ -391,8 +375,7 @@ macro_rules! impl_select_methods {
             M: drizzle_core::HasScope,
             TOrderBy: drizzle_core::traits::ToSQL<'a, PostgresValue<'a>> + drizzle_core::expr::ExprSources,
         {
-            let builder = self.builder.order_by(expressions);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.order_by(expressions))
         }
     };
 
@@ -406,8 +389,7 @@ macro_rules! impl_select_methods {
         where
             TOrderBy: drizzle_core::traits::ToSQL<'a, PostgresValue<'a>>,
         {
-            let builder = self.builder.order_by(expressions);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.order_by(expressions))
         }
     };
 
@@ -423,8 +405,7 @@ macro_rules! impl_select_methods {
         where
             P: drizzle_core::PaginationArg<'a, PostgresValue<'a>>,
         {
-            let builder = self.builder.limit(limit);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.limit(limit))
         }
     };
 
@@ -437,8 +418,7 @@ macro_rules! impl_select_methods {
         where
             P: drizzle_core::PaginationArg<'a, PostgresValue<'a>>,
         {
-            let builder = self.builder.offset(offset);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.offset(offset))
         }
     };
 
@@ -472,11 +452,11 @@ macro_rules! impl_select_methods {
         where
             M: drizzle_core::JoinStep<R, J::JoinedTable, drizzle_core::InnerJoin, J::OnSources>,
         {
-            let builder = self.builder.join(arg);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.join(arg))
         }
 
-        crate::drizzle_pg_builder_join_impl!();
+        crate::drizzle_builder_join_impl!(drizzle_postgres);
+        crate::drizzle_builder_lateral_join_impl!();
         crate::drizzle_pg_builder_join_using_impl!();
 
         /// Adds a `CROSS JOIN`: every row paired with every row of `arg`, with no
@@ -503,8 +483,7 @@ macro_rules! impl_select_methods {
         where
             M: drizzle_core::JoinStep<R, Arg::JoinedTable, drizzle_core::InnerJoin, Arg::OnSources>,
         {
-            let builder = self.builder.cross_join(arg);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.cross_join(arg))
         }
     };
 }
@@ -572,11 +551,7 @@ impl<Runner, Schema, State, T, M, R, G>
     where
         State: drizzle_postgres::builder::ExecutableState,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.comment(text),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.comment(text))
     }
 
     /// Adds a key-value [sqlcommenter](https://google.github.io/sqlcommenter/)
@@ -590,11 +565,7 @@ impl<Runner, Schema, State, T, M, R, G>
         K: AsRef<str>,
         V: AsRef<str>,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.comment_tags(pairs),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.comment_tags(pairs))
     }
 }
 
@@ -633,11 +604,7 @@ where
     where
         M: drizzle_core::SetOperand<M2>,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.union(other),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.union(other))
     }
 
     /// Combines this query's rows with `other`'s, keeping duplicates
@@ -663,11 +630,7 @@ where
     where
         M: drizzle_core::SetOperand<M2>,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.union_all(other),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.union_all(other))
     }
 
     /// Keeps only rows that `other` also returns (`INTERSECT`).
@@ -692,11 +655,7 @@ where
     where
         M: drizzle_core::SetOperand<M2>,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.intersect(other),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.intersect(other))
     }
 
     /// Keeps rows that `other` also returns, with duplicates (`INTERSECT ALL`).
@@ -721,11 +680,7 @@ where
     where
         M: drizzle_core::SetOperand<M2>,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.intersect_all(other),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.intersect_all(other))
     }
 
     /// Keeps only rows that `other` does not return (`EXCEPT`).
@@ -750,11 +705,7 @@ where
     where
         M: drizzle_core::SetOperand<M2>,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.except(other),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.except(other))
     }
 
     /// Keeps rows that `other` does not return, with duplicates (`EXCEPT ALL`).
@@ -779,11 +730,7 @@ where
     where
         M: drizzle_core::SetOperand<M2>,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.except_all(other),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.except_all(other))
     }
 }
 
@@ -903,12 +850,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Table: PostgresTable<'b>,
         Table::Insert<T>: SQLModel<'b, PostgresValue<'b>>,
     {
-        let builder = self.builder.values(values);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.values(values))
     }
 
     /// Names the columns an `INSERT ... SELECT` fills, before
@@ -931,12 +873,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Table: PostgresTable<'b>,
         Columns: drizzle_core::InsertTargetColumns<'b, PostgresValue<'b>, Table>,
     {
-        let builder = self.builder.columns(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.columns(columns))
     }
 
     /// Inserts the rows of a `SELECT` query: `INSERT INTO t SELECT ...`.
@@ -961,12 +898,7 @@ impl<'a, 'b, Runner, Schema, Table>
             + drizzle_core::MarkerScopeValidFor<ScopeProof>
             + drizzle_core::MarkerAggValidFor<Q::Grouped, AggProof>,
     {
-        let builder = self.builder.select(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select(query))
     }
 
     /// Inserts the rows of any SQL value, such as a raw `sql!` query, with no
@@ -986,12 +918,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Table: PostgresTable<'b>,
         Q: ToSQL<'b, PostgresValue<'b>>,
     {
-        let builder = self.builder.select_raw(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select_raw(query))
     }
 }
 
@@ -1029,12 +956,7 @@ where
             + drizzle_core::MarkerScopeValidFor<ScopeProof>
             + drizzle_core::MarkerAggValidFor<Q::Grouped, AggProof>,
     {
-        let builder = self.builder.select(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select(query))
     }
 
     /// Inserts the rows of any SQL value into the columns named by
@@ -1055,12 +977,7 @@ where
         Targets: drizzle_core::IncludesRequired<Table::RequiredColumns, RequiredProof>,
         Q: ToSQL<'b, PostgresValue<'b>>,
     {
-        let builder = self.builder.select_raw(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select_raw(query))
     }
 }
 
@@ -1115,11 +1032,7 @@ where
         InsertBuilder<'b, Schema, InsertOnConflictSet, Table>,
         InsertOnConflictSet,
     > {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.on_conflict_do_nothing(),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.on_conflict_do_nothing())
     }
 
     /// Returns columns of the inserted rows: `RETURNING ...`.
@@ -1148,12 +1061,7 @@ where
         Columns: ToSQL<'b, PostgresValue<'b>> + drizzle_core::IntoSelectTarget,
         Columns::Marker: drizzle_core::ResolveRow<Table>,
     {
-        let builder = self.builder.returning(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.returning(columns))
     }
 }
 
@@ -1190,12 +1098,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Columns: ToSQL<'b, PostgresValue<'b>> + drizzle_core::IntoSelectTarget,
         Columns::Marker: drizzle_core::ResolveRow<Table>,
     {
-        let builder = self.builder.returning(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.returning(columns))
     }
 }
 
@@ -1226,11 +1129,7 @@ impl<'a, 'b, Runner, Schema, Table>
         E: drizzle_core::expr::Expr<'b, PostgresValue<'b>>,
         E::SQLType: drizzle_core::types::BooleanLike,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.r#where(condition),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.r#where(condition))
     }
 
     /// Returns columns of the inserted or updated rows: `RETURNING ...`.
@@ -1257,12 +1156,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Columns: ToSQL<'b, PostgresValue<'b>> + drizzle_core::IntoSelectTarget,
         Columns::Marker: drizzle_core::ResolveRow<Table>,
     {
-        let builder = self.builder.returning(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.returning(columns))
     }
 }
 
@@ -1291,12 +1185,7 @@ where
         UpdateBuilder<'b, Schema, UpdateSetClauseSet, Table>,
         UpdateSetClauseSet,
     > {
-        let builder = self.builder.set(values);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.set(values))
     }
 }
 
@@ -1324,12 +1213,7 @@ impl<'a, 'b, Runner, Schema, Table>
     where
         F: ToSQL<'b, PostgresValue<'b>> + drizzle_core::ScopeEntry,
     {
-        let builder = self.builder.from(source);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.from(source))
     }
 
     /// Updates only rows matching `condition`.
@@ -1349,12 +1233,7 @@ impl<'a, 'b, Runner, Schema, Table>
         E: drizzle_core::expr::Expr<'b, PostgresValue<'b>>,
         E::SQLType: drizzle_core::types::BooleanLike,
     {
-        let builder = self.builder.r#where(condition);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.r#where(condition))
     }
 }
 
@@ -1385,12 +1264,7 @@ impl<'a, 'b, Runner, Schema, Table, M>
         E: drizzle_core::expr::Expr<'b, PostgresValue<'b>>,
         E::SQLType: drizzle_core::types::BooleanLike,
     {
-        let builder = self.builder.r#where(condition);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.r#where(condition))
     }
 }
 
@@ -1427,12 +1301,7 @@ impl<'a, 'b, Runner, Schema, Table, M>
         Columns: ToSQL<'b, PostgresValue<'b>> + drizzle_core::IntoSelectTarget,
         Columns::Marker: drizzle_core::ResolveRow<Table>,
     {
-        let builder = self.builder.returning(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.returning(columns))
     }
 }
 
@@ -1464,12 +1333,7 @@ where
         E: drizzle_core::expr::Expr<'b, PostgresValue<'b>>,
         E::SQLType: drizzle_core::types::BooleanLike,
     {
-        let builder = self.builder.r#where(condition);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.r#where(condition))
     }
 }
 
@@ -1506,12 +1370,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Columns: ToSQL<'b, PostgresValue<'b>> + drizzle_core::IntoSelectTarget,
         Columns::Marker: drizzle_core::ResolveRow<Table>,
     {
-        let builder = self.builder.returning(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.returning(columns))
     }
 }
 
@@ -1528,43 +1387,37 @@ macro_rules! impl_for_update_methods {
                 /// Locks the selected rows against updates and deletes by other
                 /// transactions until this one ends (`FOR UPDATE`).
                 pub fn for_update(self) -> DrizzleBuilder<'d, Runner, Schema, SelectBuilder<'a, Schema, SelectForSet, T, M, R>, SelectForSet> {
-                    let builder = self.builder.for_update();
-                    DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+                    self.map(|builder| builder.for_update())
                 }
 
                 /// Locks the selected rows against changes, while letting other
                 /// transactions take shared locks too (`FOR SHARE`).
                 pub fn for_share(self) -> DrizzleBuilder<'d, Runner, Schema, SelectBuilder<'a, Schema, SelectForSet, T, M, R>, SelectForSet> {
-                    let builder = self.builder.for_share();
-                    DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+                    self.map(|builder| builder.for_share())
                 }
 
                 /// Like [`for_update`](Self::for_update), but does not block
                 /// `FOR KEY SHARE` locks (`FOR NO KEY UPDATE`).
                 pub fn for_no_key_update(self) -> DrizzleBuilder<'d, Runner, Schema, SelectBuilder<'a, Schema, SelectForSet, T, M, R>, SelectForSet> {
-                    let builder = self.builder.for_no_key_update();
-                    DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+                    self.map(|builder| builder.for_no_key_update())
                 }
 
                 /// Blocks only changes to the selected rows' keys
                 /// (`FOR KEY SHARE`).
                 pub fn for_key_share(self) -> DrizzleBuilder<'d, Runner, Schema, SelectBuilder<'a, Schema, SelectForSet, T, M, R>, SelectForSet> {
-                    let builder = self.builder.for_key_share();
-                    DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+                    self.map(|builder| builder.for_key_share())
                 }
 
                 /// Like [`for_update`](Self::for_update), but locks only the rows
                 /// of `table` (`FOR UPDATE OF table`).
                 pub fn for_update_of<U: PostgresTable<'a>>(self, table: U) -> DrizzleBuilder<'d, Runner, Schema, SelectBuilder<'a, Schema, SelectForSet, T, M, R>, SelectForSet> {
-                    let builder = self.builder.for_update_of(table);
-                    DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+                    self.map(|builder| builder.for_update_of(table))
                 }
 
                 /// Like [`for_share`](Self::for_share), but locks only the rows of
                 /// `table` (`FOR SHARE OF table`).
                 pub fn for_share_of<U: PostgresTable<'a>>(self, table: U) -> DrizzleBuilder<'d, Runner, Schema, SelectBuilder<'a, Schema, SelectForSet, T, M, R>, SelectForSet> {
-                    let builder = self.builder.for_share_of(table);
-                    DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+                    self.map(|builder| builder.for_share_of(table))
                 }
             }
         )+
@@ -1594,23 +1447,13 @@ impl<Runner, Schema, T, M, R>
     /// Fails right away instead of waiting when a row is already locked
     /// (`NOWAIT`).
     pub fn nowait(self) -> Self {
-        let builder = self.builder.nowait();
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.nowait())
     }
 
     /// Leaves out rows that are already locked instead of waiting for them
     /// (`SKIP LOCKED`).
     pub fn skip_locked(self) -> Self {
-        let builder = self.builder.skip_locked();
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.skip_locked())
     }
 }
 

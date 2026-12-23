@@ -368,7 +368,7 @@ mod transaction;
 #[doc(hidden)]
 pub(crate) use drizzle_builder_join_impl;
 #[doc(hidden)]
-pub(crate) use drizzle_pg_builder_join_impl;
+pub(crate) use drizzle_builder_lateral_join_impl;
 #[doc(hidden)]
 pub(crate) use drizzle_pg_builder_join_using_impl;
 

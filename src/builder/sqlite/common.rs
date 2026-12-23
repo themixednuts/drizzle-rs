@@ -39,6 +39,26 @@ pub struct DrizzleBuilder<'a, Runner, Schema, Builder, State> {
     pub(crate) state: PhantomData<(Schema, State)>,
 }
 
+impl<'a, Runner, Schema, Builder, State> DrizzleBuilder<'a, Runner, Schema, Builder, State> {
+    #[inline]
+    pub(crate) const fn new(runner: &'a Runner, builder: Builder) -> Self {
+        Self {
+            runner,
+            builder,
+            state: PhantomData,
+        }
+    }
+
+    /// Applies one clause to the dialect builder, keeping the runner.
+    #[inline]
+    pub(crate) fn map<Next, NextState>(
+        self,
+        clause: impl FnOnce(Builder) -> Next,
+    ) -> DrizzleBuilder<'a, Runner, Schema, Next, NextState> {
+        DrizzleBuilder::new(self.runner, clause(self.builder))
+    }
+}
+
 /// The `ON CONFLICT (target)` step of an insert, made by
 /// `.on_conflict(target)`.
 ///
@@ -100,11 +120,7 @@ impl<'a, 'b, Runner, Schema, Table> DrizzleOnConflictBuilder<'a, 'b, Runner, Sch
         InsertBuilder<'b, Schema, InsertOnConflictSet, Table>,
         InsertOnConflictSet,
     > {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.do_nothing(),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.do_nothing())
     }
 
     /// Updates the existing row instead: `ON CONFLICT (target) DO UPDATE SET ...`.
@@ -143,11 +159,7 @@ impl<'a, 'b, Runner, Schema, Table> DrizzleOnConflictBuilder<'a, 'b, Runner, Sch
         InsertBuilder<'b, Schema, InsertDoUpdateSet, Table>,
         InsertDoUpdateSet,
     > {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.do_update(set),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.do_update(set))
     }
 }
 
@@ -471,11 +483,7 @@ impl<Conn, Schema> Drizzle<Conn, Schema> {
     {
         let builder = QueryBuilder::new::<Schema>().select(query);
 
-        DrizzleBuilder {
-            runner: self,
-            builder,
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self, builder)
     }
 
     /// Starts a `SELECT DISTINCT` query, which drops duplicate rows.
@@ -513,11 +521,7 @@ impl<Conn, Schema> Drizzle<Conn, Schema> {
         T: ToSQL<'b, SQLiteValue<'b>> + drizzle_core::IntoSelectTarget,
     {
         let builder = QueryBuilder::new::<Schema>().select_distinct(query);
-        DrizzleBuilder {
-            runner: self,
-            builder,
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self, builder)
     }
 
     /// Counts the rows of `source`: `SELECT COUNT(*) FROM source`.
@@ -603,11 +607,7 @@ impl<Conn, Schema> Drizzle<Conn, Schema> {
         let builder = QueryBuilder::new::<Schema>()
             .select(drizzle_core::expr::count(()))
             .from(source);
-        DrizzleBuilder {
-            runner: self,
-            builder,
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self, builder)
     }
 
     /// Starts an `INSERT` into `table`.
@@ -649,11 +649,7 @@ impl<Conn, Schema> Drizzle<Conn, Schema> {
         Table: SQLiteTable<'b>,
     {
         let builder = QueryBuilder::new::<Schema>().insert(table);
-        DrizzleBuilder {
-            runner: self,
-            builder,
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self, builder)
     }
 
     /// Starts an `UPDATE` of `table`.
@@ -699,11 +695,7 @@ impl<Conn, Schema> Drizzle<Conn, Schema> {
         Table: SQLiteTable<'b>,
     {
         let builder = QueryBuilder::new::<Schema>().update(table);
-        DrizzleBuilder {
-            runner: self,
-            builder,
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self, builder)
     }
 
     /// Starts a `DELETE` from `table`.
@@ -746,11 +738,7 @@ impl<Conn, Schema> Drizzle<Conn, Schema> {
         Table: SQLiteTable<'b>,
     {
         let builder = QueryBuilder::new::<Schema>().delete(table);
-        DrizzleBuilder {
-            runner: self,
-            builder,
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self, builder)
     }
 
     /// Starts a query with a common table expression: `WITH name AS (...)`.
@@ -801,11 +789,7 @@ impl<Conn, Schema> Drizzle<Conn, Schema> {
         C: builder::CTEDefinition<'b>,
     {
         let builder = QueryBuilder::new::<Schema>().with(cte);
-        DrizzleBuilder {
-            runner: self,
-            builder,
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self, builder)
     }
 }
 
@@ -947,12 +931,7 @@ impl<'d, 'a, Runner, Schema>
     where
         T: ToSQL<'a, SQLiteValue<'a>> + drizzle_core::IntoSelectTarget,
     {
-        let builder = self.builder.select(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select(query))
     }
 
     /// Starts the `SELECT DISTINCT` that follows the `WITH` clause.
@@ -970,12 +949,7 @@ impl<'d, 'a, Runner, Schema>
     where
         T: ToSQL<'a, SQLiteValue<'a>> + drizzle_core::IntoSelectTarget,
     {
-        let builder = self.builder.select_distinct(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select_distinct(query))
     }
 
     /// Adds another common table expression to the `WITH` clause.
@@ -984,12 +958,7 @@ impl<'d, 'a, Runner, Schema>
     where
         C: builder::CTEDefinition<'a>,
     {
-        let builder = self.builder.with(cte);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.with(cte))
     }
 }
 
@@ -1047,12 +1016,7 @@ impl<'d, 'a, Runner, Schema, M>
         T: ToSQL<'a, SQLiteValue<'a>> + drizzle_core::ScopeEntry,
         M: drizzle_core::ResolveRow<T>,
     {
-        let builder = self.builder.from(table);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.from(table))
     }
 }
 
@@ -1114,8 +1078,7 @@ macro_rules! impl_select_methods {
             E: drizzle_core::expr::Expr<'a, SQLiteValue<'a>>,
             E::SQLType: drizzle_core::types::BooleanLike,
         {
-            let builder = self.builder.r#where(condition);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.r#where(condition))
         }
     };
 
@@ -1156,8 +1119,7 @@ macro_rules! impl_select_methods {
             M: drizzle_core::HasScope,
             Gr: drizzle_core::IntoGroupBy<'a, SQLiteValue<'a>>,
         {
-            let builder = self.builder.group_by(columns);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.group_by(columns))
         }
     };
 
@@ -1197,8 +1159,7 @@ macro_rules! impl_select_methods {
             E: drizzle_core::expr::Expr<'a, SQLiteValue<'a>>,
             E::SQLType: drizzle_core::types::BooleanLike,
         {
-            let builder = self.builder.having(condition);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.having(condition))
         }
     };
 
@@ -1238,8 +1199,7 @@ macro_rules! impl_select_methods {
             M: drizzle_core::HasScope,
             TOrderBy: drizzle_core::traits::ToSQL<'a, SQLiteValue<'a>> + drizzle_core::expr::ExprSources,
         {
-            let builder = self.builder.order_by(expressions);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.order_by(expressions))
         }
     };
 
@@ -1253,8 +1213,7 @@ macro_rules! impl_select_methods {
         where
             TOrderBy: drizzle_core::traits::ToSQL<'a, SQLiteValue<'a>>,
         {
-            let builder = self.builder.order_by(expressions);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.order_by(expressions))
         }
     };
 
@@ -1289,8 +1248,7 @@ macro_rules! impl_select_methods {
         where
             P: drizzle_core::PaginationArg<'a, SQLiteValue<'a>>,
         {
-            let builder = self.builder.limit(limit);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.limit(limit))
         }
     };
 
@@ -1321,8 +1279,7 @@ macro_rules! impl_select_methods {
         where
             P: drizzle_core::PaginationArg<'a, SQLiteValue<'a>>,
         {
-            let builder = self.builder.offset(offset);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.offset(offset))
         }
     };
 
@@ -1388,11 +1345,10 @@ macro_rules! impl_select_methods {
         where
             M: drizzle_core::JoinStep<R, J::JoinedTable, drizzle_core::InnerJoin, J::OnSources>,
         {
-            let builder = self.builder.join(arg);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.join(arg))
         }
 
-        crate::drizzle_builder_join_impl!();
+        crate::drizzle_builder_join_impl!(drizzle_sqlite);
 
         /// Adds a `CROSS JOIN`: every row paired with every row of `arg`, with no
         /// `ON` condition.
@@ -1439,8 +1395,7 @@ macro_rules! impl_select_methods {
         where
             M: drizzle_core::JoinStep<R, Arg::JoinedTable, drizzle_core::InnerJoin, Arg::OnSources>,
         {
-            let builder = self.builder.cross_join(arg);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.cross_join(arg))
         }
     };
 }
@@ -1549,11 +1504,7 @@ where
     where
         M: drizzle_core::SetOperand<M2>,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.union(other),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.union(other))
     }
 
     /// Combines this query's rows with `other`'s, keeping duplicates
@@ -1579,11 +1530,7 @@ where
     where
         M: drizzle_core::SetOperand<M2>,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.union_all(other),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.union_all(other))
     }
 
     /// Keeps only rows that `other` also returns (`INTERSECT`).
@@ -1608,11 +1555,7 @@ where
     where
         M: drizzle_core::SetOperand<M2>,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.intersect(other),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.intersect(other))
     }
 
     /// Keeps only rows that `other` does not return (`EXCEPT`).
@@ -1637,11 +1580,7 @@ where
     where
         M: drizzle_core::SetOperand<M2>,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.except(other),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.except(other))
     }
 }
 
@@ -1682,11 +1621,7 @@ impl<Runner, Schema, State, T, M, R, G>
     where
         State: drizzle_sqlite::builder::ExecutableState,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.comment(text),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.comment(text))
     }
 
     /// Adds a key-value [sqlcommenter](https://google.github.io/sqlcommenter/)
@@ -1700,11 +1635,7 @@ impl<Runner, Schema, State, T, M, R, G>
         K: AsRef<str>,
         V: AsRef<str>,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.comment_tags(pairs),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.comment_tags(pairs))
     }
 }
 
@@ -1887,12 +1818,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Table: SQLiteTable<'b>,
         Table::Insert<T>: SQLModel<'b, SQLiteValue<'b>>,
     {
-        let builder = self.builder.values(values);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.values(values))
     }
 
     /// Names the columns an `INSERT ... SELECT` fills, before
@@ -1915,12 +1841,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Table: SQLiteTable<'b>,
         Columns: drizzle_core::InsertTargetColumns<'b, SQLiteValue<'b>, Table>,
     {
-        let builder = self.builder.columns(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.columns(columns))
     }
 
     /// Inserts the rows of a `SELECT` query: `INSERT INTO t SELECT ...`.
@@ -1967,12 +1888,7 @@ impl<'a, 'b, Runner, Schema, Table>
             + drizzle_core::MarkerScopeValidFor<ScopeProof>
             + drizzle_core::MarkerAggValidFor<Q::Grouped, AggProof>,
     {
-        let builder = self.builder.select(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select(query))
     }
 
     /// Inserts the rows of any SQL value, such as a raw `sql!` query, with no
@@ -1992,12 +1908,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Table: SQLiteTable<'b>,
         Q: ToSQL<'b, SQLiteValue<'b>>,
     {
-        let builder = self.builder.select_raw(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select_raw(query))
     }
 }
 
@@ -2035,12 +1946,7 @@ where
             + drizzle_core::MarkerScopeValidFor<ScopeProof>
             + drizzle_core::MarkerAggValidFor<Q::Grouped, AggProof>,
     {
-        let builder = self.builder.select(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select(query))
     }
 
     /// Inserts the rows of any SQL value into the columns named by
@@ -2061,12 +1967,7 @@ where
         Targets: drizzle_core::IncludesRequired<Table::RequiredColumns, RequiredProof>,
         Q: ToSQL<'b, SQLiteValue<'b>>,
     {
-        let builder = self.builder.select_raw(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select_raw(query))
     }
 }
 
@@ -2129,11 +2030,7 @@ where
         InsertBuilder<'b, Schema, InsertOnConflictSet, Table>,
         InsertOnConflictSet,
     > {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.on_conflict_do_nothing(),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.on_conflict_do_nothing())
     }
 
     /// Returns columns of the inserted rows: `RETURNING ...`.
@@ -2185,12 +2082,7 @@ where
         Columns: ToSQL<'b, SQLiteValue<'b>> + drizzle_core::IntoSelectTarget,
         Columns::Marker: drizzle_core::ResolveRow<Table>,
     {
-        let builder = self.builder.returning(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.returning(columns))
     }
 }
 
@@ -2227,12 +2119,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Columns: ToSQL<'b, SQLiteValue<'b>> + drizzle_core::IntoSelectTarget,
         Columns::Marker: drizzle_core::ResolveRow<Table>,
     {
-        let builder = self.builder.returning(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.returning(columns))
     }
 }
 
@@ -2263,11 +2150,7 @@ impl<'a, 'b, Runner, Schema, Table>
         E: drizzle_core::expr::Expr<'b, SQLiteValue<'b>>,
         E::SQLType: drizzle_core::types::BooleanLike,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.r#where(condition),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.r#where(condition))
     }
 
     /// Returns columns of the inserted or updated rows: `RETURNING ...`.
@@ -2294,12 +2177,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Columns: ToSQL<'b, SQLiteValue<'b>> + drizzle_core::IntoSelectTarget,
         Columns::Marker: drizzle_core::ResolveRow<Table>,
     {
-        let builder = self.builder.returning(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.returning(columns))
     }
 }
 
@@ -2350,12 +2228,7 @@ where
         UpdateBuilder<'b, Schema, UpdateSetClauseSet, Table>,
         UpdateSetClauseSet,
     > {
-        let builder = self.builder.set(values);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.set(values))
     }
 }
 
@@ -2385,12 +2258,7 @@ impl<'a, 'b, Runner, Schema, Table>
         E: drizzle_core::expr::Expr<'b, SQLiteValue<'b>>,
         E::SQLType: drizzle_core::types::BooleanLike,
     {
-        let builder = self.builder.r#where(condition);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.r#where(condition))
     }
 }
 
@@ -2452,12 +2320,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Columns: ToSQL<'b, SQLiteValue<'b>> + drizzle_core::IntoSelectTarget,
         Columns::Marker: drizzle_core::ResolveRow<Table>,
     {
-        let builder = self.builder.returning(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.returning(columns))
     }
 }
 
@@ -2484,12 +2347,7 @@ where
         E: drizzle_core::expr::Expr<'b, SQLiteValue<'b>>,
         E::SQLType: drizzle_core::types::BooleanLike,
     {
-        let builder = self.builder.r#where(condition);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.r#where(condition))
     }
 }
 
@@ -2545,11 +2403,6 @@ impl<'a, 'b, Runner, Schema, T>
         Columns: ToSQL<'b, SQLiteValue<'b>> + drizzle_core::IntoSelectTarget,
         Columns::Marker: drizzle_core::ResolveRow<T>,
     {
-        let builder = self.builder.returning(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.returning(columns))
     }
 }
