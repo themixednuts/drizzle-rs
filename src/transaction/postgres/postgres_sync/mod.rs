@@ -28,7 +28,6 @@ use smallvec::SmallVec;
 
 use crate::builder::postgres::common;
 use crate::builder::postgres::postgres_sync::{Rows, prepared::StatementCache};
-#[cfg(feature = "query")]
 use crate::builder::postgres::prepared_common::{named::params as materialize_params, unnamed};
 #[cfg(feature = "query")]
 use drizzle_core::query::{DeserializeStore, FromJsonObject as _};
