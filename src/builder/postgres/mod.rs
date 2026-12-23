@@ -199,3 +199,31 @@ pub(crate) type CountSelect<'q, Schema, Source> = drizzle_postgres::builder::sel
         Source,
     >>::Row,
 >;
+
+#[cfg(all(
+    feature = "query",
+    any(
+        feature = "postgres-sync",
+        feature = "tokio-postgres",
+        feature = "hyperdrive"
+    )
+))]
+mod positional_row {
+    use crate::builder::relational::{PositionalRow, TryIntoSelect};
+    use drizzle_postgres::Row;
+
+    // Positional rows: base columns decode via `TryFrom<&Row>` by index.
+    #[cfg(feature = "postgres-sync")]
+    impl super::common::QueryRowFormat for postgres::Client {}
+
+    #[cfg(any(feature = "tokio-postgres", feature = "hyperdrive"))]
+    impl super::common::QueryRowFormat for tokio_postgres::Client {}
+
+    impl PositionalRow for Row {
+        fn json(&self, index: usize) -> drizzle_core::error::Result<Option<String>> {
+            self.try_get(index).map_err(Into::into)
+        }
+    }
+
+    impl TryIntoSelect for Row {}
+}

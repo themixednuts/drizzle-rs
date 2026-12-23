@@ -566,11 +566,7 @@ impl<Schema> Drizzle<Schema> {
     where
         T: drizzle_core::query::QueryTable,
     {
-        common::DrizzleQueryBuilder {
-            runner: self,
-            builder: drizzle_core::query::QueryBuilder::new(),
-            _schema: std::marker::PhantomData,
-        }
+        common::DrizzleQueryBuilder::new(self)
     }
 
     async fn start(
@@ -1863,282 +1859,35 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
     }
 }
 
-// =============================================================================
-// Relational Query API
-// =============================================================================
+#[cfg(feature = "query")]
+use crate::builder::relational::{DecodeRow, Loaded};
 
 #[cfg(feature = "query")]
-use drizzle_core::query::DeserializeStore;
-#[cfg(feature = "query")]
-use drizzle_core::query::FromJsonObject as _;
-
-// AllColumns: read base from individual row columns via TryFrom<Row>
-#[cfg(feature = "query")]
-impl<'db, 'a, Schema, T, Rels, Cl>
-    common::DrizzleQueryBuilder<
-        'db,
-        'a,
-        &'db Drizzle<Schema>,
-        Schema,
-        T,
-        Rels,
-        drizzle_core::query::AllColumns,
-        Cl,
-    >
-{
-    /// Runs the relational query and returns every root row with its loaded
-    /// relations.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails or a row cannot be decoded.
-    pub async fn find_many(
-        self,
-    ) -> drizzle_core::error::Result<
-        Vec<
-            <Rels as drizzle_core::query::BuildRow<
-                <T as drizzle_core::query::QueryTable>::Select,
-            >>::Row,
-        >,
-    >
-    where
-        T: drizzle_core::query::QueryTable,
-        <T as drizzle_core::query::QueryTable>::Select: for<'r> TryFrom<&'r Row>,
-        for<'r> <<T as drizzle_core::query::QueryTable>::Select as TryFrom<&'r Row>>::Error:
-            Into<drizzle_core::error::DrizzleError>,
-        Rels: drizzle_core::query::BuildRow<<T as drizzle_core::query::QueryTable>::Select>
-            + drizzle_core::query::RenderRelations<'a, PostgresValue<'a>>,
-        <Rels as drizzle_core::query::BuildStore>::Store: drizzle_core::query::DeserializeStore,
-    {
-        let num_base_cols = T::COLUMN_NAMES.len();
-
-        let builder = self.builder;
-        let mut rendered = Vec::new();
-        builder.relations.render_into(&mut rendered);
-        let query_sql = drizzle_core::query::build_query_sql(
-            T::TABLE,
-            T::COLUMN_NAMES,
-            T::BLOB_COLUMNS,
-            T::JSON_PROJECTIONS,
-            rendered,
-            builder.where_sql,
-            builder.order_by_sql,
-            builder.limit,
-            builder.offset,
-            false,
-        );
-        let (sql, bind_params) = query_sql.build();
-
+impl<Schema> Drizzle<Schema> {
+    /// Runs a rendered relational query and maps its rows through `decode`.
+    pub(crate) async fn load_relational<R>(
+        &self,
+        query: drizzle_core::sql::SQL<'_, PostgresValue<'_>>,
+        decode: impl FnMut(&Row) -> drizzle_core::error::Result<R>,
+    ) -> drizzle_core::error::Result<Vec<R>> {
+        let (sql, bind_params) = query.build();
         drizzle_core::drizzle_trace_query!(&sql, bind_params.len());
 
         let rows = self
-            .runner
             .run_query(&sql, &bind_params)
             .await
             .with_query(|| QueryContext::new(&sql, &bind_params))?;
-        let mut results = Vec::with_capacity(rows.len());
-
-        for row in &rows {
-            let base = <T as drizzle_core::query::QueryTable>::Select::try_from(row)
-                .map_err(Into::into)?;
-
-            let mut rel_col = num_base_cols;
-            let mut next_rel = || {
-                let json: Option<String> = row.get(rel_col);
-                rel_col += 1;
-                Ok(json)
-            };
-            let store =
-                <Rels as drizzle_core::query::BuildStore>::Store::from_json_columns(&mut next_rel)?;
-
-            results.push(<Rels as drizzle_core::query::BuildRow<_>>::assemble(
-                base, store,
-            ));
-        }
-
-        Ok(results)
-    }
-}
-
-// AllColumns find_first: requires no LIMIT set yet (internally adds LIMIT 1)
-#[cfg(feature = "query")]
-impl<'db, 'a, Schema, T, Rels, W, Ord>
-    common::DrizzleQueryBuilder<
-        'db,
-        'a,
-        &'db Drizzle<Schema>,
-        Schema,
-        T,
-        Rels,
-        drizzle_core::query::AllColumns,
-        drizzle_core::query::Clauses<W, Ord, drizzle_core::query::NoLimit>,
-    >
-{
-    /// Runs the relational query with `LIMIT 1` and returns the first root row,
-    /// or `None` when nothing matches.
-    ///
-    /// Available only while no `.limit(..)` is set.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails or the row cannot be decoded.
-    pub async fn find_first(
-        self,
-    ) -> drizzle_core::error::Result<
-        Option<
-            <Rels as drizzle_core::query::BuildRow<
-                <T as drizzle_core::query::QueryTable>::Select,
-            >>::Row,
-        >,
-    >
-    where
-        T: drizzle_core::query::QueryTable,
-        <T as drizzle_core::query::QueryTable>::Select: for<'r> TryFrom<&'r Row>,
-        for<'r> <<T as drizzle_core::query::QueryTable>::Select as TryFrom<&'r Row>>::Error:
-            Into<drizzle_core::error::DrizzleError>,
-        Rels: drizzle_core::query::BuildRow<<T as drizzle_core::query::QueryTable>::Select>
-            + drizzle_core::query::RenderRelations<'a, PostgresValue<'a>>,
-        <Rels as drizzle_core::query::BuildStore>::Store: drizzle_core::query::DeserializeStore,
-    {
-        Ok(self.limit(1).find_many().await?.into_iter().next())
-    }
-}
-
-// PartialColumns: read base from a single JSON "__base" column via FromJsonObject
-#[cfg(feature = "query")]
-impl<'db, 'a, Schema, T, Rels, Cl>
-    common::DrizzleQueryBuilder<
-        'db,
-        'a,
-        &'db Drizzle<Schema>,
-        Schema,
-        T,
-        Rels,
-        drizzle_core::query::PartialColumns,
-        Cl,
-    >
-{
-    /// Runs the relational query and returns every root row with its loaded
-    /// relations, in the table's `PartialSelect*` shape.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails or a row cannot be decoded.
-    pub async fn find_many(
-        self,
-    ) -> drizzle_core::error::Result<
-        Vec<
-            <Rels as drizzle_core::query::BuildRow<
-                <T as drizzle_core::query::QueryTable>::PartialSelect,
-            >>::Row,
-        >,
-    >
-    where
-        T: drizzle_core::query::QueryTable,
-        <T as drizzle_core::query::QueryTable>::PartialSelect: drizzle_core::query::FromJsonObject,
-        Rels: drizzle_core::query::BuildRow<<T as drizzle_core::query::QueryTable>::PartialSelect>
-            + drizzle_core::query::RenderRelations<'a, PostgresValue<'a>>,
-        <Rels as drizzle_core::query::BuildStore>::Store: drizzle_core::query::DeserializeStore,
-    {
-        let builder = self.builder;
-        let column_names = &builder.cols.columns;
-        let mut rendered = Vec::new();
-        builder.relations.render_into(&mut rendered);
-        let col_refs: Vec<&str> = column_names.clone();
-        let query_sql = drizzle_core::query::build_query_sql(
-            T::TABLE,
-            &col_refs,
-            T::BLOB_COLUMNS,
-            T::JSON_PROJECTIONS,
-            rendered,
-            builder.where_sql,
-            builder.order_by_sql,
-            builder.limit,
-            builder.offset,
-            true,
-        );
-        let (sql, bind_params) = query_sql.build();
-
-        drizzle_core::drizzle_trace_query!(&sql, bind_params.len());
-
-        let rows = self
-            .runner
-            .run_query(&sql, &bind_params)
-            .await
-            .with_query(|| QueryContext::new(&sql, &bind_params))?;
-        let mut results = Vec::with_capacity(rows.len());
-
-        for row in &rows {
-            // Column 0 is the JSON "__base" object
-            let base_json: String = row.get(0);
-            let base = <T as drizzle_core::query::QueryTable>::PartialSelect::from_json_str(
-                &base_json, "base",
-            )?;
-
-            let mut rel_col = 1usize;
-            let mut next_rel = || {
-                let json: Option<String> = row.get(rel_col);
-                rel_col += 1;
-                Ok(json)
-            };
-            let store =
-                <Rels as drizzle_core::query::BuildStore>::Store::from_json_columns(&mut next_rel)?;
-
-            results.push(<Rels as drizzle_core::query::BuildRow<_>>::assemble(
-                base, store,
-            ));
-        }
-
-        Ok(results)
-    }
-}
-
-// PartialColumns find_first: requires no LIMIT set yet
-#[cfg(feature = "query")]
-impl<'db, 'a, Schema, T, Rels, W, Ord>
-    common::DrizzleQueryBuilder<
-        'db,
-        'a,
-        &'db Drizzle<Schema>,
-        Schema,
-        T,
-        Rels,
-        drizzle_core::query::PartialColumns,
-        drizzle_core::query::Clauses<W, Ord, drizzle_core::query::NoLimit>,
-    >
-{
-    /// Runs the relational query with `LIMIT 1` and returns the first root row,
-    /// or `None` when nothing matches.
-    ///
-    /// Available only while no `.limit(..)` is set.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails or the row cannot be decoded.
-    pub async fn find_first(
-        self,
-    ) -> drizzle_core::error::Result<
-        Option<
-            <Rels as drizzle_core::query::BuildRow<
-                <T as drizzle_core::query::QueryTable>::PartialSelect,
-            >>::Row,
-        >,
-    >
-    where
-        T: drizzle_core::query::QueryTable,
-        <T as drizzle_core::query::QueryTable>::PartialSelect: drizzle_core::query::FromJsonObject,
-        Rels: drizzle_core::query::BuildRow<<T as drizzle_core::query::QueryTable>::PartialSelect>
-            + drizzle_core::query::RenderRelations<'a, PostgresValue<'a>>,
-        <Rels as drizzle_core::query::BuildStore>::Store: drizzle_core::query::DeserializeStore,
-    {
-        Ok(self.limit(1).find_many().await?.into_iter().next())
+        rows.iter().map(decode).collect()
     }
 }
 
 #[cfg(feature = "query")]
-impl<'a, T, Rels>
-    common::DrizzlePreparedQuery<'a, Client, T, Rels, drizzle_core::query::AllColumns>
-{
+crate::builder::relational::relational_finders! {
+    async impl[Schema] PostgresValue<'q>, &'db Drizzle<Schema>, for<'r> &'r Row
+}
+
+#[cfg(feature = "query")]
+impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, Client, T, Rels, Cols> {
     /// Runs the prepared relational query with `params` bound and returns
     /// every root row with its loaded relations.
     ///
@@ -2150,50 +1899,18 @@ impl<'a, T, Rels>
         &self,
         client: &Client,
         params: [drizzle_core::param::ParamBind<'a, PostgresValue<'a>>; N],
-    ) -> drizzle_core::error::Result<
-        Vec<
-            <Rels as drizzle_core::query::BuildRow<
-                <T as drizzle_core::query::QueryTable>::Select,
-            >>::Row,
-        >,
-    >
+    ) -> drizzle_core::error::Result<Vec<Loaded<T, Rels, Cols>>>
     where
         T: drizzle_core::query::QueryTable,
-        <T as drizzle_core::query::QueryTable>::Select: for<'r> TryFrom<&'r Row>,
-        for<'r> <<T as drizzle_core::query::QueryTable>::Select as TryFrom<&'r Row>>::Error:
-            Into<drizzle_core::error::DrizzleError>,
-        Rels: drizzle_core::query::BuildRow<<T as drizzle_core::query::QueryTable>::Select>,
-        <Rels as drizzle_core::query::BuildStore>::Store: drizzle_core::query::DeserializeStore,
+        Cols: for<'r> DecodeRow<T, &'r Row>,
+        Rels: drizzle_core::query::BuildRow<Cols::Model>,
+        Rels::Store: drizzle_core::query::DeserializeStore,
     {
-        let num_base_cols = T::COLUMN_NAMES.len();
-        let (sql_str, bound_params) = self.inner.bind(params)?;
-        let (lower, upper) = bound_params.size_hint();
-        let mut params_vec: SmallVec<[PostgresValue<'a>; 8]> =
-            SmallVec::with_capacity(upper.unwrap_or(lower));
-        params_vec.extend(bound_params);
-        let param_refs: SmallVec<[&PostgresValue<'_>; 8]> = params_vec.iter().collect();
-        let rows = prepared::query_uncached(client, sql_str, &param_refs).await?;
-        let mut results = Vec::with_capacity(rows.len());
-
-        for row in rows {
-            let base = <T as drizzle_core::query::QueryTable>::Select::try_from(&row)
-                .map_err(Into::into)?;
-
-            let mut rel_col = num_base_cols;
-            let mut next_rel = || {
-                let json: Option<String> = row.get(rel_col);
-                rel_col += 1;
-                Ok(json)
-            };
-            let store =
-                <Rels as drizzle_core::query::BuildStore>::Store::from_json_columns(&mut next_rel)?;
-
-            results.push(<Rels as drizzle_core::query::BuildRow<_>>::assemble(
-                base, store,
-            ));
-        }
-
-        Ok(results)
+        let (sql, bound_params) = self.inner.bind(params)?;
+        let params: SmallVec<[PostgresValue<'a>; 8]> = bound_params.collect();
+        let param_refs: SmallVec<[&PostgresValue<'_>; 8]> = params.iter().collect();
+        let rows = prepared::query_uncached(client, sql, &param_refs).await?;
+        rows.iter().map(Cols::decode::<Rels>).collect()
     }
 
     /// Runs the prepared relational query and returns its first root row, or
@@ -2210,111 +1927,12 @@ impl<'a, T, Rels>
         &self,
         client: &Client,
         params: [drizzle_core::param::ParamBind<'a, PostgresValue<'a>>; N],
-    ) -> drizzle_core::error::Result<
-        Option<
-            <Rels as drizzle_core::query::BuildRow<
-                <T as drizzle_core::query::QueryTable>::Select,
-            >>::Row,
-        >,
-    >
+    ) -> drizzle_core::error::Result<Option<Loaded<T, Rels, Cols>>>
     where
         T: drizzle_core::query::QueryTable,
-        <T as drizzle_core::query::QueryTable>::Select: for<'r> TryFrom<&'r Row>,
-        for<'r> <<T as drizzle_core::query::QueryTable>::Select as TryFrom<&'r Row>>::Error:
-            Into<drizzle_core::error::DrizzleError>,
-        Rels: drizzle_core::query::BuildRow<<T as drizzle_core::query::QueryTable>::Select>,
-        <Rels as drizzle_core::query::BuildStore>::Store: drizzle_core::query::DeserializeStore,
-    {
-        Ok(self.find_many(client, params).await?.into_iter().next())
-    }
-}
-
-#[cfg(feature = "query")]
-impl<'a, T, Rels>
-    common::DrizzlePreparedQuery<'a, Client, T, Rels, drizzle_core::query::PartialColumns>
-{
-    /// Runs the prepared relational query with `params` bound and returns
-    /// every root row with its loaded relations.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when a placeholder is missing or unknown, when the
-    /// query fails, or when a row cannot be decoded.
-    pub async fn find_many<const N: usize>(
-        &self,
-        client: &Client,
-        params: [drizzle_core::param::ParamBind<'a, PostgresValue<'a>>; N],
-    ) -> drizzle_core::error::Result<
-        Vec<
-            <Rels as drizzle_core::query::BuildRow<
-                <T as drizzle_core::query::QueryTable>::PartialSelect,
-            >>::Row,
-        >,
-    >
-    where
-        T: drizzle_core::query::QueryTable,
-        <T as drizzle_core::query::QueryTable>::PartialSelect: drizzle_core::query::FromJsonObject,
-        Rels: drizzle_core::query::BuildRow<<T as drizzle_core::query::QueryTable>::PartialSelect>,
-        <Rels as drizzle_core::query::BuildStore>::Store: drizzle_core::query::DeserializeStore,
-    {
-        let (sql_str, bound_params) = self.inner.bind(params)?;
-        let (lower, upper) = bound_params.size_hint();
-        let mut params_vec: SmallVec<[PostgresValue<'a>; 8]> =
-            SmallVec::with_capacity(upper.unwrap_or(lower));
-        params_vec.extend(bound_params);
-        let param_refs: SmallVec<[&PostgresValue<'_>; 8]> = params_vec.iter().collect();
-        let rows = prepared::query_uncached(client, sql_str, &param_refs).await?;
-        let mut results = Vec::with_capacity(rows.len());
-
-        for row in rows {
-            let base_json: String = row.get(0);
-            let base = <T as drizzle_core::query::QueryTable>::PartialSelect::from_json_str(
-                &base_json, "base",
-            )?;
-
-            let mut rel_col = 1usize;
-            let mut next_rel = || {
-                let json: Option<String> = row.get(rel_col);
-                rel_col += 1;
-                Ok(json)
-            };
-            let store =
-                <Rels as drizzle_core::query::BuildStore>::Store::from_json_columns(&mut next_rel)?;
-
-            results.push(<Rels as drizzle_core::query::BuildRow<_>>::assemble(
-                base, store,
-            ));
-        }
-
-        Ok(results)
-    }
-
-    /// Runs the prepared relational query and returns its first root row, or
-    /// `None` when nothing matches.
-    ///
-    /// Every matching row is still fetched; call `.limit(1)` before
-    /// `.prepare()` to limit the query itself.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when a placeholder is missing or unknown, when the
-    /// query fails, or when a row cannot be decoded.
-    pub async fn find_first<const N: usize>(
-        &self,
-        client: &Client,
-        params: [drizzle_core::param::ParamBind<'a, PostgresValue<'a>>; N],
-    ) -> drizzle_core::error::Result<
-        Option<
-            <Rels as drizzle_core::query::BuildRow<
-                <T as drizzle_core::query::QueryTable>::PartialSelect,
-            >>::Row,
-        >,
-    >
-    where
-        T: drizzle_core::query::QueryTable,
-        <T as drizzle_core::query::QueryTable>::PartialSelect: drizzle_core::query::FromJsonObject,
-        Rels: drizzle_core::query::BuildRow<<T as drizzle_core::query::QueryTable>::PartialSelect>,
-        <Rels as drizzle_core::query::BuildStore>::Store: drizzle_core::query::DeserializeStore,
+        Cols: for<'r> DecodeRow<T, &'r Row>,
+        Rels: drizzle_core::query::BuildRow<Cols::Model>,
+        Rels::Store: drizzle_core::query::DeserializeStore,
     {
         Ok(self.find_many(client, params).await?.into_iter().next())
     }

@@ -271,11 +271,7 @@ impl<Schema> Transaction<Schema> {
     where
         T: drizzle_core::query::QueryTable,
     {
-        common::DrizzleQueryBuilder {
-            runner: self,
-            builder: drizzle_core::query::QueryBuilder::new(),
-            _schema: std::marker::PhantomData,
-        }
+        common::DrizzleQueryBuilder::new(self)
     }
 }
 
@@ -284,172 +280,19 @@ impl<Schema> common::RelationalPreparedDriver for &Transaction<Schema> {
     type PreparedDriver = DurableStorage;
 }
 
-// AllColumns: base decoded from the JSON "__base" column
 #[cfg(feature = "query")]
-impl<'db, 'a, Schema, T, Rels, Cl>
-    common::DrizzleQueryBuilder<
-        'db,
-        'a,
-        &'db Transaction<Schema>,
-        Schema,
-        T,
-        Rels,
-        drizzle_core::query::AllColumns,
-        Cl,
-    >
-{
-    /// Runs the relational query and returns every root row with its loaded
-    /// relations.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails or a row cannot be decoded.
-    pub fn find_many(
-        self,
-    ) -> drizzle_core::error::Result<
-        Vec<
-            <Rels as drizzle_core::query::BuildRow<
-                <T as drizzle_core::query::QueryTable>::Select,
-            >>::Row,
-        >,
-    >
-    where
-        T: drizzle_core::query::QueryTable,
-        <T as drizzle_core::query::QueryTable>::Select: drizzle_core::query::FromJsonObject,
-        Rels: drizzle_core::query::BuildRow<<T as drizzle_core::query::QueryTable>::Select>
-            + drizzle_core::query::RenderRelations<'a, SQLiteValue<'a>>,
-        <Rels as drizzle_core::query::BuildStore>::Store: drizzle_core::query::DeserializeStore,
-    {
-        crate::builder::sqlite::durable::relational_find_many(
-            self.runner.inner().sql(),
-            self.builder,
-        )
+impl<Schema> Transaction<Schema> {
+    /// Runs a rendered relational query and maps its rows through `decode`.
+    pub(crate) fn load_relational<R>(
+        &self,
+        query: drizzle_core::sql::SQL<'_, SQLiteValue<'_>>,
+        decode: impl FnMut(drizzle_core::query::JsonQueryRow) -> drizzle_core::error::Result<R>,
+    ) -> drizzle_core::error::Result<Vec<R>> {
+        crate::builder::sqlite::durable::load_relational(&self.conn, &query, decode)
     }
 }
 
-// AllColumns find_first: requires no LIMIT set yet (internally adds LIMIT 1)
 #[cfg(feature = "query")]
-impl<'db, 'a, Schema, T, Rels, W, Ord>
-    common::DrizzleQueryBuilder<
-        'db,
-        'a,
-        &'db Transaction<Schema>,
-        Schema,
-        T,
-        Rels,
-        drizzle_core::query::AllColumns,
-        drizzle_core::query::Clauses<W, Ord, drizzle_core::query::NoLimit>,
-    >
-{
-    /// Runs the relational query with `LIMIT 1` and returns the first root row,
-    /// or `None` when nothing matches.
-    ///
-    /// Available only while no `.limit(..)` is set.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails or the row cannot be decoded.
-    pub fn find_first(
-        self,
-    ) -> drizzle_core::error::Result<
-        Option<
-            <Rels as drizzle_core::query::BuildRow<
-                <T as drizzle_core::query::QueryTable>::Select,
-            >>::Row,
-        >,
-    >
-    where
-        T: drizzle_core::query::QueryTable,
-        <T as drizzle_core::query::QueryTable>::Select: drizzle_core::query::FromJsonObject,
-        Rels: drizzle_core::query::BuildRow<<T as drizzle_core::query::QueryTable>::Select>
-            + drizzle_core::query::RenderRelations<'a, SQLiteValue<'a>>,
-        <Rels as drizzle_core::query::BuildStore>::Store: drizzle_core::query::DeserializeStore,
-    {
-        Ok(self.limit(1).find_many()?.into_iter().next())
-    }
-}
-
-// PartialColumns: base decoded from the JSON "__base" column of selected columns
-#[cfg(feature = "query")]
-impl<'db, 'a, Schema, T, Rels, Cl>
-    common::DrizzleQueryBuilder<
-        'db,
-        'a,
-        &'db Transaction<Schema>,
-        Schema,
-        T,
-        Rels,
-        drizzle_core::query::PartialColumns,
-        Cl,
-    >
-{
-    /// Runs the relational query and returns every root row with its loaded
-    /// relations, in the table's `PartialSelect*` shape.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails or a row cannot be decoded.
-    pub fn find_many(
-        self,
-    ) -> drizzle_core::error::Result<
-        Vec<
-            <Rels as drizzle_core::query::BuildRow<
-                <T as drizzle_core::query::QueryTable>::PartialSelect,
-            >>::Row,
-        >,
-    >
-    where
-        T: drizzle_core::query::QueryTable,
-        <T as drizzle_core::query::QueryTable>::PartialSelect: drizzle_core::query::FromJsonObject,
-        Rels: drizzle_core::query::BuildRow<<T as drizzle_core::query::QueryTable>::PartialSelect>
-            + drizzle_core::query::RenderRelations<'a, SQLiteValue<'a>>,
-        <Rels as drizzle_core::query::BuildStore>::Store: drizzle_core::query::DeserializeStore,
-    {
-        crate::builder::sqlite::durable::relational_find_many_partial(
-            self.runner.inner().sql(),
-            self.builder,
-        )
-    }
-}
-
-// PartialColumns find_first: requires no LIMIT set yet
-#[cfg(feature = "query")]
-impl<'db, 'a, Schema, T, Rels, W, Ord>
-    common::DrizzleQueryBuilder<
-        'db,
-        'a,
-        &'db Transaction<Schema>,
-        Schema,
-        T,
-        Rels,
-        drizzle_core::query::PartialColumns,
-        drizzle_core::query::Clauses<W, Ord, drizzle_core::query::NoLimit>,
-    >
-{
-    /// Runs the relational query with `LIMIT 1` and returns the first root row,
-    /// or `None` when nothing matches.
-    ///
-    /// Available only while no `.limit(..)` is set.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails or the row cannot be decoded.
-    pub fn find_first(
-        self,
-    ) -> drizzle_core::error::Result<
-        Option<
-            <Rels as drizzle_core::query::BuildRow<
-                <T as drizzle_core::query::QueryTable>::PartialSelect,
-            >>::Row,
-        >,
-    >
-    where
-        T: drizzle_core::query::QueryTable,
-        <T as drizzle_core::query::QueryTable>::PartialSelect: drizzle_core::query::FromJsonObject,
-        Rels: drizzle_core::query::BuildRow<<T as drizzle_core::query::QueryTable>::PartialSelect>
-            + drizzle_core::query::RenderRelations<'a, SQLiteValue<'a>>,
-        <Rels as drizzle_core::query::BuildStore>::Store: drizzle_core::query::DeserializeStore,
-    {
-        Ok(self.limit(1).find_many()?.into_iter().next())
-    }
+crate::builder::relational::relational_finders! {
+    impl[Schema] SQLiteValue<'q>, &'db Transaction<Schema>, for<'r> drizzle_core::query::JsonQueryRow
 }

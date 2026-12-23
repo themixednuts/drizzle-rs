@@ -331,11 +331,7 @@ impl<'connection, Schema> Transaction<'connection, Schema> {
     where
         Table: drizzle_core::query::QueryTable,
     {
-        common::DrizzleQueryBuilder {
-            runner: self,
-            builder: drizzle_core::query::QueryBuilder::new(),
-            state: core::marker::PhantomData,
-        }
+        common::DrizzleQueryBuilder::new(self)
     }
 
     mysql_builder_constructors!(&'db Transaction<'connection, Schema>, [&'db self], self);

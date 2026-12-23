@@ -354,68 +354,45 @@ impl<'q> QueryOutput<'q> {
             .with_query(|| QueryContext::new(&self.sql, &context_values))
     }
 
+    /// Maps every row through `decode`.
     #[cfg(feature = "query")]
-    pub(crate) fn decode_relational_all<Table, Relations>(
+    pub(crate) fn decode_rows<R>(
         self,
-    ) -> Result<Vec<<Relations as drizzle_core::query::BuildRow<Table::Select>>::Row>>
-    where
-        Table: drizzle_core::query::QueryTable,
-        for<'row> Table::Select: FromDrizzleRow<MySQLRow<'row, Row>>,
-        Relations: drizzle_core::query::BuildRow<Table::Select>,
-        Relations::Store: drizzle_core::query::DeserializeStore,
-    {
-        self.decode_relational::<Relations, Table::Select>(Table::COLUMN_NAMES.len(), |row| {
-            Table::Select::from_row(row)
-        })
-    }
-
-    #[cfg(feature = "query")]
-    pub(crate) fn decode_relational_partial<Table, Relations>(
-        self,
-    ) -> Result<Vec<<Relations as drizzle_core::query::BuildRow<Table::PartialSelect>>::Row>>
-    where
-        Table: drizzle_core::query::QueryTable,
-        Table::PartialSelect: drizzle_core::query::FromJsonObject,
-        Relations: drizzle_core::query::BuildRow<Table::PartialSelect>,
-        Relations::Store: drizzle_core::query::DeserializeStore,
-    {
-        use drizzle_core::query::FromJsonObject as _;
-
-        self.decode_relational::<Relations, Table::PartialSelect>(1, |row| {
-            let json = String::from_row_at(row, 0)?;
-            Table::PartialSelect::from_json_str(&json, "base")
-        })
-    }
-
-    #[cfg(feature = "query")]
-    fn decode_relational<Relations, Base>(
-        self,
-        relation_offset: usize,
-        mut decode_base: impl for<'row> FnMut(&MySQLRow<'row, Row>) -> Result<Base>,
-    ) -> Result<Vec<<Relations as drizzle_core::query::BuildRow<Base>>::Row>>
-    where
-        Relations: drizzle_core::query::BuildRow<Base>,
-        Relations::Store: drizzle_core::query::DeserializeStore,
-    {
-        use drizzle_core::query::DeserializeStore as _;
-
+        mut decode: impl for<'r> FnMut(&'r MySQLRow<'r, Row>) -> Result<R>,
+    ) -> Result<Vec<R>> {
         let context_values = self.values.iter().collect::<Vec<_>>();
         self.rows
             .iter()
-            .map(|raw_row| {
-                let row = MySQLRow::new(raw_row);
-                let base = decode_base(&row)?;
-                let mut offset = relation_offset;
-                let mut next_relation = || {
-                    let value = Option::<String>::from_row_at(&row, offset)?;
-                    offset += 1;
-                    Ok(value)
-                };
-                let store = Relations::Store::from_json_columns(&mut next_relation)?;
-                Ok(Relations::assemble(base, store))
-            })
+            .map(|row| decode(&MySQLRow::new(row)))
             .collect::<Result<Vec<_>>>()
             .with_query(|| QueryContext::new(&self.sql, &context_values))
+    }
+}
+
+#[cfg(feature = "query")]
+impl crate::builder::relational::PositionalRow for MySQLRow<'_, Row> {
+    fn json(&self, index: usize) -> Result<Option<String>> {
+        Option::<String>::from_row_at(self, index)
+    }
+}
+
+/// `Select*` models read a MySQL row by offset rather than by `TryFrom`.
+#[cfg(feature = "query")]
+impl<'r, T> crate::builder::relational::DecodeRow<T, &'r MySQLRow<'r, Row>>
+    for drizzle_core::query::AllColumns
+where
+    T: drizzle_core::query::QueryTable,
+    T::Select: FromDrizzleRow<MySQLRow<'r, Row>>,
+{
+    fn decode<Rels>(
+        row: &'r MySQLRow<'r, Row>,
+    ) -> Result<crate::builder::relational::Loaded<T, Rels, Self>>
+    where
+        Rels: drizzle_core::query::BuildRow<T::Select>,
+        Rels::Store: drizzle_core::query::DeserializeStore,
+    {
+        let base = T::Select::from_row(row)?;
+        crate::builder::relational::assemble::<Rels, _, _>(base, row, T::COLUMN_NAMES.len())
     }
 }
 

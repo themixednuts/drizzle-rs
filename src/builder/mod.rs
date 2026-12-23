@@ -1,3 +1,9 @@
+#[cfg(all(
+    feature = "query",
+    any(feature = "sqlite", feature = "postgres", feature = "mysql")
+))]
+pub(crate) mod relational;
+
 #[cfg(feature = "sqlite")]
 #[macro_use]
 pub mod sqlite;
@@ -55,19 +61,6 @@ pub(crate) fn refuse_data_loss(
         )
         .into(),
     ))
-}
-
-/// Maps a relational query runner to the detached prepared-query driver marker.
-///
-/// Each dialect implements it for `&Drizzle<Conn, _>` (mapping to `Conn`) and
-/// for its transaction references (mapping to that driver's connection type),
-/// so a query prepared inside a transaction produces the same prepared query,
-/// with the same SQL shape and executors, as one prepared on the database
-/// handle.
-#[cfg(feature = "query")]
-pub trait RelationalPreparedDriver {
-    /// Connection type the prepared query will execute against.
-    type PreparedDriver;
 }
 
 /// Implements `.prepare()` on a driver's `DrizzleBuilder` alias.
