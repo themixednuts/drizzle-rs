@@ -3,28 +3,15 @@
 //! Centralizes error strings to ensure consistency across driver implementations
 //! and simplify maintenance.
 
-/// Error messages for enum field configuration
-#[allow(dead_code)]
-pub mod enums {
-    pub const INVALID_COLUMN_TYPE: &str = "Enum fields are only supported with TEXT or INTEGER column types.\n\
-         \n\
-         - TEXT storage: Stores variant names (e.g., 'Active', 'Pending')\n\
-         - INTEGER storage: Stores discriminant values (0, 1, 2, ...)\n\
-         \n\
-         Example: #[column(enum)] or #[column(integer, enum)]";
-}
-
 /// Error messages for type conversion
-#[allow(dead_code)]
 pub mod conversion {
+    #[cfg_attr(
+        not(any(feature = "rusqlite", feature = "libsql", feature = "turso")),
+        allow(dead_code)
+    )]
     pub const REFERENCE_TYPE_UNSUPPORTED: &str = "Reference types (&str, &[u8]) are not supported.\n\
          \n\
          Use owned types instead:\n\
          - &str -> String\n\
          - &[u8] -> Vec<u8>";
-
-    /// Generate a field conversion error message
-    pub fn required_field(field_name: &str) -> String {
-        format!("Error converting required field `{field_name}`")
-    }
 }

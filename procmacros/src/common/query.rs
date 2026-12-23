@@ -15,7 +15,6 @@ use super::relations::generate_relations;
 /// PostgreSQL enums and integer-backed enum columns use this direct path.
 /// SQLite codec-owned columns use `FieldStorageKind::SQLiteColumn` instead.
 #[derive(Clone, Copy)]
-#[allow(dead_code)]
 pub enum EnumStorage {
     /// Stored as INTEGER — deserialize via `TryFrom<i64>`.
     Integer,
@@ -29,7 +28,6 @@ pub enum EnumStorage {
 /// How a field should be read from JSON. These storage kinds are mutually
 /// exclusive and each takes a distinct decode path.
 #[derive(Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum FieldStorageKind {
     /// Plain JSON-native value (number, string, array, object).
     Plain,

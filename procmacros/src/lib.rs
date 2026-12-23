@@ -100,6 +100,12 @@ mod fromrow;
 mod generators;
 
 mod migrations;
+// One dialect uses its own share of the paths; the all-features build checks
+// that every path has a caller.
+#[cfg_attr(
+    not(all(feature = "sqlite", feature = "postgres", feature = "mysql")),
+    allow(dead_code)
+)]
 mod paths;
 mod sql;
 

@@ -146,12 +146,6 @@ pub fn type_is_array_char(ty: &Type) -> bool {
     }
 }
 
-#[cfg(feature = "postgres")]
-#[allow(dead_code)]
-pub fn type_is_char_array(ty: &Type) -> bool {
-    type_is_array_char(ty)
-}
-
 pub fn type_is_array_string(ty: &Type) -> bool {
     type_path(ty)
         .and_then(|path| path.segments.last())
@@ -287,11 +281,6 @@ pub fn type_is_datetime_tz(ty: &Type) -> bool {
         .is_some_and(|segment| segment.ident == "DateTime" && !segment.arguments.is_empty())
 }
 
-#[allow(dead_code)]
-pub fn type_is_chrono_datetime(ty: &Type) -> bool {
-    type_is_naive_datetime(ty) || type_is_datetime_tz(ty)
-}
-
 /// `time::Date` or `jiff::civil::Date`.
 pub fn type_is_time_date(ty: &Type) -> bool {
     type_path(ty)
@@ -371,4 +360,31 @@ pub fn type_is_bit_vec(ty: &Type) -> bool {
     type_path(ty)
         .and_then(last_path_ident)
         .is_some_and(|id| id == "BitVec")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use syn::parse_quote;
+
+    #[test]
+    fn test_is_option_type() {
+        let option_type: Type = parse_quote!(Option<String>);
+        assert!(is_option_type(&option_type));
+
+        let non_option: Type = parse_quote!(String);
+        assert!(!is_option_type(&non_option));
+
+        let nested_option: Type = parse_quote!(Option<Option<i32>>);
+        assert!(is_option_type(&nested_option));
+    }
+
+    #[test]
+    fn test_option_inner_type() {
+        let option_type: Type = parse_quote!(Option<String>);
+        assert_eq!(option_inner_type(&option_type), Some(&parse_quote!(String)));
+
+        let non_option: Type = parse_quote!(String);
+        assert_eq!(option_inner_type(&non_option), None);
+    }
 }

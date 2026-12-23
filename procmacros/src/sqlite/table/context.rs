@@ -30,7 +30,6 @@ pub struct MacroContext<'a> {
     pub(crate) update_model_ident: Ident,
     /// Table attributes (strict, `without_rowid`, etc.)
     pub(crate) attrs: &'a TableAttributes,
-    #[allow(dead_code)]
     pub(crate) is_composite_pk: bool,
 }
 
