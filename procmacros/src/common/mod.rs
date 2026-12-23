@@ -30,6 +30,8 @@ pub mod query;
 pub mod ref_gen;
 #[cfg(feature = "query")]
 pub mod relations;
+#[cfg(any(feature = "postgres", feature = "mysql"))]
+pub mod table_alias;
 mod table_pipeline;
 pub mod type_mapping;
 mod type_utils;
