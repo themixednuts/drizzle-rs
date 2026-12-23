@@ -540,22 +540,29 @@ impl From<&chrono::Duration> for SQLiteValue<'_> {
 
 // --- time ---
 
-/// `YYYY-MM-DD HH:MM:SS`, then the fraction if there is one.
+/// `HH:MM:SS`, then the fraction if there is one.
 #[cfg(feature = "time")]
-fn time_datetime_text(value: time::PrimitiveDateTime) -> String {
-    let (year, month, day) = value.to_calendar_date();
+fn time_of_day_text(value: time::Time) -> String {
     let (hour, minute, second, nanosecond) = value.as_hms_nano();
-    let sign = if year < 0 { "-" } else { "" };
-    let mut text = format!(
-        "{sign}{:04}-{:02}-{day:02} {hour:02}:{minute:02}:{second:02}",
-        year.unsigned_abs(),
-        u8::from(month),
-    );
+    let mut text = format!("{hour:02}:{minute:02}:{second:02}");
     if nanosecond != 0 {
         let fraction = format!(".{nanosecond:09}");
         text.push_str(fraction.trim_end_matches('0'));
     }
     text
+}
+
+/// `YYYY-MM-DD HH:MM:SS`, then the fraction if there is one.
+#[cfg(feature = "time")]
+fn time_datetime_text(value: time::PrimitiveDateTime) -> String {
+    let (year, month, day) = value.to_calendar_date();
+    let sign = if year < 0 { "-" } else { "" };
+    format!(
+        "{sign}{:04}-{:02}-{day:02} {}",
+        year.unsigned_abs(),
+        u8::from(month),
+        time_of_day_text(value.time()),
+    )
 }
 
 #[cfg(feature = "time")]
@@ -580,18 +587,10 @@ impl From<&time::Date> for SQLiteValue<'_> {
     }
 }
 
-/// `HH:MM:SS.fraction`, as SQLite's time functions read it. (ISO 8601's
-/// time-only format starts with a `T`, which they reject.)
 #[cfg(feature = "time")]
 impl From<time::Time> for SQLiteValue<'_> {
     fn from(value: time::Time) -> Self {
-        SQLiteValue::Text(Cow::Owned(
-            value
-                .format(time::macros::format_description!(
-                    "[hour]:[minute]:[second].[subsecond]"
-                ))
-                .unwrap_or_else(|_| value.to_string()),
-        ))
+        SQLiteValue::Text(Cow::Owned(time_of_day_text(value)))
     }
 }
 

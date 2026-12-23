@@ -577,6 +577,7 @@ own `CURRENT_TIMESTAMP` and `datetime()`, so a value from Rust, a
 |---|---|
 | `chrono::NaiveDateTime`, `time::PrimitiveDateTime`, `jiff::civil::DateTime` | `2026-12-23 03:37:53`, plus the fraction if there is one |
 | `chrono::DateTime<Utc>` / `DateTime<FixedOffset>`, `time::OffsetDateTime`, `jiff::Timestamp` | the same, in UTC |
+| `chrono::NaiveTime`, `time::Time`, `jiff::civil::Time` | `03:37:53`, plus the fraction if there is one, like `CURRENT_TIME` |
 
 The offset is not stored, so a `DateTime<FixedOffset>` or `OffsetDateTime` reads
 back as the same instant in UTC.

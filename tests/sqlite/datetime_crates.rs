@@ -160,6 +160,53 @@ mod time_values {
     }
 
     #[drizzle::test]
+    fn a_time_is_stored_as_sqlite_writes_it(db: &mut TestDb<TimeSchema>) {
+        use drizzle::core::expr::*;
+
+        let TimeSchema { events } = schema;
+        let day = date!(2026 - 09 - 23);
+        let instant = datetime!(2026-09-23 7:30:15 UTC);
+        let starts = [
+            (time!(9:30), "09:30:00"),
+            (time!(9:30:15.25), "09:30:15.25"),
+            (time!(0:00:00.000000001), "00:00:00.000000001"),
+        ];
+        for (id, (starts, stored)) in (1..).zip(starts) {
+            db.insert(events)
+                .value(
+                    InsertTimeEvent::new(day, starts, datetime!(2026-09-23 9:30), instant)
+                        .with_id(id),
+                )
+                .execute();
+            let (text,): (String,) = db
+                .select((raw_non_null::<_, drizzle::sqlite::types::Text>("starts"),))
+                .from(events)
+                .r#where(eq(events.id, id))
+                .get()
+                .expect("a row");
+            assert_eq!(text, stored);
+            let row: SelectTimeEvent = db
+                .select(())
+                .from(events)
+                .r#where(eq(events.starts, starts))
+                .get()
+                .expect("a row");
+            assert_eq!((row.id, row.starts), (id, starts));
+        }
+
+        // What `time()` and `CURRENT_TIME` write matches a bound value.
+        result!(db.execute(SQL::raw(
+            r#"UPDATE "time_events" SET "starts" = time('09:30') WHERE "id" = 3"#
+        )))?;
+        let matched: Vec<SelectTimeEvent> = db
+            .select(())
+            .from(events)
+            .r#where(eq(events.starts, time!(9:30)))
+            .all();
+        assert_eq!(matched.len(), 2);
+    }
+
+    #[drizzle::test]
     fn time_values_compare_in_filters(db: &mut TestDb<TimeSchema>) {
         let TimeSchema { events } = schema;
         let day = date!(2026 - 09 - 23);
