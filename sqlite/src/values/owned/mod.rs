@@ -166,6 +166,11 @@ impl<'a> From<&SQLiteValue<'a>> for OwnedSQLiteValue {
 impl SQLParam for OwnedSQLiteValue {
     const DIALECT: drizzle_core::Dialect = drizzle_core::Dialect::SQLite;
     type DialectMarker = drizzle_core::dialect::SQLiteDialect;
+
+    #[cfg(feature = "uuid")]
+    fn uuid_text(value: &uuid::Uuid) -> Option<Self> {
+        Some(Self::Text(value.to_string()))
+    }
 }
 
 impl From<OwnedSQLiteValue> for SQL<'_, OwnedSQLiteValue> {

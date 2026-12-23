@@ -7,11 +7,15 @@
 //! on SQLite and `int4` on PostgreSQL), and it is never NULL, except
 //! `Option<T>`, which is nullable.
 
+#[cfg(feature = "uuid")]
+use core::any::TypeId;
+
 use crate::bind::ValueTypeForDialect;
 use crate::dialect::DialectTypes;
 use crate::prelude::*;
 use crate::sql::SQL;
 use crate::traits::{SQLBytes, SQLParam};
+use crate::types::DataType;
 
 use super::{Expr, ExprSources, NonNull, Null, Nullability, Scalar};
 
@@ -382,6 +386,10 @@ where
     type Nullable = Null;
     type Aggregate = T::Aggregate;
 
+    fn to_sql_as<Target: DataType>(&self) -> Option<SQL<'a, V>> {
+        self.as_ref().and_then(T::to_sql_as::<Target>)
+    }
+
     /// A missing optional condition contributes nothing to a condition list.
     fn to_condition_sql(&self) -> Option<SQL<'a, V>> {
         self.as_ref().map(<T as Expr<'a, V>>::to_expr_sql)
@@ -415,6 +423,10 @@ where
         (*self).to_expr_sql()
     }
 
+    fn to_sql_as<Target: DataType>(&self) -> Option<SQL<'a, V>> {
+        (**self).to_sql_as::<Target>()
+    }
+
     fn to_condition_sql(&self) -> Option<SQL<'a, V>> {
         (**self).to_condition_sql()
     }
@@ -436,6 +448,16 @@ where
     type SQLType = <V::DialectMarker as DialectTypes>::Uuid;
     type Nullable = NonNull;
     type Aggregate = Scalar;
+
+    /// SQLite stores a `Uuid` column as `BLOB` or, with `#[column(text)]`, as
+    /// `TEXT`, and never finds a blob equal to a text.
+    fn to_sql_as<Target: DataType>(&self) -> Option<SQL<'a, V>> {
+        if TypeId::of::<Target>() == TypeId::of::<drizzle_types::sqlite::types::Text>() {
+            V::uuid_text(self).map(SQL::param)
+        } else {
+            None
+        }
+    }
 }
 
 #[cfg(feature = "rust-decimal")]

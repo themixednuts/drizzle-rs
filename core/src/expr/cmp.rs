@@ -90,7 +90,7 @@ where
     L: Expr<'a, V>,
     R: ComparisonOperand<'a, V, L>,
 {
-    comparison_operand_sql(left.into_expr_sql())
+    comparison_operand_sql(into_sql_for::<V, L, R::SQLType>(left))
 }
 
 /// Renders the right side of a comparison with an `L`.
@@ -102,6 +102,20 @@ where
     R: ComparisonOperand<'a, V, L>,
 {
     comparison_operand_sql(right.into_comparison_sql())
+}
+
+/// Renders `value` for use next to an expression of SQL type `Target`.
+#[inline]
+pub(super) fn into_sql_for<'a, V, E, Target>(value: E) -> SQL<'a, V>
+where
+    V: SQLParam + 'a,
+    E: Expr<'a, V>,
+    Target: DataType,
+{
+    match value.to_sql_as::<Target>() {
+        Some(sql) => sql,
+        None => value.into_expr_sql(),
+    }
 }
 
 /// A value that can be the right-hand side of a comparison with `L`.
@@ -142,7 +156,7 @@ where
     type Sources = R::Sources;
 
     fn into_comparison_sql(self) -> SQL<'a, V> {
-        self.into_expr_sql()
+        into_sql_for::<V, R, L::SQLType>(self)
     }
 }
 

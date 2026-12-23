@@ -95,7 +95,8 @@ impl MacroContext<'_> {
                 let sqlite_update_value = sqlite_paths::sqlite_update_value();
                 let sql_type = field.sql_type_marker();
                 let nullable = rust_type_to_nullability(field.field_type);
-                quote!(#sqlite_update_value<'a, #sqlite_value<'a>, #base_type, #sql_type, #nullable>)
+                let value_type = field.update_value_inner_type();
+                quote!(#sqlite_update_value<'a, #sqlite_value<'a>, #value_type, #sql_type, #nullable>)
             }
             ModelType::PartialSelect => {
                 quote!(::std::option::Option<#base_type>)

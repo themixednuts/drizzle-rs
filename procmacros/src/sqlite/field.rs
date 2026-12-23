@@ -1397,6 +1397,20 @@ impl FieldInfo<'_> {
         }
     }
 
+    /// The type an `UpdateModel` setter converts its argument to before
+    /// binding it.
+    ///
+    /// The column's declared type, except for a `Uuid` in a `TEXT` column:
+    /// a `Uuid` binds as bytes, so it goes through `String` as an insert does.
+    pub(crate) fn update_value_inner_type(&self) -> TokenStream {
+        if self.type_category() == TypeCategory::Uuid {
+            self.insert_value_inner_type()
+        } else {
+            let base_type = self.base_type;
+            quote!(#base_type)
+        }
+    }
+
     /// Generate the full `SQLiteInsertValue`<...> type for this field.
     #[allow(dead_code)]
     pub(crate) fn sqlite_insert_value_type(&self) -> TokenStream {

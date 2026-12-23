@@ -278,3 +278,96 @@ fn test_uuid_blob_default_fn_uniqueness(db: &mut TestDb<UuidBlobDefaultSchema>) 
     assert_ne!(results[0].uuid_field, Uuid::nil());
     assert_ne!(results[1].uuid_field, Uuid::nil());
 }
+
+/// A `Uuid` beside a `TEXT` column binds as text, on either side and through
+/// `Option` and references; SQLite never finds a blob equal to a text.
+#[drizzle::test]
+fn test_uuid_text_filters(db: &mut TestDb<UuidTextSchema>) {
+    let table = schema.uuid_text_test;
+    let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    db.insert(table)
+        .values([
+            InsertUuidTextTest::new(a, "a").with_id(1),
+            InsertUuidTextTest::new(b, "b").with_id(2),
+        ])
+        .execute();
+
+    macro_rules! matching {
+        ($condition:expr) => {
+            db.select(table.id)
+                .from(table)
+                .r#where($condition)
+                .order_by(table.id)
+        };
+    }
+    let ids: Vec<i32> = matching!(eq(table.uuid_field, a)).all();
+    assert_eq!(ids, [1]);
+    let ids: Vec<i32> = matching!(eq(table.uuid_field, &a)).all();
+    assert_eq!(ids, [1]);
+    let ids: Vec<i32> = matching!(eq(table.uuid_field, Some(a))).all();
+    assert_eq!(ids, [1]);
+    let ids: Vec<i32> = matching!(eq(a, table.uuid_field)).all();
+    assert_eq!(ids, [1]);
+    let ids: Vec<i32> = matching!(neq(table.uuid_field, a)).all();
+    assert_eq!(ids, [2]);
+    let ids: Vec<i32> = matching!(is_not_distinct_from(table.uuid_field, a)).all();
+    assert_eq!(ids, [1]);
+    let ids: Vec<i32> = matching!(in_array(table.uuid_field, [a, b])).all();
+    assert_eq!(ids, [1, 2]);
+    let ids: Vec<i32> = matching!(not_in_array(table.uuid_field, [a])).all();
+    assert_eq!(ids, [2]);
+    let ids: Vec<i32> = matching!(between(table.uuid_field, a, a)).all();
+    assert_eq!(ids, [1]);
+    let ids: Vec<i32> = matching!(between(a, table.uuid_field, table.uuid_field)).all();
+    assert_eq!(ids, [1]);
+    let ids: Vec<i32> = matching!(is_null(nullif(table.uuid_field, a))).all();
+    assert_eq!(ids, [1]);
+    let ids: Vec<i32> = matching!(eq(coalesce(nullif(table.uuid_field, b), a), a)).all();
+    assert_eq!(ids, [1, 2]);
+
+    let deleted = db.delete(table).r#where(neq(table.uuid_field, b)).execute();
+    assert_eq!(deleted, 1);
+}
+
+/// An update stores a `Uuid` the way an insert does.
+#[drizzle::test]
+fn test_uuid_update_keeps_the_storage_class(db: &mut TestDb<UuidTextSchema>) {
+    let table = schema.uuid_text_test;
+    let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    db.insert(table)
+        .values([InsertUuidTextTest::new(a, "a").with_id(1)])
+        .execute();
+    db.update(table)
+        .set(UpdateUuidTextTest::default().with_uuid_field(b))
+        .r#where(eq(table.uuid_field, a))
+        .execute();
+
+    #[derive(SQLiteFromRow, Debug)]
+    struct StorageClass(String);
+    let class: StorageClass = db
+        .select(r#typeof(table.uuid_field).alias("class"))
+        .from(table)
+        .r#where(eq(table.uuid_field, b))
+        .get()
+        .expect("a row");
+    assert_eq!(class.0, "text");
+}
+
+#[drizzle::test]
+fn test_uuid_blob_filters(db: &mut TestDb<UuidBlobSchema>) {
+    let table = schema.uuid_blob_test;
+    let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    db.insert(table)
+        .values([InsertUuidBlobTest::new(a, "a").with_id(1)])
+        .execute();
+    db.update(table)
+        .set(UpdateUuidBlobTest::default().with_uuid_field(b))
+        .r#where(eq(table.uuid_field, a))
+        .execute();
+    let ids: Vec<i32> = db
+        .select(table.id)
+        .from(table)
+        .r#where(eq(table.uuid_field, b))
+        .all();
+    assert_eq!(ids, [1]);
+}

@@ -437,6 +437,20 @@ pub trait Expr<'a, V: SQLParam>: ToSQL<'a, V> + ExprSources {
         self.into_sql().parens_if_subquery()
     }
 
+    /// Renders this value for use next to an expression of SQL type `Target`,
+    /// or returns `None` when it renders the same whatever is beside it.
+    ///
+    /// Only a Rust value that one dialect stores in more than one way answers
+    /// (a `Uuid` beside a SQLite `TEXT` column); the comparison functions call
+    /// this before [`into_expr_sql`](Self::into_expr_sql).
+    #[doc(hidden)]
+    fn to_sql_as<Target: DataType>(&self) -> Option<crate::SQL<'a, V>>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
     /// Renders this value as one element of a [`ConditionList`].
     ///
     /// `None` means the element contributes no condition and is dropped from

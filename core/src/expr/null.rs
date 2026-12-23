@@ -9,6 +9,7 @@ use crate::traits::SQLParam;
 use crate::types::Compatible;
 use crate::{MySQLDialect, PostgresDialect};
 
+use super::cmp::into_sql_for;
 use super::{AggregateKind, Expr, ExprSources, Null, Nullability, SQLExpr};
 use crate::scope::{Arg, Coalesce};
 
@@ -90,7 +91,7 @@ where
         "COALESCE",
         expr.into_expr_sql()
             .push(Token::COMMA)
-            .append(default.into_expr_sql()),
+            .append(into_sql_for::<V, D, E::SQLType>(default)),
     ))
 }
 
@@ -142,7 +143,9 @@ where
 {
     let mut sql = first.into_expr_sql();
     for value in rest {
-        sql = sql.push(Token::COMMA).append(value.into_expr_sql());
+        sql = sql
+            .push(Token::COMMA)
+            .append(into_sql_for::<V, I::Item, E::SQLType>(value));
     }
     SQLExpr::new(SQL::func("COALESCE", sql))
 }
@@ -198,7 +201,7 @@ where
         expr1
             .into_expr_sql()
             .push(Token::COMMA)
-            .append(expr2.into_expr_sql()),
+            .append(into_sql_for::<V, E2, E1::SQLType>(expr2)),
     ))
 }
 
@@ -253,7 +256,7 @@ where
         "IFNULL",
         expr.into_expr_sql()
             .push(Token::COMMA)
-            .append(default.into_expr_sql()),
+            .append(into_sql_for::<V, D, E::SQLType>(default)),
     ))
 }
 
