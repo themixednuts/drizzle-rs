@@ -24,7 +24,7 @@ fn consistent_snapshot_options_execute(db: &mut TestDb<TestSchema>) {
             result!(tx.get(SQL::raw("SELECT @@transaction_isolation")))?.expect("a row");
         assert_eq!(isolation, "REPEATABLE-READ");
         assert_eq!(
-            result!(tx.select(count(users.id)).from(users).get::<i64, _, _>())?,
+            result!(tx.select(count(users.id)).from(users).get::<i64, _>())?,
             1
         );
 

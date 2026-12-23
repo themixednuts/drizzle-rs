@@ -1,29 +1,20 @@
-use std::{
-    borrow::Cow,
-    marker::PhantomData,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
 };
 
-use drizzle_core::{
-    param::{OwnedParam, Param},
-    prepared::{
-        OwnedPreparedStatement as CoreOwnedPreparedStatement,
-        PreparedStatement as CorePreparedStatement,
-    },
-    traits::ToSQL,
-};
-use drizzle_postgres::values::{OwnedPostgresValue, PostgresValue};
+use drizzle_core::error::{QueryContext, ResultExt as _};
+use drizzle_core::param::ParamBind;
+use drizzle_postgres::values::PostgresValue;
 use postgres::{
     Client, Row, Statement,
     types::{ToSql, Type},
 };
+use smallvec::SmallVec;
 
 use crate::builder::postgres::prepared_common::named::{params as materialize_params, serves};
-use crate::builder::postgres::prepared_common::{postgres_prepared_sync_impl, unnamed};
-use drizzle_core::error::ResultExt as _;
+use crate::builder::postgres::prepared_common::unnamed;
+use crate::builder::prepared::{PreparedDriver, PreparedStatement as SharedPreparedStatement};
 
 const STATEMENT_CACHE_CAP: usize = 32;
 
@@ -82,21 +73,22 @@ fn registered_client(client: &Client) -> Option<ClientRegistration> {
         .copied()
 }
 
-/// A query rendered once, ready to run many times with new placeholder values.
+/// A query prepared for this driver: rendered once, ready to run many times
+/// with new placeholder values.
 ///
-/// Made by `.prepare()` on a query builder. Run it with `execute`, `all`, or
-/// `get`, passing the client and the placeholder bindings. It borrows the
-/// values embedded in the query; call [`into_owned`](Self::into_owned) to
-/// store it.
-#[derive(Debug, Clone)]
-pub struct PreparedStatement<'a, Marker = (), DecodedRow = ()> {
-    pub(crate) inner: CorePreparedStatement<'a, PostgresValue<'a>>,
-    pub(crate) statement_cache: StatementCache,
-    pub(crate) marker: PhantomData<(Marker, DecodedRow)>,
+/// Made by `.prepare()` on a query builder. It borrows the values embedded in
+/// the query; [`into_owned`](SharedPreparedStatement::into_owned) copies them
+/// into a `PreparedStatement<'static, ..>` that can be stored.
+pub type PreparedStatement<'a, Marker = (), DecodedRow = (), Grouped = ()> =
+    SharedPreparedStatement<'a, PostgresValue<'a>, Client, Marker, DecodedRow, Grouped>;
+
+impl PreparedDriver for Client {
+    type Cache = StatementCache;
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct StatementCache(Arc<Mutex<Vec<CachedStatement>>>);
+#[doc(hidden)]
+pub struct StatementCache(Arc<Mutex<Vec<CachedStatement>>>);
 
 struct CachedStatement {
     client_id: u64,
@@ -333,139 +325,106 @@ impl StatementCache {
     }
 }
 
-impl<Marker, DecodedRow> From<OwnedPreparedStatement<Marker, DecodedRow>>
-    for PreparedStatement<'_, Marker, DecodedRow>
-{
-    fn from(value: OwnedPreparedStatement<Marker, DecodedRow>) -> Self {
-        let postgres_params = value.inner.params.iter().map(|v| {
-            Param::new(
-                v.placeholder,
-                v.value.clone().map(|v| Cow::Owned(PostgresValue::from(v))),
-            )
-        });
-        let inner = CorePreparedStatement {
-            text_segments: value.inner.text_segments,
-            params: postgres_params.collect::<Box<[_]>>(),
-            sql: value.inner.sql,
-        };
-        PreparedStatement {
-            inner,
-            statement_cache: value.statement_cache,
-            marker: PhantomData,
+impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grouped> {
+    /// Binds `params` and runs the statement, returning the number of rows it
+    /// changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
+    /// statement's placeholders (missing, duplicated, or extra), or the
+    /// database error when the statement fails.
+    ///
+    /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
+    pub fn execute<'b, const N: usize>(
+        &'b self,
+        client: &mut Client,
+        params: [ParamBind<'b, PostgresValue<'b>>; N],
+    ) -> drizzle_core::error::Result<u64> {
+        #[cfg(feature = "profiling")]
+        drizzle_core::drizzle_profile_scope!("postgres.prepared", "sync.execute");
+        let (sql_str, params) = self.bind(params)?;
+        let params_refs: SmallVec<[&PostgresValue<'_>; 8]> = params.iter().collect();
+
+        #[cfg(feature = "profiling")]
+        drizzle_core::drizzle_profile_scope!("postgres.prepared", "sync.execute.db");
+        let context = || QueryContext::new(sql_str, &params.iter().collect::<Vec<_>>());
+        let result = self.cache.execute(client, sql_str, &params_refs);
+        result.with_query(context)
+    }
+
+    /// Binds `params`, runs the query, and decodes every row into `T`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
+    /// statement's placeholders (missing, duplicated, or extra), the database
+    /// error when the query fails, or a decode error when a row does not fit
+    /// `T`.
+    ///
+    /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
+    ///
+    /// # Compile-time checks
+    ///
+    /// The same checks as the query builder's `all`.
+    pub fn all<'b, T, Proof, const N: usize>(
+        &'b self,
+        client: &mut Client,
+        params: [ParamBind<'b, PostgresValue<'b>>; N],
+    ) -> drizzle_core::error::Result<Vec<T>>
+    where
+        for<'r> Marker: drizzle_core::row::DecodeQuery<&'r Row, DecodedRow, T, Grouped, Proof>,
+    {
+        #[cfg(feature = "profiling")]
+        drizzle_core::drizzle_profile_scope!("postgres.prepared", "sync.all");
+        let (sql_str, params) = self.bind(params)?;
+        let params_refs: SmallVec<[&PostgresValue<'_>; 8]> = params.iter().collect();
+
+        let context = || QueryContext::new(sql_str, &params.iter().collect::<Vec<_>>());
+        let result = self.cache.query(client, sql_str, &params_refs);
+        let rows = result.with_query(context)?;
+
+        let mut results = Vec::with_capacity(rows.len());
+        // Consume rows by value so each decoded row can be dropped immediately.
+        // Iterating by reference keeps the full row buffer live for the entire decode pass.
+        for row in rows {
+            results.push(<Marker as drizzle_core::row::DecodeSelectedRef<&Row, T>>::decode(&row)?);
         }
-    }
-}
 
-impl<'a, Marker, DecodedRow> PreparedStatement<'a, Marker, DecodedRow> {
-    pub(crate) fn new(inner: CorePreparedStatement<'a, PostgresValue<'a>>) -> Self {
-        Self {
-            inner,
-            statement_cache: StatementCache::default(),
-            marker: PhantomData,
-        }
+        Ok(results)
     }
 
-    /// Returns the rendered SQL, with `$n` placeholders.
-    pub fn sql(&self) -> &str {
-        self.inner.sql()
-    }
+    /// Binds `params`, runs the query, and decodes its single row into `T`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
+    /// statement's placeholders (missing, duplicated, or extra), an error
+    /// when the query returns several rows or fails, or
+    /// a decode error when the row does not fit `T`.
+    ///
+    /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
+    ///
+    /// # Compile-time checks
+    ///
+    /// The same checks as the query builder's `get`.
+    pub fn get<'b, T, Proof, const N: usize>(
+        &'b self,
+        client: &mut Client,
+        params: [ParamBind<'b, PostgresValue<'b>>; N],
+    ) -> drizzle_core::error::Result<Option<T>>
+    where
+        for<'r> Marker: drizzle_core::row::DecodeQuery<&'r Row, DecodedRow, T, Grouped, Proof>,
+    {
+        #[cfg(feature = "profiling")]
+        drizzle_core::drizzle_profile_scope!("postgres.prepared", "sync.get");
+        let (sql_str, params) = self.bind(params)?;
+        let params_refs: SmallVec<[&PostgresValue<'_>; 8]> = params.iter().collect();
 
-    /// Returns how many `$n` parameters the SQL has, counting embedded values
-    /// as well as placeholders.
-    pub fn param_count(&self) -> usize {
-        self.inner.params.len()
-    }
-
-    /// Copies the embedded values so the statement no longer borrows them.
-    pub fn into_owned(self) -> OwnedPreparedStatement<Marker, DecodedRow> {
-        let owned_params = self
-            .inner
-            .params
-            .into_vec()
-            .into_iter()
-            .map(|p| OwnedParam {
-                placeholder: p.placeholder,
-                value: p.value.map(|v| OwnedPostgresValue::from(v.into_owned())),
-            });
-
-        let inner = CoreOwnedPreparedStatement {
-            text_segments: self.inner.text_segments,
-            params: owned_params.collect::<Box<[_]>>(),
-            sql: self.inner.sql,
-        };
-
-        OwnedPreparedStatement {
-            inner,
-            statement_cache: self.statement_cache,
-            marker: PhantomData,
-        }
-    }
-}
-
-/// A [`PreparedStatement`] that owns its embedded values, so it can be stored
-/// or moved freely.
-#[derive(Debug, Clone)]
-pub struct OwnedPreparedStatement<Marker = (), DecodedRow = ()> {
-    pub(crate) inner: CoreOwnedPreparedStatement<OwnedPostgresValue>,
-    pub(crate) statement_cache: StatementCache,
-    pub(crate) marker: PhantomData<(Marker, DecodedRow)>,
-}
-
-impl<'a, Marker, DecodedRow> From<PreparedStatement<'a, Marker, DecodedRow>>
-    for OwnedPreparedStatement<Marker, DecodedRow>
-{
-    fn from(value: PreparedStatement<'a, Marker, DecodedRow>) -> Self {
-        value.into_owned()
-    }
-}
-
-impl<Marker, DecodedRow> OwnedPreparedStatement<Marker, DecodedRow> {
-    /// Returns the rendered SQL, with `$n` placeholders.
-    pub fn sql(&self) -> &str {
-        self.inner.sql()
-    }
-
-    /// Returns how many `$n` parameters the SQL has, counting embedded values
-    /// as well as placeholders.
-    pub fn param_count(&self) -> usize {
-        self.inner.params.len()
-    }
-}
-
-postgres_prepared_sync_impl!(Client, Row);
-
-impl<Marker, DecodedRow> std::fmt::Display for PreparedStatement<'_, Marker, DecodedRow> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.inner)
-    }
-}
-
-impl<Marker, DecodedRow> std::fmt::Display for OwnedPreparedStatement<Marker, DecodedRow> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.inner)
-    }
-}
-
-impl<'a, Marker, DecodedRow> ToSQL<'a, PostgresValue<'a>>
-    for PreparedStatement<'a, Marker, DecodedRow>
-{
-    fn to_sql(&self) -> drizzle_core::sql::SQL<'a, PostgresValue<'a>> {
-        self.inner.to_sql()
-    }
-}
-
-impl<'a, Marker, DecodedRow> ToSQL<'a, OwnedPostgresValue>
-    for OwnedPreparedStatement<Marker, DecodedRow>
-{
-    fn to_sql(&self) -> drizzle_core::sql::SQL<'a, OwnedPostgresValue> {
-        self.inner.to_sql()
-    }
-}
-
-impl<'a, Marker, DecodedRow> ToSQL<'a, PostgresValue<'a>>
-    for OwnedPreparedStatement<Marker, DecodedRow>
-{
-    fn to_sql(&self) -> drizzle_core::sql::SQL<'a, PostgresValue<'a>> {
-        self.inner.to_sql().map_params(PostgresValue::from)
+        let context = || QueryContext::new(sql_str, &params.iter().collect::<Vec<_>>());
+        let result = self.cache.query_opt(client, sql_str, &params_refs);
+        let row = result.with_query(context)?;
+        row.map(|row| <Marker as drizzle_core::row::DecodeSelectedRef<&Row, T>>::decode(&row))
+            .transpose()
     }
 }

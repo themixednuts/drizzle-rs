@@ -305,7 +305,7 @@ impl<'connection, Schema> Transaction<'connection, Schema> {
         T: ToSQL<'q, MySQLValue<'q>>,
         for<'row> R: FromDrizzleRow<MySQLRow<'row, Row>>,
     {
-        Ok(self.query_rendered(query).await?.rows::<R>())
+        Ok(self.query_rendered(query).await?.raw_rows::<R>())
     }
 
     /// Executes typed SQL and decodes its first row.

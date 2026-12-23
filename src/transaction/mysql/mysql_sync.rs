@@ -5,10 +5,7 @@ use std::cell::{Cell, RefCell};
 
 use drizzle_core::{
     error::{DrizzleError, QueryContext, Result, ResultExt},
-    row::{
-        DecodeSelectedRef, FromDrizzleRow, MarkerAggValidFor, MarkerColumnCountValid,
-        MarkerScopeValidFor, StrictDecodeMarker,
-    },
+    row::{DecodeQuery, FromDrizzleRow},
     traits::ToSQL,
 };
 use drizzle_mysql::{
@@ -337,7 +334,7 @@ impl<'connection, Schema> Transaction<'connection, Schema> {
         T: ToSQL<'q, MySQLValue<'q>>,
         for<'row> R: FromDrizzleRow<MySQLRow<'row, Row>>,
     {
-        Ok(self.query_rendered(query)?.rows::<R>())
+        Ok(self.query_rendered(query)?.raw_rows::<R>())
     }
 
     /// Executes typed MySQL SQL and decodes the first row.
@@ -424,14 +421,10 @@ impl<'db, 'connection, 'q, Schema, State, Table, Marker, DecodedRow, Grouped>
     /// # Errors
     ///
     /// Returns an error if execution or row decoding fails.
-    pub fn all<R, ScopeProof, AggProof>(self) -> Result<Vec<R>>
+    pub fn all<R, Proof>(self) -> Result<Vec<R>>
     where
         State: builder::ExecutableState,
-        for<'row> Marker: DecodeSelectedRef<&'row MySQLRow<'row, Row>, R>
-            + MarkerScopeValidFor<ScopeProof>
-            + StrictDecodeMarker
-            + MarkerColumnCountValid<MySQLRow<'row, Row>, DecodedRow, R, ScopeProof>,
-        Marker: MarkerAggValidFor<Grouped, AggProof>,
+        for<'row> Marker: DecodeQuery<&'row MySQLRow<'row, Row>, DecodedRow, R, Grouped, Proof>,
     {
         self.runner
             .query_rendered(self.builder)?
@@ -444,15 +437,16 @@ impl<'db, 'connection, 'q, Schema, State, Table, Marker, DecodedRow, Grouped>
     /// # Errors
     ///
     /// Returns an error if execution or row decoding fails.
-    pub fn rows(self) -> Result<Rows<DecodedRow>>
+    pub fn rows<Proof>(self) -> Result<Rows<DecodedRow>>
     where
         State: builder::ExecutableState,
-        for<'row> DecodedRow: FromDrizzleRow<MySQLRow<'row, Row>>,
+        for<'row> Marker:
+            DecodeQuery<&'row MySQLRow<'row, Row>, DecodedRow, DecodedRow, Grouped, Proof>,
     {
         Ok(self
             .runner
             .query_rendered(self.builder)?
-            .rows::<DecodedRow>())
+            .rows::<Marker, DecodedRow>())
     }
 
     /// Executes this query and decodes its first row.
@@ -466,17 +460,11 @@ impl<'db, 'connection, 'q, Schema, State, Table, Marker, DecodedRow, Grouped>
     /// Returns an error if execution or decoding fails, and
     /// [`DrizzleError::NotFound`] when a query that always returns one row
     /// returns none.
-    pub fn get<R, ScopeProof, AggProof>(
-        self,
-    ) -> Result<drizzle_core::row::GetRow<Marker, Grouped, State, R>>
+    pub fn get<R, Proof>(self) -> Result<drizzle_core::row::GetRow<Marker, Grouped, State, R>>
     where
         Marker: drizzle_core::row::QueryRows<Grouped, State>,
         State: builder::ExecutableState,
-        for<'row> Marker: DecodeSelectedRef<&'row MySQLRow<'row, Row>, R>
-            + MarkerScopeValidFor<ScopeProof>
-            + StrictDecodeMarker
-            + MarkerColumnCountValid<MySQLRow<'row, Row>, DecodedRow, R, ScopeProof>,
-        Marker: MarkerAggValidFor<Grouped, AggProof>,
+        for<'row> Marker: DecodeQuery<&'row MySQLRow<'row, Row>, DecodedRow, R, Grouped, Proof>,
     {
         let row = self
             .runner
