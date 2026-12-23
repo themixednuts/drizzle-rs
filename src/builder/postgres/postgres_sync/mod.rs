@@ -428,7 +428,7 @@ impl<Schema> Drizzle<Schema> {
             .run_query(&sql_str, &params)
             .with_query(|| QueryContext::new(&sql_str, &params))?;
 
-        Ok(Rows::new(rows))
+        Ok(Rows::new(rows, |row| R::try_from(row).map_err(Into::into)))
     }
 
     /// Runs any SQL value and decodes its single row into `R`.
@@ -1564,17 +1564,13 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
     /// - `R` matches the selection: one field per selected column, with a
     ///   compatible type, and `Option<T>` wherever the value can be `NULL`
     ///   (a nullable column, or any column of an outer-joined table);
-    /// - with `GROUP BY`, each column in a selected tuple is grouped or
-    ///   aggregated;
+    /// - with `GROUP BY`, or next to an aggregate, each plain column in a
+    ///   selected tuple is grouped;
     /// - a raw `sql!` selection carries an explicit result type.
-    pub fn all<R, Proof, AggProof>(self) -> drizzle_core::error::Result<Vec<R>>
+    pub fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
     where
         State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeSelectedRef<&'r ::postgres::Row, R>
-            + drizzle_core::row::MarkerScopeValidFor<Proof>
-            + drizzle_core::row::StrictDecodeMarker
-            + drizzle_core::row::MarkerColumnCountValid<::postgres::Row, Rw, R, Proof>,
-        Mk: drizzle_core::row::MarkerAggValidFor<Grouped, AggProof>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::postgres::Row, Rw, R, Grouped, Proof>,
     {
         #[cfg(feature = "profiling")]
         drizzle_core::drizzle_profile_scope!("postgres.sync", "builder.all");
@@ -1610,15 +1606,10 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
     /// # Compile-time checks
     ///
     /// The same scope and grouping checks as [`all`](Self::all).
-    pub fn rows<Proof, AggProof>(self) -> drizzle_core::error::Result<Rows<Rw>>
+    pub fn rows<Proof>(self) -> drizzle_core::error::Result<Rows<Rw>>
     where
         State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::MarkerScopeValidFor<Proof>
-            + drizzle_core::row::StrictDecodeMarker
-            + drizzle_core::row::MarkerColumnCountValid<::postgres::Row, Rw, Rw, Proof>,
-        Mk: drizzle_core::row::MarkerAggValidFor<Grouped, AggProof>,
-        Rw: for<'r> TryFrom<&'r Row>,
-        for<'r> <Rw as TryFrom<&'r Row>>::Error: Into<drizzle_core::error::DrizzleError>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::postgres::Row, Rw, Rw, Grouped, Proof>,
     {
         #[cfg(feature = "profiling")]
         drizzle_core::drizzle_profile_scope!("postgres.sync", "builder.rows");
@@ -1630,7 +1621,9 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
             .run_query(&sql_str, &params)
             .with_query(|| QueryContext::new(&sql_str, &params))?;
 
-        Ok(Rows::new(rows))
+        Ok(Rows::new(rows, |row| {
+            <Mk as drizzle_core::row::DecodeSelectedRef<&Row, Rw>>::decode(row)
+        }))
     }
 
     /// Runs the query and decodes its single row into `R`.
@@ -1653,17 +1646,13 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
     /// # Compile-time checks
     ///
     /// The same scope, `NULL`, and grouping checks as [`all`](Self::all).
-    pub fn get<R, Proof, AggProof>(
+    pub fn get<R, Proof>(
         self,
     ) -> drizzle_core::error::Result<drizzle_core::row::GetRow<Mk, Grouped, State, R>>
     where
         Mk: drizzle_core::row::QueryRows<Grouped, State>,
         State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeSelectedRef<&'r ::postgres::Row, R>
-            + drizzle_core::row::MarkerScopeValidFor<Proof>
-            + drizzle_core::row::StrictDecodeMarker
-            + drizzle_core::row::MarkerColumnCountValid<::postgres::Row, Rw, R, Proof>,
-        Mk: drizzle_core::row::MarkerAggValidFor<Grouped, AggProof>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::postgres::Row, Rw, R, Grouped, Proof>,
     {
         #[cfg(feature = "profiling")]
         drizzle_core::drizzle_profile_scope!("postgres.sync", "builder.get");

@@ -619,11 +619,10 @@ impl<'a, 'b, Schema, State, Table, Mk, Rw, Grouped>
     ///
     /// Returns an error when the query fails or a row cannot be
     /// deserialized into `R`.
-    pub fn all<R, Proof, AggProof>(self) -> drizzle_core::error::Result<Vec<R>>
+    pub fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
     where
         State: builder::ExecutableState,
-        Mk: drizzle_core::row::MarkerScopeValidFor<Proof>
-            + drizzle_core::row::MarkerAggValidFor<Grouped, AggProof>,
+        Mk: drizzle_core::row::CheckedQuery<Grouped, Proof>,
         R: for<'de> serde::Deserialize<'de>,
     {
         let cursor = exec_query(self.runner.conn.sql(), &self.builder.sql)?;
@@ -647,14 +646,13 @@ impl<'a, 'b, Schema, State, Table, Mk, Rw, Grouped>
     ///
     /// Returns an error when the query fails or a row cannot be
     /// deserialized into `R`.
-    pub fn get<R, Proof, AggProof>(
+    pub fn get<R, Proof>(
         self,
     ) -> drizzle_core::error::Result<drizzle_core::row::GetRow<Mk, Grouped, State, R>>
     where
         Mk: drizzle_core::row::QueryRows<Grouped, State>,
         State: builder::ExecutableState,
-        Mk: drizzle_core::row::MarkerScopeValidFor<Proof>
-            + drizzle_core::row::MarkerAggValidFor<Grouped, AggProof>,
+        Mk: drizzle_core::row::CheckedQuery<Grouped, Proof>,
         R: for<'de> serde::Deserialize<'de>,
     {
         let cursor = exec_query(self.runner.conn.sql(), &self.builder.sql)?;

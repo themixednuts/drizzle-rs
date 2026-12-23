@@ -1,0 +1,26 @@
+error[E0277]: `users::Name` is selected next to an aggregate but is not grouped
+  --> tests/ui/query_scope_sqlite/fail/aggregate_next_to_column.rs:35:56
+   |
+35 |         db.select((users.name, count(()))).from(users).all();
+   |                                                        ^^^ this query mixes aggregated and ungrouped columns
+   |
+help: the trait `drizzle_core::row::SingleColGroupCheck<(), _>` is not implemented for `users::Name`
+  --> tests/ui/query_scope_sqlite/fail/aggregate_next_to_column.rs:5:1
+   |
+ 5 | #[SQLiteTable]
+   | ^^^^^^^^^^^^^^
+   = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
+   = note: required for `(users::Name, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)` to implement `drizzle_core::row::ScalarColumnsIn<(), (_, drizzle_core::row::AggSkip)>`
+   = note: required for `MixedAgg` to implement `drizzle_core::row::UngroupedList<(users::Name, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>), (_, drizzle_core::row::AggSkip)>`
+   = note: required for `Scoped<SelectCols<(users::Name, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)>, Cons<Users, Nil>>` to implement `drizzle_core::row::MarkerAggValidFor<(), (_, drizzle_core::row::AggSkip)>`
+   = note: required for `Scoped<SelectCols<(users::Name, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)>, Cons<Users, Nil>>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (std::string::String, i64), _, (), (((), (ScopeFound, (((), ()), ()))), (_, drizzle_core::row::AggSkip))>`
+note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, drizzle::builder::sqlite::common::Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+  --> src/builder/sqlite/rusqlite/mod.rs
+   |
+   | impl<S, Schema, State, Table, Mk, Rw, Grouped>
+...
+   |     pub fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
+...
+   |         for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::rusqlite::Row<'r>, Rw, R, Grouped, Proof>,
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)

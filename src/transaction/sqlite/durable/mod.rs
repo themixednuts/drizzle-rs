@@ -212,16 +212,18 @@ impl<'tx, 'q, Schema, State, Table, Mk, Rw, Grouped>
     /// `R`, which must implement `serde::Deserialize` with field names matching
     /// the selected column names.
     ///
-    /// Unlike the database handle's `.all()`, this does not check scope or
-    /// grouping at compile time, and `R` is not checked against the selection.
+    /// The scope and grouping checks apply as on the database handle, but `R`
+    /// itself is not checked against the selection at compile time: a mismatch
+    /// is a runtime deserialization error.
     ///
     /// # Errors
     ///
     /// Returns an error when the query fails or a row cannot be
     /// deserialized into `R`.
-    pub fn all<R>(self) -> drizzle_core::error::Result<Vec<R>>
+    pub fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
     where
         State: builder::ExecutableState,
+        Mk: drizzle_core::row::CheckedQuery<Grouped, Proof>,
         R: for<'de> serde::Deserialize<'de>,
     {
         let cursor = exec_in_tx(self.runner.conn.sql(), &self.builder.sql)?;
@@ -239,12 +241,13 @@ impl<'tx, 'q, Schema, State, Table, Mk, Rw, Grouped>
     ///
     /// Returns an error when the query fails or a row cannot be
     /// deserialized into `R`.
-    pub fn get<R>(
+    pub fn get<R, Proof>(
         self,
     ) -> drizzle_core::error::Result<drizzle_core::row::GetRow<Mk, Grouped, State, R>>
     where
         Mk: drizzle_core::row::QueryRows<Grouped, State>,
         State: builder::ExecutableState,
+        Mk: drizzle_core::row::CheckedQuery<Grouped, Proof>,
         R: for<'de> serde::Deserialize<'de>,
     {
         let cursor = exec_in_tx(self.runner.conn.sql(), &self.builder.sql)?;

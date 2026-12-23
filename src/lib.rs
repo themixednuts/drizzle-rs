@@ -353,7 +353,7 @@
     clippy::single_component_path_imports
 )]
 
-#[cfg(all(not(feature = "std"), feature = "alloc"))]
+#[cfg(any(feature = "std", feature = "alloc"))]
 extern crate alloc;
 
 #[macro_use]

@@ -248,7 +248,9 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
             .await
             .map_err(DrizzleError::from)
             .with_query(|| QueryContext::new(&sql_str, &params))?;
-        Ok(Rows::new(rows))
+        Ok(Rows::new(rows, sql_str, params.len(), |row| {
+            R::try_from(row).map_err(Into::into)
+        }))
     }
 
     /// Runs any SQL value inside the transaction and decodes its first row
@@ -355,16 +357,13 @@ impl<'tx, 'q, S, Schema, State, Table, Mk, Rw, Grouped>
     ///
     /// The call does not compile unless every column the query reads belongs to
     /// a table in its `FROM`/`JOIN` list, `R` matches the selection (with
-    /// `Option<T>` wherever a value can be `NULL`), and, with `GROUP BY`, each
-    /// column in a selected tuple is grouped or aggregated.
-    pub async fn all<R, Proof, AggProof>(self) -> drizzle_core::error::Result<Vec<R>>
+    /// `Option<T>` wherever a value can be `NULL`), and, with
+    /// `GROUP BY` or next to an aggregate, each plain column in a selected
+    /// tuple is grouped.
+    pub async fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
     where
         State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeSelectedRef<&'r ::turso::Row, R>
-            + drizzle_core::row::MarkerScopeValidFor<Proof>
-            + drizzle_core::row::StrictDecodeMarker
-            + drizzle_core::row::MarkerColumnCountValid<::turso::Row, Rw, R, Proof>,
-        Mk: drizzle_core::row::MarkerAggValidFor<Grouped, AggProof>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::turso::Row, Rw, R, Grouped, Proof>,
     {
         self.runner.savepoints.ensure_usable()?;
         let (sql_str, params) = self.builder.sql.build();
@@ -396,19 +395,20 @@ impl<'tx, 'q, S, Schema, State, Table, Mk, Rw, Grouped>
     /// Runs the query inside the transaction and returns its rows, decoded into
     /// the row type the query infers from its selection.
     ///
-    /// Rows are fetched lazily as you call `next().await`. Unlike
-    /// [`all`](Self::all), this method does not check scope or grouping at
-    /// compile time.
+    /// Rows are fetched lazily as you call `next().await`.
     ///
     /// # Errors
     ///
     /// Returns an error when turso cannot prepare or run the query. Decoding
     /// errors surface per row.
-    pub async fn rows(self) -> drizzle_core::error::Result<Rows<Rw>>
+    ///
+    /// # Compile-time checks
+    ///
+    /// The same scope and grouping checks as [`all`](Self::all).
+    pub async fn rows<Proof>(self) -> drizzle_core::error::Result<Rows<Rw>>
     where
         State: builder::ExecutableState,
-        Rw: for<'r> TryFrom<&'r Row>,
-        for<'r> <Rw as TryFrom<&'r Row>>::Error: Into<DrizzleError>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::turso::Row, Rw, Rw, Grouped, Proof>,
     {
         self.runner.savepoints.ensure_usable()?;
         let (sql_str, params) = self.builder.sql.build();
@@ -423,7 +423,9 @@ impl<'tx, 'q, S, Schema, State, Table, Mk, Rw, Grouped>
             .await
             .map_err(DrizzleError::from)
             .with_query(|| QueryContext::new(&sql_str, &params))?;
-        Ok(Rows::new(rows))
+        Ok(Rows::new(rows, sql_str, params.len(), |row| {
+            <Mk as drizzle_core::row::DecodeSelectedRef<&::turso::Row, Rw>>::decode(row)
+        }))
     }
 
     /// Runs the query inside the transaction and decodes its first row into
@@ -443,17 +445,13 @@ impl<'tx, 'q, S, Schema, State, Table, Mk, Rw, Grouped>
     /// # Compile-time checks
     ///
     /// The same checks as [`all`](Self::all).
-    pub async fn get<R, Proof, AggProof>(
+    pub async fn get<R, Proof>(
         self,
     ) -> drizzle_core::error::Result<drizzle_core::row::GetRow<Mk, Grouped, State, R>>
     where
         Mk: drizzle_core::row::QueryRows<Grouped, State>,
         State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeSelectedRef<&'r ::turso::Row, R>
-            + drizzle_core::row::MarkerScopeValidFor<Proof>
-            + drizzle_core::row::StrictDecodeMarker
-            + drizzle_core::row::MarkerColumnCountValid<::turso::Row, Rw, R, Proof>,
-        Mk: drizzle_core::row::MarkerAggValidFor<Grouped, AggProof>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::turso::Row, Rw, R, Grouped, Proof>,
     {
         self.runner.savepoints.ensure_usable()?;
         let (sql_str, params) = self.builder.sql.build();

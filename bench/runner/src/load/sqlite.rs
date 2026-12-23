@@ -781,7 +781,7 @@ async fn customers(
             .order_by([asc(schema.customer.id)])
             .limit(limit)
             .offset(offset)
-            .all::<SelectCustomer, _, _>()
+            .all::<SelectCustomer, _>()
             .map_err(db_err)?
             .into_iter()
             .map(CustomerResponse::from)
@@ -814,7 +814,7 @@ async fn customer_by_id(
             .select(())
             .from(schema.customer)
             .r#where(eq(schema.customer.id, id))
-            .all::<SelectCustomer, _, _>()
+            .all::<SelectCustomer, _>()
             .map_err(db_err)?
             .into_iter()
             .map(CustomerResponse::from)
@@ -847,7 +847,7 @@ async fn employees(
             .order_by([asc(schema.employee.id)])
             .limit(limit)
             .offset(offset)
-            .all::<SelectEmployee, _, _>()
+            .all::<SelectEmployee, _>()
             .map_err(db_err)?
             .into_iter()
             .map(EmployeeResponse::from)
@@ -882,7 +882,7 @@ async fn suppliers(
             .order_by([asc(schema.supplier.id)])
             .limit(limit)
             .offset(offset)
-            .all::<SelectSupplier, _, _>()
+            .all::<SelectSupplier, _>()
             .map_err(db_err)?
             .into_iter()
             .map(SupplierResponse::from)
@@ -915,7 +915,7 @@ async fn supplier_by_id(
             .select(())
             .from(schema.supplier)
             .r#where(eq(schema.supplier.id, id))
-            .all::<SelectSupplier, _, _>()
+            .all::<SelectSupplier, _>()
             .map_err(db_err)?
             .into_iter()
             .map(SupplierResponse::from)
@@ -948,7 +948,7 @@ async fn products(
             .order_by([asc(schema.product.id)])
             .limit(limit)
             .offset(offset)
-            .all::<SelectProduct, _, _>()
+            .all::<SelectProduct, _>()
             .map_err(db_err)?
             .into_iter()
             .map(ProductResponse::from)
@@ -1310,7 +1310,7 @@ async fn order_with_details(
                 .select(())
                 .from(schema.detail)
                 .r#where(eq(schema.detail.order_id, id))
-                .all::<SelectDetail, _, _>()
+                .all::<SelectDetail, _>()
                 .map_err(db_err)?
                 .into_iter()
                 .map(OrderDetailResponse::from)
@@ -1436,7 +1436,7 @@ async fn search_customer(
             .select(())
             .from(schema.customer)
             .r#where(like(schema.customer.company_name, pattern.as_str()))
-            .all::<SelectCustomer, _, _>()
+            .all::<SelectCustomer, _>()
             .map_err(db_err)?
             .into_iter()
             .map(CustomerResponse::from)
@@ -1468,7 +1468,7 @@ async fn search_product(
             .select(())
             .from(schema.product)
             .r#where(like(schema.product.name, pattern.as_str()))
-            .all::<SelectProduct, _, _>()
+            .all::<SelectProduct, _>()
             .map_err(db_err)?
             .into_iter()
             .map(ProductResponse::from)

@@ -334,16 +334,13 @@ impl<'tx, 'q, S, Schema, State, Table, Mk, Rw, Grouped>
     ///
     /// The call does not compile unless every column the query reads belongs to
     /// a table in its `FROM`/`JOIN` list, `R` matches the selection (with
-    /// `Option<T>` wherever a value can be `NULL`), and, with `GROUP BY`, each
-    /// column in a selected tuple is grouped or aggregated.
-    pub fn all<R, Proof, AggProof>(self) -> drizzle_core::error::Result<Vec<R>>
+    /// `Option<T>` wherever a value can be `NULL`), and, with
+    /// `GROUP BY` or next to an aggregate, each plain column in a selected
+    /// tuple is grouped.
+    pub fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
     where
         State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeSelectedRef<&'r ::rusqlite::Row<'r>, R>
-            + drizzle_core::row::MarkerScopeValidFor<Proof>
-            + drizzle_core::row::StrictDecodeMarker
-            + drizzle_core::row::MarkerColumnCountValid<::rusqlite::Row<'r>, Rw, R, Proof>,
-        Mk: drizzle_core::row::MarkerAggValidFor<Grouped, AggProof>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::rusqlite::Row<'r>, Rw, R, Grouped, Proof>,
     {
         #[cfg(feature = "profiling")]
         drizzle_core::drizzle_profile_scope!("sqlite.rusqlite", "tx_builder.all");
@@ -374,20 +371,20 @@ impl<'tx, 'q, S, Schema, State, Table, Mk, Rw, Grouped>
     /// Runs the query inside the transaction and returns its rows, decoded into
     /// the row type the query infers from its selection.
     ///
-    /// Every row is fetched and decoded before this returns. Unlike
-    /// [`all`](Self::all), this method does not check scope or grouping at
-    /// compile time.
+    /// Every row is fetched and decoded before this returns.
     ///
     /// # Errors
     ///
     /// Returns an error when SQLite cannot prepare or run the query, or when a
     /// row cannot be decoded.
-    pub fn rows(self) -> drizzle_core::error::Result<Rows<Rw>>
+    ///
+    /// # Compile-time checks
+    ///
+    /// The same scope and grouping checks as [`all`](Self::all).
+    pub fn rows<Proof>(self) -> drizzle_core::error::Result<Rows<Rw>>
     where
         State: builder::ExecutableState,
-        Rw: for<'r> TryFrom<&'r ::rusqlite::Row<'r>>,
-        for<'r> <Rw as TryFrom<&'r ::rusqlite::Row<'r>>>::Error:
-            Into<drizzle_core::error::DrizzleError>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::rusqlite::Row<'r>, Rw, Rw, Grouped, Proof>,
     {
         #[cfg(feature = "profiling")]
         drizzle_core::drizzle_profile_scope!("sqlite.rusqlite", "tx_builder.rows");
@@ -402,7 +399,7 @@ impl<'tx, 'q, S, Schema, State, Table, Mk, Rw, Grouped>
 
         let mut rows = stmt
             .query_and_then(params_from_iter(params.iter().copied()), |row| {
-                Rw::try_from(row).map_err(Into::into)
+                <Mk as drizzle_core::row::DecodeSelectedRef<&::rusqlite::Row<'_>, Rw>>::decode(row)
             })
             .with_query(|| QueryContext::new(&sql_str, &params))?;
 
@@ -432,17 +429,13 @@ impl<'tx, 'q, S, Schema, State, Table, Mk, Rw, Grouped>
     /// # Compile-time checks
     ///
     /// The same checks as [`all`](Self::all).
-    pub fn get<R, Proof, AggProof>(
+    pub fn get<R, Proof>(
         self,
     ) -> drizzle_core::error::Result<drizzle_core::row::GetRow<Mk, Grouped, State, R>>
     where
         Mk: drizzle_core::row::QueryRows<Grouped, State>,
         State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeSelectedRef<&'r ::rusqlite::Row<'r>, R>
-            + drizzle_core::row::MarkerScopeValidFor<Proof>
-            + drizzle_core::row::StrictDecodeMarker
-            + drizzle_core::row::MarkerColumnCountValid<::rusqlite::Row<'r>, Rw, R, Proof>,
-        Mk: drizzle_core::row::MarkerAggValidFor<Grouped, AggProof>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::rusqlite::Row<'r>, Rw, R, Grouped, Proof>,
     {
         #[cfg(feature = "profiling")]
         drizzle_core::drizzle_profile_scope!("sqlite.rusqlite", "tx_builder.get");

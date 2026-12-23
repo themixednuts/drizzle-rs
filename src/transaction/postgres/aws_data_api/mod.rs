@@ -322,7 +322,9 @@ impl<Schema> Transaction<Schema> {
             .run_statement(&sql_str, sql_params)
             .await
             .with_query(|| QueryContext::new(&sql_str, &params))?;
-        Ok(Rows::new(decode_rows(out)))
+        Ok(Rows::new(decode_rows(out), |row| {
+            R::try_from(row).map_err(Into::into)
+        }))
     }
 
     /// Runs any SQL value inside the transaction and decodes its first row
@@ -483,19 +485,18 @@ impl<'tx, 'q, Schema, State, Table, Mk, Rw, Grouped>
 
     /// Runs the query inside the transaction and decodes every row into `R`.
     ///
-    /// The scope and grouping checks of the database handle's `.all()` do not
-    /// apply here, and `R` only needs `TryFrom<&Row>`: a row that does not fit
-    /// is a runtime decode error.
+    /// # Compile-time checks
+    ///
+    /// The same checks as `all` on the database handle.
     ///
     /// # Errors
     ///
     /// Returns an error when the Data API request fails or a row cannot be
     /// decoded into `R`.
-    pub async fn all<R>(self) -> drizzle_core::error::Result<Vec<R>>
+    pub async fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
     where
         State: builder::ExecutableState,
-        R: for<'r> TryFrom<&'r Row>,
-        for<'r> <R as TryFrom<&'r Row>>::Error: Into<drizzle_core::error::DrizzleError>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r Row, Rw, R, Grouped, Proof>,
     {
         let (sql_str, params) = {
             #[cfg(feature = "profiling")]
@@ -514,7 +515,7 @@ impl<'tx, 'q, Schema, State, Table, Mk, Rw, Grouped>
         let rows = decode_rows(out);
         let mut decoded = Vec::with_capacity(rows.len());
         for row in &rows {
-            decoded.push(R::try_from(row).map_err(Into::into)?);
+            decoded.push(<Mk as drizzle_core::row::DecodeSelectedRef<&Row, R>>::decode(row)?);
         }
         Ok(decoded)
     }
@@ -526,11 +527,10 @@ impl<'tx, 'q, Schema, State, Table, Mk, Rw, Grouped>
     ///
     /// Returns an error when the Data API request fails. Decoding errors
     /// surface per row.
-    pub async fn rows(self) -> drizzle_core::error::Result<Rows<Rw>>
+    pub async fn rows<Proof>(self) -> drizzle_core::error::Result<Rows<Rw>>
     where
         State: builder::ExecutableState,
-        Rw: for<'r> TryFrom<&'r Row>,
-        for<'r> <Rw as TryFrom<&'r Row>>::Error: Into<drizzle_core::error::DrizzleError>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r Row, Rw, Rw, Grouped, Proof>,
     {
         let (sql_str, params) = {
             #[cfg(feature = "profiling")]
@@ -546,11 +546,13 @@ impl<'tx, 'q, Schema, State, Table, Mk, Rw, Grouped>
             .run_statement(&sql_str, sql_params)
             .await
             .with_query(|| QueryContext::new(&sql_str, &params))?;
-        Ok(Rows::new(decode_rows(out)))
+        Ok(Rows::new(decode_rows(out), |row| {
+            <Mk as drizzle_core::row::DecodeSelectedRef<&Row, Rw>>::decode(row)
+        }))
     }
 
     /// Runs the query inside the transaction and decodes its first row into
-    /// `R`, with the same (runtime) row checks as [`all`](Self::all).
+    /// `R`, with the same compile-time checks as [`all`](Self::all).
     ///
     /// Returns `None` when no row matches.
     ///
@@ -558,14 +560,13 @@ impl<'tx, 'q, Schema, State, Table, Mk, Rw, Grouped>
     ///
     /// Returns an error
     /// when the Data API request fails or the row cannot be decoded into `R`.
-    pub async fn get<R>(
+    pub async fn get<R, Proof>(
         self,
     ) -> drizzle_core::error::Result<drizzle_core::row::GetRow<Mk, Grouped, State, R>>
     where
         Mk: drizzle_core::row::QueryRows<Grouped, State>,
         State: builder::ExecutableState,
-        R: for<'r> TryFrom<&'r Row>,
-        for<'r> <R as TryFrom<&'r Row>>::Error: Into<drizzle_core::error::DrizzleError>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r Row, Rw, R, Grouped, Proof>,
     {
         let (sql_str, params) = {
             #[cfg(feature = "profiling")]
@@ -583,7 +584,7 @@ impl<'tx, 'q, Schema, State, Table, Mk, Rw, Grouped>
             .with_query(|| QueryContext::new(&sql_str, &params))?;
         let row = decode_rows(out).into_iter().next();
         let row = row
-            .map(|row| R::try_from(&row).map_err(Into::into))
+            .map(|row| <Mk as drizzle_core::row::DecodeSelectedRef<&Row, R>>::decode(&row))
             .transpose()?;
         drizzle_core::row::first_row::<Mk, Grouped, State, R>(row)
     }

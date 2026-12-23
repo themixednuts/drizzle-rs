@@ -6,20 +6,15 @@ error[E0277]: this half of the joined `SELECT *` row decodes as `std::option::Op
    |
    = help: the trait `drizzle_core::row::JoinedStarPart<SelectPosts>` is not implemented for `std::option::Option<SelectPosts>`
    = note: LEFT/RIGHT/FULL JOIN sources can be NULL: decode them as `Option<_>`
-   = help: the following other types implement trait `MarkerColumnCountValid<Row, Inferred, Actual, Proof>`:
-             `Scoped<SelectAs<R>, Scope, Used>` implements `MarkerColumnCountValid<Row, Inferred, Actual, Proof>`
-             `Scoped<SelectCols<Cols>, Scope, Used>` implements `MarkerColumnCountValid<Row, Inferred, Actual, (UsedProof, ColsProof)>`
-             `Scoped<SelectExpr, Scope, Used>` implements `MarkerColumnCountValid<Row, Inferred, Actual, Proof>`
-             `Scoped<SelectStar, Cons<First, Cons<Second, Rest>>, Used>` implements `MarkerColumnCountValid<Row, Inferred, Actual, Proof>`
-             `Scoped<SelectStar, Cons<Table, Nil>, Used>` implements `MarkerColumnCountValid<Row, Inferred, Actual, Proof>`
    = note: required for `(SelectUsers, std::option::Option<SelectPosts>)` to implement `JoinedStarRow<(SelectUsers, SelectPosts)>`
    = note: required for `Scoped<SelectStar, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ()>)>` to implement `MarkerColumnCountValid<Row, (SelectUsers, std::option::Option<SelectPosts>), (SelectUsers, SelectPosts), (((), ()), ())>`
+   = note: required for `Scoped<SelectStar, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ()>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row, (SelectUsers, std::option::Option<SelectPosts>), (SelectUsers, SelectPosts), (), ((((), ()), ()), ())>`
 note: required by a bound in `drizzle::builder::postgres::postgres_sync::<impl drizzle::builder::postgres::common::DrizzleBuilder<'_, &Drizzle<S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
   --> src/builder/postgres/postgres_sync/mod.rs
    |
    | impl<S, Schema, State, Table, Mk, Rw, Grouped>
 ...
-   |     pub fn all<R, Proof, AggProof>(self) -> drizzle_core::error::Result<Vec<R>>
+   |     pub fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
 ...
-   |             + drizzle_core::row::MarkerColumnCountValid<::postgres::Row, Rw, R, Proof>,
-   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::postgres::postgres_sync::<impl DrizzleBuilder<'_, &Drizzle<S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |         for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::postgres::Row, Rw, R, Grouped, Proof>,
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::postgres::postgres_sync::<impl DrizzleBuilder<'_, &Drizzle<S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
