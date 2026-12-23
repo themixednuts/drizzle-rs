@@ -55,10 +55,8 @@ dotenvy = "0.15"
 
 # Driver dependencies (optional, per-driver for push/migrate/introspect)
 rusqlite = { workspace = true, optional = true, features = ["bundled"] }
-postgres = { workspace = true, optional = true }
 postgres-native-tls = { workspace = true, optional = true }
 native-tls = { workspace = true, optional = true }
-# Shared URL/host config parsing for both postgres drivers (see PostgresCreds).
 tokio-postgres = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["rt", "macros"] }
 libsql = { workspace = true, optional = true }
@@ -76,6 +74,8 @@ assert_cmd = { workspace = true }
 predicates = { workspace = true }
 # `import` tests hash migrations the way drizzle-orm does.
 sha2 = { workspace = true }
+# Blocking client for the PostgreSQL integration tests.
+postgres = { workspace = true }
 
 [features]
 # CI builds the CLI with no driver and with each driver feature alone
@@ -89,16 +89,10 @@ libsql = ["dep:libsql", "dep:tokio", "drizzle-seed/sqlite"]
 turso = ["dep:libsql", "dep:tokio", "drizzle-seed/sqlite"]
 
 # PostgreSQL drivers
-# Both drivers need `tokio-postgres` for `PostgresCreds::connection_config`
-# (URL/host → `tokio_postgres::Config`). The sync driver additionally pulls
-# the `postgres` crate; the async driver pulls `tokio`.
-postgres-sync = [
-  "drizzle-seed/postgres",
-  "dep:postgres",
-  "dep:tokio-postgres",
-  "dep:postgres-native-tls",
-  "dep:native-tls",
-]
+# `postgres` is a blocking wrapper around `tokio-postgres`, and the CLI blocks
+# on its own current-thread runtime anyway, so both driver names run the same
+# code. `postgres-sync` stays as the feature behind `driver = "postgres-sync"`.
+postgres-sync = ["tokio-postgres"]
 tokio-postgres = [
   "drizzle-seed/postgres",
   "dep:tokio-postgres",
