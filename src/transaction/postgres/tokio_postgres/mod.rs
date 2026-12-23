@@ -26,8 +26,8 @@ use drizzle_postgres::transaction::{IsolationLevel, SnapshotId, TransactionConfi
 use crate::transaction::postgres::{EXPORT_SNAPSHOT_SQL, exported_snapshot};
 use drizzle_postgres::values::PostgresValue;
 
+use crate::builder::postgres::prepared_common::named::params as materialize_params;
 use crate::builder::postgres::prepared_common::unnamed;
-use crate::builder::postgres::tokio_postgres::tokio_postgres_materialize_params as materialize_params;
 
 /// A query being built inside a [`Transaction`]. It has the same clause
 /// methods as the connection's builder; run it with `.execute()`, `.all()`,

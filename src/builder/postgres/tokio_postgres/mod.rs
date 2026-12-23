@@ -158,10 +158,7 @@ use drizzle_core::traits::ToSQL;
 use drizzle_postgres::builder::{DeleteInitial, InsertInitial, SelectInitial, UpdateInitial};
 use drizzle_postgres::traits::PostgresTable;
 use smallvec::SmallVec;
-use tokio_postgres::{
-    Client, IsolationLevel as DriverIsolationLevel, Row, Statement,
-    types::{ToSql, Type},
-};
+use tokio_postgres::{Client, IsolationLevel as DriverIsolationLevel, Row, Statement, types::Type};
 
 use drizzle_postgres::builder::{
     self, QueryBuilder, delete::DeleteBuilder, insert::InsertBuilder, select::SelectBuilder,
@@ -172,7 +169,7 @@ use drizzle_postgres::values::PostgresValue;
 
 use crate::builder::postgres::bulk::{self, BulkInsertOptions};
 use crate::builder::postgres::common;
-use crate::builder::postgres::prepared_common::unnamed;
+use crate::builder::postgres::prepared_common::{named::params as materialize_params, unnamed};
 use crate::builder::postgres::rows::DecodeRows;
 
 /// A query attached to a [`Drizzle`] handle, ready to run with `.execute()`,
@@ -226,30 +223,6 @@ impl<S: Clone> Clone for Drizzle<S> {
 
 /// Rows returned by `.rows()`: fetched up front, decoded as you iterate.
 pub type Rows<R> = DecodeRows<Row, R>;
-
-pub(crate) fn tokio_postgres_materialize_params<'p>(
-    params: &[&'p PostgresValue<'_>],
-) -> (SmallVec<[Type; 8]>, SmallVec<[&'p (dyn ToSql + Sync); 8]>) {
-    let mut param_types = SmallVec::with_capacity(params.len());
-    let mut param_refs = SmallVec::with_capacity(params.len());
-    let mut collect_types = true;
-
-    for &param in params {
-        param_refs.push(param as &(dyn ToSql + Sync));
-        if collect_types {
-            if let Some(ty) =
-                crate::builder::postgres::prepared_common::tokio_postgres_param_type(param)
-            {
-                param_types.push(ty);
-            } else {
-                param_types.clear();
-                collect_types = false;
-            }
-        }
-    }
-
-    (param_types, param_refs)
-}
 
 impl<Schema: Default> Drizzle<Schema> {
     /// Creates a new `Drizzle` instance over `client`.
@@ -376,7 +349,7 @@ impl<Schema> Drizzle<Schema> {
                 .execute_typed(sql, &unnamed::params(params))
                 .await;
         }
-        let (param_types, param_refs) = tokio_postgres_materialize_params(params);
+        let (param_types, param_refs) = materialize_params(params);
         let param_refs = &param_refs[..];
         self.run_cached(sql, &param_types, |client, statement| async move {
             client.execute(&statement, param_refs).await
@@ -393,7 +366,7 @@ impl<Schema> Drizzle<Schema> {
         if self.pooler {
             return self.client.query_typed(sql, &unnamed::params(params)).await;
         }
-        let (param_types, param_refs) = tokio_postgres_materialize_params(params);
+        let (param_types, param_refs) = materialize_params(params);
         let param_refs = &param_refs[..];
         self.run_cached(sql, &param_types, |client, statement| async move {
             client.query(&statement, param_refs).await
@@ -413,7 +386,7 @@ impl<Schema> Drizzle<Schema> {
                 .query_typed_opt(sql, &unnamed::params(params))
                 .await;
         }
-        let (param_types, param_refs) = tokio_postgres_materialize_params(params);
+        let (param_types, param_refs) = materialize_params(params);
         let param_refs = &param_refs[..];
         self.run_cached(sql, &param_types, |client, statement| async move {
             client.query_opt(&statement, param_refs).await

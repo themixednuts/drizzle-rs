@@ -21,7 +21,7 @@ use tokio_postgres::{
     types::{ToSql, Type},
 };
 
-use super::tokio_postgres_materialize_params;
+use crate::builder::postgres::prepared_common::named::{params as materialize_params, serves};
 use crate::builder::postgres::prepared_common::{postgres_prepared_async_impl, unnamed};
 use drizzle_core::error::ResultExt as _;
 
@@ -153,6 +153,13 @@ struct CachedStatement {
     statement: Statement,
 }
 
+impl CachedStatement {
+    /// Whether this statement can run with parameters of `param_types`.
+    fn serves(&self, param_types: &[Type]) -> bool {
+        serves(&self.param_types, self.statement.params(), param_types)
+    }
+}
+
 impl std::fmt::Debug for StatementCache {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StatementCache").finish_non_exhaustive()
@@ -169,7 +176,7 @@ pub(crate) async fn query_uncached(
     if registered_client(client).is_some_and(|entry| entry.pooler) {
         return client.query_typed(sql, &unnamed::params(params)).await;
     }
-    let (param_types, param_refs) = tokio_postgres_materialize_params(params);
+    let (param_types, param_refs) = materialize_params(params);
     let statement = client.prepare_typed(sql, &param_types).await?;
     client.query(&statement, &param_refs).await
 }
@@ -186,7 +193,7 @@ impl StatementCache {
         if entry.is_some_and(|entry| entry.pooler) {
             return client.execute_typed(sql, &unnamed::params(params)).await;
         }
-        let (param_types, param_refs) = tokio_postgres_materialize_params(params);
+        let (param_types, param_refs) = materialize_params(params);
         let param_refs = &param_refs[..];
         self.run(entry, client, sql, &param_types, |statement| async move {
             client.execute(&statement, param_refs).await
@@ -205,7 +212,7 @@ impl StatementCache {
         if entry.is_some_and(|entry| entry.pooler) {
             return client.query_typed(sql, &unnamed::params(params)).await;
         }
-        let (param_types, param_refs) = tokio_postgres_materialize_params(params);
+        let (param_types, param_refs) = materialize_params(params);
         let param_refs = &param_refs[..];
         self.run(entry, client, sql, &param_types, |statement| async move {
             client.query(&statement, param_refs).await
@@ -224,7 +231,7 @@ impl StatementCache {
         if entry.is_some_and(|entry| entry.pooler) {
             return client.query_typed_opt(sql, &unnamed::params(params)).await;
         }
-        let (param_types, param_refs) = tokio_postgres_materialize_params(params);
+        let (param_types, param_refs) = materialize_params(params);
         let param_refs = &param_refs[..];
         self.run(entry, client, sql, &param_types, |statement| async move {
             client.query_opt(&statement, param_refs).await
@@ -273,7 +280,7 @@ impl StatementCache {
         cache.retain(|cached| {
             !(cached.client_id == client_id
                 && cached.sql.as_ref() == sql
-                && cached.param_types.as_ref() == param_types)
+                && cached.serves(param_types))
         });
     }
 
@@ -297,7 +304,7 @@ impl StatementCache {
         let pos = cache.iter().position(|cached| {
             cached.client_id == client_id
                 && cached.sql.as_ref() == sql
-                && cached.param_types.as_ref() == param_types
+                && cached.serves(param_types)
         })?;
         let cached = cache.remove(pos);
         let statement = cached.statement.clone();
@@ -310,7 +317,7 @@ impl StatementCache {
         if cache.iter().any(|cached| {
             cached.client_id == client_id
                 && cached.sql.as_ref() == sql
-                && cached.param_types.as_ref() == param_types
+                && cached.serves(param_types)
         }) {
             return;
         }
@@ -340,6 +347,13 @@ struct ClientCachedStatement {
     sql: Box<str>,
     param_types: Box<[Type]>,
     statement: Statement,
+}
+
+impl ClientCachedStatement {
+    /// Whether this statement can run with parameters of `param_types`.
+    fn serves(&self, param_types: &[Type]) -> bool {
+        serves(&self.param_types, self.statement.params(), param_types)
+    }
 }
 
 impl std::fmt::Debug for ClientStatementCache {
@@ -372,9 +386,7 @@ impl ClientStatementCache {
     /// again.
     pub(crate) fn evict(&self, sql: &str, param_types: &[Type]) {
         let mut cache = self.0.lock().unwrap_or_else(|err| err.into_inner());
-        cache.retain(|cached| {
-            !(cached.sql.as_ref() == sql && cached.param_types.as_ref() == param_types)
-        });
+        cache.retain(|cached| !(cached.sql.as_ref() == sql && cached.serves(param_types)));
     }
 
     /// Drops every cached statement: after the schema changed, or when the
@@ -423,9 +435,9 @@ impl ClientStatementCache {
 
     fn lookup(&self, sql: &str, param_types: &[Type]) -> Option<Statement> {
         let mut cache = self.0.lock().unwrap_or_else(|err| err.into_inner());
-        let pos = cache.iter().position(|cached| {
-            cached.sql.as_ref() == sql && cached.param_types.as_ref() == param_types
-        })?;
+        let pos = cache
+            .iter()
+            .position(|cached| cached.sql.as_ref() == sql && cached.serves(param_types))?;
         let cached = cache.remove(pos);
         let statement = cached.statement.clone();
         cache.insert(0, cached);
@@ -436,7 +448,7 @@ impl ClientStatementCache {
         let mut cache = self.0.lock().unwrap_or_else(|err| err.into_inner());
         if cache
             .iter()
-            .any(|cached| cached.sql.as_ref() == sql && cached.param_types.as_ref() == param_types)
+            .any(|cached| cached.sql.as_ref() == sql && cached.serves(param_types))
         {
             return;
         }

@@ -21,7 +21,7 @@ use postgres::{
     types::{ToSql, Type},
 };
 
-use super::postgres_sync_materialize_params;
+use crate::builder::postgres::prepared_common::named::{params as materialize_params, serves};
 use crate::builder::postgres::prepared_common::{postgres_prepared_sync_impl, unnamed};
 use drizzle_core::error::ResultExt as _;
 
@@ -105,6 +105,13 @@ struct CachedStatement {
     statement: Statement,
 }
 
+impl CachedStatement {
+    /// Whether this statement can run with parameters of `param_types`.
+    fn serves(&self, param_types: &[Type]) -> bool {
+        serves(&self.param_types, self.statement.params(), param_types)
+    }
+}
+
 impl std::fmt::Debug for StatementCache {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StatementCache").finish_non_exhaustive()
@@ -139,7 +146,7 @@ pub(crate) fn query_uncached(
     if registered_client(client).is_some_and(|entry| entry.pooler) {
         return client.query_typed(sql, &unnamed::params(params));
     }
-    let (param_types, param_refs) = postgres_sync_materialize_params(params);
+    let (param_types, param_refs) = materialize_params(params);
     let statement = client.prepare_typed(sql, &param_types)?;
     client.query(&statement, &param_refs)
 }
@@ -156,7 +163,7 @@ impl StatementCache {
         if entry.is_some_and(|entry| entry.pooler) {
             return client.execute_typed(sql, &unnamed::params(params));
         }
-        let (param_types, param_refs) = postgres_sync_materialize_params(params);
+        let (param_types, param_refs) = materialize_params(params);
         self.run(entry, client, sql, &param_types, |client, statement| {
             client.execute(statement, &param_refs)
         })
@@ -173,7 +180,7 @@ impl StatementCache {
         if entry.is_some_and(|entry| entry.pooler) {
             return client.query_typed(sql, &unnamed::params(params));
         }
-        let (param_types, param_refs) = postgres_sync_materialize_params(params);
+        let (param_types, param_refs) = materialize_params(params);
         self.run(entry, client, sql, &param_types, |client, statement| {
             client.query(statement, &param_refs)
         })
@@ -190,7 +197,7 @@ impl StatementCache {
         if entry.is_some_and(|entry| entry.pooler) {
             return client.query_typed_opt(sql, &unnamed::params(params));
         }
-        let (param_types, param_refs) = postgres_sync_materialize_params(params);
+        let (param_types, param_refs) = materialize_params(params);
         self.run(entry, client, sql, &param_types, |client, statement| {
             client.query_opt(statement, &param_refs)
         })
@@ -232,7 +239,7 @@ impl StatementCache {
         cache.retain(|cached| {
             !(cached.client_id == client_id
                 && cached.sql.as_ref() == sql
-                && cached.param_types.as_ref() == param_types)
+                && cached.serves(param_types))
         });
     }
 
@@ -284,7 +291,7 @@ impl StatementCache {
         let pos = cache.iter().position(|cached| {
             cached.client_id == client_id
                 && cached.sql.as_ref() == sql
-                && cached.param_types.as_ref() == param_types
+                && cached.serves(param_types)
         })?;
         let cached = cache.remove(pos);
         let statement = cached.statement.clone();
@@ -305,7 +312,7 @@ impl StatementCache {
         if let Some(pos) = cache.iter().position(|cached| {
             cached.client_id == client_id
                 && cached.sql.as_ref() == sql
-                && cached.param_types.as_ref() == param_types
+                && cached.serves(param_types)
         }) {
             let cached = cache.remove(pos);
             let statement = cached.statement.clone();

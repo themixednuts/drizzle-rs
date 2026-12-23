@@ -125,10 +125,7 @@ use drizzle_core::prepared::prepare_render;
 use drizzle_core::traits::ToSQL;
 use drizzle_postgres::builder::{DeleteInitial, InsertInitial, SelectInitial, UpdateInitial};
 use drizzle_postgres::traits::PostgresTable;
-use postgres::{
-    Client, IsolationLevel as DriverIsolationLevel, Row, Statement,
-    types::{ToSql, Type},
-};
+use postgres::{Client, IsolationLevel as DriverIsolationLevel, Row, Statement};
 
 use drizzle_postgres::builder::{
     self, QueryBuilder, delete::DeleteBuilder, insert::InsertBuilder, select::SelectBuilder,
@@ -177,30 +174,6 @@ pub struct Drizzle<Schema = ()> {
 
 /// Rows returned by `.rows()`: fetched up front, decoded as you iterate.
 pub type Rows<R> = DecodeRows<Row, R>;
-
-pub(crate) fn postgres_sync_materialize_params<'p>(
-    params: &[&'p PostgresValue<'_>],
-) -> (SmallVec<[Type; 8]>, SmallVec<[&'p (dyn ToSql + Sync); 8]>) {
-    let mut param_types = SmallVec::with_capacity(params.len());
-    let mut param_refs = SmallVec::with_capacity(params.len());
-    let mut collect_types = true;
-
-    for &param in params {
-        param_refs.push(param as &(dyn ToSql + Sync));
-        if collect_types {
-            if let Some(ty) =
-                crate::builder::postgres::prepared_common::postgres_sync_param_type(param)
-            {
-                param_types.push(ty);
-            } else {
-                param_types.clear();
-                collect_types = false;
-            }
-        }
-    }
-
-    (param_types, param_refs)
-}
 
 impl<Schema: Default> Drizzle<Schema> {
     /// Creates a new `Drizzle` instance over `client`.

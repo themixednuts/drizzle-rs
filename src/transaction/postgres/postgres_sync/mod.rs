@@ -26,12 +26,10 @@ use crate::transaction::postgres::{EXPORT_SNAPSHOT_SQL, exported_snapshot};
 use drizzle_postgres::values::PostgresValue;
 use smallvec::SmallVec;
 
-#[cfg(feature = "query")]
 use crate::builder::postgres::common;
-use crate::builder::postgres::postgres_sync::{
-    Rows, postgres_sync_materialize_params as materialize_params, prepared::StatementCache,
-};
-use crate::builder::postgres::prepared_common::unnamed;
+use crate::builder::postgres::postgres_sync::{Rows, prepared::StatementCache};
+#[cfg(feature = "query")]
+use crate::builder::postgres::prepared_common::{named::params as materialize_params, unnamed};
 #[cfg(feature = "query")]
 use drizzle_core::query::{DeserializeStore, FromJsonObject as _};
 
