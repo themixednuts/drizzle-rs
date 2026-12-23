@@ -434,6 +434,8 @@ mod postgres_parity {
     pub struct Tenants {
         #[column(primary)]
         pub id: i64,
+        // A built-in type, not a created one.
+        pub logo: Option<Vec<u8>>,
     }
 
     #[PostgresTable]

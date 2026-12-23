@@ -34,6 +34,7 @@ struct PushRoundtripParent {
     id: i32,
     #[column(unique)]
     code: String,
+    payload: Vec<u8>,
 }
 
 #[PostgresTable(
