@@ -430,10 +430,14 @@ mod postgres_parity {
     )]
     pub struct AccountsPolicy(Accounts);
 
-    #[PostgresTable]
+    // `domain` states its unique constraint on the column and on the table:
+    // one constraint, not two.
+    #[PostgresTable(UNIQUE(columns(domain), name = "tenants_domain_key", deferrable))]
     pub struct Tenants {
         #[column(primary)]
         pub id: i64,
+        #[column(unique)]
+        pub domain: String,
         // A built-in type, not a created one.
         pub logo: Option<Vec<u8>>,
     }

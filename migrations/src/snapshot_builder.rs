@@ -718,12 +718,23 @@ fn build_postgres_snapshot(result: &ParseResult) -> PostgresSnapshot {
                 pk_columns.push(col_name.clone());
             }
 
-            if spec.unique && !spec.primary {
+            // A table-level `unique(columns(col))` of the same name is this
+            // constraint again, with its options; the table's one stands.
+            let unique_name = format!("{table_name}_{col_name}_key");
+            let repeated_on_table = table.spec.unique_constraints.iter().any(|unique| {
+                unique.columns.len() == 1
+                    && maps.field(&table.name, &unique.columns[0]) == col_name
+                    && unique
+                        .name
+                        .as_ref()
+                        .is_none_or(|explicit| *explicit == unique_name)
+            });
+            if spec.unique && !spec.primary && !repeated_on_table {
                 snapshot.add_entity(PostgresEntity::UniqueConstraint(
                     UniqueConstraint::from_strings(
                         schema_name.clone(),
                         table_name.clone(),
-                        format!("{table_name}_{col_name}_key"),
+                        unique_name,
                         vec![col_name.clone()],
                     ),
                 ));
@@ -2257,6 +2268,46 @@ pub struct Sessions {
             assert_eq!(column.type_schema, None, "{rust}");
             assert_eq!(column.type_sql(), *sql, "{rust}");
         }
+    }
+
+    #[test]
+    fn unique_on_column_and_table_is_one_constraint() {
+        use crate::postgres::ddl::PostgresEntity;
+
+        let snap = postgres_snapshot(
+            r#"
+#[PostgresTable(
+    unique(columns(email), name = "users_email_key", deferrable),
+    unique(columns(phone), name = "phone_once")
+)]
+pub struct Users {
+    #[column(primary)]
+    pub id: i32,
+    #[column(unique)]
+    pub email: String,
+    #[column(unique)]
+    pub phone: String,
+}
+"#,
+        );
+        let mut uniques: Vec<_> = snap
+            .ddl
+            .iter()
+            .filter_map(|entity| match entity {
+                PostgresEntity::UniqueConstraint(u) => Some((u.name.as_ref(), u.deferrable)),
+                _ => None,
+            })
+            .collect();
+        uniques.sort_unstable();
+        // `phone_once` has another name, so `phone` really has two.
+        assert_eq!(
+            uniques,
+            [
+                ("phone_once", false),
+                ("users_email_key", true),
+                ("users_phone_key", false),
+            ]
+        );
     }
 
     #[test]
