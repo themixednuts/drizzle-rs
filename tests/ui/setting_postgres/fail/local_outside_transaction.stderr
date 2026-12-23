@@ -1,0 +1,42 @@
+error[E0277]: `SetLocalSetting<Duration>` has no effect outside a transaction
+ --> tests/ui/setting_postgres/fail/local_outside_transaction.rs:8:24
+  |
+8 |     let _ = db.setting(setting::LOCK_TIMEOUT.set_local(Duration::ZERO));
+  |                ------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `SessionStatement` is not implemented for `SetLocalSetting<Duration>`
+  |                |
+  |                required by a bound introduced by this call
+  |
+  = note: run it with `tx.setting(..)` inside `db.transaction(..)`, or use `.set(value)` to change the setting for the whole connection
+help: the following other types implement trait `SessionStatement`
+ --> postgres/src/setting.rs
+  |
+  |           $(impl<T: SettingValue, Kind: SettingKind> $marker for $statement<T, Kind> {})+
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |             |
+  |             `GetSetting<T, Kind>`
+  |             `ResetSetting<T, Kind>`
+  |             `SetSetting<T, Kind>`
+...
+  | / statements! {
+  | |     // The second argument makes an unknown setting read as NULL.
+  | |     GetSetting: SessionStatement LocalStatement, |this| this.0.name,
+  | |         select("current_setting", [text(this.0.name), SQL::raw("true")]);
+... |
+  | |         set_config(this.0.name, SQL::raw("NULL"), false);
+  | | }
+  | |_- in this macro invocation
+note: required by a bound in `Drizzle::<Schema>::setting`
+ --> src/builder/postgres/common.rs
+  |
+  |         pub $($async)? fn setting<S>(
+...
+  |             S: $(drizzle_postgres::setting::$bound +)+,
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Drizzle::<Schema>::setting`
+  |
+ ::: src/builder/postgres/postgres_sync/mod.rs
+  |
+  | impl<Schema> Drizzle<Schema> {
+...
+  |     crate::builder::postgres::common::postgres_setting_method!(handle [], blocking);
+  |     ------------------------------------------------------------------------------- in this macro invocation
+  = note: this error originates in the macro `statements` which comes from the expansion of the macro `crate::builder::postgres::common::postgres_setting_method` (in Nightly builds, run with -Z macro-backtrace for more info)

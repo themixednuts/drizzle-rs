@@ -1,0 +1,55 @@
+error[E0308]: mismatched types
+ --> tests/ui/pragma_sqlite/fail/wrong_value.rs:4:38
+  |
+4 |     let _ = pragma::JOURNAL_MODE.set(Synchronous::Full);
+  |                                  --- ^^^^^^^^^^^^^^^^^ expected `JournalMode`, found `Synchronous`
+  |                                  |
+  |                                  arguments to this method are incorrect
+  |
+help: the return type of this call is `drizzle::sqlite::pragma::Synchronous` due to the type of the argument passed
+ --> tests/ui/pragma_sqlite/fail/wrong_value.rs:4:13
+  |
+4 |     let _ = pragma::JOURNAL_MODE.set(Synchronous::Full);
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^-----------------^
+  |                                      |
+  |                                      this argument influences the return type of `set`
+note: method defined here
+ --> sqlite/src/pragma/setting.rs
+  |
+  |     pub fn set(self, value: T) -> SetSetting<T, Scope> {
+  |            ^^^
+
+error[E0308]: mismatched types
+ --> tests/ui/pragma_sqlite/fail/wrong_value.rs:5:38
+  |
+5 |     let _ = pragma::BUSY_TIMEOUT.set(5000);
+  |                                  --- ^^^^ expected `Duration`, found integer
+  |                                  |
+  |                                  arguments to this method are incorrect
+  |
+help: the return type of this call is `{integer}` due to the type of the argument passed
+ --> tests/ui/pragma_sqlite/fail/wrong_value.rs:5:13
+  |
+5 |     let _ = pragma::BUSY_TIMEOUT.set(5000);
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^----^
+  |                                      |
+  |                                      this argument influences the return type of `set`
+note: method defined here
+ --> sqlite/src/pragma/setting.rs
+  |
+  |     pub fn set(self, value: T) -> SetSetting<T, Scope> {
+  |            ^^^
+
+error[E0277]: the trait bound `{integer}: AsRef<str>` is not satisfied
+ --> tests/ui/pragma_sqlite/fail/wrong_value.rs:6:32
+  |
+6 |     let _ = pragma::table_info(1);
+  |             ------------------ ^ the trait `AsRef<str>` is not implemented for `{integer}`
+  |             |
+  |             required by a bound introduced by this call
+  |
+note: required by a bound in `table_info`
+ --> sqlite/src/pragma/inspect.rs
+  |
+  | pub fn table_info(table: impl AsRef<str>) -> Inspect<ColumnInfo> {
+  |                               ^^^^^^^^^^ required by this bound in `table_info`

@@ -43,6 +43,7 @@ A type-safe SQL query builder and ORM for Rust, inspired by Drizzle ORM.
   - [Selecting Specific Columns](#selecting-specific-columns)
   - [Result Types](#result-types)
 - [Transactions](#transactions)
+- [Connection Settings](#connection-settings)
 - [Prepared Statements](#prepared-statements)
 - [Seeding](#seeding)
 - [PostgreSQL](#postgresql)
@@ -1418,6 +1419,87 @@ let count = db.transaction(TransactionConfig::Deferred, |tx| {
 Cloudflare D1 is the exception: the platform exposes no transaction handles, so
 the D1 driver has no `transaction` method. Its `batch` method submits several
 statements that D1 applies atomically.
+
+## Connection Settings
+
+Each database has typed settings: SQLite PRAGMAs, PostgreSQL settings and MySQL
+session variables. `.get()` reads one. `.set(value)` changes it and returns the
+value now in effect, which can differ from the one you asked for: SQLite, for
+example, ignores a change it cannot make.
+
+```rust
+# #[cfg(feature = "rusqlite")]
+# fn main() -> drizzle::Result<()> {
+# mod readme {
+#     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/readme/sqlite.rs"));
+# }
+use drizzle::sqlite::pragma::{self, JournalMode};
+use std::time::Duration;
+
+# let (db, _) = readme::database()?;
+db.pragma(pragma::FOREIGN_KEYS.set(true))?;
+db.pragma(pragma::BUSY_TIMEOUT.set(Duration::from_secs(5)))?;
+let mode: JournalMode = db.pragma(pragma::JOURNAL_MODE.set(JournalMode::Wal))?;
+
+for column in db.pragma(pragma::table_info("users"))? {
+    println!("{}: {}", column.name, column.declared_type);
+}
+let problems: Vec<String> = db.pragma(pragma::integrity_check())?;
+# Ok(())
+# }
+# #[cfg(not(feature = "rusqlite"))]
+# fn main() {}
+```
+
+`tx.pragma(...)` does the same inside a transaction. SQLite ignores changes to
+settings such as `foreign_keys` there, so those do not compile on `tx`.
+
+On PostgreSQL, `.set_local(value)` lasts until the end of the transaction.
+Together with a setting of your own, it passes the current tenant to row-level
+security policies:
+
+```rust,no_run
+# #[cfg(feature = "postgres-sync")]
+# fn main() -> drizzle::Result<()> {
+use drizzle::postgres::TransactionConfig;
+use drizzle::postgres::setting::{self, Custom, Setting};
+use drizzle::postgres::sync::Drizzle;
+use std::time::Duration;
+
+const TENANT_ID: Setting<i64, Custom> = setting::custom("app.tenant_id");
+
+# let client = ::postgres::Client::connect("host=localhost", ::postgres::NoTls)?;
+let (mut db, ()) = Drizzle::new(client);
+db.setting(setting::STATEMENT_TIMEOUT.set(Duration::from_secs(30)))?;
+
+db.transaction(TransactionConfig::new(), |tx| {
+    tx.setting(TENANT_ID.set_local(42))?;
+    // Policies now see current_setting('app.tenant_id') = '42'.
+    Ok(())
+})?;
+# Ok(())
+# }
+# #[cfg(not(feature = "postgres-sync"))]
+# fn main() {}
+```
+
+On MySQL, use `db.variable(...)` with the constants in `drizzle::mysql::variable`:
+
+```rust,no_run
+# #[cfg(feature = "mysql-sync")]
+# fn example(conn: mysql::Conn) -> drizzle::Result<()> {
+use drizzle::mysql::{mysql_sync::Drizzle, variable};
+use std::time::Duration;
+
+let (mut db, ()) = Drizzle::new(conn);
+db.variable(variable::MAX_EXECUTION_TIME.set(Duration::from_secs(5)))?;
+# Ok(())
+# }
+# fn main() {}
+```
+
+These apply to one connection. With a pool, set them on each connection you
+check out, or inside the transaction that needs them.
 
 ## Prepared Statements
 
