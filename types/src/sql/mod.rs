@@ -609,6 +609,35 @@ macro_rules! with_col_sizes_200 {
     };
 }
 
+/// Calls `$callback!` for every arity from 1 up to the largest enabled `colN`
+/// feature.
+macro_rules! with_col_sizes {
+    ($callback:ident) => {
+        with_col_sizes_8!($callback);
+        #[cfg(any(
+            feature = "col16",
+            feature = "col32",
+            feature = "col64",
+            feature = "col128",
+            feature = "col200"
+        ))]
+        with_col_sizes_16!($callback);
+        #[cfg(any(
+            feature = "col32",
+            feature = "col64",
+            feature = "col128",
+            feature = "col200"
+        ))]
+        with_col_sizes_32!($callback);
+        #[cfg(any(feature = "col64", feature = "col128", feature = "col200"))]
+        with_col_sizes_64!($callback);
+        #[cfg(any(feature = "col128", feature = "col200"))]
+        with_col_sizes_128!($callback);
+        #[cfg(feature = "col200")]
+        with_col_sizes_200!($callback);
+    };
+}
+
 macro_rules! impl_tuple_datatype {
     ($($T:ident),+; $($idx:tt),+) => {
         impl<$($T: DataType),+> private::Sealed for ($($T,)+) {}
@@ -616,33 +645,7 @@ macro_rules! impl_tuple_datatype {
     };
 }
 
-with_col_sizes_8!(impl_tuple_datatype);
-
-#[cfg(any(
-    feature = "col16",
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_16!(impl_tuple_datatype);
-
-#[cfg(any(
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_32!(impl_tuple_datatype);
-
-#[cfg(any(feature = "col64", feature = "col128", feature = "col200"))]
-with_col_sizes_64!(impl_tuple_datatype);
-
-#[cfg(any(feature = "col128", feature = "col200"))]
-with_col_sizes_128!(impl_tuple_datatype);
-
-#[cfg(feature = "col200")]
-with_col_sizes_200!(impl_tuple_datatype);
+with_col_sizes!(impl_tuple_datatype);
 
 #[cfg(test)]
 mod tests {

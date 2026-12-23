@@ -333,33 +333,7 @@ macro_rules! impl_tuple_agg_status {
     };
 }
 
-with_col_sizes_8!(impl_tuple_agg_status);
-
-#[cfg(any(
-    feature = "col16",
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_16!(impl_tuple_agg_status);
-
-#[cfg(any(
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_32!(impl_tuple_agg_status);
-
-#[cfg(any(feature = "col64", feature = "col128", feature = "col200"))]
-with_col_sizes_64!(impl_tuple_agg_status);
-
-#[cfg(any(feature = "col128", feature = "col200"))]
-with_col_sizes_128!(impl_tuple_agg_status);
-
-#[cfg(feature = "col200")]
-with_col_sizes_200!(impl_tuple_agg_status);
+with_col_sizes!(impl_tuple_agg_status);
 
 // =============================================================================
 // GROUP BY column tracking
@@ -1328,33 +1302,7 @@ macro_rules! impl_from_drizzle_row_tuple {
     };
 }
 
-with_col_sizes_8!(impl_from_drizzle_row_tuple);
-
-#[cfg(any(
-    feature = "col16",
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_16!(impl_from_drizzle_row_tuple);
-
-#[cfg(any(
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_32!(impl_from_drizzle_row_tuple);
-
-#[cfg(any(feature = "col64", feature = "col128", feature = "col200"))]
-with_col_sizes_64!(impl_from_drizzle_row_tuple);
-
-#[cfg(any(feature = "col128", feature = "col200"))]
-with_col_sizes_128!(impl_from_drizzle_row_tuple);
-
-#[cfg(feature = "col200")]
-with_col_sizes_200!(impl_from_drizzle_row_tuple);
+with_col_sizes!(impl_from_drizzle_row_tuple);
 
 // =============================================================================
 // SQLTypeToRust — SQL type marker × dialect → canonical Rust type
@@ -1891,33 +1839,7 @@ macro_rules! impl_resolve_row_cols {
     };
 }
 
-with_col_sizes_8!(impl_resolve_row_cols);
-
-#[cfg(any(
-    feature = "col16",
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_16!(impl_resolve_row_cols);
-
-#[cfg(any(
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_32!(impl_resolve_row_cols);
-
-#[cfg(any(feature = "col64", feature = "col128", feature = "col200"))]
-with_col_sizes_64!(impl_resolve_row_cols);
-
-#[cfg(any(feature = "col128", feature = "col200"))]
-with_col_sizes_128!(impl_resolve_row_cols);
-
-#[cfg(feature = "col200")]
-with_col_sizes_200!(impl_resolve_row_cols);
+with_col_sizes!(impl_resolve_row_cols);
 
 macro_rules! selected_columns_cons {
     () => {
@@ -1953,55 +1875,8 @@ macro_rules! impl_selected_expression_list_tuple {
     };
 }
 
-with_col_sizes_8!(impl_selected_column_list_tuple);
-with_col_sizes_8!(impl_selected_expression_list_tuple);
-
-#[cfg(any(
-    feature = "col16",
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_16!(impl_selected_column_list_tuple);
-#[cfg(any(
-    feature = "col16",
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_16!(impl_selected_expression_list_tuple);
-
-#[cfg(any(
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_32!(impl_selected_column_list_tuple);
-#[cfg(any(
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_32!(impl_selected_expression_list_tuple);
-
-#[cfg(any(feature = "col64", feature = "col128", feature = "col200"))]
-with_col_sizes_64!(impl_selected_column_list_tuple);
-#[cfg(any(feature = "col64", feature = "col128", feature = "col200"))]
-with_col_sizes_64!(impl_selected_expression_list_tuple);
-
-#[cfg(any(feature = "col128", feature = "col200"))]
-with_col_sizes_128!(impl_selected_column_list_tuple);
-#[cfg(any(feature = "col128", feature = "col200"))]
-with_col_sizes_128!(impl_selected_expression_list_tuple);
-
-#[cfg(feature = "col200")]
-with_col_sizes_200!(impl_selected_column_list_tuple);
-#[cfg(feature = "col200")]
-with_col_sizes_200!(impl_selected_expression_list_tuple);
+with_col_sizes!(impl_selected_column_list_tuple);
+with_col_sizes!(impl_selected_expression_list_tuple);
 
 // =============================================================================
 // JoinRow — how joins transform the row type
@@ -2150,30 +2025,4 @@ macro_rules! impl_into_select_target_tuple {
     };
 }
 
-with_col_sizes_8!(impl_into_select_target_tuple);
-
-#[cfg(any(
-    feature = "col16",
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_16!(impl_into_select_target_tuple);
-
-#[cfg(any(
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_32!(impl_into_select_target_tuple);
-
-#[cfg(any(feature = "col64", feature = "col128", feature = "col200"))]
-with_col_sizes_64!(impl_into_select_target_tuple);
-
-#[cfg(any(feature = "col128", feature = "col200"))]
-with_col_sizes_128!(impl_into_select_target_tuple);
-
-#[cfg(feature = "col200")]
-with_col_sizes_200!(impl_into_select_target_tuple);
+with_col_sizes!(impl_into_select_target_tuple);
