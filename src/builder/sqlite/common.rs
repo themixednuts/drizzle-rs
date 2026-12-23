@@ -39,6 +39,26 @@ pub struct DrizzleBuilder<'a, Runner, Schema, Builder, State> {
     pub(crate) state: PhantomData<(Schema, State)>,
 }
 
+impl<'a, Runner, Schema, Builder, State> DrizzleBuilder<'a, Runner, Schema, Builder, State> {
+    #[inline]
+    pub(crate) const fn new(runner: &'a Runner, builder: Builder) -> Self {
+        Self {
+            runner,
+            builder,
+            state: PhantomData,
+        }
+    }
+
+    /// Applies one clause to the dialect builder, keeping the runner.
+    #[inline]
+    pub(crate) fn map<Next, NextState>(
+        self,
+        clause: impl FnOnce(Builder) -> Next,
+    ) -> DrizzleBuilder<'a, Runner, Schema, Next, NextState> {
+        DrizzleBuilder::new(self.runner, clause(self.builder))
+    }
+}
+
 /// The `ON CONFLICT (target)` step of an insert, made by
 /// `.on_conflict(target)`.
 ///
@@ -100,11 +120,7 @@ impl<'a, 'b, Runner, Schema, Table> DrizzleOnConflictBuilder<'a, 'b, Runner, Sch
         InsertBuilder<'b, Schema, InsertOnConflictSet, Table>,
         InsertOnConflictSet,
     > {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.do_nothing(),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.do_nothing())
     }
 
     /// Updates the existing row instead: `ON CONFLICT (target) DO UPDATE SET ...`.
@@ -143,13 +159,103 @@ impl<'a, 'b, Runner, Schema, Table> DrizzleOnConflictBuilder<'a, 'b, Runner, Sch
         InsertBuilder<'b, Schema, InsertDoUpdateSet, Table>,
         InsertDoUpdateSet,
     > {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.do_update(set),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.do_update(set))
     }
 }
+
+/// Whether `sql` is a PRAGMA. Many return a row when they change a setting,
+/// which the drivers' `execute` rejects after the change is made.
+#[cfg(any(feature = "rusqlite", feature = "libsql"))]
+pub(crate) fn is_pragma(sql: &str) -> bool {
+    sql.trim_start()
+        .get(..6)
+        .is_some_and(|keyword| keyword.eq_ignore_ascii_case("pragma"))
+}
+
+/// Defines the `pragma` method of a driver's handle or transaction.
+/// `$rows` runs the statement `$sql` and evaluates to its
+/// `Result<Vec<PragmaRow>>`.
+macro_rules! sqlite_pragma_method {
+    (@define $(#[$doc:meta])* [$($async:tt)?] $bound:ident, |$this:ident, $sql:ident| $rows:expr) => {
+        $(#[$doc])*
+        pub $($async)? fn pragma<P>(&self, pragma: P) -> drizzle_core::error::Result<P::Output>
+        where
+            P: drizzle_sqlite::pragma::$bound,
+        {
+            let $this = self;
+            if let Some(setup) = pragma.setup_sql() {
+                let $sql = drizzle_core::SQL::<SQLiteValue<'_>>::raw(setup);
+                let _: Vec<drizzle_sqlite::pragma::PragmaRow> = $rows?;
+            }
+            let $sql = drizzle_core::SQL::<SQLiteValue<'_>>::raw(pragma.query_sql());
+            pragma.decode($rows?)
+        }
+    };
+    (handle [$($async:tt)?], $($body:tt)+) => {
+        crate::builder::sqlite::common::sqlite_pragma_method! { @define
+            /// Runs a [`pragma`](crate::sqlite::pragma) and returns its typed
+            /// result.
+            ///
+            /// Settings such as
+            /// [`FOREIGN_KEYS`](crate::sqlite::pragma::FOREIGN_KEYS) are read
+            /// with `.get()` and changed with `.set(value)`, which returns the
+            /// value now in effect: SQLite reports no error for a change it
+            /// does not make. They apply to this connection only, unless SQLite
+            /// stores them in the file.
+            ///
+            /// # Examples
+            ///
+            /// ```
+            /// # #[cfg(feature = "rusqlite")]
+            /// # fn main() -> drizzle::Result<()> {
+            /// use drizzle::sqlite::pragma::{self, Synchronous};
+            /// use drizzle::sqlite::rusqlite::Drizzle;
+            /// use std::time::Duration;
+            ///
+            /// let (db, ()) = Drizzle::new(rusqlite::Connection::open_in_memory()?);
+            ///
+            /// assert!(db.pragma(pragma::FOREIGN_KEYS.set(true))?);
+            /// db.pragma(pragma::BUSY_TIMEOUT.set(Duration::from_secs(5)))?;
+            /// assert_eq!(db.pragma(pragma::SYNCHRONOUS.get())?, Synchronous::Full);
+            ///
+            /// db.execute(drizzle::sql!("CREATE TABLE notes (body TEXT NOT NULL)"))?;
+            /// let columns = db.pragma(pragma::table_info("notes"))?;
+            /// assert_eq!(columns[0].name, "body");
+            /// assert!(columns[0].not_null);
+            /// # Ok(())
+            /// # }
+            /// # #[cfg(not(feature = "rusqlite"))]
+            /// # fn main() {}
+            /// ```
+            ///
+            /// # Errors
+            ///
+            /// Returns an error when SQLite rejects the PRAGMA or its result
+            /// cannot be decoded, as when this SQLite build does not have it.
+            [$($async)?] PragmaStatement, $($body)+
+        }
+    };
+    (transaction [$($async:tt)?], $($body:tt)+) => {
+        crate::builder::sqlite::common::sqlite_pragma_method! { @define
+            /// Runs a [`pragma`](crate::sqlite::pragma) inside the transaction
+            /// and returns its typed result.
+            ///
+            /// SQLite ignores or rejects some settings inside a transaction,
+            /// such as changing
+            /// [`FOREIGN_KEYS`](crate::sqlite::pragma::FOREIGN_KEYS). Those do
+            /// not compile here; set them on the database handle first. To
+            /// postpone foreign key checks until commit, set
+            /// [`DEFER_FOREIGN_KEYS`](crate::sqlite::pragma::DEFER_FOREIGN_KEYS).
+            ///
+            /// # Errors
+            ///
+            /// Returns an error when SQLite rejects the PRAGMA or its result
+            /// cannot be decoded.
+            [$($async)?] TransactionPragma, $($body)+
+        }
+    };
+}
+pub(crate) use sqlite_pragma_method;
 
 #[cfg(feature = "libsql")]
 pub(crate) struct LibsqlCachedStatement {
@@ -377,11 +483,7 @@ impl<Conn, Schema> Drizzle<Conn, Schema> {
     {
         let builder = QueryBuilder::new::<Schema>().select(query);
 
-        DrizzleBuilder {
-            runner: self,
-            builder,
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self, builder)
     }
 
     /// Starts a `SELECT DISTINCT` query, which drops duplicate rows.
@@ -419,11 +521,7 @@ impl<Conn, Schema> Drizzle<Conn, Schema> {
         T: ToSQL<'b, SQLiteValue<'b>> + drizzle_core::IntoSelectTarget,
     {
         let builder = QueryBuilder::new::<Schema>().select_distinct(query);
-        DrizzleBuilder {
-            runner: self,
-            builder,
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self, builder)
     }
 
     /// Counts the rows of `source`: `SELECT COUNT(*) FROM source`.
@@ -509,11 +607,7 @@ impl<Conn, Schema> Drizzle<Conn, Schema> {
         let builder = QueryBuilder::new::<Schema>()
             .select(drizzle_core::expr::count(()))
             .from(source);
-        DrizzleBuilder {
-            runner: self,
-            builder,
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self, builder)
     }
 
     /// Starts an `INSERT` into `table`.
@@ -555,11 +649,7 @@ impl<Conn, Schema> Drizzle<Conn, Schema> {
         Table: SQLiteTable<'b>,
     {
         let builder = QueryBuilder::new::<Schema>().insert(table);
-        DrizzleBuilder {
-            runner: self,
-            builder,
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self, builder)
     }
 
     /// Starts an `UPDATE` of `table`.
@@ -605,11 +695,7 @@ impl<Conn, Schema> Drizzle<Conn, Schema> {
         Table: SQLiteTable<'b>,
     {
         let builder = QueryBuilder::new::<Schema>().update(table);
-        DrizzleBuilder {
-            runner: self,
-            builder,
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self, builder)
     }
 
     /// Starts a `DELETE` from `table`.
@@ -652,11 +738,7 @@ impl<Conn, Schema> Drizzle<Conn, Schema> {
         Table: SQLiteTable<'b>,
     {
         let builder = QueryBuilder::new::<Schema>().delete(table);
-        DrizzleBuilder {
-            runner: self,
-            builder,
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self, builder)
     }
 
     /// Starts a query with a common table expression: `WITH name AS (...)`.
@@ -707,28 +789,16 @@ impl<Conn, Schema> Drizzle<Conn, Schema> {
         C: builder::CTEDefinition<'b>,
     {
         let builder = QueryBuilder::new::<Schema>().with(cte);
-        DrizzleBuilder {
-            runner: self,
-            builder,
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self, builder)
     }
 }
 
-// =============================================================================
-// Query API: DrizzleQueryBuilder
-// =============================================================================
+#[cfg(feature = "query")]
+pub(crate) use crate::builder::relational::{QueryRowFormat, RelationalPreparedDriver};
 
-/// A relational query (`db.query(table)`), which loads rows together with
-/// their related rows in one SQL statement.
-///
-/// Add relations with [`with`](Self::with), narrow it with
-/// [`r#where`](Self::r#where), [`order_by`](Self::order_by),
-/// [`limit`](Self::limit), and [`offset`](Self::offset), then run it with
-/// the driver's `find_many()` or `find_first()`. Each clause can be set once.
-#[cfg(all(feature = "sqlite", feature = "query"))]
-#[must_use = "a query builder does nothing until it runs (`.execute()`, `.all()`, `.get()`, ...)"]
-pub struct DrizzleQueryBuilder<
+/// A relational query (`db.query(table)`) on a SQLite handle.
+#[cfg(feature = "query")]
+pub type DrizzleQueryBuilder<
     'db,
     'a,
     Runner,
@@ -737,46 +807,22 @@ pub struct DrizzleQueryBuilder<
     Rels = (),
     Cols = drizzle_core::query::AllColumns,
     Cl = drizzle_core::query::Clauses,
-> {
-    pub(crate) runner: Runner,
-    pub(crate) builder: drizzle_core::query::QueryBuilder<'a, SQLiteValue<'a>, T, Rels, Cols, Cl>,
-    pub(crate) _schema: PhantomData<(&'db (), Schema)>,
-}
+> = crate::builder::relational::DrizzleQueryBuilder<
+    'db,
+    'a,
+    SQLiteValue<'a>,
+    Runner,
+    Schema,
+    T,
+    Rels,
+    Cols,
+    Cl,
+>;
 
-/// A relational query rendered once, made by
-/// [`DrizzleQueryBuilder::prepare`].
-///
-/// It is detached from the connection: the driver's `find_many` and
-/// `find_first` take the connection and the placeholder bindings on each
-/// call.
-#[cfg(all(feature = "sqlite", feature = "query"))]
-#[derive(Debug, Clone)]
-pub struct DrizzlePreparedQuery<'a, Driver, T, Rels, Cols> {
-    pub(crate) inner: drizzle_core::prepared::PreparedStatement<'a, SQLiteValue<'a>>,
-    pub(crate) _marker: PhantomData<(Driver, T, Rels, Cols)>,
-}
-
-#[cfg(all(feature = "sqlite", feature = "query"))]
-impl<'a, Driver, T, Rels, Cols> DrizzlePreparedQuery<'a, Driver, T, Rels, Cols> {
-    /// Returns the rendered SQL, with the dialect's placeholders.
-    #[must_use]
-    pub fn sql(&self) -> &str {
-        self.inner.sql()
-    }
-
-    /// Returns how many placeholder bindings each run expects.
-    #[must_use]
-    pub fn param_count(&self) -> usize {
-        self.inner.external_param_count()
-    }
-}
-
-#[cfg(all(feature = "sqlite", feature = "query"))]
-impl<Driver, T, Rels, Cols> core::fmt::Display for DrizzlePreparedQuery<'_, Driver, T, Rels, Cols> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(self.sql())
-    }
-}
+/// A relational query rendered once for a SQLite driver.
+#[cfg(feature = "query")]
+pub type DrizzlePreparedQuery<'a, Driver, T, Rels, Cols> =
+    crate::builder::relational::DrizzlePreparedQuery<'a, SQLiteValue<'a>, Driver, T, Rels, Cols>;
 
 #[cfg(all(feature = "sqlite", feature = "query"))]
 impl<Conn, Schema> Drizzle<Conn, Schema> {
@@ -818,529 +864,13 @@ impl<Conn, Schema> Drizzle<Conn, Schema> {
     where
         T: drizzle_core::query::QueryTable,
     {
-        DrizzleQueryBuilder {
-            runner: self,
-            builder: drizzle_core::query::QueryBuilder::new(),
-            _schema: PhantomData,
-        }
+        DrizzleQueryBuilder::new(self)
     }
 }
 
-/// Declares which relational-query row shape a driver's connection reads.
-///
-/// [`DrizzleQueryBuilder::prepare`] renders SQL before any driver code runs,
-/// so the connection type carries the choice:
-///
-/// - Native drivers (rusqlite, turso, libsql) read positional columns and
-///   decode the base model with `TryFrom<&Row>`, so base columns stay plain
-///   (`WRAP_BASE_JSON = false`).
-/// - The Cloudflare drivers (d1, durable) receive rows as column-keyed serde
-///   objects, where text is the only lossless transport (integers cross the
-///   JS boundary as `f64`, and raw blob bytes don't match the hex format the
-///   generated decoders expect). They read the base model from a single
-///   `"__base"` JSON text column (`WRAP_BASE_JSON = true`) and decode rows
-///   through [`drizzle_core::query::JsonQueryRow`].
-///
-/// Sealed: only driver modules in this crate implement it.
 #[cfg(all(feature = "sqlite", feature = "query"))]
-pub trait QueryRowFormat: private::Sealed {
-    /// Whether `build_query_sql` must wrap base columns into `"__base"` JSON.
-    const WRAP_BASE_JSON: bool;
-}
-
-#[cfg(all(feature = "sqlite", feature = "query"))]
-pub(crate) mod private {
-    /// Seals [`QueryRowFormat`](super::QueryRowFormat).
-    pub trait Sealed {}
-}
-
-#[cfg(feature = "query")]
-pub use crate::builder::RelationalPreparedDriver;
-
-#[cfg(all(feature = "sqlite", feature = "query"))]
-impl<Conn, Schema> RelationalPreparedDriver for &Drizzle<Conn, Schema> {
+impl<Conn: QueryRowFormat, Schema> RelationalPreparedDriver for &Drizzle<Conn, Schema> {
     type PreparedDriver = Conn;
-}
-
-#[cfg(all(feature = "sqlite", feature = "query"))]
-impl<'db, 'a, Runner, Schema, T, Rels, Cl>
-    DrizzleQueryBuilder<'db, 'a, Runner, Schema, T, Rels, drizzle_core::query::AllColumns, Cl>
-where
-    Runner: RelationalPreparedDriver,
-    Runner::PreparedDriver: QueryRowFormat,
-    T: drizzle_core::query::QueryTable,
-    Rels: drizzle_core::query::RenderRelations<'a, SQLiteValue<'a>>,
-{
-    /// Renders this relational query once into a reusable
-    /// [`DrizzlePreparedQuery`].
-    ///
-    /// The SQL shape follows the connection type's [`QueryRowFormat`], so it
-    /// matches what that driver's prepared `find_many`/`find_first` decode.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # #[cfg(feature = "rusqlite")]
-    /// # fn main() -> drizzle::Result<()> {
-    /// # mod app { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/readme/sqlite.rs")); }
-    /// # use app::*;
-    /// # use drizzle::core::ToSQL;
-    /// # let (db, Schema { users, posts, comments }) = app::database()?;
-    /// # let _ = (&users, &posts, &comments);
-    /// use drizzle::core::SQLColumn;
-    /// use drizzle::core::expr::eq;
-    ///
-    /// let name = users.name.placeholder("name");
-    /// let by_name = db.query(users).with(users.author_posts()).r#where(eq(users.name, name)).prepare();
-    ///
-    /// let alex = by_name.find_many(db.conn(), [name.bind("Alex Smith")])?;
-    /// let bob = by_name.find_many(db.conn(), [name.bind("Bob")])?;
-    /// assert_eq!((alex.len(), bob.len()), (1, 1));
-    /// # Ok(())
-    /// # }
-    /// # #[cfg(not(feature = "rusqlite"))]
-    /// # fn main() {}
-    /// ```
-    pub fn prepare(
-        self,
-    ) -> DrizzlePreparedQuery<'a, Runner::PreparedDriver, T, Rels, drizzle_core::query::AllColumns>
-    {
-        let builder = self.builder;
-        let mut rendered = Vec::new();
-        builder.relations.render_into(&mut rendered);
-        let query_sql = drizzle_core::query::build_query_sql(
-            T::TABLE,
-            T::COLUMN_NAMES,
-            T::BLOB_COLUMNS,
-            T::JSON_PROJECTIONS,
-            rendered,
-            builder.where_sql,
-            builder.order_by_sql,
-            builder.limit,
-            builder.offset,
-            <Runner::PreparedDriver as QueryRowFormat>::WRAP_BASE_JSON,
-        );
-        DrizzlePreparedQuery {
-            inner: drizzle_core::prepared::prepare_render(&query_sql),
-            _marker: PhantomData,
-        }
-    }
-}
-
-#[cfg(all(feature = "sqlite", feature = "query"))]
-impl<'db, 'a, Runner, Schema, T, Rels, Cl>
-    DrizzleQueryBuilder<'db, 'a, Runner, Schema, T, Rels, drizzle_core::query::PartialColumns, Cl>
-where
-    Runner: RelationalPreparedDriver,
-    T: drizzle_core::query::QueryTable,
-    Rels: drizzle_core::query::RenderRelations<'a, SQLiteValue<'a>>,
-{
-    /// Renders this partial-column relational query once into a reusable
-    /// [`DrizzlePreparedQuery`].
-    pub fn prepare(
-        self,
-    ) -> DrizzlePreparedQuery<
-        'a,
-        Runner::PreparedDriver,
-        T,
-        Rels,
-        drizzle_core::query::PartialColumns,
-    > {
-        let builder = self.builder;
-        let mut rendered = Vec::new();
-        builder.relations.render_into(&mut rendered);
-        let col_refs: Vec<&str> = builder.cols.columns;
-        let query_sql = drizzle_core::query::build_query_sql(
-            T::TABLE,
-            &col_refs,
-            T::BLOB_COLUMNS,
-            T::JSON_PROJECTIONS,
-            rendered,
-            builder.where_sql,
-            builder.order_by_sql,
-            builder.limit,
-            builder.offset,
-            true,
-        );
-        DrizzlePreparedQuery {
-            inner: drizzle_core::prepared::prepare_render(&query_sql),
-            _marker: PhantomData,
-        }
-    }
-}
-
-#[cfg(all(feature = "sqlite", feature = "query"))]
-impl<'db, 'a, Runner, Schema, T, Rels, Cols, Cl>
-    DrizzleQueryBuilder<'db, 'a, Runner, Schema, T, Rels, Cols, Cl>
-{
-    /// Loads a relation with each row, such as `users.posts()`.
-    ///
-    /// Relation handles can nest their own `.with(..)` and clauses. Call `with`
-    /// again to load more relations.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # #[cfg(feature = "rusqlite")]
-    /// # fn main() -> drizzle::Result<()> {
-    /// # mod app { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/readme/sqlite.rs")); }
-    /// # use app::*;
-    /// # use drizzle::core::ToSQL;
-    /// # let (db, Schema { users, posts, comments }) = app::database()?;
-    /// # let _ = (&users, &posts, &comments);
-    /// // Users with their posts, and each post with its comments.
-    /// let rows = db.query(users).with(users.author_posts().with(posts.comments())).find_many()?;
-    /// assert_eq!(rows[0].author_posts[0].comments.len(), 1);
-    /// # Ok(())
-    /// # }
-    /// # #[cfg(not(feature = "rusqlite"))]
-    /// # fn main() {}
-    /// ```
-    #[allow(clippy::type_complexity)]
-    pub fn with<R, N, C, RCl>(
-        self,
-        handle: drizzle_core::query::RelationHandle<'a, SQLiteValue<'a>, R, N, C, RCl>,
-    ) -> DrizzleQueryBuilder<
-        'db,
-        'a,
-        Runner,
-        Schema,
-        T,
-        (
-            drizzle_core::query::RelationHandle<'a, SQLiteValue<'a>, R, N, C, RCl>,
-            Rels,
-        ),
-        Cols,
-        Cl,
-    >
-    where
-        R: drizzle_core::relation::RelationDef<Source = T> + 'static,
-    {
-        DrizzleQueryBuilder {
-            runner: self.runner,
-            builder: self.builder.with(handle),
-            _schema: PhantomData,
-        }
-    }
-}
-
-/// WHERE is only available when no WHERE clause has been set yet.
-#[cfg(all(feature = "sqlite", feature = "query"))]
-impl<'db, 'a, Runner, Schema, T, Rels, Cols, Ord, Lim>
-    DrizzleQueryBuilder<
-        'db,
-        'a,
-        Runner,
-        Schema,
-        T,
-        Rels,
-        Cols,
-        drizzle_core::query::Clauses<drizzle_core::query::NoWhere, Ord, Lim>,
-    >
-{
-    /// Filters the root rows. Combine conditions with a tuple (`AND`), `and`,
-    /// or `or`; this can be called once.
-    ///
-    /// The condition may only read the queried table's columns.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # #[cfg(feature = "rusqlite")]
-    /// # fn main() -> drizzle::Result<()> {
-    /// # mod app { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/readme/sqlite.rs")); }
-    /// # use app::*;
-    /// # use drizzle::core::ToSQL;
-    /// # let (db, Schema { users, posts, comments }) = app::database()?;
-    /// # let _ = (&users, &posts, &comments);
-    /// use drizzle::core::expr::gt;
-    ///
-    /// let adults = db.query(users).r#where(gt(users.age, 18)).find_many()?;
-    /// assert_eq!(adults.len(), 2);
-    /// # Ok(())
-    /// # }
-    /// # #[cfg(not(feature = "rusqlite"))]
-    /// # fn main() {}
-    /// ```
-    pub fn r#where<E, ScopeProof>(
-        self,
-        condition: E,
-    ) -> DrizzleQueryBuilder<
-        'db,
-        'a,
-        Runner,
-        Schema,
-        T,
-        Rels,
-        Cols,
-        drizzle_core::query::Clauses<drizzle_core::query::HasWhere, Ord, Lim>,
-    >
-    where
-        E: drizzle_core::expr::ExprSources,
-        E::Sources:
-            drizzle_core::scope::SourcesIn<drizzle_core::Cons<T, drizzle_core::Nil>, ScopeProof>,
-        E: drizzle_core::expr::Expr<'a, SQLiteValue<'a>>,
-        E::SQLType: drizzle_core::types::BooleanLike,
-    {
-        DrizzleQueryBuilder {
-            runner: self.runner,
-            builder: self.builder.r#where(condition),
-            _schema: PhantomData,
-        }
-    }
-}
-
-/// ORDER BY is only available when no ORDER BY clause has been set yet.
-#[cfg(all(feature = "sqlite", feature = "query"))]
-impl<'db, 'a, Runner, Schema, T, Rels, Cols, W, Lim>
-    DrizzleQueryBuilder<
-        'db,
-        'a,
-        Runner,
-        Schema,
-        T,
-        Rels,
-        Cols,
-        drizzle_core::query::Clauses<W, drizzle_core::query::NoOrderBy, Lim>,
-    >
-{
-    /// Orders the root rows. This can be called once; pass a tuple to order by
-    /// several columns.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # #[cfg(feature = "rusqlite")]
-    /// # fn main() -> drizzle::Result<()> {
-    /// # mod app { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/readme/sqlite.rs")); }
-    /// # use app::*;
-    /// # use drizzle::core::ToSQL;
-    /// # let (db, Schema { users, posts, comments }) = app::database()?;
-    /// # let _ = (&users, &posts, &comments);
-    /// use drizzle::core::desc;
-    ///
-    /// let oldest_first = db.query(users).order_by(desc(users.age)).find_many()?;
-    /// assert_eq!(oldest_first[0].name, "Alice");
-    /// # Ok(())
-    /// # }
-    /// # #[cfg(not(feature = "rusqlite"))]
-    /// # fn main() {}
-    /// ```
-    pub fn order_by<E, ScopeProof>(
-        self,
-        expr: E,
-    ) -> DrizzleQueryBuilder<
-        'db,
-        'a,
-        Runner,
-        Schema,
-        T,
-        Rels,
-        Cols,
-        drizzle_core::query::Clauses<W, drizzle_core::query::HasOrderBy, Lim>,
-    >
-    where
-        E: drizzle_core::expr::ExprSources,
-        E::Sources:
-            drizzle_core::scope::SourcesIn<drizzle_core::Cons<T, drizzle_core::Nil>, ScopeProof>,
-        E: drizzle_core::traits::ToSQL<'a, SQLiteValue<'a>>,
-    {
-        DrizzleQueryBuilder {
-            runner: self.runner,
-            builder: self.builder.order_by(expr),
-            _schema: PhantomData,
-        }
-    }
-}
-
-/// LIMIT is only available when no LIMIT has been set yet.
-#[cfg(all(feature = "sqlite", feature = "query"))]
-impl<'db, 'a, Runner, Schema, T, Rels, Cols, W, Ord>
-    DrizzleQueryBuilder<
-        'db,
-        'a,
-        Runner,
-        Schema,
-        T,
-        Rels,
-        Cols,
-        drizzle_core::query::Clauses<W, Ord, drizzle_core::query::NoLimit>,
-    >
-{
-    /// Returns at most `n` root rows. This can be called once.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # #[cfg(feature = "rusqlite")]
-    /// # fn main() -> drizzle::Result<()> {
-    /// # mod app { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/readme/sqlite.rs")); }
-    /// # use app::*;
-    /// # use drizzle::core::ToSQL;
-    /// # let (db, Schema { users, posts, comments }) = app::database()?;
-    /// # let _ = (&users, &posts, &comments);
-    /// let two = db.query(users).limit(2).find_many()?;
-    /// assert_eq!(two.len(), 2);
-    /// # Ok(())
-    /// # }
-    /// # #[cfg(not(feature = "rusqlite"))]
-    /// # fn main() {}
-    /// ```
-    pub fn limit<P>(
-        self,
-        n: P,
-    ) -> DrizzleQueryBuilder<
-        'db,
-        'a,
-        Runner,
-        Schema,
-        T,
-        Rels,
-        Cols,
-        drizzle_core::query::Clauses<W, Ord, drizzle_core::query::HasLimit>,
-    >
-    where
-        P: drizzle_core::PaginationArg<'a, SQLiteValue<'a>>,
-    {
-        DrizzleQueryBuilder {
-            runner: self.runner,
-            builder: self.builder.limit(n),
-            _schema: PhantomData,
-        }
-    }
-}
-
-/// OFFSET requires LIMIT to have been set first.
-#[cfg(all(feature = "sqlite", feature = "query"))]
-impl<'db, 'a, Runner, Schema, T, Rels, Cols, W, Ord>
-    DrizzleQueryBuilder<
-        'db,
-        'a,
-        Runner,
-        Schema,
-        T,
-        Rels,
-        Cols,
-        drizzle_core::query::Clauses<W, Ord, drizzle_core::query::HasLimit>,
-    >
-{
-    /// Skips the first `n` root rows. Call [`limit`](Self::limit) first.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # #[cfg(feature = "rusqlite")]
-    /// # fn main() -> drizzle::Result<()> {
-    /// # mod app { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/readme/sqlite.rs")); }
-    /// # use app::*;
-    /// # use drizzle::core::ToSQL;
-    /// # let (db, Schema { users, posts, comments }) = app::database()?;
-    /// # let _ = (&users, &posts, &comments);
-    /// use drizzle::core::asc;
-    ///
-    /// let rest = db.query(users).order_by(asc(users.id)).limit(10).offset(1).find_many()?;
-    /// assert_eq!(rest.len(), 2);
-    /// # Ok(())
-    /// # }
-    /// # #[cfg(not(feature = "rusqlite"))]
-    /// # fn main() {}
-    /// ```
-    pub fn offset<P>(
-        self,
-        n: P,
-    ) -> DrizzleQueryBuilder<
-        'db,
-        'a,
-        Runner,
-        Schema,
-        T,
-        Rels,
-        Cols,
-        drizzle_core::query::Clauses<W, Ord, drizzle_core::query::HasOffset>,
-    >
-    where
-        P: drizzle_core::PaginationArg<'a, SQLiteValue<'a>>,
-    {
-        DrizzleQueryBuilder {
-            runner: self.runner,
-            builder: self.builder.offset(n),
-            _schema: PhantomData,
-        }
-    }
-}
-
-#[cfg(all(feature = "sqlite", feature = "query"))]
-impl<'db, 'a, Runner, Schema, T, Rels, Cl>
-    DrizzleQueryBuilder<'db, 'a, Runner, Schema, T, Rels, drizzle_core::query::AllColumns, Cl>
-where
-    T: drizzle_core::query::QueryTable,
-{
-    /// Loads only the listed columns.
-    ///
-    /// Rows then use the table's `PartialSelect*` model, where every field is an
-    /// `Option` and unselected ones are `None`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # #[cfg(feature = "rusqlite")]
-    /// # fn main() -> drizzle::Result<()> {
-    /// # mod app { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/readme/sqlite.rs")); }
-    /// # use app::*;
-    /// # use drizzle::core::ToSQL;
-    /// # let (db, Schema { users, posts, comments }) = app::database()?;
-    /// # let _ = (&users, &posts, &comments);
-    /// let names = db.query(users).columns(users.columns().name()).find_many()?;
-    /// assert!(names[0].name.is_some());
-    /// assert!(names[0].id.is_none()); // not selected
-    /// # Ok(())
-    /// # }
-    /// # #[cfg(not(feature = "rusqlite"))]
-    /// # fn main() {}
-    /// ```
-    pub fn columns<S: drizzle_core::query::IntoColumnSelection>(
-        self,
-        selector: S,
-    ) -> DrizzleQueryBuilder<
-        'db,
-        'a,
-        Runner,
-        Schema,
-        T,
-        Rels,
-        drizzle_core::query::PartialColumns,
-        Cl,
-    > {
-        DrizzleQueryBuilder {
-            runner: self.runner,
-            builder: self.builder.columns(selector),
-            _schema: PhantomData,
-        }
-    }
-
-    /// Loads every column except the listed ones.
-    ///
-    /// Rows then use the table's `PartialSelect*` model, where every field is an
-    /// `Option` and omitted ones are `None`.
-    pub fn omit<S: drizzle_core::query::IntoColumnSelection>(
-        self,
-        selector: S,
-    ) -> DrizzleQueryBuilder<
-        'db,
-        'a,
-        Runner,
-        Schema,
-        T,
-        Rels,
-        drizzle_core::query::PartialColumns,
-        Cl,
-    > {
-        DrizzleQueryBuilder {
-            runner: self.runner,
-            builder: self.builder.omit(selector),
-            _schema: PhantomData,
-        }
-    }
 }
 
 impl<'a, Runner, S, T, State> ToSQL<'a, SQLiteValue<'a>> for DrizzleBuilder<'_, Runner, S, T, State>
@@ -1375,6 +905,14 @@ where
     type Sources = T::Sources;
 }
 
+impl<Runner, S, T, State> drizzle_core::expr::HasAggStatus
+    for DrizzleBuilder<'_, Runner, S, T, State>
+where
+    T: drizzle_core::expr::HasAggStatus,
+{
+    type Status = T::Status;
+}
+
 impl<Runner, S, T, State> drizzle_core::ExprValueType for DrizzleBuilder<'_, Runner, S, T, State>
 where
     T: drizzle_core::ExprValueType,
@@ -1401,12 +939,7 @@ impl<'d, 'a, Runner, Schema>
     where
         T: ToSQL<'a, SQLiteValue<'a>> + drizzle_core::IntoSelectTarget,
     {
-        let builder = self.builder.select(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select(query))
     }
 
     /// Starts the `SELECT DISTINCT` that follows the `WITH` clause.
@@ -1424,12 +957,7 @@ impl<'d, 'a, Runner, Schema>
     where
         T: ToSQL<'a, SQLiteValue<'a>> + drizzle_core::IntoSelectTarget,
     {
-        let builder = self.builder.select_distinct(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select_distinct(query))
     }
 
     /// Adds another common table expression to the `WITH` clause.
@@ -1438,12 +966,7 @@ impl<'d, 'a, Runner, Schema>
     where
         C: builder::CTEDefinition<'a>,
     {
-        let builder = self.builder.with(cte);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.with(cte))
     }
 }
 
@@ -1501,12 +1024,7 @@ impl<'d, 'a, Runner, Schema, M>
         T: ToSQL<'a, SQLiteValue<'a>> + drizzle_core::ScopeEntry,
         M: drizzle_core::ResolveRow<T>,
     {
-        let builder = self.builder.from(table);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.from(table))
     }
 }
 
@@ -1568,8 +1086,7 @@ macro_rules! impl_select_methods {
             E: drizzle_core::expr::Expr<'a, SQLiteValue<'a>>,
             E::SQLType: drizzle_core::types::BooleanLike,
         {
-            let builder = self.builder.r#where(condition);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.r#where(condition))
         }
     };
 
@@ -1610,8 +1127,7 @@ macro_rules! impl_select_methods {
             M: drizzle_core::HasScope,
             Gr: drizzle_core::IntoGroupBy<'a, SQLiteValue<'a>>,
         {
-            let builder = self.builder.group_by(columns);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.group_by(columns))
         }
     };
 
@@ -1651,8 +1167,7 @@ macro_rules! impl_select_methods {
             E: drizzle_core::expr::Expr<'a, SQLiteValue<'a>>,
             E::SQLType: drizzle_core::types::BooleanLike,
         {
-            let builder = self.builder.having(condition);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.having(condition))
         }
     };
 
@@ -1692,8 +1207,7 @@ macro_rules! impl_select_methods {
             M: drizzle_core::HasScope,
             TOrderBy: drizzle_core::traits::ToSQL<'a, SQLiteValue<'a>> + drizzle_core::expr::ExprSources,
         {
-            let builder = self.builder.order_by(expressions);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.order_by(expressions))
         }
     };
 
@@ -1707,8 +1221,7 @@ macro_rules! impl_select_methods {
         where
             TOrderBy: drizzle_core::traits::ToSQL<'a, SQLiteValue<'a>>,
         {
-            let builder = self.builder.order_by(expressions);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.order_by(expressions))
         }
     };
 
@@ -1730,7 +1243,7 @@ macro_rules! impl_select_methods {
         /// # let _ = (&users, &posts, &comments);
         /// let query = db.select(users.name).from(users).limit(2);
         /// assert_eq!(query.to_sql().sql(), r#"SELECT "users"."name" FROM "users" LIMIT 2"#);
-        /// assert_eq!(query.all::<String, _, _>()?.len(), 2);
+        /// assert_eq!(query.all::<String, _>()?.len(), 2);
         /// # Ok(())
         /// # }
         /// # #[cfg(not(feature = "rusqlite"))]
@@ -1743,8 +1256,7 @@ macro_rules! impl_select_methods {
         where
             P: drizzle_core::PaginationArg<'a, SQLiteValue<'a>>,
         {
-            let builder = self.builder.limit(limit);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.limit(limit))
         }
     };
 
@@ -1775,8 +1287,7 @@ macro_rules! impl_select_methods {
         where
             P: drizzle_core::PaginationArg<'a, SQLiteValue<'a>>,
         {
-            let builder = self.builder.offset(offset);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.offset(offset))
         }
     };
 
@@ -1842,11 +1353,10 @@ macro_rules! impl_select_methods {
         where
             M: drizzle_core::JoinStep<R, J::JoinedTable, drizzle_core::InnerJoin, J::OnSources>,
         {
-            let builder = self.builder.join(arg);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.join(arg))
         }
 
-        crate::drizzle_builder_join_impl!();
+        crate::drizzle_builder_join_impl!(drizzle_sqlite);
 
         /// Adds a `CROSS JOIN`: every row paired with every row of `arg`, with no
         /// `ON` condition.
@@ -1893,8 +1403,7 @@ macro_rules! impl_select_methods {
         where
             M: drizzle_core::JoinStep<R, Arg::JoinedTable, drizzle_core::InnerJoin, Arg::OnSources>,
         {
-            let builder = self.builder.cross_join(arg);
-            DrizzleBuilder { runner: self.runner, builder, state: PhantomData }
+            self.map(|builder| builder.cross_join(arg))
         }
     };
 }
@@ -2003,11 +1512,7 @@ where
     where
         M: drizzle_core::SetOperand<M2>,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.union(other),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.union(other))
     }
 
     /// Combines this query's rows with `other`'s, keeping duplicates
@@ -2033,11 +1538,7 @@ where
     where
         M: drizzle_core::SetOperand<M2>,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.union_all(other),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.union_all(other))
     }
 
     /// Keeps only rows that `other` also returns (`INTERSECT`).
@@ -2062,11 +1563,7 @@ where
     where
         M: drizzle_core::SetOperand<M2>,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.intersect(other),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.intersect(other))
     }
 
     /// Keeps only rows that `other` does not return (`EXCEPT`).
@@ -2091,11 +1588,7 @@ where
     where
         M: drizzle_core::SetOperand<M2>,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.except(other),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.except(other))
     }
 }
 
@@ -2136,11 +1629,7 @@ impl<Runner, Schema, State, T, M, R, G>
     where
         State: drizzle_sqlite::builder::ExecutableState,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.comment(text),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.comment(text))
     }
 
     /// Adds a key-value [sqlcommenter](https://google.github.io/sqlcommenter/)
@@ -2154,11 +1643,7 @@ impl<Runner, Schema, State, T, M, R, G>
         K: AsRef<str>,
         V: AsRef<str>,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.comment_tags(pairs),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.comment_tags(pairs))
     }
 }
 
@@ -2341,12 +1826,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Table: SQLiteTable<'b>,
         Table::Insert<T>: SQLModel<'b, SQLiteValue<'b>>,
     {
-        let builder = self.builder.values(values);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.values(values))
     }
 
     /// Names the columns an `INSERT ... SELECT` fills, before
@@ -2369,12 +1849,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Table: SQLiteTable<'b>,
         Columns: drizzle_core::InsertTargetColumns<'b, SQLiteValue<'b>, Table>,
     {
-        let builder = self.builder.columns(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.columns(columns))
     }
 
     /// Inserts the rows of a `SELECT` query: `INSERT INTO t SELECT ...`.
@@ -2421,12 +1896,7 @@ impl<'a, 'b, Runner, Schema, Table>
             + drizzle_core::MarkerScopeValidFor<ScopeProof>
             + drizzle_core::MarkerAggValidFor<Q::Grouped, AggProof>,
     {
-        let builder = self.builder.select(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select(query))
     }
 
     /// Inserts the rows of any SQL value, such as a raw `sql!` query, with no
@@ -2446,12 +1916,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Table: SQLiteTable<'b>,
         Q: ToSQL<'b, SQLiteValue<'b>>,
     {
-        let builder = self.builder.select_raw(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select_raw(query))
     }
 }
 
@@ -2489,12 +1954,7 @@ where
             + drizzle_core::MarkerScopeValidFor<ScopeProof>
             + drizzle_core::MarkerAggValidFor<Q::Grouped, AggProof>,
     {
-        let builder = self.builder.select(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select(query))
     }
 
     /// Inserts the rows of any SQL value into the columns named by
@@ -2515,12 +1975,7 @@ where
         Targets: drizzle_core::IncludesRequired<Table::RequiredColumns, RequiredProof>,
         Q: ToSQL<'b, SQLiteValue<'b>>,
     {
-        let builder = self.builder.select_raw(query);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.select_raw(query))
     }
 }
 
@@ -2583,11 +2038,7 @@ where
         InsertBuilder<'b, Schema, InsertOnConflictSet, Table>,
         InsertOnConflictSet,
     > {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.on_conflict_do_nothing(),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.on_conflict_do_nothing())
     }
 
     /// Returns columns of the inserted rows: `RETURNING ...`.
@@ -2639,12 +2090,7 @@ where
         Columns: ToSQL<'b, SQLiteValue<'b>> + drizzle_core::IntoSelectTarget,
         Columns::Marker: drizzle_core::ResolveRow<Table>,
     {
-        let builder = self.builder.returning(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.returning(columns))
     }
 }
 
@@ -2681,12 +2127,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Columns: ToSQL<'b, SQLiteValue<'b>> + drizzle_core::IntoSelectTarget,
         Columns::Marker: drizzle_core::ResolveRow<Table>,
     {
-        let builder = self.builder.returning(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.returning(columns))
     }
 }
 
@@ -2717,11 +2158,7 @@ impl<'a, 'b, Runner, Schema, Table>
         E: drizzle_core::expr::Expr<'b, SQLiteValue<'b>>,
         E::SQLType: drizzle_core::types::BooleanLike,
     {
-        DrizzleBuilder {
-            runner: self.runner,
-            builder: self.builder.r#where(condition),
-            state: PhantomData,
-        }
+        DrizzleBuilder::new(self.runner, self.builder.r#where(condition))
     }
 
     /// Returns columns of the inserted or updated rows: `RETURNING ...`.
@@ -2748,12 +2185,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Columns: ToSQL<'b, SQLiteValue<'b>> + drizzle_core::IntoSelectTarget,
         Columns::Marker: drizzle_core::ResolveRow<Table>,
     {
-        let builder = self.builder.returning(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.returning(columns))
     }
 }
 
@@ -2804,12 +2236,7 @@ where
         UpdateBuilder<'b, Schema, UpdateSetClauseSet, Table>,
         UpdateSetClauseSet,
     > {
-        let builder = self.builder.set(values);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.set(values))
     }
 }
 
@@ -2839,12 +2266,7 @@ impl<'a, 'b, Runner, Schema, Table>
         E: drizzle_core::expr::Expr<'b, SQLiteValue<'b>>,
         E::SQLType: drizzle_core::types::BooleanLike,
     {
-        let builder = self.builder.r#where(condition);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.r#where(condition))
     }
 }
 
@@ -2906,12 +2328,7 @@ impl<'a, 'b, Runner, Schema, Table>
         Columns: ToSQL<'b, SQLiteValue<'b>> + drizzle_core::IntoSelectTarget,
         Columns::Marker: drizzle_core::ResolveRow<Table>,
     {
-        let builder = self.builder.returning(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.returning(columns))
     }
 }
 
@@ -2938,12 +2355,7 @@ where
         E: drizzle_core::expr::Expr<'b, SQLiteValue<'b>>,
         E::SQLType: drizzle_core::types::BooleanLike,
     {
-        let builder = self.builder.r#where(condition);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.r#where(condition))
     }
 }
 
@@ -2999,11 +2411,6 @@ impl<'a, 'b, Runner, Schema, T>
         Columns: ToSQL<'b, SQLiteValue<'b>> + drizzle_core::IntoSelectTarget,
         Columns::Marker: drizzle_core::ResolveRow<T>,
     {
-        let builder = self.builder.returning(columns);
-        DrizzleBuilder {
-            runner: self.runner,
-            builder,
-            state: PhantomData,
-        }
+        self.map(|builder| builder.returning(columns))
     }
 }

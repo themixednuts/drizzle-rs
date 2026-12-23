@@ -43,6 +43,7 @@ A type-safe SQL query builder and ORM for Rust, inspired by Drizzle ORM.
   - [Selecting Specific Columns](#selecting-specific-columns)
   - [Result Types](#result-types)
 - [Transactions](#transactions)
+- [Connection Settings](#connection-settings)
 - [Prepared Statements](#prepared-statements)
 - [Seeding](#seeding)
 - [PostgreSQL](#postgresql)
@@ -564,6 +565,44 @@ assert_eq!(rows[0].settings, dark);
 
 Selecting a JSON column on its own (`db.select(profiles.settings)`) yields
 `Json<Settings>`; use `.0` or `.into_inner()` to get the payload.
+
+### Dates and Times on SQLite
+
+SQLite has no date type: it stores dates as text and compares them as text. With
+the `chrono`, `time` or `jiff` feature, drizzle writes the same text as SQLite's
+own `CURRENT_TIMESTAMP` and `datetime()`, so a value from Rust, a
+`default = CURRENT_TIMESTAMP` and `datetime('now', '-1 day')` compare correctly.
+
+| Rust type | Stored as |
+|---|---|
+| `chrono::NaiveDateTime`, `time::PrimitiveDateTime`, `jiff::civil::DateTime` | `2026-12-23 03:37:53`, plus the fraction if there is one |
+| `chrono::DateTime<Utc>` / `DateTime<FixedOffset>`, `time::OffsetDateTime`, `jiff::Timestamp` | the same, in UTC |
+| `chrono::NaiveTime`, `time::Time`, `jiff::civil::Time` | `03:37:53`, plus the fraction if there is one, like `CURRENT_TIME` |
+
+The offset is not stored, so a `DateTime<FixedOffset>` or `OffsetDateTime` reads
+back as the same instant in UTC.
+
+Before 0.6.0 the second row (and `time::PrimitiveDateTime`) was written in ISO
+8601 form, such as `2026-12-23T03:37:53+00:00`. Those rows still read correctly,
+but they do not compare correctly with new ones. Convert each such column once
+when you upgrade, for example in a `drizzle generate --custom` migration. Each
+statement only touches old values, and keeps every digit of the fraction:
+
+```sql
+-- Values ending in an offset such as +00:00 (chrono, and time when not in UTC)
+UPDATE events SET created_at =
+    strftime('%Y-%m-%d %H:%M:%S', substr(created_at, 1, 19) || substr(created_at, -6))
+    || substr(created_at, 20, length(created_at) - 25)
+WHERE created_at GLOB '????-??-??T*[+-]??:??';
+
+-- Values ending in Z (time and jiff)
+UPDATE events SET created_at = replace(rtrim(created_at, 'Z'), 'T', ' ')
+WHERE created_at GLOB '????-??-??T*Z';
+
+-- time::PrimitiveDateTime columns
+UPDATE events SET starts_at = rtrim(rtrim(replace(starts_at, 'T', ' '), '0'), '.')
+WHERE starts_at GLOB '????-??-??T*.?????????';
+```
 
 ## Querying
 
@@ -1418,6 +1457,87 @@ let count = db.transaction(TransactionConfig::Deferred, |tx| {
 Cloudflare D1 is the exception: the platform exposes no transaction handles, so
 the D1 driver has no `transaction` method. Its `batch` method submits several
 statements that D1 applies atomically.
+
+## Connection Settings
+
+Each database has typed settings: SQLite PRAGMAs, PostgreSQL settings and MySQL
+session variables. `.get()` reads one. `.set(value)` changes it and returns the
+value now in effect, which can differ from the one you asked for: SQLite, for
+example, ignores a change it cannot make.
+
+```rust
+# #[cfg(feature = "rusqlite")]
+# fn main() -> drizzle::Result<()> {
+# mod readme {
+#     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/readme/sqlite.rs"));
+# }
+use drizzle::sqlite::pragma::{self, JournalMode};
+use std::time::Duration;
+
+# let (db, _) = readme::database()?;
+db.pragma(pragma::FOREIGN_KEYS.set(true))?;
+db.pragma(pragma::BUSY_TIMEOUT.set(Duration::from_secs(5)))?;
+let mode: JournalMode = db.pragma(pragma::JOURNAL_MODE.set(JournalMode::Wal))?;
+
+for column in db.pragma(pragma::table_info("users"))? {
+    println!("{}: {}", column.name, column.declared_type);
+}
+let problems: Vec<String> = db.pragma(pragma::integrity_check())?;
+# Ok(())
+# }
+# #[cfg(not(feature = "rusqlite"))]
+# fn main() {}
+```
+
+`tx.pragma(...)` does the same inside a transaction. SQLite ignores changes to
+settings such as `foreign_keys` there, so those do not compile on `tx`.
+
+On PostgreSQL, `.set_local(value)` lasts until the end of the transaction.
+Together with a setting of your own, it passes the current tenant to row-level
+security policies:
+
+```rust,no_run
+# #[cfg(feature = "postgres-sync")]
+# fn main() -> drizzle::Result<()> {
+use drizzle::postgres::TransactionConfig;
+use drizzle::postgres::setting::{self, Custom, Setting};
+use drizzle::postgres::sync::Drizzle;
+use std::time::Duration;
+
+const TENANT_ID: Setting<i64, Custom> = setting::custom("app.tenant_id");
+
+# let client = ::postgres::Client::connect("host=localhost", ::postgres::NoTls)?;
+let (mut db, ()) = Drizzle::new(client);
+db.setting(setting::STATEMENT_TIMEOUT.set(Duration::from_secs(30)))?;
+
+db.transaction(TransactionConfig::new(), |tx| {
+    tx.setting(TENANT_ID.set_local(42))?;
+    // Policies now see current_setting('app.tenant_id') = '42'.
+    Ok(())
+})?;
+# Ok(())
+# }
+# #[cfg(not(feature = "postgres-sync"))]
+# fn main() {}
+```
+
+On MySQL, use `db.variable(...)` with the constants in `drizzle::mysql::variable`:
+
+```rust,no_run
+# #[cfg(feature = "mysql-sync")]
+# fn example(conn: mysql::Conn) -> drizzle::Result<()> {
+use drizzle::mysql::{mysql_sync::Drizzle, variable};
+use std::time::Duration;
+
+let (mut db, ()) = Drizzle::new(conn);
+db.variable(variable::MAX_EXECUTION_TIME.set(Duration::from_secs(5)))?;
+# Ok(())
+# }
+# fn main() {}
+```
+
+These apply to one connection. With a pool, set them on each connection you
+check out, or inside the transaction that needs them.
 
 ## Prepared Statements
 

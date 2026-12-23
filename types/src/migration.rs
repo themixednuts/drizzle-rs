@@ -111,13 +111,6 @@ impl MigrationTracking {
         self.schema = Some(schema.into());
         self
     }
-
-    /// Removes the schema, keeping the table name.
-    #[must_use]
-    pub fn without_schema(mut self) -> Self {
-        self.schema = None;
-        self
-    }
 }
 impl Default for MigrationTracking {
     fn default() -> Self {
@@ -164,25 +157,6 @@ impl ConfigValue {
                 Err(std::env::VarError::NotPresent) => {
                     Err(ConfigValueError::NotPresent(var.clone()))
                 }
-                Err(std::env::VarError::NotUnicode(_)) => {
-                    Err(ConfigValueError::NotUnicode(var.clone()))
-                }
-            },
-        }
-    }
-
-    /// Returns the value, or `None` when a [`ConfigValue::Env`] variable is unset.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ConfigValueError::NotUnicode`] if the env var is set but contains
-    /// invalid UTF-8. Missing env vars resolve to `Ok(None)`.
-    pub fn resolve_optional(&self) -> Result<Option<String>, ConfigValueError> {
-        match self {
-            Self::Inline(v) => Ok(Some(v.clone())),
-            Self::Env(var) => match std::env::var(var) {
-                Ok(v) => Ok(Some(v)),
-                Err(std::env::VarError::NotPresent) => Ok(None),
                 Err(std::env::VarError::NotUnicode(_)) => {
                     Err(ConfigValueError::NotUnicode(var.clone()))
                 }

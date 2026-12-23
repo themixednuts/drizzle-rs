@@ -328,6 +328,11 @@ where
     E::SQLType: Textual,
 {
     let inner = expr.into_sql().parens_if_subquery();
+    let inner = if super::ops::is_compound(&inner) {
+        inner.parens()
+    } else {
+        inner
+    };
     SQLExpr::new(
         SQL::token(Token::LPAREN)
             .append(inner)

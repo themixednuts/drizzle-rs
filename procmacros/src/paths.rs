@@ -4,8 +4,6 @@
 //! Using `drizzle::` prefix (without leading `::`) allows doc tests in subcrates to create a
 //! `mod drizzle { ... }` shim that re-exports from the current crate, avoiding circular dependencies.
 
-#![allow(dead_code)]
-
 use proc_macro2::TokenStream;
 use quote::quote;
 
@@ -16,36 +14,12 @@ use quote::quote;
 pub mod std {
     use super::{TokenStream, quote};
 
-    pub fn option() -> TokenStream {
-        quote!(::std::option::Option)
-    }
-
-    pub fn result() -> TokenStream {
-        quote!(::std::result::Result)
-    }
-
-    pub fn vec() -> TokenStream {
-        quote!(::std::vec::Vec)
-    }
-
-    pub fn string() -> TokenStream {
-        quote!(::std::string::String)
-    }
-
     pub fn cow() -> TokenStream {
         quote!(::std::borrow::Cow)
     }
 
     pub fn phantom_data() -> TokenStream {
         quote!(::std::marker::PhantomData)
-    }
-
-    pub fn into() -> TokenStream {
-        quote!(::std::convert::Into)
-    }
-
-    pub fn try_from() -> TokenStream {
-        quote!(::std::convert::TryFrom)
     }
 }
 
@@ -139,10 +113,6 @@ pub mod core {
 
     pub fn no_constraint() -> TokenStream {
         quote!(drizzle::core::NoConstraint)
-    }
-
-    pub fn sql_constraint_kind() -> TokenStream {
-        quote!(drizzle::core::SQLConstraintKind)
     }
 
     pub fn primary_key_kind() -> TokenStream {
@@ -265,20 +235,8 @@ pub mod core {
         quote!(drizzle::core::ToSQL)
     }
 
-    pub fn order_by() -> TokenStream {
-        quote!(drizzle::core::OrderBy)
-    }
-
     pub fn sql_param() -> TokenStream {
         quote!(drizzle::core::SQLParam)
-    }
-
-    pub fn param() -> TokenStream {
-        quote!(drizzle::core::Param)
-    }
-
-    pub fn param_bind() -> TokenStream {
-        quote!(drizzle::core::ParamBind)
     }
 
     pub fn token() -> TokenStream {
@@ -299,11 +257,6 @@ pub mod core {
 
     pub fn impl_try_from_int() -> TokenStream {
         quote!(drizzle::core::impl_try_from_int)
-    }
-
-    /// Path to the types module (`DataType` markers)
-    pub fn types() -> TokenStream {
-        quote!(drizzle::core::types)
     }
 
     /// Path to the expr module (Expr trait and markers)
@@ -344,11 +297,6 @@ pub mod core {
     /// Path to the type-set Cons node.
     pub fn type_set_cons() -> TokenStream {
         quote!(drizzle::core::Cons)
-    }
-
-    /// Path to the type-set Concat trait.
-    pub fn type_set_concat() -> TokenStream {
-        quote!(drizzle::core::Concat)
     }
 
     /// Path to the `ConflictTarget` trait.
@@ -415,11 +363,6 @@ pub mod core {
     pub fn postgres_dialect() -> TokenStream {
         quote!(drizzle::core::dialect::PostgresDialect)
     }
-
-    /// Path to the `MySQLDialect` marker type.
-    pub fn mysql_dialect() -> TokenStream {
-        quote!(drizzle::core::dialect::MySQLDialect)
-    }
 }
 
 // =============================================================================
@@ -462,10 +405,6 @@ pub mod sqlite {
         quote!(drizzle::sqlite::traits::SQLiteColumn)
     }
 
-    pub fn from_sqlite_value() -> TokenStream {
-        quote!(drizzle::sqlite::traits::FromSQLiteValue)
-    }
-
     /// Path to the `DrizzleSQLiteColumn` marker trait.
     pub fn drizzle_sqlite_column() -> TokenStream {
         quote!(drizzle::sqlite::traits::DrizzleSQLiteColumn)
@@ -482,10 +421,6 @@ pub mod sqlite {
 
     pub fn expr() -> TokenStream {
         quote!(drizzle::sqlite::expr)
-    }
-
-    pub fn column_marker() -> TokenStream {
-        quote!(drizzle::sqlite::attrs::ColumnMarker)
     }
 
     /// Path to the `SQLite` types module (Any, Integer, Text, Real, Blob, Numeric).
@@ -506,16 +441,8 @@ pub mod mysql {
         quote!(drizzle::mysql::values::MySQLValue)
     }
 
-    pub fn mysql_insert_value() -> TokenStream {
-        quote!(drizzle::mysql::values::MySQLInsertValue)
-    }
-
     pub fn mysql_update_value() -> TokenStream {
         quote!(drizzle::mysql::values::MySQLUpdateValue)
-    }
-
-    pub fn value_wrapper() -> TokenStream {
-        quote!(drizzle::mysql::values::ValueWrapper)
     }
 
     pub fn mysql_schema_type() -> TokenStream {
@@ -548,24 +475,6 @@ pub mod mysql {
 
     pub fn drizzle_mysql_column() -> TokenStream {
         quote!(drizzle::mysql::traits::DrizzleMySQLColumn)
-    }
-
-    pub fn mysql_index_column() -> TokenStream {
-        quote!(drizzle::mysql::traits::MySQLIndexColumn)
-    }
-
-    /// Path to the `MySQLEnum` trait.
-    pub fn mysql_enum_trait() -> TokenStream {
-        quote!(drizzle::mysql::traits::MySQLEnum)
-    }
-
-    pub fn column_marker() -> TokenStream {
-        quote!(drizzle::mysql::attrs::AttributeMarker)
-    }
-
-    /// Path to the `MySQL` types module (Int, Varchar, Decimal, etc.).
-    pub fn types() -> TokenStream {
-        quote!(drizzle::mysql::types)
     }
 }
 
@@ -601,10 +510,6 @@ pub mod ddl {
 
         pub fn check_constraint_def() -> TokenStream {
             quote!(drizzle::ddl::sqlite::ddl::CheckConstraintDef)
-        }
-
-        pub fn view() -> TokenStream {
-            quote!(drizzle::ddl::sqlite::ddl::View)
         }
 
         pub fn view_def() -> TokenStream {
@@ -660,20 +565,12 @@ pub mod ddl {
             quote!(drizzle::ddl::postgres::ddl::PolicyDef)
         }
 
-        pub fn view() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::View)
-        }
-
         pub fn view_def() -> TokenStream {
             quote!(drizzle::ddl::postgres::ddl::ViewDef)
         }
 
         pub fn index_def() -> TokenStream {
             quote!(drizzle::ddl::postgres::ddl::IndexDef)
-        }
-
-        pub fn index_column() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::IndexColumn)
         }
 
         pub fn index_column_def() -> TokenStream {
@@ -690,10 +587,6 @@ pub mod ddl {
 
         pub fn table_sql() -> TokenStream {
             quote!(drizzle::ddl::postgres::ddl::sql::TableSql)
-        }
-
-        pub fn view_with_option_def() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::ViewWithOptionDef)
         }
 
         pub fn postgres_item_ddl() -> TokenStream {
@@ -741,84 +634,36 @@ pub mod migrations {
             quote!(drizzle::ddl::sqlite::ddl::Table)
         }
 
-        pub fn table_def() -> TokenStream {
-            quote!(drizzle::ddl::sqlite::ddl::TableDef)
-        }
-
         pub fn column() -> TokenStream {
             quote!(drizzle::ddl::sqlite::ddl::Column)
-        }
-
-        pub fn column_def() -> TokenStream {
-            quote!(drizzle::ddl::sqlite::ddl::ColumnDef)
         }
 
         pub fn index() -> TokenStream {
             quote!(drizzle::ddl::sqlite::ddl::Index)
         }
 
-        pub fn index_def() -> TokenStream {
-            quote!(drizzle::ddl::sqlite::ddl::IndexDef)
-        }
-
         pub fn index_column() -> TokenStream {
             quote!(drizzle::ddl::sqlite::ddl::IndexColumn)
-        }
-
-        pub fn index_column_def() -> TokenStream {
-            quote!(drizzle::ddl::sqlite::ddl::IndexColumnDef)
-        }
-
-        pub fn index_origin() -> TokenStream {
-            quote!(drizzle::ddl::sqlite::ddl::IndexOrigin)
         }
 
         pub fn primary_key() -> TokenStream {
             quote!(drizzle::ddl::sqlite::ddl::PrimaryKey)
         }
 
-        pub fn primary_key_def() -> TokenStream {
-            quote!(drizzle::ddl::sqlite::ddl::PrimaryKeyDef)
-        }
-
         pub fn unique_constraint() -> TokenStream {
             quote!(drizzle::ddl::sqlite::ddl::UniqueConstraint)
-        }
-
-        pub fn unique_constraint_def() -> TokenStream {
-            quote!(drizzle::ddl::sqlite::ddl::UniqueConstraintDef)
         }
 
         pub fn check_constraint() -> TokenStream {
             quote!(drizzle::ddl::sqlite::ddl::CheckConstraint)
         }
 
-        pub fn check_constraint_def() -> TokenStream {
-            quote!(drizzle::ddl::sqlite::ddl::CheckConstraintDef)
-        }
-
         pub fn view() -> TokenStream {
             quote!(drizzle::ddl::sqlite::ddl::View)
         }
 
-        pub fn view_def() -> TokenStream {
-            quote!(drizzle::ddl::sqlite::ddl::ViewDef)
-        }
-
         pub fn foreign_key() -> TokenStream {
             quote!(drizzle::ddl::sqlite::ddl::ForeignKey)
-        }
-
-        pub fn foreign_key_def() -> TokenStream {
-            quote!(drizzle::ddl::sqlite::ddl::ForeignKeyDef)
-        }
-
-        pub fn referential_action() -> TokenStream {
-            quote!(drizzle::ddl::sqlite::ddl::ReferentialAction)
-        }
-
-        pub fn table_sql() -> TokenStream {
-            quote!(drizzle::ddl::sqlite::ddl::TableSql)
         }
     }
 
@@ -842,56 +687,12 @@ pub mod migrations {
             quote!(drizzle::ddl::postgres::ddl::Table)
         }
 
-        pub fn table_def() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::TableDef)
-        }
-
-        pub fn column() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::Column)
-        }
-
-        pub fn column_def() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::ColumnDef)
-        }
-
-        pub fn sequence() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::Sequence)
-        }
-
-        pub fn identity() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::Identity)
-        }
-
-        pub fn identity_def() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::IdentityDef)
-        }
-
         pub fn index() -> TokenStream {
             quote!(drizzle::ddl::postgres::ddl::Index)
         }
 
-        pub fn index_def() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::IndexDef)
-        }
-
         pub fn index_column() -> TokenStream {
             quote!(drizzle::ddl::postgres::ddl::IndexColumn)
-        }
-
-        pub fn primary_key() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::PrimaryKey)
-        }
-
-        pub fn primary_key_def() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::PrimaryKeyDef)
-        }
-
-        pub fn unique_constraint() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::UniqueConstraint)
-        }
-
-        pub fn unique_constraint_def() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::UniqueConstraintDef)
         }
 
         pub fn check_constraint() -> TokenStream {
@@ -906,28 +707,12 @@ pub mod migrations {
             quote!(drizzle::ddl::postgres::ddl::View)
         }
 
-        pub fn view_def() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::ViewDef)
-        }
-
         pub fn foreign_key() -> TokenStream {
             quote!(drizzle::ddl::postgres::ddl::ForeignKey)
         }
 
-        pub fn foreign_key_def() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::ForeignKeyDef)
-        }
-
         pub fn enum_type() -> TokenStream {
             quote!(drizzle::ddl::postgres::ddl::Enum)
-        }
-
-        pub fn referential_action() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::ReferentialAction)
-        }
-
-        pub fn table_sql() -> TokenStream {
-            quote!(drizzle::ddl::postgres::ddl::TableSql)
         }
     }
 
@@ -1049,10 +834,6 @@ pub mod postgres {
         quote!(drizzle::postgres::values::PostgresUpdateValue)
     }
 
-    pub fn value_wrapper() -> TokenStream {
-        quote!(drizzle::postgres::values::ValueWrapper)
-    }
-
     pub fn postgres_schema_type() -> TokenStream {
         quote!(drizzle::postgres::common::PostgresSchemaType)
     }
@@ -1061,24 +842,8 @@ pub mod postgres {
         quote!(drizzle::postgres::traits::PostgresTable)
     }
 
-    pub fn postgres_column() -> TokenStream {
-        quote!(drizzle::postgres::traits::PostgresColumn)
-    }
-
-    pub fn from_postgres_value() -> TokenStream {
-        quote!(drizzle::postgres::traits::FromPostgresValue)
-    }
-
-    pub fn drizzle_row() -> TokenStream {
-        quote!(drizzle::postgres::traits::DrizzleRowByIndex)
-    }
-
     pub fn row() -> TokenStream {
         quote!(drizzle::postgres::Row)
-    }
-
-    pub fn column_marker() -> TokenStream {
-        quote!(drizzle::postgres::attrs::ColumnMarker)
     }
 
     /// Path to the `PostgreSQL` types module (Int2, Int4, Text, Enum, etc.).

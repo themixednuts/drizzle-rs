@@ -1,23 +1,14 @@
+use drizzle_core::error::Result;
+
 /// Rows returned by `.rows()` on the rusqlite driver.
 ///
 /// Every row was fetched and decoded before the query returned, so iterating
 /// never touches the database and every `Result<R>` item is `Ok`.
 pub struct Rows<R> {
-    #[cfg(feature = "std")]
-    rows: std::vec::IntoIter<R>,
-    #[cfg(not(feature = "std"))]
     rows: alloc::vec::IntoIter<R>,
 }
 
 impl<R> Rows<R> {
-    #[cfg(feature = "std")]
-    pub(crate) fn new(rows: Vec<R>) -> Self {
-        Self {
-            rows: rows.into_iter(),
-        }
-    }
-
-    #[cfg(not(feature = "std"))]
     pub(crate) fn new(rows: alloc::vec::Vec<R>) -> Self {
         Self {
             rows: rows.into_iter(),
@@ -26,7 +17,7 @@ impl<R> Rows<R> {
 }
 
 impl<R> Iterator for Rows<R> {
-    type Item = drizzle_core::error::Result<R>;
+    type Item = Result<R>;
 
     fn next(&mut self) -> Option<Self::Item> {
         self.rows.next().map(Ok)
@@ -39,140 +30,89 @@ impl<R> Iterator for Rows<R> {
 
 impl<R> ExactSizeIterator for Rows<R> {}
 
-/// Rows returned by `.rows()` on the libsql driver, fetched and decoded one
-/// at a time.
-///
-/// Read them with [`next`](Self::next) or gather them with
-/// [`collect`](Self::collect).
-#[cfg(feature = "libsql")]
-pub struct LibsqlRows<R> {
-    rows: libsql::Rows,
-    _marker: core::marker::PhantomData<R>,
-}
-
-#[cfg(feature = "libsql")]
-impl<R> LibsqlRows<R>
-where
-    R: for<'r> TryFrom<&'r libsql::Row>,
-    for<'r> <R as TryFrom<&'r libsql::Row>>::Error: Into<drizzle_core::error::DrizzleError>,
-{
-    pub(crate) const fn new(rows: libsql::Rows) -> Self {
-        Self {
-            rows,
-            _marker: core::marker::PhantomData,
+/// Defines the lazily fetched rows of an async SQLite driver.
+#[cfg(any(feature = "libsql", feature = "turso"))]
+macro_rules! async_rows {
+    ($(#[$meta:meta])* $name:ident, $driver:ident) => {
+        $(#[$meta])*
+        pub struct $name<R> {
+            rows: $driver::Rows,
+            sql: Box<str>,
+            param_count: usize,
+            decode: fn(&$driver::Row) -> Result<R>,
         }
-    }
 
-    /// Fetches and decodes the next row, or returns `None` after the last one.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when fetching the row fails or it cannot be decoded
-    /// into `R`.
-    pub async fn next(&mut self) -> drizzle_core::error::Result<Option<R>> {
-        match self
-            .rows
-            .next()
-            .await
-            .map_err(drizzle_core::error::DrizzleError::from)?
-        {
-            Some(row) => Ok(Some(R::try_from(&row).map_err(Into::into)?)),
-            None => Ok(None),
-        }
-    }
-
-    /// Fetches and decodes every remaining row into `C`, such as a `Vec<R>`.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first error from [`next`](Self::next).
-    pub async fn collect<C>(mut self) -> drizzle_core::error::Result<C>
-    where
-        C: Default + Extend<R>,
-    {
-        let mut results = C::default();
-        while let Some(row) = self.next().await? {
-            results.extend(::core::iter::once(row));
-        }
-        Ok(results)
-    }
-}
-
-/// Rows returned by `.rows()` on the turso driver, fetched and decoded one
-/// at a time.
-///
-/// Read them with [`next`](Self::next) or gather them with
-/// [`collect`](Self::collect).
-#[cfg(feature = "turso")]
-pub struct TursoRows<R> {
-    rows: turso::Rows,
-    sql: Option<Box<str>>,
-    _marker: core::marker::PhantomData<R>,
-}
-
-#[cfg(feature = "turso")]
-impl<R> TursoRows<R>
-where
-    R: for<'r> TryFrom<&'r turso::Row>,
-    for<'r> <R as TryFrom<&'r turso::Row>>::Error: Into<drizzle_core::error::DrizzleError>,
-{
-    pub(crate) const fn new(rows: turso::Rows) -> Self {
-        Self {
-            rows,
-            sql: None,
-            _marker: core::marker::PhantomData,
-        }
-    }
-
-    pub(crate) fn with_sql(rows: turso::Rows, sql: impl Into<Box<str>>) -> Self {
-        Self {
-            rows,
-            sql: Some(sql.into()),
-            _marker: core::marker::PhantomData,
-        }
-    }
-
-    /// Fetches and decodes the next row, or returns `None` after the last one.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when fetching the row fails or it cannot be decoded
-    /// into `R`.
-    pub async fn next(&mut self) -> drizzle_core::error::Result<Option<R>> {
-        let row = self.rows.next().await.map_err(|e| {
-            let source = drizzle_core::error::DrizzleError::from(e);
-            match self.sql.as_ref() {
-                Some(sql) => drizzle_core::error::DrizzleError::QueryFailed {
-                    ctx: Box::new(drizzle_core::error::QueryContext {
-                        sql: sql.as_ref().into(),
-                        params: Box::default(),
-                        param_count: 0,
-                    }),
-                    source: Box::new(source),
-                },
-                None => source,
+        impl<R> $name<R> {
+            pub(crate) fn new(
+                rows: $driver::Rows,
+                sql: impl Into<Box<str>>,
+                param_count: usize,
+                decode: fn(&$driver::Row) -> Result<R>,
+            ) -> Self {
+                Self {
+                    rows,
+                    sql: sql.into(),
+                    param_count,
+                    decode,
+                }
             }
-        })?;
 
-        match row {
-            Some(row) => Ok(Some(R::try_from(&row).map_err(Into::into)?)),
-            None => Ok(None),
-        }
-    }
+            /// Fetches and decodes the next row, or returns `None` after the
+            /// last one.
+            ///
+            /// # Errors
+            ///
+            /// Returns an error, with the query's SQL, when fetching the row
+            /// fails, or a decode error when it does not fit `R`.
+            pub async fn next(&mut self) -> Result<Option<R>> {
+                use drizzle_core::error::ResultExt as _;
 
-    /// Fetches and decodes every remaining row into `C`, such as a `Vec<R>`.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first error from [`next`](Self::next).
-    pub async fn collect<C>(mut self) -> drizzle_core::error::Result<C>
-    where
-        C: Default + Extend<R>,
-    {
-        let mut results = C::default();
-        while let Some(row) = self.next().await? {
-            results.extend(::core::iter::once(row));
+                let row = self.rows.next().await.with_query(|| {
+                    drizzle_core::error::QueryContext {
+                        sql: self.sql.as_ref().into(),
+                        params: Box::default(),
+                        param_count: self.param_count,
+                    }
+                })?;
+                row.map(|row| (self.decode)(&row)).transpose()
+            }
+
+            /// Fetches and decodes every remaining row into `C`, such as a
+            /// `Vec<R>`.
+            ///
+            /// # Errors
+            ///
+            /// Returns the first error from [`next`](Self::next).
+            pub async fn collect<C>(mut self) -> Result<C>
+            where
+                C: Default + Extend<R>,
+            {
+                let mut results = C::default();
+                while let Some(row) = self.next().await? {
+                    results.extend(::core::iter::once(row));
+                }
+                Ok(results)
+            }
         }
-        Ok(results)
-    }
+    };
+}
+
+#[cfg(feature = "libsql")]
+async_rows! {
+    /// Rows returned by `.rows()` on the libsql driver, fetched and decoded one
+    /// at a time.
+    ///
+    /// Read them with [`next`](Self::next) or gather them with
+    /// [`collect`](Self::collect).
+    LibsqlRows, libsql
+}
+
+#[cfg(feature = "turso")]
+async_rows! {
+    /// Rows returned by `.rows()` on the turso driver, fetched and decoded one
+    /// at a time.
+    ///
+    /// Read them with [`next`](Self::next) or gather them with
+    /// [`collect`](Self::collect).
+    TursoRows, turso
 }

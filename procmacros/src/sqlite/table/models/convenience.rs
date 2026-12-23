@@ -29,9 +29,7 @@ pub fn generate_convenience_method(
 
     match model_type {
         ModelType::Insert => generate_insert_convenience_method(field, ctx, field_index),
-        ModelType::Update => {
-            generate_update_convenience_method(field, base_type, &method_name, ctx)
-        }
+        ModelType::Update => generate_update_convenience_method(field, &method_name, ctx),
         ModelType::PartialSelect => {
             generate_partial_select_convenience_method(field, base_type, &method_name)
         }
@@ -260,7 +258,6 @@ fn generate_partial_select_convenience_method(
 
 fn generate_update_convenience_method(
     field: &FieldInfo,
-    base_type: &syn::Type,
     method_name: &syn::Ident,
     ctx: &MacroContext,
 ) -> TokenStream {
@@ -277,7 +274,7 @@ fn generate_update_convenience_method(
     let inner_type = match category {
         TypeCategory::String => quote!(::std::string::String),
         TypeCategory::Blob => quote!(::std::vec::Vec<u8>),
-        _ => quote!(#base_type),
+        _ => field.update_value_inner_type(),
     };
     let is_json = category == TypeCategory::Json;
 

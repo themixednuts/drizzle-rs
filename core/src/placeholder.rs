@@ -183,12 +183,6 @@ impl<T: DataType, N: Nullability> TypedPlaceholder<T, N> {
     pub const fn name(self) -> Option<&'static str> {
         self.inner.name
     }
-
-    /// Drops the type, returning a plain [`Placeholder`].
-    #[must_use]
-    pub const fn into_placeholder(self) -> Placeholder {
-        self.inner
-    }
 }
 
 impl<T: DataType> TypedPlaceholder<T, Null> {
@@ -227,8 +221,16 @@ impl crate::expr::ExprSources for Placeholder {
     type Sources = ();
 }
 
+impl crate::expr::HasAggStatus for Placeholder {
+    type Status = crate::expr::AllScalar;
+}
+
 impl<T: DataType, N: Nullability> crate::expr::ExprSources for TypedPlaceholder<T, N> {
     type Sources = ();
+}
+
+impl<T: DataType, N: Nullability> crate::expr::HasAggStatus for TypedPlaceholder<T, N> {
+    type Status = crate::expr::AllScalar;
 }
 
 impl<'a, V: SQLParam + 'a> Expr<'a, V> for Placeholder {

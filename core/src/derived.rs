@@ -62,11 +62,6 @@ where
         &self.query
     }
 
-    /// Returns the underlying query by value.
-    pub fn into_query(self) -> Query {
-        self.query
-    }
-
     /// Returns the typed columns of this source, each rendered as
     /// `"name"."column"`.
     pub fn fields(&self) -> Projection::Fields
@@ -459,33 +454,7 @@ macro_rules! impl_derived_projection_tuple {
     };
 }
 
-with_col_sizes_8!(impl_derived_projection_tuple);
-
-#[cfg(any(
-    feature = "col16",
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_16!(impl_derived_projection_tuple);
-
-#[cfg(any(
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_32!(impl_derived_projection_tuple);
-
-#[cfg(any(feature = "col64", feature = "col128", feature = "col200"))]
-with_col_sizes_64!(impl_derived_projection_tuple);
-
-#[cfg(any(feature = "col128", feature = "col200"))]
-with_col_sizes_128!(impl_derived_projection_tuple);
-
-#[cfg(feature = "col200")]
-with_col_sizes_200!(impl_derived_projection_tuple);
+with_col_sizes!(impl_derived_projection_tuple);
 
 #[cfg(test)]
 mod tests {

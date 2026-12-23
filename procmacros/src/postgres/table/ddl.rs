@@ -73,6 +73,21 @@ fn table_unique_name(ctx: &MacroContext, columns: &[String], explicit: &Option<S
         .unwrap_or_else(|| format!("{}_{}_key", ctx.table_name, columns.join("_")))
 }
 
+/// Whether a table-level `unique(columns(field))` has the name of `field`'s
+/// own `unique`. Both declare one constraint, and PostgreSQL rejects a table
+/// that states it twice; the table-level one stands, with its options.
+fn unique_repeated_on_table(ctx: &MacroContext, field: &FieldInfo) -> bool {
+    let column_level = format!("{}_{}_key", ctx.table_name, field.column_name);
+    ctx.attrs.unique_constraints.iter().any(|unique| {
+        unique.columns.len() == 1
+            && unique.columns[0] == field.ident
+            && unique
+                .name
+                .as_ref()
+                .is_none_or(|explicit| *explicit == column_level)
+    })
+}
+
 fn table_check_name(ctx: &MacroContext, idx: usize, explicit: &Option<String>) -> String {
     explicit.clone().unwrap_or_else(|| {
         if ctx.attrs.check_constraints.len() == 1 {
@@ -257,7 +272,10 @@ fn build_create_table_pieces(ctx: &MacroContext) -> Vec<DdlPiece> {
     }
 
     // Unique constraints (always at table level for Postgres)
-    for field in field_infos.iter().filter(|f| f.is_unique()) {
+    for field in field_infos
+        .iter()
+        .filter(|f| f.is_unique() && !unique_repeated_on_table(ctx, f))
+    {
         let uq_name = format!("{}_{}_key", table_name, field.column_name);
         lines.push(vec![DdlPiece::Literal(format!(
             "\tCONSTRAINT \"{}\" UNIQUE(\"{}\")",
@@ -730,7 +748,7 @@ pub fn generate_const_ddl(ctx: &MacroContext, _column_zst_idents: &[TokenStream]
     let mut unique_defs: Vec<TokenStream> = ctx
         .field_infos
         .iter()
-        .filter(|f| f.is_unique())
+        .filter(|f| f.is_unique() && !unique_repeated_on_table(ctx, f))
         .map(|field| {
             let unique_name = format!("{}_{}_key", table_name, field.column_name);
             let column_name = &field.column_name;

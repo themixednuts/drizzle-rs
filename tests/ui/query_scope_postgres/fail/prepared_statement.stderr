@@ -1,0 +1,75 @@
+error[E0277]: `Posts` is not in this query's FROM/JOIN scope
+  --> tests/ui/query_scope_postgres/fail/prepared_statement.rs:33:62
+   |
+33 |     let _: drizzle::Result<Vec<(String, String)>> = unjoined.all(db.conn_mut(), []);
+   |                                                              ^^^ this expression reads a table that the query never joins
+   |
+   = help: the trait `drizzle::core::scope::FindTable<Posts>` is not implemented for `Nil`
+   = note: add the table with .from(...) or a .join(...) before using its columns
+help: the trait `drizzle::core::scope::FindTable<Table>` is implemented for `Cons<Head, Tail>`
+  --> core/src/scope.rs
+   |
+   | / impl<Table, Head, Tail> FindTable<Table> for Cons<Head, Tail>
+   | | where
+   | |     Head: ScopeEntry,
+   | |     Head::Key: IsTable<Table>,
+   | |     <Head::Key as IsTable<Table>>::Out: FoundOr<Head::Nullable, Tail, Table>,
+   | |_____________________________________________________________________________^
+   = note: required for `False` to implement `drizzle::core::scope::FoundOr<drizzle::core::expr::NonNull, Nil, Posts>`
+   = note: required for `Scoped<SelectCols<(Name, posts::Title)>, Cons<Users, Nil>>` to implement `MarkerColumnCountValid<Row, (std::string::String, std::string::String), _, ((), (ScopeFound, (ScopeFound, ())))>`
+   = note: required for `Scoped<SelectCols<(Name, posts::Title)>, Cons<Users, Nil>>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row, (std::string::String, std::string::String), _, (), (((), (ScopeFound, (ScopeFound, ()))), ())>`
+note: required by a bound in `drizzle::builder::postgres::postgres_sync::prepared::<impl drizzle::builder::prepared::PreparedStatement<'_, drizzle::postgres::prelude::PostgresValue<'_>, postgres::client::Client, Marker, DecodedRow, Grouped>>::all`
+  --> src/builder/postgres/postgres_sync/prepared.rs
+   |
+   | impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grouped> {
+...
+   |     pub fn all<'b, T, Proof, const N: usize>(
+...
+   |         for<'r> Marker: drizzle_core::row::DecodeQuery<&'r Row, DecodedRow, T, Grouped, Proof>,
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::postgres::postgres_sync::prepared::<impl PreparedStatement<'_, PostgresValue<'_>, Client, Marker, DecodedRow, Grouped>>::all`
+
+error[E0277]: `Name` is selected next to an aggregate but is not grouped
+  --> tests/ui/query_scope_postgres/fail/prepared_statement.rs:41:60
+   |
+41 |     let _: drizzle::Result<Vec<(String, i64)>> = ungrouped.all(db.conn_mut(), []);
+   |                                                            ^^^ this query mixes aggregated and ungrouped columns
+   |
+help: the trait `drizzle_core::row::SingleColGroupCheck<Cons<Email, Nil>, _>` is not implemented for `Name`
+  --> tests/ui/query_scope_postgres/fail/prepared_statement.rs:5:1
+   |
+ 5 | #[PostgresTable]
+   | ^^^^^^^^^^^^^^^^
+   = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
+   = note: required for `(Name, SQLExpr<'_, drizzle::postgres::prelude::PostgresValue<'_>, Int8, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)` to implement `drizzle_core::row::ScalarColumnsIn<Cons<Email, Nil>, (_, drizzle_core::row::AggSkip)>`
+   = note: required for `Scoped<SelectCols<(Name, SQLExpr<'_, drizzle::postgres::prelude::PostgresValue<'_>, Int8, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users>>)>` to implement `drizzle_core::row::MarkerAggValidFor<Cons<Email, Nil>, (_, drizzle_core::row::AggSkip)>`
+   = note: required for `Scoped<SelectCols<(Name, SQLExpr<'_, drizzle::postgres::prelude::PostgresValue<'_>, Int8, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row, (std::string::String, i64), _, Cons<Email, Nil>, ((((), ScopeFound), (ScopeFound, (((), ()), ()))), (_, drizzle_core::row::AggSkip))>`
+note: required by a bound in `drizzle::builder::postgres::postgres_sync::prepared::<impl drizzle::builder::prepared::PreparedStatement<'_, drizzle::postgres::prelude::PostgresValue<'_>, postgres::client::Client, Marker, DecodedRow, Grouped>>::all`
+  --> src/builder/postgres/postgres_sync/prepared.rs
+   |
+   | impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grouped> {
+...
+   |     pub fn all<'b, T, Proof, const N: usize>(
+...
+   |         for<'r> Marker: drizzle_core::row::DecodeQuery<&'r Row, DecodedRow, T, Grouped, Proof>,
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::postgres::postgres_sync::prepared::<impl PreparedStatement<'_, PostgresValue<'_>, Client, Marker, DecodedRow, Grouped>>::all`
+   = note: this error originates in the attribute macro `PostgresTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<(String,) as RowColumnList<Row>>::Columns == Cons<i32, Nil>`
+  --> tests/ui/query_scope_postgres/fail/prepared_statement.rs:44:58
+   |
+44 |     let _: drizzle::Result<Option<(String,)>> = mistyped.get(db.conn_mut(), []);
+   |                                                          ^^^ expected `Cons<i32, Nil>`, found `Cons<String, Nil>`
+   |
+   = note: expected struct `Cons<i32, Nil>`
+              found struct `Cons<std::string::String, Nil>`
+   = note: required for `Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>>` to implement `MarkerColumnCountValid<Row, (i32,), (std::string::String,), ((), (ScopeFound, ()))>`
+   = note: required for `Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row, (i32,), (std::string::String,), (), (((), (ScopeFound, ())), ())>`
+note: required by a bound in `drizzle::builder::postgres::postgres_sync::prepared::<impl drizzle::builder::prepared::PreparedStatement<'_, drizzle::postgres::prelude::PostgresValue<'_>, postgres::client::Client, Marker, DecodedRow, Grouped>>::get`
+  --> src/builder/postgres/postgres_sync/prepared.rs
+   |
+   | impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grouped> {
+...
+   |     pub fn get<'b, T, Proof, const N: usize>(
+...
+   |         for<'r> Marker: drizzle_core::row::DecodeQuery<&'r Row, DecodedRow, T, Grouped, Proof>,
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::postgres::postgres_sync::prepared::<impl PreparedStatement<'_, PostgresValue<'_>, Client, Marker, DecodedRow, Grouped>>::get`

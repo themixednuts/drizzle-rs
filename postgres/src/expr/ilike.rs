@@ -1,7 +1,9 @@
 //! `PostgreSQL` `ILIKE` operators. Documented in [`crate::expr`].
 
 use crate::values::PostgresValue;
-use drizzle_core::expr::{AggregateKind, ComparisonOperand, Expr, NonNull, SQLExpr};
+use drizzle_core::expr::{
+    AggregateKind, ComparisonOperand, Expr, NonNull, SQLExpr, comparison_operand_sql,
+};
 use drizzle_core::scope::Arg;
 use drizzle_core::sql::{SQLChunk, Token};
 use drizzle_types::postgres::types::Boolean;
@@ -70,9 +72,9 @@ where
     P::SQLType: Textual,
 {
     SQLExpr::new(
-        expr.to_sql()
+        comparison_operand_sql(expr.to_sql())
             .push(SQLChunk::Raw("ILIKE".into()))
-            .append(pattern.into_comparison_sql()),
+            .append(comparison_operand_sql(pattern.into_comparison_sql())),
     )
 }
 
@@ -101,9 +103,9 @@ where
     P::SQLType: Textual,
 {
     SQLExpr::new(
-        expr.to_sql()
+        comparison_operand_sql(expr.to_sql())
             .push(Token::NOT)
             .push(SQLChunk::Raw("ILIKE".into()))
-            .append(pattern.into_comparison_sql()),
+            .append(comparison_operand_sql(pattern.into_comparison_sql())),
     )
 }

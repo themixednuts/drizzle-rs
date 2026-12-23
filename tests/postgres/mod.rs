@@ -29,6 +29,7 @@ pub mod query;
 pub mod schema;
 pub mod seed;
 pub mod select;
+pub mod setting;
 pub mod shared_contracts;
 pub mod subquery;
 pub mod transaction;

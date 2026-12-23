@@ -278,6 +278,8 @@ impl<'connection, Schema> Transaction<'connection, Schema> {
         result
     }
 
+    crate::builder::mysql::driver_common::mysql_variable_method!([async] [] self);
+
     /// Executes typed SQL and decodes every returned row.
     ///
     /// # Errors
@@ -303,7 +305,7 @@ impl<'connection, Schema> Transaction<'connection, Schema> {
         T: ToSQL<'q, MySQLValue<'q>>,
         for<'row> R: FromDrizzleRow<MySQLRow<'row, Row>>,
     {
-        Ok(self.query_rendered(query).await?.rows::<R>())
+        Ok(self.query_rendered(query).await?.raw_rows::<R>())
     }
 
     /// Executes typed SQL and decodes its first row.
@@ -329,11 +331,7 @@ impl<'connection, Schema> Transaction<'connection, Schema> {
     where
         Table: drizzle_core::query::QueryTable,
     {
-        common::DrizzleQueryBuilder {
-            runner: self,
-            builder: drizzle_core::query::QueryBuilder::new(),
-            state: core::marker::PhantomData,
-        }
+        common::DrizzleQueryBuilder::new(self)
     }
 
     mysql_builder_constructors!(&'db Transaction<'connection, Schema>, [&'db self], self);

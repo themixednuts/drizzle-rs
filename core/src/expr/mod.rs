@@ -69,6 +69,8 @@ mod logical;
 mod math;
 mod null;
 mod ops;
+#[doc(hidden)]
+pub use ops::{comparison_operand_sql, raw_operator_sql};
 mod primitives;
 mod seq;
 mod set;
@@ -214,7 +216,7 @@ pub trait AggregateKind: private::Sealed + Copy + Default + 'static {
 
     /// The SELECT-list status of a single expression of this kind
     /// ([`AllScalar`] or [`AllAgg`]).
-    type Status;
+    type Status: AggStatus;
 }
 
 /// Aggregate marker: a plain per-row expression (not an aggregate).
@@ -252,58 +254,79 @@ pub struct AllAgg;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MixedAgg;
 
-/// Combines the SELECT-list statuses of two expressions.
-///
-/// | Left | Right | Output |
-/// |------|-------|--------|
-/// | AllScalar | AllScalar | AllScalar |
-/// | AllAgg | AllAgg | AllAgg |
-/// | anything else | _ | MixedAgg |
-pub trait CombineAggStatus<Rhs> {
-    /// The combined status.
-    type Output;
+/// The aggregate status of a SELECT list or of one expression in it:
+/// [`AllScalar`], [`AllAgg`] or [`MixedAgg`].
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a valid aggregate status",
+    label = "expected `AllScalar`, `AllAgg` or `MixedAgg`"
+)]
+pub trait AggStatus: private::Sealed {
+    /// The status of two expressions together.
+    ///
+    /// | Self | Rhs | Combine |
+    /// |------|-------|--------|
+    /// | AllScalar | AllScalar | AllScalar |
+    /// | AllAgg | AllAgg | AllAgg |
+    /// | anything else | _ | MixedAgg |
+    type Combine<Rhs: AggStatus>: AggStatus;
+
+    /// This status next to a scalar expression.
+    #[doc(hidden)]
+    type WithScalar: AggStatus;
+
+    /// This status next to an aggregate.
+    #[doc(hidden)]
+    type WithAgg: AggStatus;
 }
 
-impl CombineAggStatus<Self> for AllScalar {
-    type Output = Self;
+impl private::Sealed for AllScalar {}
+impl private::Sealed for AllAgg {}
+impl private::Sealed for MixedAgg {}
+
+impl AggStatus for AllScalar {
+    type Combine<Rhs: AggStatus> = Rhs::WithScalar;
+    type WithScalar = Self;
+    type WithAgg = MixedAgg;
 }
-impl CombineAggStatus<AllAgg> for AllScalar {
-    type Output = MixedAgg;
+
+impl AggStatus for AllAgg {
+    type Combine<Rhs: AggStatus> = Rhs::WithAgg;
+    type WithScalar = MixedAgg;
+    type WithAgg = Self;
 }
-impl CombineAggStatus<MixedAgg> for AllScalar {
-    type Output = MixedAgg;
-}
-impl CombineAggStatus<AllScalar> for AllAgg {
-    type Output = MixedAgg;
-}
-impl CombineAggStatus<Self> for AllAgg {
-    type Output = Self;
-}
-impl CombineAggStatus<MixedAgg> for AllAgg {
-    type Output = MixedAgg;
-}
-impl CombineAggStatus<AllScalar> for MixedAgg {
-    type Output = Self;
-}
-impl CombineAggStatus<AllAgg> for MixedAgg {
-    type Output = Self;
-}
-impl CombineAggStatus<Self> for MixedAgg {
-    type Output = Self;
+
+impl AggStatus for MixedAgg {
+    type Combine<Rhs: AggStatus> = Self;
+    type WithScalar = Self;
+    type WithAgg = Self;
 }
 
 /// The SELECT-list status of a type that can appear in a SELECT list.
 ///
-/// Implemented for columns (always [`AllScalar`]), [`SQLExpr`], and the
-/// expression wrappers in this module.
+/// Every [`Expr`] has one. Columns, literals and scalar subqueries are always
+/// [`AllScalar`]; operators and tuples combine the statuses of their parts.
 pub trait HasAggStatus {
     /// [`AllScalar`], [`AllAgg`] or [`MixedAgg`].
-    type Status;
+    type Status: AggStatus;
 }
 
 impl<T: HasAggStatus + ?Sized> HasAggStatus for &T {
     type Status = T::Status;
 }
+
+macro_rules! impl_tuple_agg_status {
+    ($($T:ident),+; $($i:tt),+) => {
+        impl<$($T: HasAggStatus),+> HasAggStatus for ($($T,)+) {
+            type Status = impl_tuple_agg_status!(@fold $($T),+);
+        }
+    };
+    (@fold $T:ident) => { $T::Status };
+    (@fold $T:ident, $($rest:ident),+) => {
+        <$T::Status as AggStatus>::Combine<impl_tuple_agg_status!(@fold $($rest),+)>
+    };
+}
+
+with_col_sizes!(impl_tuple_agg_status);
 
 // =============================================================================
 // Core Expression Trait
@@ -408,7 +431,7 @@ with_col_sizes_16!(impl_tuple_expr_sources);
     label = "expected a column, literal, or expression — does this type implement Expr?",
     note = "SQL expressions must have an associated SQLType, Nullable, and Aggregate kind"
 )]
-pub trait Expr<'a, V: SQLParam>: ToSQL<'a, V> + ExprSources {
+pub trait Expr<'a, V: SQLParam>: ToSQL<'a, V> + ExprSources + HasAggStatus {
     /// The SQL data type this expression evaluates to.
     type SQLType: DataType;
 
@@ -433,6 +456,20 @@ pub trait Expr<'a, V: SQLParam>: ToSQL<'a, V> + ExprSources {
         Self: Sized,
     {
         self.into_sql().parens_if_subquery()
+    }
+
+    /// Renders this value for use next to an expression of SQL type `Target`,
+    /// or returns `None` when it renders the same whatever is beside it.
+    ///
+    /// Only a Rust value that one dialect stores in more than one way answers
+    /// (a `Uuid` beside a SQLite `TEXT` column); the comparison functions call
+    /// this before [`into_expr_sql`](Self::into_expr_sql).
+    #[doc(hidden)]
+    fn to_sql_as<Target: DataType>(&self) -> Option<crate::SQL<'a, V>>
+    where
+        Self: Sized,
+    {
+        None
     }
 
     /// Renders this value as one element of a [`ConditionList`].

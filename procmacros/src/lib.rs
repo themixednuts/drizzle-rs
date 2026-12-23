@@ -100,6 +100,12 @@ mod fromrow;
 mod generators;
 
 mod migrations;
+// One dialect uses its own share of the paths; the all-features build checks
+// that every path has a caller.
+#[cfg_attr(
+    not(all(feature = "sqlite", feature = "postgres", feature = "mysql")),
+    allow(dead_code)
+)]
 mod paths;
 mod sql;
 
@@ -318,6 +324,10 @@ pub fn sqlite_enum_derive(input: TokenStream) -> TokenStream {
 /// date/time types to `TEXT`, and `Vec<u8>` and `uuid::Uuid` to `BLOB`. Any
 /// other type must implement `DrizzleSQLiteColumn`, which supplies its SQL
 /// type.
+///
+/// A date and time is stored as SQLite's own `CURRENT_TIMESTAMP` writes it
+/// (`YYYY-MM-DD HH:MM:SS`, plus any fraction), so both compare correctly. A
+/// type with a time zone or offset is stored in UTC and reads back in UTC.
 ///
 /// # Nullability
 ///

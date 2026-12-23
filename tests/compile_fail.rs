@@ -321,3 +321,23 @@ fn query_scope_mysql_ui() {
     must_pass("tests/ui/query_scope_mysql/pass/*.rs");
     must_fail("tests/ui/query_scope_mysql/fail/*.rs");
 }
+
+#[cfg(feature = "rusqlite")]
+#[test]
+fn pragma_sqlite_ui() {
+    must_fail("tests/ui/pragma_sqlite/fail/*.rs");
+}
+
+#[cfg(feature = "postgres-sync")]
+#[test]
+fn setting_postgres_ui() {
+    must_fail("tests/ui/setting_postgres/fail/*.rs");
+}
+
+// With both drivers enabled there are two `Drizzle` types, and rustc prints
+// their full paths instead of the short name.
+#[cfg(all(feature = "mysql-async", not(feature = "mysql-sync")))]
+#[test]
+fn variable_mysql_ui() {
+    must_fail("tests/ui/variable_mysql/fail/*.rs");
+}

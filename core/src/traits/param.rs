@@ -34,6 +34,16 @@ pub trait SQLParam: Clone + core::fmt::Debug {
         None
     }
 
+    /// Binds `value` as text, for a dialect whose `Uuid` columns may hold
+    /// either text or bytes. `None` (the default) for any other.
+    #[cfg(feature = "uuid")]
+    #[doc(hidden)]
+    #[must_use]
+    fn uuid_text(value: &uuid::Uuid) -> Option<Self> {
+        let _ = value;
+        None
+    }
+
     /// Appends this value to `buf` as a SQL literal of this dialect.
     ///
     /// Used where a statement cannot take bound parameters, such as the body

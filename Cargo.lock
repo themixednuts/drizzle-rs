@@ -2429,6 +2429,7 @@ dependencies = [
  "serde",
  "serde_json",
  "smallvec",
+ "tempfile",
  "time",
  "tokio",
  "tokio-postgres",
@@ -2444,7 +2445,6 @@ dependencies = [
 name = "drizzle-cli"
 version = "0.5.0"
 dependencies = [
- "anyhow",
  "assert_cmd",
  "clap",
  "colored",

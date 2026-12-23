@@ -1,47 +1,184 @@
 //! `SQLite` PRAGMA statements.
 //!
-//! A PRAGMA changes a setting of the `SQLite` library or reads internal
-//! data such as table metadata. [`Pragma`] has one variant per pragma, with
-//! enums for settings that take a fixed set of values. Render it with
-//! [`ToSQL::to_sql`] and run the SQL with your driver.
+//! A PRAGMA changes a setting of the `SQLite` library or reads internal data
+//! such as table metadata. Run one with `db.pragma(..)`, or `tx.pragma(..)`
+//! inside a transaction; the drivers return its typed result.
 //!
-//! Table, index and directory names are written into the SQL as given,
-//! without quoting or escaping. Only pass trusted names.
+//! - Settings are constants, such as [`FOREIGN_KEYS`] and [`JOURNAL_MODE`].
+//!   Call [`get`](Setting::get) to read one, or [`set`](Setting::set) to change
+//!   it and get back the value now in effect.
+//! - Everything else is a function, such as [`table_info`] or
+//!   [`integrity_check`].
+//!
+//! ```ignore
+//! use drizzle::sqlite::pragma::{self, JournalMode};
+//!
+//! db.pragma(pragma::FOREIGN_KEYS.set(true))?;
+//! let mode: JournalMode = db.pragma(pragma::JOURNAL_MODE.set(JournalMode::Wal))?;
+//! for column in db.pragma(pragma::table_info("users"))? {
+//!     println!("{} {}", column.name, column.declared_type);
+//! }
+//! ```
+//!
+//! Settings belong to one connection, apart from the few `SQLite` stores in the
+//! file, such as [`JOURNAL_MODE`] and [`USER_VERSION`]. Set them on each
+//! connection you open.
+//!
+//! [`Pragma`] also lists deprecated and debugging PRAGMAs. It renders to SQL,
+//! and `db.pragma(..)` returns its rows as [`PragmaRow`]s.
 //!
 //! See the [SQLite PRAGMA documentation](https://sqlite.org/pragma.html).
 //!
 //! # Examples
 //!
 //! ```
-//! use drizzle_sqlite::pragma::{Pragma, JournalMode, AutoVacuum};
 //! use drizzle_core::ToSQL;
+//! use drizzle_sqlite::pragma::{self, JournalMode, Pragma};
 //!
-//! // Enable foreign key constraints
-//! let pragma = Pragma::foreign_keys(true);
-//! assert_eq!(pragma.to_sql().sql(), "PRAGMA foreign_keys = ON");
+//! assert_eq!(
+//!     pragma::JOURNAL_MODE.set(JournalMode::Wal).to_sql().sql(),
+//!     "PRAGMA journal_mode = WAL"
+//! );
+//! assert_eq!(pragma::USER_VERSION.get().to_sql().sql(), "PRAGMA user_version");
 //!
-//! // Set journal mode to WAL
-//! let pragma = Pragma::journal_mode(JournalMode::Wal);
-//! assert_eq!(pragma.to_sql().sql(), "PRAGMA journal_mode = WAL");
-//!
-//! // Get table schema information
-//! let pragma = Pragma::table_info("users");
-//! assert_eq!(pragma.to_sql().sql(), "PRAGMA table_info(users)");
-//!
-//! // Check database integrity
-//! let pragma = Pragma::integrity_check(None);
-//! assert_eq!(pragma.to_sql().sql(), "PRAGMA integrity_check");
+//! assert_eq!(
+//!     Pragma::table_info("users").to_sql().sql(),
+//!     r#"PRAGMA table_info("users")"#
+//! );
 //! ```
 
-#[cfg(not(feature = "std"))]
+mod inspect;
+mod setting;
+
+pub use inspect::*;
+pub use setting::*;
+
 use crate::prelude::*;
-use crate::values::SQLiteValue;
+use crate::values::{OwnedSQLiteValue, SQLiteValue, SQLiteValueRef};
+use drizzle_core::error::DrizzleError;
 use drizzle_core::{SQL, ToSQL};
+
+/// Quotes a table or index name.
+fn quote_name(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// Quotes a text value.
+fn quote_text(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// One undecoded row returned by a [`Pragma`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct PragmaRow(Vec<OwnedSQLiteValue>);
+
+impl PragmaRow {
+    /// The row's values, in column order.
+    #[must_use]
+    pub fn values(&self) -> &[OwnedSQLiteValue] {
+        &self.0
+    }
+}
+
+fn value_ref(value: &OwnedSQLiteValue) -> SQLiteValueRef<'_> {
+    match value {
+        OwnedSQLiteValue::Integer(value) => SQLiteValueRef::Integer(*value),
+        OwnedSQLiteValue::Real(value) => SQLiteValueRef::Real(*value),
+        OwnedSQLiteValue::Text(value) => SQLiteValueRef::Text(value),
+        OwnedSQLiteValue::Blob(value) => SQLiteValueRef::Blob(value),
+        OwnedSQLiteValue::Null => SQLiteValueRef::Null,
+    }
+}
+
+#[cfg(feature = "rusqlite")]
+impl TryFrom<&rusqlite::Row<'_>> for PragmaRow {
+    type Error = DrizzleError;
+
+    fn try_from(row: &rusqlite::Row<'_>) -> Result<Self, DrizzleError> {
+        (0..row.as_ref().column_count())
+            .map(|index| Ok(row.get_ref(index)?.into()))
+            .collect::<Result<_, _>>()
+            .map(Self)
+    }
+}
+
+/// libsql and turso have the same row API and the same `Value` variants.
+#[cfg(any(feature = "libsql", feature = "turso"))]
+macro_rules! pragma_row_from {
+    ($driver:ident) => {
+        impl TryFrom<&$driver::Row> for PragmaRow {
+            type Error = DrizzleError;
+
+            fn try_from(row: &$driver::Row) -> Result<Self, DrizzleError> {
+                (0..row.column_count())
+                    .map(|index| {
+                        Ok(match row.get_value(index)? {
+                            $driver::Value::Integer(value) => OwnedSQLiteValue::Integer(value),
+                            $driver::Value::Real(value) => OwnedSQLiteValue::Real(value),
+                            $driver::Value::Text(value) => OwnedSQLiteValue::Text(value),
+                            $driver::Value::Blob(value) => OwnedSQLiteValue::Blob(value.into()),
+                            $driver::Value::Null => OwnedSQLiteValue::Null,
+                        })
+                    })
+                    .collect::<Result<_, _>>()
+                    .map(Self)
+            }
+        }
+    };
+}
+
+#[cfg(feature = "libsql")]
+pragma_row_from!(libsql);
+#[cfg(feature = "turso")]
+pragma_row_from!(turso);
+
+/// The Cloudflare drivers return each row as an object with its columns in
+/// order.
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for PragmaRow {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, IgnoredAny, MapAccess, Visitor};
+
+        struct Columns;
+
+        impl<'de> Visitor<'de> for Columns {
+            type Value = PragmaRow;
+
+            fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                f.write_str("a row keyed by column name")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<PragmaRow, M::Error> {
+                let mut values = Vec::new();
+                while let Some((_, value)) = map.next_entry::<IgnoredAny, serde_json::Value>()? {
+                    values.push(match value {
+                        serde_json::Value::Null => OwnedSQLiteValue::Null,
+                        serde_json::Value::Bool(value) => OwnedSQLiteValue::Integer(value.into()),
+                        serde_json::Value::String(value) => OwnedSQLiteValue::Text(value),
+                        serde_json::Value::Number(number) => {
+                            match (number.as_i64(), number.as_f64()) {
+                                (Some(value), _) => OwnedSQLiteValue::Integer(value),
+                                (None, Some(value)) => OwnedSQLiteValue::Real(value),
+                                (None, None) => {
+                                    return Err(M::Error::custom("number out of range"));
+                                }
+                            }
+                        }
+                        _ => return Err(M::Error::custom("unexpected value in a PRAGMA row")),
+                    });
+                }
+                Ok(PragmaRow(values))
+            }
+        }
+
+        deserializer.deserialize_map(Columns)
+    }
+}
 
 /// Auto-vacuum modes for `SQLite` databases
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_auto_vacuum)
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoVacuum {
     /// Disable auto-vacuum
     ///
@@ -77,7 +214,7 @@ pub enum AutoVacuum {
 /// Journal modes for `SQLite` databases
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_journal_mode)
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JournalMode {
     /// Delete journal file after each transaction
     ///
@@ -143,7 +280,7 @@ pub enum JournalMode {
 /// Synchronous modes for `SQLite` databases
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_synchronous)
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Synchronous {
     /// No syncing - fastest but least safe
     ///
@@ -189,7 +326,7 @@ pub enum Synchronous {
 /// Storage modes for temporary tables and indices
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_temp_store)
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TempStore {
     /// Use default storage mode
     ///
@@ -225,7 +362,7 @@ pub enum TempStore {
 /// Database locking modes
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_locking_mode)
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LockingMode {
     /// Normal locking mode - allows multiple readers
     ///
@@ -251,7 +388,7 @@ pub enum LockingMode {
 /// Secure delete modes for `SQLite`
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_secure_delete)
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecureDelete {
     /// Disable secure delete
     ///
@@ -287,7 +424,7 @@ pub enum SecureDelete {
 /// Encoding types for `SQLite` databases
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_encoding)
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Encoding {
     /// UTF-8 encoding
     ///
@@ -295,7 +432,7 @@ pub enum Encoding {
     /// ```
     /// # use drizzle_sqlite::pragma::Encoding;
     /// # use drizzle_core::ToSQL;
-    /// assert_eq!(Encoding::Utf8.to_sql().sql(), "UTF-8");
+    /// assert_eq!(Encoding::Utf8.to_sql().sql(), "'UTF-8'");
     /// ```
     Utf8,
 
@@ -305,7 +442,7 @@ pub enum Encoding {
     /// ```
     /// # use drizzle_sqlite::pragma::Encoding;
     /// # use drizzle_core::ToSQL;
-    /// assert_eq!(Encoding::Utf16Le.to_sql().sql(), "UTF-16LE");
+    /// assert_eq!(Encoding::Utf16Le.to_sql().sql(), "'UTF-16LE'");
     /// ```
     Utf16Le,
 
@@ -315,7 +452,7 @@ pub enum Encoding {
     /// ```
     /// # use drizzle_sqlite::pragma::Encoding;
     /// # use drizzle_core::ToSQL;
-    /// assert_eq!(Encoding::Utf16Be.to_sql().sql(), "UTF-16BE");
+    /// assert_eq!(Encoding::Utf16Be.to_sql().sql(), "'UTF-16BE'");
     /// ```
     Utf16Be,
 }
@@ -323,7 +460,7 @@ pub enum Encoding {
 /// Cache spill settings for `SQLite` databases
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_cache_spill)
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheSpill {
     /// Enable or disable cache spilling
     ///
@@ -351,7 +488,7 @@ pub enum CacheSpill {
 /// WAL checkpoint modes
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_wal_checkpoint)
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WalCheckpointMode {
     /// Passive checkpoint
     Passive,
@@ -368,7 +505,7 @@ pub enum WalCheckpointMode {
 /// Values for [`Pragma::WritableSchema`]. Misuse can corrupt the database.
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_writable_schema)
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WritableSchema {
     /// Enable or disable writable schema mode
     Enabled(bool),
@@ -541,7 +678,7 @@ pub enum Pragma {
     /// # use drizzle_sqlite::pragma::{Pragma, Encoding};
     /// # use drizzle_core::ToSQL;
     /// let pragma = Pragma::Encoding(Encoding::Utf8);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA encoding = UTF-8");
+    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA encoding = 'UTF-8'");
     /// ```
     Encoding(Encoding),
 
@@ -834,7 +971,7 @@ pub enum Pragma {
     /// # use drizzle_sqlite::pragma::Pragma;
     /// # use drizzle_core::ToSQL;
     /// let pragma = Pragma::TableXInfo("users");
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA table_xinfo(users)");
+    /// assert_eq!(pragma.to_sql().sql(), r#"PRAGMA table_xinfo("users")"#);
     /// ```
     TableXInfo(&'static str),
 
@@ -906,7 +1043,7 @@ pub enum Pragma {
     ///
     /// // Check specific table
     /// let pragma = Pragma::IntegrityCheck(Some("users"));
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA integrity_check(users)");
+    /// assert_eq!(pragma.to_sql().sql(), r#"PRAGMA integrity_check("users")"#);
     /// ```
     IntegrityCheck(Option<&'static str>),
 
@@ -922,7 +1059,7 @@ pub enum Pragma {
     /// assert_eq!(pragma.to_sql().sql(), "PRAGMA quick_check");
     ///
     /// let pragma = Pragma::QuickCheck(Some("users"));
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA quick_check(users)");
+    /// assert_eq!(pragma.to_sql().sql(), r#"PRAGMA quick_check("users")"#);
     /// ```
     QuickCheck(Option<&'static str>),
 
@@ -954,7 +1091,7 @@ pub enum Pragma {
     /// assert_eq!(pragma.to_sql().sql(), "PRAGMA foreign_key_check");
     ///
     /// let pragma = Pragma::ForeignKeyCheck(Some("orders"));
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA foreign_key_check(orders)");
+    /// assert_eq!(pragma.to_sql().sql(), r#"PRAGMA foreign_key_check("orders")"#);
     /// ```
     ForeignKeyCheck(Option<&'static str>),
 
@@ -968,7 +1105,7 @@ pub enum Pragma {
     /// # use drizzle_sqlite::pragma::Pragma;
     /// # use drizzle_core::ToSQL;
     /// let pragma = Pragma::TableInfo("users");
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA table_info(users)");
+    /// assert_eq!(pragma.to_sql().sql(), r#"PRAGMA table_info("users")"#);
     /// ```
     TableInfo(&'static str),
 
@@ -981,7 +1118,7 @@ pub enum Pragma {
     /// # use drizzle_sqlite::pragma::Pragma;
     /// # use drizzle_core::ToSQL;
     /// let pragma = Pragma::IndexList("users");
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA index_list(users)");
+    /// assert_eq!(pragma.to_sql().sql(), r#"PRAGMA index_list("users")"#);
     /// ```
     IndexList(&'static str),
 
@@ -994,7 +1131,7 @@ pub enum Pragma {
     /// # use drizzle_sqlite::pragma::Pragma;
     /// # use drizzle_core::ToSQL;
     /// let pragma = Pragma::IndexInfo("idx_users_email");
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA index_info(idx_users_email)");
+    /// assert_eq!(pragma.to_sql().sql(), r#"PRAGMA index_info("idx_users_email")"#);
     /// ```
     IndexInfo(&'static str),
 
@@ -1012,7 +1149,7 @@ pub enum Pragma {
     /// # use drizzle_sqlite::pragma::Pragma;
     /// # use drizzle_core::ToSQL;
     /// let pragma = Pragma::ForeignKeyList("orders");
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA foreign_key_list(orders)");
+    /// assert_eq!(pragma.to_sql().sql(), r#"PRAGMA foreign_key_list("orders")"#);
     /// ```
     ForeignKeyList(&'static str),
 }
@@ -1080,13 +1217,19 @@ impl<'a> ToSQL<'a, SQLiteValue<'a>> for SecureDelete {
     }
 }
 
+impl Encoding {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Utf8 => "UTF-8",
+            Self::Utf16Le => "UTF-16LE",
+            Self::Utf16Be => "UTF-16BE",
+        }
+    }
+}
+
 impl<'a> ToSQL<'a, SQLiteValue<'a>> for Encoding {
     fn to_sql(&self) -> SQL<'a, SQLiteValue<'a>> {
-        match self {
-            Self::Utf8 => SQL::raw("UTF-8"),
-            Self::Utf16Le => SQL::raw("UTF-16LE"),
-            Self::Utf16Be => SQL::raw("UTF-16BE"),
-        }
+        SQL::raw(quote_text(self.name()))
     }
 }
 
@@ -1099,15 +1242,21 @@ impl<'a> ToSQL<'a, SQLiteValue<'a>> for CacheSpill {
     }
 }
 
+impl WalCheckpointMode {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Passive => "PASSIVE",
+            Self::Full => "FULL",
+            Self::Restart => "RESTART",
+            Self::Truncate => "TRUNCATE",
+            Self::Noop => "NOOP",
+        }
+    }
+}
+
 impl<'a> ToSQL<'a, SQLiteValue<'a>> for WalCheckpointMode {
     fn to_sql(&self) -> SQL<'a, SQLiteValue<'a>> {
-        match self {
-            Self::Passive => SQL::raw("PASSIVE"),
-            Self::Full => SQL::raw("FULL"),
-            Self::Restart => SQL::raw("RESTART"),
-            Self::Truncate => SQL::raw("TRUNCATE"),
-            Self::Noop => SQL::raw("NOOP"),
-        }
+        SQL::raw(self.name())
     }
 }
 
@@ -1139,11 +1288,11 @@ fn utility_pragma<'a>(pragma: &Pragma) -> Option<SQL<'a, SQLiteValue<'a>>> {
         )),
         Pragma::IntegrityCheck(table) => Some(table.as_ref().map_or_else(
             || SQL::raw("PRAGMA integrity_check"),
-            |t| SQL::raw(format!("PRAGMA integrity_check({t})")),
+            |t| SQL::raw(format!("PRAGMA integrity_check({})", quote_name(t))),
         )),
         Pragma::QuickCheck(table) => Some(table.as_ref().map_or_else(
             || SQL::raw("PRAGMA quick_check"),
-            |t| SQL::raw(format!("PRAGMA quick_check({t})")),
+            |t| SQL::raw(format!("PRAGMA quick_check({})", quote_name(t))),
         )),
         Pragma::Optimize(mask) => Some(mask.as_ref().map_or_else(
             || SQL::raw("PRAGMA optimize"),
@@ -1151,7 +1300,7 @@ fn utility_pragma<'a>(pragma: &Pragma) -> Option<SQL<'a, SQLiteValue<'a>>> {
         )),
         Pragma::ForeignKeyCheck(table) => Some(table.as_ref().map_or_else(
             || SQL::raw("PRAGMA foreign_key_check"),
-            |t| SQL::raw(format!("PRAGMA foreign_key_check({t})")),
+            |t| SQL::raw(format!("PRAGMA foreign_key_check({})", quote_name(t))),
         )),
         _ => None,
     }
@@ -1189,9 +1338,10 @@ impl<'a> ToSQL<'a, SQLiteValue<'a>> for Pragma {
             Self::CellSizeCheck(enabled) => bool_pragma("cell_size_check", *enabled),
             Self::CheckpointFullFsync(enabled) => bool_pragma("checkpoint_fullfsync", *enabled),
             Self::CountChanges(enabled) => bool_pragma("count_changes", *enabled),
-            Self::DataStoreDirectory(directory) => {
-                SQL::raw(format!("PRAGMA data_store_directory = '{directory}'"))
-            }
+            Self::DataStoreDirectory(directory) => SQL::raw(format!(
+                "PRAGMA data_store_directory = {}",
+                quote_text(directory)
+            )),
             Self::DefaultCacheSize(size) => SQL::raw(format!("PRAGMA default_cache_size = {size}")),
             Self::DeferForeignKeys(enabled) => bool_pragma("defer_foreign_keys", *enabled),
             Self::EmptyResultCallbacks(enabled) => bool_pragma("empty_result_callbacks", *enabled),
@@ -1215,9 +1365,10 @@ impl<'a> ToSQL<'a, SQLiteValue<'a>> for Pragma {
             Self::SchemaVersion(version) => SQL::raw(format!("PRAGMA schema_version = {version}")),
             Self::ShortColumnNames(enabled) => bool_pragma("short_column_names", *enabled),
             Self::SoftHeapLimit(limit) => SQL::raw(format!("PRAGMA soft_heap_limit = {limit}")),
-            Self::TempStoreDirectory(directory) => {
-                SQL::raw(format!("PRAGMA temp_store_directory = '{directory}'"))
-            }
+            Self::TempStoreDirectory(directory) => SQL::raw(format!(
+                "PRAGMA temp_store_directory = {}",
+                quote_text(directory)
+            )),
             Self::Threads(threads) => SQL::raw(format!("PRAGMA threads = {threads}")),
             Self::TrustedSchema(enabled) => bool_pragma("trusted_schema", *enabled),
             Self::WritableSchema(mode) => {
@@ -1235,7 +1386,9 @@ impl<'a> ToSQL<'a, SQLiteValue<'a>> for Pragma {
             Self::DatabaseList => SQL::raw("PRAGMA database_list"),
             Self::FunctionList => SQL::raw("PRAGMA function_list"),
             Self::TableList => SQL::raw("PRAGMA table_list"),
-            Self::TableXInfo(table) => SQL::raw(format!("PRAGMA table_xinfo({table})")),
+            Self::TableXInfo(table) => {
+                SQL::raw(format!("PRAGMA table_xinfo({})", quote_name(table)))
+            }
             Self::ModuleList => SQL::raw("PRAGMA module_list"),
             Self::DataVersion => SQL::raw("PRAGMA data_version"),
             Self::FreelistCount => SQL::raw("PRAGMA freelist_count"),
@@ -1253,17 +1406,40 @@ impl<'a> ToSQL<'a, SQLiteValue<'a>> for Pragma {
             | Self::ForeignKeyCheck(_) => unreachable!("routed via utility_pragma"),
 
             // Table-specific Pragmas
-            Self::TableInfo(table) => SQL::raw(format!("PRAGMA table_info({table})")),
-            Self::IndexList(table) => SQL::raw(format!("PRAGMA index_list({table})")),
-            Self::IndexInfo(index) => SQL::raw(format!("PRAGMA index_info({index})")),
-            Self::IndexXInfo(index) => SQL::raw(format!("PRAGMA index_xinfo({index})")),
-            Self::ForeignKeyList(table) => SQL::raw(format!("PRAGMA foreign_key_list({table})")),
+            Self::TableInfo(table) => SQL::raw(format!("PRAGMA table_info({})", quote_name(table))),
+            Self::IndexList(table) => SQL::raw(format!("PRAGMA index_list({})", quote_name(table))),
+            Self::IndexInfo(index) => SQL::raw(format!("PRAGMA index_info({})", quote_name(index))),
+            Self::IndexXInfo(index) => {
+                SQL::raw(format!("PRAGMA index_xinfo({})", quote_name(index)))
+            }
+            Self::ForeignKeyList(table) => {
+                SQL::raw(format!("PRAGMA foreign_key_list({})", quote_name(table)))
+            }
         }
+    }
+}
+
+impl Sealed for Pragma {}
+
+/// Returns the rows undecoded; the typed constants and functions of this
+/// module decode them.
+impl PragmaStatement for Pragma {
+    type Output = Vec<PragmaRow>;
+
+    fn query_sql(&self) -> String {
+        self.to_sql().sql()
+    }
+
+    fn decode(&self, rows: Vec<PragmaRow>) -> Result<Vec<PragmaRow>, DrizzleError> {
+        Ok(rows)
     }
 }
 
 impl Pragma {
     /// Builds `PRAGMA name`, which reads the pragma's current value.
+    ///
+    /// The constants of this module, such as [`JOURNAL_MODE`], read one into
+    /// its own type.
     ///
     /// `pragma_name` is written into the SQL as given; only pass trusted
     /// names.
@@ -1275,7 +1451,7 @@ impl Pragma {
     /// assert_eq!(Pragma::query("journal_mode").sql(), "PRAGMA journal_mode");
     /// ```
     #[must_use]
-    pub fn query(pragma_name: &str) -> SQL<'static, SQLiteValue<'static>> {
+    pub fn query<'a>(pragma_name: &str) -> SQL<'a, SQLiteValue<'a>> {
         SQL::raw(format!("PRAGMA {pragma_name}"))
     }
 
@@ -1366,5 +1542,22 @@ mod tests {
             Pragma::encoding(Encoding::Utf8).to_sql().sql(),
             Pragma::Encoding(Encoding::Utf8).to_sql().sql()
         );
+    }
+
+    /// Cloudflare returns rows as objects; PRAGMA rows are read by position.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn object_rows_keep_their_column_order() {
+        let rows: Vec<PragmaRow> = serde_json::from_str(
+            r#"[{"cid":0,"name":"id","type":"INTEGER","notnull":1,"dflt_value":null,"pk":1}]"#,
+        )
+        .unwrap();
+        let columns = table_info("users").decode(rows).unwrap();
+        assert_eq!((columns[0].position, &*columns[0].name), (0, "id"));
+        assert_eq!(
+            (columns[0].not_null, columns[0].primary_key),
+            (true, Some(1))
+        );
+        assert_eq!(columns[0].default, None);
     }
 }

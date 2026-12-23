@@ -325,20 +325,6 @@ impl<'a> TableSql<'a> {
         comments
     }
 
-    /// Renders `ALTER TABLE ... ENABLE ROW LEVEL SECURITY;`, or `None` when
-    /// the table does not enable it.
-    #[must_use]
-    pub fn enable_rls_sql(&self) -> Option<String> {
-        if self.table.is_rls_enabled.unwrap_or(false) {
-            Some(format!(
-                "ALTER TABLE {} ENABLE ROW LEVEL SECURITY;",
-                qualified_name(self.table.schema(), self.table.name())
-            ))
-        } else {
-            None
-        }
-    }
-
     /// Renders `CREATE POLICY` for each of the table's policies.
     #[must_use]
     pub fn create_policies_sql(&self) -> Vec<String> {

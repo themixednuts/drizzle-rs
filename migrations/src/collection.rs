@@ -99,29 +99,6 @@ impl<T: Clone> EntityCollection<T> {
     pub fn into_vec(self) -> Vec<T> {
         self.entities
     }
-
-    /// Runs `transform` on every entity for which `predicate` returns `true`.
-    pub fn update_where<F, P>(&mut self, predicate: P, mut transform: F)
-    where
-        F: FnMut(&mut T),
-        P: Fn(&T) -> bool,
-    {
-        for entity in &mut self.entities {
-            if predicate(entity) {
-                transform(entity);
-            }
-        }
-    }
-
-    /// Runs `transform` on every entity.
-    pub fn update_all<F>(&mut self, mut transform: F)
-    where
-        F: FnMut(&mut T),
-    {
-        for entity in &mut self.entities {
-            transform(entity);
-        }
-    }
 }
 
 #[cfg(test)]

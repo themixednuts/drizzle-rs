@@ -131,6 +131,31 @@ const fn is_loose_infix(token: Token) -> bool {
     )
 }
 
+/// The precedence of a symbolic operator written as raw text (`->>`, `@>`),
+/// or `None` when the text is not one the dialect ranks above comparisons.
+fn raw_operator_power(dialect: Dialect, text: &str) -> Option<u8> {
+    let text = text.trim();
+    match dialect {
+        // SQLite reads `->` and `->>` at the level of `||`.
+        Dialect::SQLite if matches!(text, "->" | "->>") => {
+            Some(binding_power(dialect, Token::CONCAT))
+        }
+        // PostgreSQL reads every symbolic operator it does not list on its own
+        // at the level of `||`.
+        Dialect::PostgreSQL
+            if !text.is_empty()
+                && text.chars().all(|ch| "+-*/<>=~!@#%^&|`?".contains(ch))
+                && !matches!(
+                    text,
+                    "+" | "-" | "*" | "/" | "%" | "^" | "=" | "<" | ">" | "<=" | ">=" | "<>" | "!="
+                ) =>
+        {
+            Some(binding_power(dialect, Token::CONCAT))
+        }
+        _ => None,
+    }
+}
+
 /// Raw text that reads as a single term (a function name, keyword literal,
 /// or number) rather than as an operator.
 fn is_term_text(text: &str) -> bool {
@@ -189,7 +214,8 @@ fn top_level_operator<V: SQLParam>(operand: &SQL<'_, V>) -> Option<TopLevelOpera
             }
             SQLChunk::Raw(text) if expect_term && matches!(text.trim(), "-" | "+") => {}
             SQLChunk::Raw(text) if !is_term_text(text) => {
-                TopLevelOperator::record(&mut found, LOOSEST, false);
+                let power = raw_operator_power(V::DIALECT, text).unwrap_or(LOOSEST);
+                TopLevelOperator::record(&mut found, power, false);
                 expect_term = true;
             }
             _ => expect_term = false,
@@ -214,6 +240,54 @@ fn needs_grouping<V: SQLParam>(operand: &SQL<'_, V>, operator: Token, right_hand
     } else {
         inner.power < outer
     }
+}
+
+/// Renders `sql` as one operand of a comparison (`=`, `IS NULL`, `LIKE`,
+/// `IN`, ...).
+///
+/// Arithmetic binds more tightly than any comparison, so it stays flat. A
+/// condition does not (`NOT x IS NULL` is `NOT (x IS NULL)`), so an operand
+/// that is one is parenthesized, as is a subquery.
+#[doc(hidden)]
+#[must_use]
+pub fn comparison_operand_sql<'a, V: SQLParam + 'a>(sql: SQL<'a, V>) -> SQL<'a, V> {
+    let sql = sql.parens_if_subquery();
+    if top_level_operator(&sql).is_some_and(|inner| inner.power == LOOSEST) {
+        sql.parens()
+    } else {
+        sql
+    }
+}
+
+/// Whether `sql` has an operator outside any parentheses, so that a suffix
+/// such as `COLLATE` would apply to its last operand only.
+pub(crate) fn is_compound<V: SQLParam>(sql: &SQL<'_, V>) -> bool {
+    top_level_operator(sql).is_some()
+}
+
+/// Renders `left operator right` for a PostgreSQL operator without a
+/// [`Token`] (`@>`, `->>`, `~`), grouping operands as [`binary_operator_sql`]
+/// does.
+#[doc(hidden)]
+#[must_use]
+pub fn raw_operator_sql<'a, V: SQLParam + 'a>(
+    left: SQL<'a, V>,
+    operator: &'static str,
+    right: SQL<'a, V>,
+) -> SQL<'a, V> {
+    let power = raw_operator_power(V::DIALECT, operator).unwrap_or(LOOSEST);
+    let group = |operand: SQL<'a, V>, right_hand: bool| {
+        let operand = operand.parens_if_subquery();
+        match top_level_operator(&operand) {
+            Some(inner) if inner.power < power || (right_hand && inner.power == power) => {
+                operand.parens()
+            }
+            _ => operand,
+        }
+    };
+    group(left, false)
+        .push(SQLChunk::raw_static(operator))
+        .append(group(right, true))
 }
 
 /// Renders `left operator right` so the database evaluates the tree the Rust
@@ -417,7 +491,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::binary_operator_sql;
+    use super::{binary_operator_sql, comparison_operand_sql, raw_operator_sql};
     use crate::sql::{SQL, Token};
     use crate::{Dialect, MySQLDialect, PostgresDialect, SQLParam, SQLiteDialect};
 
@@ -549,6 +623,46 @@ mod tests {
         assert_eq!(
             apply(term("a"), Token::PLUS, comparison).sql(),
             r#""a" +("b" = "c")"#
+        );
+    }
+
+    #[test]
+    fn a_condition_is_one_operand_of_a_comparison() {
+        let operand = |sql: SQL<'static, PostgresParam>| comparison_operand_sql(sql).sql();
+        let not = SQL::from(Token::NOT).append(SQL::ident("a").parens());
+        assert_eq!(operand(not), r#"(NOT ("a"))"#);
+        let is_null = SQL::ident("a").push(Token::IS).push(Token::NULL);
+        assert_eq!(operand(is_null), r#"("a" IS NULL)"#);
+        assert_eq!(operand(SQL::raw("a = 1")), "(a = 1)");
+        // These bind more tightly than any comparison.
+        assert_eq!(
+            operand(SQL::ident("a").push(Token::PLUS).append(SQL::ident("b"))),
+            r#""a" + "b""#
+        );
+        assert_eq!(
+            operand(
+                SQL::ident("a")
+                    .append(SQL::raw("->>"))
+                    .append(SQL::ident("b"))
+            ),
+            r#""a" ->> "b""#
+        );
+    }
+
+    #[test]
+    fn a_postgres_operator_groups_what_binds_no_tighter_on_its_right() {
+        let concat = || {
+            SQL::<PostgresParam>::ident("b")
+                .push(Token::CONCAT)
+                .append(SQL::ident("c"))
+        };
+        assert_eq!(
+            raw_operator_sql(SQL::ident("a"), "@>", concat()).sql(),
+            r#""a" @> ("b" || "c")"#
+        );
+        assert_eq!(
+            raw_operator_sql(concat(), "@>", SQL::ident("a")).sql(),
+            r#""b" || "c" @> "a""#
         );
     }
 }

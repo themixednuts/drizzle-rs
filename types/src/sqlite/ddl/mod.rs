@@ -179,16 +179,3 @@ pub fn name_for_unique(table: &str, columns: &[&str]) -> String {
 pub fn name_for_pk(table: &str) -> String {
     format!("{table}_pk")
 }
-
-/// Returns the default index name: `{table}_{columns}_idx`.
-#[must_use]
-pub fn name_for_index(table: &str, columns: &[&str]) -> String {
-    format!("{}_{}_idx", table, columns.join("_"))
-}
-
-/// Returns the default name of the `index`-th check constraint:
-/// `{table}_check_{index}`.
-#[must_use]
-pub fn name_for_check(table: &str, index: usize) -> String {
-    format!("{table}_check_{index}")
-}

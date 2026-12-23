@@ -9,7 +9,7 @@ macro_rules! shared_prepared_statement_suite {
             use super::*;
             #[allow(unused_imports)]
             use crate::common::helpers::AffectedRows;
-            use drizzle::core::expr::{eq, or};
+            use drizzle::core::expr::{count, eq, neq, or};
             use drizzle::error::DrizzleError;
 
             #[$table(NAME = "shared_prepared_users")]
@@ -59,6 +59,49 @@ macro_rules! shared_prepared_statement_suite {
                 assert_eq!(bob.name, "Bob");
                 assert!(nobody.is_empty());
                 assert!(no_one.is_none());
+            }
+
+            #[drizzle::test($dialect)]
+            fn stored_statement_binds_short_lived_values(db: &mut TestDb<SharedPreparedSchema>) {
+                let SharedPreparedSchema { users } = schema;
+                db.insert(users)
+                    .values([
+                        InsertSharedPreparedUser::new("Alice").with_id(1),
+                        InsertSharedPreparedUser::new("Bob").with_id(2),
+                    ])
+                    .execute();
+
+                let name = users.name.placeholder("shared_stored_name");
+                // The statement keeps a copy of `excluded`, and each binding
+                // borrows only for its own run.
+                let stored = {
+                    let excluded = String::from("Bob");
+                    db.select((users.id, users.name))
+                        .from(users)
+                        .r#where((eq(users.name, name), neq(users.name, excluded.as_str())))
+                        .prepare()
+                        .into_owned()
+                };
+                assert_eq!(stored.param_count(), 1);
+
+                let mut found = Vec::new();
+                for id in ["Ali", "Bo"] {
+                    let wanted = format!("{id}{}", if id == "Bo" { "b" } else { "ce" });
+                    let rows: Vec<(i32, String)> =
+                        stored.all(drizzle_client!(), [name.bind(wanted.as_str())]);
+                    found.extend(rows);
+                }
+                assert_eq!(found, [(1, "Alice".to_owned())]);
+
+                let totals = db
+                    .select((users.name, count(users.id)))
+                    .from(users)
+                    .group_by(users.name)
+                    .order_by(asc(users.name))
+                    .prepare()
+                    .into_owned();
+                let totals: Vec<(String, i64)> = totals.all(drizzle_client!(), []);
+                assert_eq!(totals, [("Alice".to_owned(), 1), ("Bob".to_owned(), 1)]);
             }
 
             #[drizzle::test($dialect)]

@@ -265,17 +265,27 @@ fn build_schema_maps<'a>(ddl: &'a PostgresDDL, warnings: &mut Vec<String>) -> Sc
     let mut table_uniques: HashMap<(String, String), Vec<&UniqueConstraint>> = HashMap::new();
     for unique in ddl.uniques.list() {
         let key = (unique.schema.to_string(), unique.table.to_string());
-        table_uniques.entry(key.clone()).or_default().push(unique);
+        // Either the column's `unique` or the table's `unique(..)`, never
+        // both: the two would declare the constraint twice. `unique` on a
+        // primary key column declares nothing, so that one needs the table's.
+        let in_primary_key = |column: &str| {
+            table_pks
+                .get(&key)
+                .is_some_and(|columns| columns.contains(column))
+        };
         if unique.columns.len() == 1
             && unique.name == default_unique_name(&unique.table, &unique.columns)
             && !unique.deferrable
             && !unique.initially_deferred
             && !unique.nulls_not_distinct
+            && !in_primary_key(&unique.columns[0])
         {
             single_unique_columns
-                .entry((unique.schema.to_string(), unique.table.to_string()))
+                .entry(key)
                 .or_default()
                 .insert(unique.columns[0].to_string());
+        } else {
+            table_uniques.entry(key).or_default().push(unique);
         }
     }
 
@@ -591,9 +601,7 @@ fn format_table_attrs(ctx: &TableGenContext<'_>) -> Vec<String> {
         attrs.push("rls".to_string());
     }
     for unique in ctx.unique_constraints {
-        if should_emit_table_unique(unique) {
-            attrs.push(format_table_unique_attr(unique, ctx.field_casing));
-        }
+        attrs.push(format_table_unique_attr(unique, ctx.field_casing));
     }
     for (idx, check) in ctx.check_constraints.iter().enumerate() {
         if check_column_target(check, ctx).is_none() {
@@ -670,14 +678,6 @@ fn format_table_fk_attr(fk: &ForeignKey, ctx: &TableGenContext<'_>) -> String {
         args.push("deferrable".to_string());
     }
     format!("foreign_key({})", args.join(", "))
-}
-
-fn should_emit_table_unique(unique: &UniqueConstraint) -> bool {
-    unique.columns.len() > 1
-        || unique.name_explicit
-        || unique.deferrable
-        || unique.initially_deferred
-        || unique.nulls_not_distinct
 }
 
 fn default_unique_name(table: &str, columns: &[impl AsRef<str>]) -> String {
@@ -1937,6 +1937,74 @@ mod tests {
             );
         }
         assert!(!generated.code.contains("TODO"), "{}", generated.code);
+        assert_round_trips(&ddl, &generated);
+    }
+
+    #[test]
+    fn introspected_unique_is_declared_once() {
+        let mut ddl = PostgresDDL::new();
+        ddl.schemas.push(Schema::new("public"));
+        ddl.tables.push(Table::new("public", "users"));
+        for name in ["id", "email", "phone", "tag"] {
+            ddl.columns
+                .push(Column::new("public", "users", name, "text").not_null());
+        }
+        let mut pk = PrimaryKey::from_strings(
+            "public".to_string(),
+            "users".to_string(),
+            "users_pkey".to_string(),
+            vec!["id".to_string()],
+        );
+        pk.name_explicit = true;
+        ddl.pks.push(pk);
+        for (name, column) in [
+            ("users_email_key", "email"),
+            ("phone_once", "phone"),
+            ("users_id_key", "id"),
+        ] {
+            let mut unique = UniqueConstraint::from_strings(
+                "public".to_string(),
+                "users".to_string(),
+                name.to_string(),
+                vec![column.to_string()],
+            );
+            // As introspection reports every constraint.
+            unique.name_explicit = true;
+            ddl.uniques.push(unique);
+        }
+        // A name of its own that introspection did not mark as such.
+        ddl.uniques.push(UniqueConstraint::from_strings(
+            "public".to_string(),
+            "users".to_string(),
+            "tag_once".to_string(),
+            vec!["tag".to_string()],
+        ));
+
+        let generated = generate_rust_schema(&ddl, &CodegenOptions::default());
+
+        assert!(
+            generated
+                .code
+                .contains("#[column(unique)]\n    email: String,"),
+            "{}",
+            generated.code
+        );
+        assert!(
+            !generated.code.contains("columns(email)"),
+            "{}",
+            generated.code
+        );
+        for table_level in [
+            r#"unique(columns(phone), name = "phone_once")"#,
+            r#"unique(columns(id), name = "users_id_key")"#,
+            r#"unique(columns(tag), name = "tag_once")"#,
+        ] {
+            assert!(
+                generated.code.contains(table_level),
+                "missing `{table_level}`:\n{}",
+                generated.code
+            );
+        }
         assert_round_trips(&ddl, &generated);
     }
 

@@ -1,7 +1,5 @@
 //! Protocol-neutral pieces shared by the blocking and Tokio MySQL adapters.
 
-use core::marker::PhantomData;
-
 use drizzle_core::{
     error::{DrizzleError, QueryContext, Result, ResultExt},
     row::{DecodeSelectedRef, FromDrizzleRow},
@@ -9,6 +7,8 @@ use drizzle_core::{
 };
 use drizzle_mysql::{MySQLRow, values::MySQLValue};
 use mysql_common::{params::Params, row::Row, value::Value};
+
+use crate::builder::prepared::PreparedDriver;
 
 /// The [`ErrorKind`](drizzle_core::error::ErrorKind) of a MySQL or MariaDB
 /// server error, and the constraint its message names.
@@ -65,176 +65,12 @@ pub struct BlockingPreparedAdapter;
 #[derive(Debug, Clone, Copy)]
 pub struct TokioPreparedAdapter;
 
-/// A query rendered once, ready to run many times with new placeholder values.
-///
-/// Made by `.prepare()` on a query builder; each adapter's `prepared` module
-/// names it for that adapter and adds `execute`, `all`, and `get`. It borrows
-/// the values embedded in the query; call [`into_owned`](Self::into_owned) to
-/// store it.
-#[derive(Debug, Clone)]
-pub struct PreparedStatement<'q, Adapter, Marker = (), DecodedRow = (), Grouped = ()> {
-    pub(crate) inner: drizzle_core::prepared::PreparedStatement<'q, MySQLValue<'q>>,
-    marker: core::marker::PhantomData<(Adapter, Marker, DecodedRow, Grouped)>,
+impl PreparedDriver for BlockingPreparedAdapter {
+    type Cache = ();
 }
 
-impl<'q, Adapter, Marker, DecodedRow, Grouped>
-    PreparedStatement<'q, Adapter, Marker, DecodedRow, Grouped>
-{
-    pub(crate) const fn new(
-        inner: drizzle_core::prepared::PreparedStatement<'q, MySQLValue<'q>>,
-    ) -> Self {
-        Self {
-            inner,
-            marker: core::marker::PhantomData,
-        }
-    }
-
-    /// Returns the rendered SQL, with `?` placeholders.
-    #[must_use]
-    pub fn sql(&self) -> &str {
-        self.inner.sql()
-    }
-
-    /// Returns how many placeholder bindings each run expects.
-    #[must_use]
-    pub fn param_count(&self) -> usize {
-        self.inner.external_param_count()
-    }
-
-    /// Copies the embedded values so the statement no longer borrows them.
-    #[must_use]
-    pub fn into_owned(self) -> OwnedPreparedStatement<Adapter, Marker, DecodedRow, Grouped> {
-        let params =
-            self.inner
-                .params
-                .into_vec()
-                .into_iter()
-                .map(|param| drizzle_core::param::OwnedParam {
-                    placeholder: param.placeholder,
-                    value: param.value.map(|value| {
-                        drizzle_mysql::values::OwnedMySQLValue::from(value.into_owned())
-                    }),
-                });
-        OwnedPreparedStatement {
-            inner: drizzle_core::prepared::OwnedPreparedStatement {
-                text_segments: self.inner.text_segments,
-                params: params.collect(),
-                sql: self.inner.sql,
-            },
-            marker: core::marker::PhantomData,
-        }
-    }
-}
-
-/// A [`PreparedStatement`] that owns its embedded values, so it can be stored
-/// or moved freely.
-#[derive(Debug, Clone)]
-pub struct OwnedPreparedStatement<Adapter, Marker = (), DecodedRow = (), Grouped = ()> {
-    inner: drizzle_core::prepared::OwnedPreparedStatement<drizzle_mysql::values::OwnedMySQLValue>,
-    marker: core::marker::PhantomData<(Adapter, Marker, DecodedRow, Grouped)>,
-}
-
-impl<Adapter, Marker, DecodedRow, Grouped>
-    OwnedPreparedStatement<Adapter, Marker, DecodedRow, Grouped>
-{
-    pub(crate) fn borrowed(&self) -> PreparedStatement<'_, Adapter, Marker, DecodedRow, Grouped> {
-        let params = self.inner.params.iter().map(|param| {
-            drizzle_core::param::Param::new(
-                param.placeholder,
-                param.value.clone().map(|value| {
-                    std::borrow::Cow::Owned(drizzle_mysql::values::MySQLValue::from(value))
-                }),
-            )
-        });
-        PreparedStatement::new(drizzle_core::prepared::PreparedStatement {
-            text_segments: self.inner.text_segments.clone(),
-            params: params.collect(),
-            sql: self.inner.sql.clone(),
-        })
-    }
-
-    /// Returns the rendered SQL, with `?` placeholders.
-    #[must_use]
-    pub fn sql(&self) -> &str {
-        self.inner.sql()
-    }
-
-    /// Returns how many placeholder bindings each run expects.
-    #[must_use]
-    pub fn param_count(&self) -> usize {
-        self.inner.external_param_count()
-    }
-}
-
-impl<Adapter, Marker, DecodedRow, Grouped>
-    From<PreparedStatement<'_, Adapter, Marker, DecodedRow, Grouped>>
-    for OwnedPreparedStatement<Adapter, Marker, DecodedRow, Grouped>
-{
-    fn from(value: PreparedStatement<'_, Adapter, Marker, DecodedRow, Grouped>) -> Self {
-        value.into_owned()
-    }
-}
-
-impl<Adapter, Marker, DecodedRow, Grouped>
-    From<OwnedPreparedStatement<Adapter, Marker, DecodedRow, Grouped>>
-    for PreparedStatement<'_, Adapter, Marker, DecodedRow, Grouped>
-{
-    fn from(value: OwnedPreparedStatement<Adapter, Marker, DecodedRow, Grouped>) -> Self {
-        let params = value.inner.params.iter().map(|param| {
-            drizzle_core::param::Param::new(
-                param.placeholder,
-                param.value.clone().map(|value| {
-                    std::borrow::Cow::Owned(drizzle_mysql::values::MySQLValue::from(value))
-                }),
-            )
-        });
-        Self::new(drizzle_core::prepared::PreparedStatement {
-            text_segments: value.inner.text_segments,
-            params: params.collect(),
-            sql: value.inner.sql,
-        })
-    }
-}
-
-impl<Adapter, Marker, DecodedRow, Grouped> core::fmt::Display
-    for PreparedStatement<'_, Adapter, Marker, DecodedRow, Grouped>
-{
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        formatter.write_str(self.sql())
-    }
-}
-
-impl<'q, Adapter, Marker, DecodedRow, Grouped> drizzle_core::traits::ToSQL<'q, MySQLValue<'q>>
-    for PreparedStatement<'q, Adapter, Marker, DecodedRow, Grouped>
-{
-    fn to_sql(&self) -> drizzle_core::SQL<'q, MySQLValue<'q>> {
-        drizzle_core::traits::ToSQL::to_sql(&self.inner)
-    }
-}
-
-impl<'q, Adapter, Marker, DecodedRow, Grouped>
-    drizzle_core::traits::ToSQL<'q, drizzle_mysql::values::OwnedMySQLValue>
-    for OwnedPreparedStatement<Adapter, Marker, DecodedRow, Grouped>
-{
-    fn to_sql(&self) -> drizzle_core::SQL<'q, drizzle_mysql::values::OwnedMySQLValue> {
-        drizzle_core::traits::ToSQL::to_sql(&self.inner)
-    }
-}
-
-impl<'q, Adapter, Marker, DecodedRow, Grouped> drizzle_core::traits::ToSQL<'q, MySQLValue<'q>>
-    for OwnedPreparedStatement<Adapter, Marker, DecodedRow, Grouped>
-{
-    fn to_sql(&self) -> drizzle_core::SQL<'q, MySQLValue<'q>> {
-        drizzle_core::traits::ToSQL::to_sql(&self.inner).map_params(MySQLValue::from)
-    }
-}
-
-impl<Adapter, Marker, DecodedRow, Grouped> core::fmt::Display
-    for OwnedPreparedStatement<Adapter, Marker, DecodedRow, Grouped>
-{
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        formatter.write_str(self.sql())
-    }
+impl PreparedDriver for TokioPreparedAdapter {
+    type Cache = ();
 }
 
 pub(crate) fn positional(values: impl IntoIterator<Item = Value>) -> Params {
@@ -266,29 +102,30 @@ pub(crate) struct QueryOutput<'q> {
 pub struct Rows<R> {
     rows: std::vec::IntoIter<Row>,
     context: QueryContext,
-    _marker: PhantomData<R>,
+    decode: fn(&MySQLRow<'_, Row>) -> Result<R>,
 }
 
 impl<R> Rows<R> {
-    pub(crate) fn new(rows: Vec<Row>, context: QueryContext) -> Self {
+    pub(crate) fn new(
+        rows: Vec<Row>,
+        context: QueryContext,
+        decode: fn(&MySQLRow<'_, Row>) -> Result<R>,
+    ) -> Self {
         Self {
             rows: rows.into_iter(),
             context,
-            _marker: PhantomData,
+            decode,
         }
     }
 }
 
-impl<R> Iterator for Rows<R>
-where
-    for<'row> R: FromDrizzleRow<MySQLRow<'row, Row>>,
-{
+impl<R> Iterator for Rows<R> {
     type Item = Result<R>;
 
     fn next(&mut self) -> Option<Self::Item> {
         self.rows
             .next()
-            .map(|row| R::from_row(&MySQLRow::new(&row)).with_query(|| self.context.clone()))
+            .map(|row| (self.decode)(&MySQLRow::new(&row)).with_query(|| self.context.clone()))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -296,7 +133,7 @@ where
     }
 }
 
-impl<R> ExactSizeIterator for Rows<R> where for<'row> R: FromDrizzleRow<MySQLRow<'row, Row>> {}
+impl<R> ExactSizeIterator for Rows<R> {}
 
 impl<'q> QueryOutput<'q> {
     pub(crate) fn new(sql: String, values: Vec<MySQLValue<'q>>, rows: Vec<Row>) -> Self {
@@ -332,13 +169,26 @@ impl<'q> QueryOutput<'q> {
             .with_query(|| QueryContext::new(&self.sql, &context_values))
     }
 
-    pub(crate) fn rows<R>(self) -> Rows<R>
+    /// Hands out the rows, decoded as the query's marker selects them.
+    pub(crate) fn rows<Mk, R>(self) -> Rows<R>
+    where
+        for<'row> Mk: DecodeSelectedRef<&'row MySQLRow<'row, Row>, R>,
+    {
+        self.rows_with(|row| <Mk as DecodeSelectedRef<&MySQLRow<'_, Row>, R>>::decode(row))
+    }
+
+    /// Hands out the rows of raw SQL, which has no marker to decode with.
+    pub(crate) fn raw_rows<R>(self) -> Rows<R>
     where
         for<'row> R: FromDrizzleRow<MySQLRow<'row, Row>>,
     {
+        self.rows_with(|row| R::from_row(row))
+    }
+
+    fn rows_with<R>(self, decode: fn(&MySQLRow<'_, Row>) -> Result<R>) -> Rows<R> {
         let context_values = self.values.iter().collect::<Vec<_>>();
         let context = QueryContext::new(&self.sql, &context_values);
-        Rows::new(self.rows, context)
+        Rows::new(self.rows, context, decode)
     }
 
     pub(crate) fn decode_first_row<R>(self) -> Result<Option<R>>
@@ -354,70 +204,100 @@ impl<'q> QueryOutput<'q> {
             .with_query(|| QueryContext::new(&self.sql, &context_values))
     }
 
+    /// Maps every row through `decode`.
     #[cfg(feature = "query")]
-    pub(crate) fn decode_relational_all<Table, Relations>(
+    pub(crate) fn decode_rows<R>(
         self,
-    ) -> Result<Vec<<Relations as drizzle_core::query::BuildRow<Table::Select>>::Row>>
-    where
-        Table: drizzle_core::query::QueryTable,
-        for<'row> Table::Select: FromDrizzleRow<MySQLRow<'row, Row>>,
-        Relations: drizzle_core::query::BuildRow<Table::Select>,
-        Relations::Store: drizzle_core::query::DeserializeStore,
-    {
-        self.decode_relational::<Relations, Table::Select>(Table::COLUMN_NAMES.len(), |row| {
-            Table::Select::from_row(row)
-        })
-    }
-
-    #[cfg(feature = "query")]
-    pub(crate) fn decode_relational_partial<Table, Relations>(
-        self,
-    ) -> Result<Vec<<Relations as drizzle_core::query::BuildRow<Table::PartialSelect>>::Row>>
-    where
-        Table: drizzle_core::query::QueryTable,
-        Table::PartialSelect: drizzle_core::query::FromJsonObject,
-        Relations: drizzle_core::query::BuildRow<Table::PartialSelect>,
-        Relations::Store: drizzle_core::query::DeserializeStore,
-    {
-        use drizzle_core::query::FromJsonObject as _;
-
-        self.decode_relational::<Relations, Table::PartialSelect>(1, |row| {
-            let json = String::from_row_at(row, 0)?;
-            Table::PartialSelect::from_json_str(&json, "base")
-        })
-    }
-
-    #[cfg(feature = "query")]
-    fn decode_relational<Relations, Base>(
-        self,
-        relation_offset: usize,
-        mut decode_base: impl for<'row> FnMut(&MySQLRow<'row, Row>) -> Result<Base>,
-    ) -> Result<Vec<<Relations as drizzle_core::query::BuildRow<Base>>::Row>>
-    where
-        Relations: drizzle_core::query::BuildRow<Base>,
-        Relations::Store: drizzle_core::query::DeserializeStore,
-    {
-        use drizzle_core::query::DeserializeStore as _;
-
+        mut decode: impl for<'r> FnMut(&'r MySQLRow<'r, Row>) -> Result<R>,
+    ) -> Result<Vec<R>> {
         let context_values = self.values.iter().collect::<Vec<_>>();
         self.rows
             .iter()
-            .map(|raw_row| {
-                let row = MySQLRow::new(raw_row);
-                let base = decode_base(&row)?;
-                let mut offset = relation_offset;
-                let mut next_relation = || {
-                    let value = Option::<String>::from_row_at(&row, offset)?;
-                    offset += 1;
-                    Ok(value)
-                };
-                let store = Relations::Store::from_json_columns(&mut next_relation)?;
-                Ok(Relations::assemble(base, store))
-            })
+            .map(|row| decode(&MySQLRow::new(row)))
             .collect::<Result<Vec<_>>>()
             .with_query(|| QueryContext::new(&self.sql, &context_values))
     }
 }
+
+#[cfg(feature = "query")]
+impl crate::builder::relational::PositionalRow for MySQLRow<'_, Row> {
+    fn json(&self, index: usize) -> Result<Option<String>> {
+        Option::<String>::from_row_at(self, index)
+    }
+}
+
+/// `Select*` models read a MySQL row by offset rather than by `TryFrom`.
+#[cfg(feature = "query")]
+impl<'r, T> crate::builder::relational::DecodeRow<T, &'r MySQLRow<'r, Row>>
+    for drizzle_core::query::AllColumns
+where
+    T: drizzle_core::query::QueryTable,
+    T::Select: FromDrizzleRow<MySQLRow<'r, Row>>,
+{
+    fn decode<Rels>(
+        row: &'r MySQLRow<'r, Row>,
+    ) -> Result<crate::builder::relational::Loaded<T, Rels, Self>>
+    where
+        Rels: drizzle_core::query::BuildRow<T::Select>,
+        Rels::Store: drizzle_core::query::DeserializeStore,
+    {
+        let base = T::Select::from_row(row)?;
+        crate::builder::relational::assemble::<Rels, _, _>(base, row, T::COLUMN_NAMES.len())
+    }
+}
+
+/// Defines the `variable` method of a driver's connection or transaction.
+macro_rules! mysql_variable_method {
+    ([$($async:tt)?] [$($mutable:tt)?] $this:ident) => {
+        /// Reads or changes a session
+        /// [`variable`](crate::mysql::variable) and returns the value now in
+        /// effect.
+        ///
+        /// The change lasts as long as the connection. Rolling back a
+        /// transaction does not undo it.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// # #[cfg(feature = "mysql-sync")]
+        /// # fn main() -> drizzle::Result<()> {
+        /// use drizzle::mysql::{mysql_sync::Drizzle, variable};
+        /// use std::time::Duration;
+        ///
+        /// # let options = mysql::OptsBuilder::new();
+        /// let conn = mysql::Conn::new(options)
+        ///     .map_err(|error| drizzle::error::DrizzleError::driver("MySQL", error))?;
+        /// let (mut db, ()) = Drizzle::new(conn);
+        ///
+        /// db.variable(variable::MAX_EXECUTION_TIME.set(Duration::from_secs(5)))?;
+        /// let checked: bool = db.variable(variable::FOREIGN_KEY_CHECKS.get())?;
+        /// # Ok(())
+        /// # }
+        /// # #[cfg(not(feature = "mysql-sync"))]
+        /// # fn main() {}
+        /// ```
+        ///
+        /// # Errors
+        ///
+        /// Returns an error when MySQL rejects the value, or when the user may
+        /// not change the variable.
+        pub $($async)? fn variable<T>(
+            &$($mutable)? $this,
+            statement: drizzle_mysql::variable::VariableStatement<T>,
+        ) -> Result<T> {
+            if let Some(change) = statement.change_sql() {
+                $crate::builder::mysql::driver_common::mysql_variable_method!(@run [$($async)?] $this.execute(change))?;
+            }
+            let rows = $crate::builder::mysql::driver_common::mysql_variable_method!(
+                @run [$($async)?] $this.all::<String>(statement.read_sql())
+            )?;
+            statement.decode(&rows)
+        }
+    };
+    (@run [] $call:expr) => { $call };
+    (@run [async] $call:expr) => { $call.await };
+}
+pub(crate) use mysql_variable_method;
 
 #[cfg(test)]
 mod error_kind_tests {

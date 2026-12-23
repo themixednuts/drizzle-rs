@@ -19,7 +19,6 @@
 /// `(is_primary, is_unique, is_composite_pk)` triple could encode without
 /// requiring callers to derive them.
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[allow(dead_code)] // postgres path may not consume every variant yet
 pub enum Constraint {
     /// No primary/unique constraint on this column.
     #[default]
@@ -39,7 +38,6 @@ impl Constraint {
     /// Build a `Constraint` from the raw inputs the parser already has
     /// (the field's own `primary`/`unique` flags) plus the table-level
     /// `is_composite_pk` decision.
-    #[allow(dead_code)] // wired through SQLite first; postgres adoption later
     pub fn from_flags(is_primary: bool, is_unique: bool, is_composite_pk: bool) -> Self {
         match (is_primary, is_unique, is_composite_pk) {
             (true, _, true) => Self::CompositePrimaryKey,
@@ -50,21 +48,18 @@ impl Constraint {
     }
 
     /// True for both standalone and composite PK columns.
-    #[allow(dead_code)]
     pub const fn is_primary(&self) -> bool {
         matches!(self, Self::StandalonePrimaryKey | Self::CompositePrimaryKey)
     }
 
     /// True only when this column is *the* sole primary key — the case
     /// that's eligible for inline `PRIMARY KEY` in the column definition.
-    #[allow(dead_code)]
     pub const fn is_inline_primary(&self) -> bool {
         matches!(self, Self::StandalonePrimaryKey)
     }
 
     /// True only when this column carries a standalone `UNIQUE` (not as
     /// part of a primary key).
-    #[allow(dead_code)]
     pub const fn is_inline_unique(&self) -> bool {
         matches!(self, Self::Unique)
     }

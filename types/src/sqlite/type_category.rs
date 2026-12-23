@@ -170,20 +170,6 @@ impl TypeCategory {
             Self::Unknown => None,
         }
     }
-
-    /// Returns `true` for `ArrayString` and `ArrayVec`, whose values are
-    /// converted through `FromSQLiteValue`.
-    #[must_use]
-    pub const fn uses_from_sqlite_value(&self) -> bool {
-        matches!(self, Self::ArrayString | Self::ArrayVec)
-    }
-
-    /// Returns `true` for `String`, `Blob` and `Uuid`, whose values can be
-    /// taken as an `impl Into<...>` parameter.
-    #[must_use]
-    pub const fn uses_into_param(&self) -> bool {
-        matches!(self, Self::String | Self::Blob | Self::Uuid)
-    }
 }
 
 // =============================================================================

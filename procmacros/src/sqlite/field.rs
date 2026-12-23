@@ -297,8 +297,6 @@ pub struct FieldInfo<'a> {
 
     // Type representations for models
     pub(crate) select_type: Option<TokenStream>,
-    #[allow(dead_code)]
-    pub(crate) update_type: Option<TokenStream>,
 }
 
 /// Parse attribute items, handling reserved keywords like 'enum'
@@ -1168,7 +1166,6 @@ impl<'a> FieldInfo<'a> {
             check_constraint: attrs.check_constraint,
             marker_exprs: attrs.marker_exprs,
             select_type: Some(select_type(base_type, is_nullable)),
-            update_type: Some(update_type(base_type)),
         })
     }
 
@@ -1306,27 +1303,12 @@ fn select_type(base_type: &Type, is_nullable: bool) -> TokenStream {
     }
 }
 
-/// Generate the appropriate type for update models
-fn update_type(base_type: &Type) -> TokenStream {
-    let sqlite_update_value = crate::paths::sqlite::sqlite_update_value();
-    let sqlite_value = crate::paths::sqlite::sqlite_value();
-    quote!(#sqlite_update_value<'a, #sqlite_value<'a>, #base_type>)
-}
-
 impl FieldInfo<'_> {
     /// Get the model field type for this field in the `SelectModel`
     pub(crate) fn get_select_type(&self) -> TokenStream {
         self.select_type
             .clone()
             .unwrap_or_else(|| select_type(self.base_type, self.is_nullable))
-    }
-
-    /// Get the model field type for this field in the `UpdateModel`
-    #[allow(dead_code)]
-    pub(crate) fn get_update_type(&self) -> TokenStream {
-        self.update_type
-            .clone()
-            .unwrap_or_else(|| update_type(self.base_type))
     }
 
     // =========================================================================
@@ -1397,18 +1379,18 @@ impl FieldInfo<'_> {
         }
     }
 
-    /// Generate the full `SQLiteInsertValue`<...> type for this field.
-    #[allow(dead_code)]
-    pub(crate) fn sqlite_insert_value_type(&self) -> TokenStream {
-        let inner = self.insert_value_inner_type();
-        quote!(SQLiteInsertValue<'a, SQLiteValue<'a>, #inner>)
-    }
-
-    /// Generate an `impl Into<SQLiteInsertValue<...>>` parameter type for constructors.
-    #[allow(dead_code)]
-    pub(crate) fn insert_param_type(&self) -> TokenStream {
-        let insert_value_type = self.sqlite_insert_value_type();
-        quote!(impl Into<#insert_value_type>)
+    /// The type an `UpdateModel` setter converts its argument to before
+    /// binding it.
+    ///
+    /// The column's declared type, except for a `Uuid` in a `TEXT` column:
+    /// a `Uuid` binds as bytes, so it goes through `String` as an insert does.
+    pub(crate) fn update_value_inner_type(&self) -> TokenStream {
+        if self.type_category() == TypeCategory::Uuid {
+            self.insert_value_inner_type()
+        } else {
+            let base_type = self.base_type;
+            quote!(#base_type)
+        }
     }
 
     /// SQL type string expression for generated schema metadata.

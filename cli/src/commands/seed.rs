@@ -232,7 +232,7 @@ pub fn build_script(
             feature = "d1-http"
         ))]
         drizzle_types::Dialect::SQLite => build_script!(sqlite, schema, plan, max_params),
-        #[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
+        #[cfg(feature = "tokio-postgres")]
         drizzle_types::Dialect::PostgreSQL => build_script!(postgres, schema, plan, max_params),
         #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
         drizzle_types::Dialect::MySQL => build_script!(mysql, schema, plan, max_params),

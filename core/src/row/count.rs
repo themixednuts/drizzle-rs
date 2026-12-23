@@ -6,9 +6,9 @@
 //! ...) with no GROUP BY, HAVING, ORDER BY, LIMIT, OFFSET or set operation,
 //! which returns one row even when no row matches its WHERE.
 
-use super::{AggStatus, PkGroup, Scoped, SelectAs, SelectCols, SelectExpr, SelectStar};
+use super::{PkGroup, Scoped, SelectAs, SelectCols, SelectExpr, SelectStar};
 use crate::error::DrizzleError;
-use crate::expr::{AllAgg, AllScalar, MixedAgg};
+use crate::expr::{AllAgg, AllScalar, HasAggStatus, MixedAgg};
 use crate::{Cons, ExecutableState};
 
 mod sealed {
@@ -103,7 +103,7 @@ impl<R> SelectionRows for SelectAs<R> {
 
 impl<Cols> SelectionRows for SelectCols<Cols>
 where
-    Cols: AggStatus,
+    Cols: HasAggStatus,
     Cols::Status: StatusRows,
 {
     type Rows = <Cols::Status as StatusRows>::Rows;
@@ -144,12 +144,6 @@ impl StatusRows for AllScalar {
 
 impl StatusRows for MixedAgg {
     type Rows = ZeroOrMore;
-}
-
-/// Raw SQL in a SELECT list counts as scalar: drizzle cannot see an
-/// aggregate inside it, so the query may return no row.
-impl<V: crate::SQLParam> crate::expr::HasAggStatus for crate::sql::SQL<'_, V> {
-    type Status = AllScalar;
 }
 
 /// The first row of a query's result as `.get()` returns it: `R` when the

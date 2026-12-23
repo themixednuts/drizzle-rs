@@ -219,7 +219,6 @@ mod tests {
             check_constraint: None,
             marker_exprs: Vec::new(),
             select_type: None,
-            update_type: None,
         }
     }
 

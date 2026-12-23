@@ -1859,6 +1859,13 @@ where
     type Sources = M::Sources;
 }
 
+/// A subquery has one value for each row of the query around it.
+impl<S, State, T, M, R, G> drizzle_core::expr::HasAggStatus
+    for SelectBuilder<'_, S, State, T, M, R, G>
+{
+    type Status = drizzle_core::expr::AllScalar;
+}
+
 //------------------------------------------------------------------------------
 // IntoSelect conversion trait
 //------------------------------------------------------------------------------

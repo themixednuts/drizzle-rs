@@ -13,6 +13,7 @@ pub mod serializer;
 pub mod snapshot;
 pub mod statements;
 mod table_sql;
+pub mod triggers;
 
 pub use codegen::*;
 pub use collection::*;

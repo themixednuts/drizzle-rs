@@ -221,7 +221,7 @@ pub const DEFAULT_FN: ColumnMarker = ColumnMarker;
 /// role: String,
 ///
 /// #[column(default = CURRENT_TIMESTAMP)]
-/// created_at: String,
+/// created_at: DateTime<Utc>,
 ///
 /// #[column(default = strftime("%s", "now"))]
 /// created_at_unix: i64,

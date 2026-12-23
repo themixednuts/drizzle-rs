@@ -762,9 +762,11 @@ fn generate_index_struct(
         ));
         return None;
     }
-    if index.visible.is_some() {
+    // Introspection reports every index's visibility; only an invisible index
+    // has no `MySQLIndex` form.
+    if index.visible == Some(false) {
         warnings.push(format!(
-            "index visibility on {} cannot be represented by MySQLIndex; index was not generated",
+            "invisible index {} cannot be represented by MySQLIndex; index was not generated",
             index.name
         ));
         return None;

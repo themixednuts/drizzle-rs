@@ -56,27 +56,10 @@ impl<T: SQLParam> Param<'_, T> {
         }
     }
 
-    /// Creates a parameter with no value yet.
-    #[must_use]
-    pub const fn from_placeholder(placeholder: Placeholder) -> Self {
-        Self {
-            placeholder,
-            value: None,
-        }
-    }
-
     /// Creates a named parameter holding `value`.
     pub const fn named(name: &'static str, value: T) -> Self {
         Self {
             placeholder: Placeholder::named(name),
-            value: Some(Cow::Owned(value)),
-        }
-    }
-
-    /// Creates a parameter with the given placeholder, holding `value`.
-    pub const fn with_placeholder(placeholder: Placeholder, value: T) -> Self {
-        Self {
-            placeholder,
             value: Some(Cow::Owned(value)),
         }
     }

@@ -203,6 +203,8 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
             .with_query(|| QueryContext::new(&sql_str, &params))
     }
 
+    crate::builder::sqlite::common::sqlite_pragma_method!(transaction [async], |this, sql| match this.rows::<_, drizzle_sqlite::pragma::PragmaRow>(sql).await { Ok(rows) => rows.collect().await, Err(error) => Err(error) });
+
     /// Runs any SQL value inside the transaction and decodes every row into
     /// `R` with `TryFrom<&Row>`, skipping the builder's compile-time checks.
     ///
@@ -246,7 +248,9 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
             .await
             .map_err(DrizzleError::from)
             .with_query(|| QueryContext::new(&sql_str, &params))?;
-        Ok(Rows::new(rows))
+        Ok(Rows::new(rows, sql_str, params.len(), |row| {
+            R::try_from(row).map_err(Into::into)
+        }))
     }
 
     /// Runs any SQL value inside the transaction and decodes its first row
@@ -353,16 +357,13 @@ impl<'tx, 'q, S, Schema, State, Table, Mk, Rw, Grouped>
     ///
     /// The call does not compile unless every column the query reads belongs to
     /// a table in its `FROM`/`JOIN` list, `R` matches the selection (with
-    /// `Option<T>` wherever a value can be `NULL`), and, with `GROUP BY`, each
-    /// column in a selected tuple is grouped or aggregated.
-    pub async fn all<R, Proof, AggProof>(self) -> drizzle_core::error::Result<Vec<R>>
+    /// `Option<T>` wherever a value can be `NULL`), and, with
+    /// `GROUP BY` or next to an aggregate, each plain column in a selected
+    /// tuple is grouped.
+    pub async fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
     where
         State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeSelectedRef<&'r ::turso::Row, R>
-            + drizzle_core::row::MarkerScopeValidFor<Proof>
-            + drizzle_core::row::StrictDecodeMarker
-            + drizzle_core::row::MarkerColumnCountValid<::turso::Row, Rw, R, Proof>,
-        Mk: drizzle_core::row::MarkerAggValidFor<Grouped, AggProof>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::turso::Row, Rw, R, Grouped, Proof>,
     {
         self.runner.savepoints.ensure_usable()?;
         let (sql_str, params) = self.builder.sql.build();
@@ -394,19 +395,20 @@ impl<'tx, 'q, S, Schema, State, Table, Mk, Rw, Grouped>
     /// Runs the query inside the transaction and returns its rows, decoded into
     /// the row type the query infers from its selection.
     ///
-    /// Rows are fetched lazily as you call `next().await`. Unlike
-    /// [`all`](Self::all), this method does not check scope or grouping at
-    /// compile time.
+    /// Rows are fetched lazily as you call `next().await`.
     ///
     /// # Errors
     ///
     /// Returns an error when turso cannot prepare or run the query. Decoding
     /// errors surface per row.
-    pub async fn rows(self) -> drizzle_core::error::Result<Rows<Rw>>
+    ///
+    /// # Compile-time checks
+    ///
+    /// The same scope and grouping checks as [`all`](Self::all).
+    pub async fn rows<Proof>(self) -> drizzle_core::error::Result<Rows<Rw>>
     where
         State: builder::ExecutableState,
-        Rw: for<'r> TryFrom<&'r Row>,
-        for<'r> <Rw as TryFrom<&'r Row>>::Error: Into<DrizzleError>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::turso::Row, Rw, Rw, Grouped, Proof>,
     {
         self.runner.savepoints.ensure_usable()?;
         let (sql_str, params) = self.builder.sql.build();
@@ -421,7 +423,9 @@ impl<'tx, 'q, S, Schema, State, Table, Mk, Rw, Grouped>
             .await
             .map_err(DrizzleError::from)
             .with_query(|| QueryContext::new(&sql_str, &params))?;
-        Ok(Rows::new(rows))
+        Ok(Rows::new(rows, sql_str, params.len(), |row| {
+            <Mk as drizzle_core::row::DecodeSelectedRef<&::turso::Row, Rw>>::decode(row)
+        }))
     }
 
     /// Runs the query inside the transaction and decodes its first row into
@@ -441,17 +445,13 @@ impl<'tx, 'q, S, Schema, State, Table, Mk, Rw, Grouped>
     /// # Compile-time checks
     ///
     /// The same checks as [`all`](Self::all).
-    pub async fn get<R, Proof, AggProof>(
+    pub async fn get<R, Proof>(
         self,
     ) -> drizzle_core::error::Result<drizzle_core::row::GetRow<Mk, Grouped, State, R>>
     where
         Mk: drizzle_core::row::QueryRows<Grouped, State>,
         State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeSelectedRef<&'r ::turso::Row, R>
-            + drizzle_core::row::MarkerScopeValidFor<Proof>
-            + drizzle_core::row::StrictDecodeMarker
-            + drizzle_core::row::MarkerColumnCountValid<::turso::Row, Rw, R, Proof>,
-        Mk: drizzle_core::row::MarkerAggValidFor<Grouped, AggProof>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::turso::Row, Rw, R, Grouped, Proof>,
     {
         self.runner.savepoints.ensure_usable()?;
         let (sql_str, params) = self.builder.sql.build();
@@ -489,11 +489,7 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
     where
         T: drizzle_core::query::QueryTable,
     {
-        common::DrizzleQueryBuilder {
-            runner: self,
-            builder: drizzle_core::query::QueryBuilder::new(),
-            _schema: std::marker::PhantomData,
-        }
+        common::DrizzleQueryBuilder::new(self)
     }
 }
 
@@ -502,176 +498,20 @@ impl<Schema> common::RelationalPreparedDriver for &Transaction<'_, Schema> {
     type PreparedDriver = ::turso::Connection;
 }
 
-// AllColumns: read base from individual row columns via TryFrom<Row>
 #[cfg(feature = "query")]
-impl<'db, 'a, 'conn, Schema, T, Rels, Cl>
-    common::DrizzleQueryBuilder<
-        'db,
-        'a,
-        &'db Transaction<'conn, Schema>,
-        Schema,
-        T,
-        Rels,
-        drizzle_core::query::AllColumns,
-        Cl,
-    >
-{
-    /// Runs the relational query and returns every root row with its loaded
-    /// relations.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails or a row cannot be decoded.
-    pub async fn find_many(
-        self,
-    ) -> drizzle_core::error::Result<
-        Vec<
-            <Rels as drizzle_core::query::BuildRow<
-                <T as drizzle_core::query::QueryTable>::Select,
-            >>::Row,
-        >,
-    >
-    where
-        T: drizzle_core::query::QueryTable,
-        <T as drizzle_core::query::QueryTable>::Select: for<'r> TryFrom<&'r ::turso::Row>,
-        for<'r> <<T as drizzle_core::query::QueryTable>::Select as TryFrom<&'r ::turso::Row>>::Error:
-            Into<drizzle_core::error::DrizzleError>,
-        Rels: drizzle_core::query::BuildRow<<T as drizzle_core::query::QueryTable>::Select>
-            + drizzle_core::query::RenderRelations<'a, SQLiteValue<'a>>,
-        <Rels as drizzle_core::query::BuildStore>::Store: drizzle_core::query::DeserializeStore,
-    {
-        self.runner.savepoints.ensure_usable()?;
-        crate::builder::sqlite::turso::relational_find_many(self.runner.inner(), self.builder).await
+impl<Schema> Transaction<'_, Schema> {
+    /// Runs a rendered relational query and maps its rows through `decode`.
+    pub(crate) async fn load_relational<R>(
+        &self,
+        query: drizzle_core::sql::SQL<'_, SQLiteValue<'_>>,
+        decode: impl FnMut(&Row) -> drizzle_core::error::Result<R>,
+    ) -> drizzle_core::error::Result<Vec<R>> {
+        self.savepoints.ensure_usable()?;
+        crate::builder::sqlite::turso::load_relational(&self.tx, &query, decode).await
     }
 }
 
-// AllColumns find_first: requires no LIMIT set yet (internally adds LIMIT 1)
 #[cfg(feature = "query")]
-impl<'db, 'a, 'conn, Schema, T, Rels, W, Ord>
-    common::DrizzleQueryBuilder<
-        'db,
-        'a,
-        &'db Transaction<'conn, Schema>,
-        Schema,
-        T,
-        Rels,
-        drizzle_core::query::AllColumns,
-        drizzle_core::query::Clauses<W, Ord, drizzle_core::query::NoLimit>,
-    >
-{
-    /// Runs the relational query with `LIMIT 1` and returns the first root row,
-    /// or `None` when nothing matches.
-    ///
-    /// Available only while no `.limit(..)` is set.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails or the row cannot be decoded.
-    pub async fn find_first(
-        self,
-    ) -> drizzle_core::error::Result<
-        Option<
-            <Rels as drizzle_core::query::BuildRow<
-                <T as drizzle_core::query::QueryTable>::Select,
-            >>::Row,
-        >,
-    >
-    where
-        T: drizzle_core::query::QueryTable,
-        <T as drizzle_core::query::QueryTable>::Select: for<'r> TryFrom<&'r ::turso::Row>,
-        for<'r> <<T as drizzle_core::query::QueryTable>::Select as TryFrom<&'r ::turso::Row>>::Error:
-            Into<drizzle_core::error::DrizzleError>,
-        Rels: drizzle_core::query::BuildRow<<T as drizzle_core::query::QueryTable>::Select>
-            + drizzle_core::query::RenderRelations<'a, SQLiteValue<'a>>,
-        <Rels as drizzle_core::query::BuildStore>::Store: drizzle_core::query::DeserializeStore,
-    {
-        Ok(self.limit(1).find_many().await?.into_iter().next())
-    }
-}
-
-// PartialColumns: read base from a single JSON "__base" column via FromJsonObject
-#[cfg(feature = "query")]
-impl<'db, 'a, 'conn, Schema, T, Rels, Cl>
-    common::DrizzleQueryBuilder<
-        'db,
-        'a,
-        &'db Transaction<'conn, Schema>,
-        Schema,
-        T,
-        Rels,
-        drizzle_core::query::PartialColumns,
-        Cl,
-    >
-{
-    /// Runs the relational query and returns every root row with its loaded
-    /// relations, in the table's `PartialSelect*` shape.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails or a row cannot be decoded.
-    pub async fn find_many(
-        self,
-    ) -> drizzle_core::error::Result<
-        Vec<
-            <Rels as drizzle_core::query::BuildRow<
-                <T as drizzle_core::query::QueryTable>::PartialSelect,
-            >>::Row,
-        >,
-    >
-    where
-        T: drizzle_core::query::QueryTable,
-        <T as drizzle_core::query::QueryTable>::PartialSelect: drizzle_core::query::FromJsonObject,
-        Rels: drizzle_core::query::BuildRow<<T as drizzle_core::query::QueryTable>::PartialSelect>
-            + drizzle_core::query::RenderRelations<'a, SQLiteValue<'a>>,
-        <Rels as drizzle_core::query::BuildStore>::Store: drizzle_core::query::DeserializeStore,
-    {
-        self.runner.savepoints.ensure_usable()?;
-        crate::builder::sqlite::turso::relational_find_many_partial(
-            self.runner.inner(),
-            self.builder,
-        )
-        .await
-    }
-}
-
-// PartialColumns find_first: requires no LIMIT set yet
-#[cfg(feature = "query")]
-impl<'db, 'a, 'conn, Schema, T, Rels, W, Ord>
-    common::DrizzleQueryBuilder<
-        'db,
-        'a,
-        &'db Transaction<'conn, Schema>,
-        Schema,
-        T,
-        Rels,
-        drizzle_core::query::PartialColumns,
-        drizzle_core::query::Clauses<W, Ord, drizzle_core::query::NoLimit>,
-    >
-{
-    /// Runs the relational query with `LIMIT 1` and returns the first root row,
-    /// or `None` when nothing matches.
-    ///
-    /// Available only while no `.limit(..)` is set.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails or the row cannot be decoded.
-    pub async fn find_first(
-        self,
-    ) -> drizzle_core::error::Result<
-        Option<
-            <Rels as drizzle_core::query::BuildRow<
-                <T as drizzle_core::query::QueryTable>::PartialSelect,
-            >>::Row,
-        >,
-    >
-    where
-        T: drizzle_core::query::QueryTable,
-        <T as drizzle_core::query::QueryTable>::PartialSelect: drizzle_core::query::FromJsonObject,
-        Rels: drizzle_core::query::BuildRow<<T as drizzle_core::query::QueryTable>::PartialSelect>
-            + drizzle_core::query::RenderRelations<'a, SQLiteValue<'a>>,
-        <Rels as drizzle_core::query::BuildStore>::Store: drizzle_core::query::DeserializeStore,
-    {
-        Ok(self.limit(1).find_many().await?.into_iter().next())
-    }
+crate::builder::relational::relational_finders! {
+    async impl['conn, Schema] SQLiteValue<'q>, &'db Transaction<'conn, Schema>, for<'r> &'r Row
 }

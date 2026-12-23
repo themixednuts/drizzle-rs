@@ -5,7 +5,6 @@ pub mod column_definitions;
 pub mod context;
 mod ddl;
 pub mod drivers;
-mod errors;
 mod json;
 pub mod models;
 pub mod traits;

@@ -84,28 +84,6 @@ impl Dialect {
         }
     }
 
-    /// Returns the start of the table attribute used in generated code, such
-    /// as `"#[PostgresTable"`.
-    #[must_use]
-    pub const fn table_prefix(&self) -> &'static str {
-        match self {
-            Self::SQLite => "#[SQLiteTable",
-            Self::PostgreSQL => "#[PostgresTable",
-            Self::MySQL => "#[MySQLTable",
-        }
-    }
-
-    /// Returns the start of the index attribute used in generated code, such
-    /// as `"#[PostgresIndex"`.
-    #[must_use]
-    pub const fn index_prefix(&self) -> &'static str {
-        match self {
-            Self::SQLite => "#[SQLiteIndex",
-            Self::PostgreSQL => "#[PostgresIndex",
-            Self::MySQL => "#[MySQLIndex",
-        }
-    }
-
     /// Returns the schema derive attribute used in generated code, such as
     /// `"#[derive(PostgresSchema)]"`.
     #[must_use]

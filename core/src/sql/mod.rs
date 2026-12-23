@@ -435,29 +435,6 @@ impl<'a, V: SQLParam> SQL<'a, V> {
         self.push(Token::AS).push(SQLChunk::Ident(name.into()))
     }
 
-    /// Creates a comma-separated list of bound parameters: `?, ?, ?`.
-    #[inline]
-    pub fn param_list<I>(values: I) -> Self
-    where
-        I: IntoIterator,
-        I::Item: Into<Cow<'a, V>>,
-    {
-        let iter = values.into_iter();
-        let (lower, upper) = iter.size_hint();
-        let count = upper.unwrap_or(lower);
-        let mut chunks = SmallVec::with_capacity(count.saturating_mul(2).saturating_sub(1));
-        for (i, v) in iter.enumerate() {
-            if i > 0 {
-                chunks.push(SQLChunk::Token(Token::COMMA));
-            }
-            chunks.push(SQLChunk::Param(Param {
-                value: Some(v.into()),
-                placeholder: Self::POSITIONAL_PLACEHOLDER,
-            }));
-        }
-        SQL { chunks }
-    }
-
     /// Creates comma-separated assignments with bound values:
     /// `"col" = ?, "other" = ?`.
     #[inline]
@@ -885,13 +862,6 @@ impl<'a, V: SQLParam> SQL<'a, V> {
             }
             _ => {}
         }
-    }
-
-    /// Writes every column of `table` as `"table"."column"`, separated by
-    /// commas, or `"table".*` when the column list is unknown.
-    #[inline]
-    pub fn write_qualified_columns(buf: &mut impl core::fmt::Write, table: &TableSqlRef) {
-        Self::write_qualified_columns_as(buf, table, None);
     }
 
     #[inline]

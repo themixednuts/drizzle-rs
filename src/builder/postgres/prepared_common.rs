@@ -225,747 +225,121 @@ pub(crate) mod unnamed {
     }
 }
 
-macro_rules! postgres_prepared_sync_impl {
-    ($client:ty, $row:ty) => {
-        impl<'a, Marker, DecodedRow> PreparedStatement<'a, Marker, DecodedRow> {
-            /// Binds `params` and runs the statement, returning the number of rows it
-            /// changed.
-            ///
-            /// # Errors
-            ///
-            /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
-            /// statement's placeholders (missing, duplicated, or extra), or the
-            /// database error when the statement fails.
-            ///
-            /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
-            ///
-            /// # Panics
-            ///
-            /// In debug builds, panics when `N` differs from the number of placeholders.
-            pub fn execute<const N: usize>(
-                &self,
-                client: &mut $client,
-                params: [drizzle_core::param::ParamBind<'a, drizzle_postgres::values::PostgresValue<'a>>; N],
-            ) -> drizzle_core::error::Result<u64> {
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "sync.execute");
-                let (sql_str, bound_params) = self.inner.bind(params)?;
-                let (lower, upper) = bound_params.size_hint();
-                let mut params_vec: smallvec::SmallVec<
-                    [drizzle_postgres::values::PostgresValue<'a>; 8],
-                > = smallvec::SmallVec::with_capacity(upper.unwrap_or(lower));
-                {
-                    #[cfg(feature = "profiling")]
-                    drizzle_core::drizzle_profile_scope!(
-                        "postgres.prepared",
-                        "sync.execute.collect"
-                    );
-                    params_vec.extend(bound_params);
-                }
-                let params_refs: smallvec::SmallVec<[&drizzle_postgres::values::PostgresValue<'_>; 8]> =
-                    params_vec.iter().collect();
+/// Parameters of named (cached) statements, which every other handle runs.
+///
+/// A value whose binary form depends on its type declares that type, so the
+/// server never reads an `i32` as the `bigint` it would infer. The rest are
+/// left to the server.
+#[cfg(any(
+    feature = "postgres-sync",
+    feature = "tokio-postgres",
+    feature = "hyperdrive"
+))]
+pub(crate) mod named {
+    use std::sync::LazyLock;
 
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "sync.execute.db");
-                let context = || {
-                    drizzle_core::error::QueryContext::new(
-                        sql_str,
-                        &params_vec.iter().collect::<Vec<_>>(),
-                    )
-                };
-                let result = self.statement_cache.execute(client, sql_str, &params_refs);
-                result.with_query(context)
-            }
+    use drizzle_postgres::values::PostgresValue;
+    use smallvec::SmallVec;
 
-            /// Binds `params`, runs the query, and decodes every row into `T`.
+    #[cfg(feature = "postgres-sync")]
+    use super::postgres_sync_param_type as param_type;
+    #[cfg(not(feature = "postgres-sync"))]
+    use super::tokio_postgres_param_type as param_type;
+    #[cfg(feature = "postgres-sync")]
+    use postgres::types::{Kind, ToSql, Type};
+    #[cfg(not(feature = "postgres-sync"))]
+    use tokio_postgres::types::{Kind, ToSql, Type};
 
-            ///
+    /// Declared for a `NULL`. The server infers this type (OID 0) exactly as
+    /// it does `UNKNOWN`; keeping them apart tells [`serves`] that the
+    /// parameter fits a statement whatever type it has there.
+    static NULL: LazyLock<Type> =
+        LazyLock::new(|| Type::new("unspecified".into(), 0, Kind::Pseudo, "pg_catalog".into()));
 
-            /// # Errors
+    /// Each value's declared type, and the value to bind.
+    ///
+    /// The server infers the type of a `NULL`, an enum label and an array. In
+    /// a statement that has one of those it also infers the type of text,
+    /// whose bytes are the same for every text-like type.
+    pub(crate) fn params<'p>(
+        params: &[&'p PostgresValue<'_>],
+    ) -> (SmallVec<[Type; 8]>, SmallVec<[&'p (dyn ToSql + Sync); 8]>) {
+        let any_inferred = params.iter().any(|value| param_type(value).is_none());
+        let types = params
+            .iter()
+            .map(|value| match value {
+                PostgresValue::Null => NULL.clone(),
+                PostgresValue::Text(_) if any_inferred => Type::UNKNOWN,
+                value => param_type(value).unwrap_or(Type::UNKNOWN),
+            })
+            .collect();
+        let values = params
+            .iter()
+            .map(|&value| value as &(dyn ToSql + Sync))
+            .collect();
+        (types, values)
+    }
 
-            ///
+    /// Whether a statement prepared with the types `declared`, which the
+    /// server resolved to `resolved`, runs the same SQL text with parameters
+    /// of the types `wanted`.
+    ///
+    /// Without this, each combination of `NULL` and non-`NULL` columns in an
+    /// insert would prepare and cache a statement of its own.
+    pub(crate) fn serves(declared: &[Type], resolved: &[Type], wanted: &[Type]) -> bool {
+        let inferred = |ty: &Type| *ty == *NULL || *ty == Type::UNKNOWN;
+        declared.len() == wanted.len()
+            && resolved.len() == wanted.len()
+            && declared
+                .iter()
+                .zip(resolved)
+                .zip(wanted)
+                .all(|((declared, resolved), wanted)| {
+                    *wanted == *NULL
+                        || wanted == resolved
+                        || (*wanted == Type::UNKNOWN && inferred(declared))
+                })
+    }
 
-            /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
+    #[cfg(test)]
+    mod tests {
+        use super::*;
 
-            /// statement's placeholders (missing, duplicated, or extra), the database
+        #[test]
+        fn only_the_untyped_value_is_left_to_the_server() {
+            let (types, _) = params(&[
+                &PostgresValue::Null,
+                &PostgresValue::Integer(1),
+                &PostgresValue::Text("a".into()),
+                &PostgresValue::Array(Vec::new()),
+            ]);
+            assert_eq!(
+                types.as_slice(),
+                [NULL.clone(), Type::INT4, Type::UNKNOWN, Type::UNKNOWN]
+            );
 
-            /// error when the query fails, or a decode error when a row does not fit
-
-            /// `T`.
-
-            ///
-
-            /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
-
-            ///
-
-            /// # Panics
-
-            ///
-
-            /// In debug builds, panics when `N` differs from the number of placeholders.
-            pub fn all<T, const N: usize>(
-                &self,
-                client: &mut $client,
-                params: [drizzle_core::param::ParamBind<'a, drizzle_postgres::values::PostgresValue<'a>>; N],
-            ) -> drizzle_core::error::Result<Vec<T>>
-            where
-                for<'r> Marker: drizzle_core::row::DecodeSelectedRef<&'r $row, T>,
-            {
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "sync.all");
-                let (sql_str, bound_params) = self.inner.bind(params)?;
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "sync.all.collect");
-                let (lower, upper) = bound_params.size_hint();
-                let mut params_vec: smallvec::SmallVec<
-                    [drizzle_postgres::values::PostgresValue<'a>; 8],
-                > = smallvec::SmallVec::with_capacity(upper.unwrap_or(lower));
-                params_vec.extend(bound_params);
-                let params_refs: smallvec::SmallVec<[&drizzle_postgres::values::PostgresValue<'_>; 8]> =
-                    params_vec.iter().collect();
-
-                let context = || {
-                    drizzle_core::error::QueryContext::new(
-                        sql_str,
-                        &params_vec.iter().collect::<Vec<_>>(),
-                    )
-                };
-                let result = self.statement_cache.query(client, sql_str, &params_refs);
-                let rows = result.with_query(context)?;
-
-                let mut results = Vec::with_capacity(rows.len());
-                // Consume rows by value so each decoded row can be dropped immediately.
-                // Iterating by reference keeps the full row buffer live for the entire decode pass.
-                for row in rows {
-                    results.push(<Marker as drizzle_core::row::DecodeSelectedRef<
-                        &$row,
-                        T,
-                    >>::decode(&row)?);
-                }
-
-                Ok(results)
-            }
-
-            /// Binds `params`, runs the query, and decodes its single row into `T`.
-
-            ///
-
-            /// # Errors
-
-            ///
-
-            /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
-
-            /// statement's placeholders (missing, duplicated, or extra), an error
-
-            /// when the query returns several rows or fails, or
-
-            /// a decode error when the row does not fit `T`.
-
-            ///
-
-            /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
-
-            ///
-
-            /// # Panics
-
-            ///
-
-            /// In debug builds, panics when `N` differs from the number of placeholders.
-            pub fn get<T, const N: usize>(
-                &self,
-                client: &mut $client,
-                params: [drizzle_core::param::ParamBind<'a, drizzle_postgres::values::PostgresValue<'a>>; N],
-            ) -> drizzle_core::error::Result<Option<T>>
-            where
-                for<'r> Marker: drizzle_core::row::DecodeSelectedRef<&'r $row, T>,
-            {
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "sync.get");
-                let (sql_str, bound_params) = self.inner.bind(params)?;
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "sync.get.collect");
-                let (lower, upper) = bound_params.size_hint();
-                let mut params_vec: smallvec::SmallVec<
-                    [drizzle_postgres::values::PostgresValue<'a>; 8],
-                > = smallvec::SmallVec::with_capacity(upper.unwrap_or(lower));
-                params_vec.extend(bound_params);
-                let params_refs: smallvec::SmallVec<[&drizzle_postgres::values::PostgresValue<'_>; 8]> =
-                    params_vec.iter().collect();
-
-                let context = || {
-                    drizzle_core::error::QueryContext::new(
-                        sql_str,
-                        &params_vec.iter().collect::<Vec<_>>(),
-                    )
-                };
-                let result = self.statement_cache.query_opt(client, sql_str, &params_refs);
-                let row = result.with_query(context)?;
-                row.map(|row| <Marker as drizzle_core::row::DecodeSelectedRef<&$row, T>>::decode(&row)).transpose()
-            }
+            let (types, _) =
+                params(&[&PostgresValue::Integer(1), &PostgresValue::Text("a".into())]);
+            assert_eq!(types.as_slice(), [Type::INT4, Type::TEXT]);
         }
 
-        impl<Marker, DecodedRow> OwnedPreparedStatement<Marker, DecodedRow> {
-            /// Binds `params` and runs the statement, returning the number of rows it
-            /// changed.
-            ///
-            /// # Errors
-            ///
-            /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
-            /// statement's placeholders (missing, duplicated, or extra), or the
-            /// database error when the statement fails.
-            ///
-            /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
-            ///
-            /// # Panics
-            ///
-            /// In debug builds, panics when `N` differs from the number of placeholders.
-            pub fn execute<'a, const N: usize>(
-                &self,
-                client: &mut $client,
-                params: [drizzle_core::param::ParamBind<'a, drizzle_postgres::values::PostgresValue<'a>>; N],
-            ) -> drizzle_core::error::Result<u64> {
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "sync.owned_execute");
-                let (sql_str, bound_params) = self.inner.bind(params)?;
-                let (lower, upper) = bound_params.size_hint();
-                let mut params_vec: smallvec::SmallVec<
-                    [drizzle_postgres::values::PostgresValue<'_>; 8],
-                > = smallvec::SmallVec::with_capacity(upper.unwrap_or(lower));
-                {
-                    #[cfg(feature = "profiling")]
-                    drizzle_core::drizzle_profile_scope!(
-                        "postgres.prepared",
-                        "sync.owned_execute.collect"
-                    );
-                    params_vec
-                        .extend(bound_params.map(drizzle_postgres::values::PostgresValue::from));
-                }
-                let params_refs: smallvec::SmallVec<[&drizzle_postgres::values::PostgresValue<'_>; 8]> =
-                    params_vec.iter().collect();
+        #[test]
+        fn a_statement_serves_any_null_pattern_but_no_other_type() {
+            let resolved = [Type::INT8, Type::TEXT];
+            let null = NULL.clone();
 
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "sync.owned_execute.db");
-                let context = || {
-                    drizzle_core::error::QueryContext::new(
-                        sql_str,
-                        &params_vec.iter().collect::<Vec<_>>(),
-                    )
-                };
-                let result = self.statement_cache.execute(client, sql_str, &params_refs);
-                result.with_query(context)
-            }
+            assert!(serves(&resolved, &resolved, &[null.clone(), Type::TEXT]));
+            assert!(serves(&[null.clone(), Type::UNKNOWN], &resolved, &resolved));
+            assert!(serves(
+                &[null.clone(), null.clone()],
+                &resolved,
+                &[Type::INT8, Type::UNKNOWN]
+            ));
 
-            /// Binds `params`, runs the query, and decodes every row into `T`.
-
-            ///
-
-            /// # Errors
-
-            ///
-
-            /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
-
-            /// statement's placeholders (missing, duplicated, or extra), the database
-
-            /// error when the query fails, or a decode error when a row does not fit
-
-            /// `T`.
-
-            ///
-
-            /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
-
-            ///
-
-            /// # Panics
-
-            ///
-
-            /// In debug builds, panics when `N` differs from the number of placeholders.
-            pub fn all<'a, T, const N: usize>(
-                &self,
-                client: &mut $client,
-                params: [drizzle_core::param::ParamBind<'a, drizzle_postgres::values::PostgresValue<'a>>; N],
-            ) -> drizzle_core::error::Result<Vec<T>>
-            where
-                for<'r> Marker: drizzle_core::row::DecodeSelectedRef<&'r $row, T>,
-            {
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "sync.owned_all");
-                let (sql_str, bound_params) = self.inner.bind(params)?;
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "sync.owned_all.collect");
-                let (lower, upper) = bound_params.size_hint();
-                let mut params_vec: smallvec::SmallVec<
-                    [drizzle_postgres::values::PostgresValue<'_>; 8],
-                > = smallvec::SmallVec::with_capacity(upper.unwrap_or(lower));
-                params_vec.extend(bound_params.map(drizzle_postgres::values::PostgresValue::from));
-                let params_refs: smallvec::SmallVec<[&drizzle_postgres::values::PostgresValue<'_>; 8]> =
-                    params_vec.iter().collect();
-
-                let context = || {
-                    drizzle_core::error::QueryContext::new(
-                        sql_str,
-                        &params_vec.iter().collect::<Vec<_>>(),
-                    )
-                };
-                let result = self.statement_cache.query(client, sql_str, &params_refs);
-                let rows = result.with_query(context)?;
-
-                let mut results = Vec::with_capacity(rows.len());
-                // Consume rows by value so each decoded row can be dropped immediately.
-                // Iterating by reference keeps the full row buffer live for the entire decode pass.
-                for row in rows {
-                    results.push(<Marker as drizzle_core::row::DecodeSelectedRef<
-                        &$row,
-                        T,
-                    >>::decode(&row)?);
-                }
-
-                Ok(results)
-            }
-
-            /// Binds `params`, runs the query, and decodes its single row into `T`.
-
-            ///
-
-            /// # Errors
-
-            ///
-
-            /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
-
-            /// statement's placeholders (missing, duplicated, or extra), an error
-
-            /// when the query returns several rows or fails, or
-
-            /// a decode error when the row does not fit `T`.
-
-            ///
-
-            /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
-
-            ///
-
-            /// # Panics
-
-            ///
-
-            /// In debug builds, panics when `N` differs from the number of placeholders.
-            pub fn get<'a, T, const N: usize>(
-                &self,
-                client: &mut $client,
-                params: [drizzle_core::param::ParamBind<'a, drizzle_postgres::values::PostgresValue<'a>>; N],
-            ) -> drizzle_core::error::Result<Option<T>>
-            where
-                for<'r> Marker: drizzle_core::row::DecodeSelectedRef<&'r $row, T>,
-            {
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "sync.owned_get");
-                let (sql_str, bound_params) = self.inner.bind(params)?;
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "sync.owned_get.collect");
-                let (lower, upper) = bound_params.size_hint();
-                let mut params_vec: smallvec::SmallVec<
-                    [drizzle_postgres::values::PostgresValue<'_>; 8],
-                > = smallvec::SmallVec::with_capacity(upper.unwrap_or(lower));
-                params_vec.extend(bound_params.map(drizzle_postgres::values::PostgresValue::from));
-                let params_refs: smallvec::SmallVec<[&drizzle_postgres::values::PostgresValue<'_>; 8]> =
-                    params_vec.iter().collect();
-
-                let context = || {
-                    drizzle_core::error::QueryContext::new(
-                        sql_str,
-                        &params_vec.iter().collect::<Vec<_>>(),
-                    )
-                };
-                let result = self.statement_cache.query_opt(client, sql_str, &params_refs);
-                let row = result.with_query(context)?;
-                row.map(|row| <Marker as drizzle_core::row::DecodeSelectedRef<&$row, T>>::decode(&row)).transpose()
-            }
+            // An `i32` sent to a `bigint` parameter would be misread.
+            assert!(!serves(&resolved, &resolved, &[Type::INT4, Type::TEXT]));
+            // An enum label cannot stand in for a declared `bigint`.
+            assert!(!serves(&resolved, &resolved, &[Type::UNKNOWN, Type::TEXT]));
         }
-    };
+    }
 }
-
-macro_rules! postgres_prepared_async_impl {
-    ($client:ty, $row:ty) => {
-        impl<'a, Marker, DecodedRow> PreparedStatement<'a, Marker, DecodedRow> {
-            /// Binds `params` and runs the statement, returning the number of rows it
-            /// changed.
-            ///
-            /// # Errors
-            ///
-            /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
-            /// statement's placeholders (missing, duplicated, or extra), or the
-            /// database error when the statement fails.
-            ///
-            /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
-            ///
-            /// # Panics
-            ///
-            /// In debug builds, panics when `N` differs from the number of placeholders.
-            pub async fn execute<const N: usize>(
-                &self,
-                client: &$client,
-                params: [drizzle_core::param::ParamBind<'a, drizzle_postgres::values::PostgresValue<'a>>; N],
-            ) -> drizzle_core::error::Result<u64> {
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "async.execute");
-                let (sql_str, bound_params) = self.inner.bind(params)?;
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "async.execute.collect");
-                let (lower, upper) = bound_params.size_hint();
-                let mut params_vec: smallvec::SmallVec<
-                    [drizzle_postgres::values::PostgresValue<'a>; 8],
-                > = smallvec::SmallVec::with_capacity(upper.unwrap_or(lower));
-                params_vec.extend(bound_params);
-                let params_refs: smallvec::SmallVec<[&drizzle_postgres::values::PostgresValue<'_>; 8]> =
-                    params_vec.iter().collect();
-
-                let context = || {
-                    drizzle_core::error::QueryContext::new(
-                        sql_str,
-                        &params_vec.iter().collect::<Vec<_>>(),
-                    )
-                };
-                let result = self
-                    .statement_cache
-                    .execute(client, sql_str, &params_refs)
-                    .await;
-                result.with_query(context)
-            }
-
-            /// Binds `params`, runs the query, and decodes every row into `T`.
-
-            ///
-
-            /// # Errors
-
-            ///
-
-            /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
-
-            /// statement's placeholders (missing, duplicated, or extra), the database
-
-            /// error when the query fails, or a decode error when a row does not fit
-
-            /// `T`.
-
-            ///
-
-            /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
-
-            ///
-
-            /// # Panics
-
-            ///
-
-            /// In debug builds, panics when `N` differs from the number of placeholders.
-            pub async fn all<T, const N: usize>(
-                &self,
-                client: &$client,
-                params: [drizzle_core::param::ParamBind<'a, drizzle_postgres::values::PostgresValue<'a>>; N],
-            ) -> drizzle_core::error::Result<Vec<T>>
-            where
-                for<'r> Marker: drizzle_core::row::DecodeSelectedRef<&'r $row, T>,
-            {
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "async.all");
-                let (sql_str, bound_params) = self.inner.bind(params)?;
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "async.all.collect");
-                let (lower, upper) = bound_params.size_hint();
-                let mut params_vec: smallvec::SmallVec<
-                    [drizzle_postgres::values::PostgresValue<'a>; 8],
-                > = smallvec::SmallVec::with_capacity(upper.unwrap_or(lower));
-                params_vec.extend(bound_params);
-                let params_refs: smallvec::SmallVec<[&drizzle_postgres::values::PostgresValue<'_>; 8]> =
-                    params_vec.iter().collect();
-
-                let context = || {
-                    drizzle_core::error::QueryContext::new(
-                        sql_str,
-                        &params_vec.iter().collect::<Vec<_>>(),
-                    )
-                };
-                let result = self
-                    .statement_cache
-                    .query(client, sql_str, &params_refs)
-                    .await;
-                let rows = result.with_query(context)?;
-
-                let mut results = Vec::with_capacity(rows.len());
-                // Consume rows by value so each decoded row can be dropped immediately.
-                // Iterating by reference keeps the full row buffer live for the entire decode pass.
-                for row in rows {
-                    results.push(<Marker as drizzle_core::row::DecodeSelectedRef<
-                        &$row,
-                        T,
-                    >>::decode(&row)?);
-                }
-
-                Ok(results)
-            }
-
-            /// Binds `params`, runs the query, and decodes its single row into `T`.
-
-            ///
-
-            /// # Errors
-
-            ///
-
-            /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
-
-            /// statement's placeholders (missing, duplicated, or extra), an error
-
-            /// when the query returns several rows or fails, or
-
-            /// a decode error when the row does not fit `T`.
-
-            ///
-
-            /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
-
-            ///
-
-            /// # Panics
-
-            ///
-
-            /// In debug builds, panics when `N` differs from the number of placeholders.
-            pub async fn get<T, const N: usize>(
-                &self,
-                client: &$client,
-                params: [drizzle_core::param::ParamBind<'a, drizzle_postgres::values::PostgresValue<'a>>; N],
-            ) -> drizzle_core::error::Result<Option<T>>
-            where
-                for<'r> Marker: drizzle_core::row::DecodeSelectedRef<&'r $row, T>,
-            {
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "async.get");
-                let (sql_str, bound_params) = self.inner.bind(params)?;
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "async.get.collect");
-                let (lower, upper) = bound_params.size_hint();
-                let mut params_vec: smallvec::SmallVec<
-                    [drizzle_postgres::values::PostgresValue<'a>; 8],
-                > = smallvec::SmallVec::with_capacity(upper.unwrap_or(lower));
-                params_vec.extend(bound_params);
-                let params_refs: smallvec::SmallVec<[&drizzle_postgres::values::PostgresValue<'_>; 8]> =
-                    params_vec.iter().collect();
-
-                let context = || {
-                    drizzle_core::error::QueryContext::new(
-                        sql_str,
-                        &params_vec.iter().collect::<Vec<_>>(),
-                    )
-                };
-                let result = self
-                    .statement_cache
-                    .query_opt(client, sql_str, &params_refs)
-                    .await;
-                let row = result.with_query(context)?;
-                row.map(|row| <Marker as drizzle_core::row::DecodeSelectedRef<&$row, T>>::decode(&row)).transpose()
-            }
-        }
-
-        impl<Marker, DecodedRow> OwnedPreparedStatement<Marker, DecodedRow> {
-            /// Binds `params` and runs the statement, returning the number of rows it
-            /// changed.
-            ///
-            /// # Errors
-            ///
-            /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
-            /// statement's placeholders (missing, duplicated, or extra), or the
-            /// database error when the statement fails.
-            ///
-            /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
-            ///
-            /// # Panics
-            ///
-            /// In debug builds, panics when `N` differs from the number of placeholders.
-            pub async fn execute<'a, const N: usize>(
-                &self,
-                client: &$client,
-                params: [drizzle_core::param::ParamBind<'a, drizzle_postgres::values::PostgresValue<'a>>; N],
-            ) -> drizzle_core::error::Result<u64> {
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "async.owned_execute");
-                let (sql_str, bound_params) = self.inner.bind(params)?;
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!(
-                    "postgres.prepared",
-                    "async.owned_execute.collect"
-                );
-                let (lower, upper) = bound_params.size_hint();
-                let mut params_vec: smallvec::SmallVec<
-                    [drizzle_postgres::values::PostgresValue<'_>; 8],
-                > = smallvec::SmallVec::with_capacity(upper.unwrap_or(lower));
-                params_vec.extend(bound_params.map(drizzle_postgres::values::PostgresValue::from));
-                let params_refs: smallvec::SmallVec<[&drizzle_postgres::values::PostgresValue<'_>; 8]> =
-                    params_vec.iter().collect();
-
-                let context = || {
-                    drizzle_core::error::QueryContext::new(
-                        sql_str,
-                        &params_vec.iter().collect::<Vec<_>>(),
-                    )
-                };
-                let result = self
-                    .statement_cache
-                    .execute(client, sql_str, &params_refs)
-                    .await;
-                result.with_query(context)
-            }
-
-            /// Binds `params`, runs the query, and decodes every row into `T`.
-
-            ///
-
-            /// # Errors
-
-            ///
-
-            /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
-
-            /// statement's placeholders (missing, duplicated, or extra), the database
-
-            /// error when the query fails, or a decode error when a row does not fit
-
-            /// `T`.
-
-            ///
-
-            /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
-
-            ///
-
-            /// # Panics
-
-            ///
-
-            /// In debug builds, panics when `N` differs from the number of placeholders.
-            pub async fn all<'a, T, const N: usize>(
-                &self,
-                client: &$client,
-                params: [drizzle_core::param::ParamBind<'a, drizzle_postgres::values::PostgresValue<'a>>; N],
-            ) -> drizzle_core::error::Result<Vec<T>>
-            where
-                for<'r> Marker: drizzle_core::row::DecodeSelectedRef<&'r $row, T>,
-            {
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "async.owned_all");
-                let (sql_str, bound_params) = self.inner.bind(params)?;
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!(
-                    "postgres.prepared",
-                    "async.owned_all.collect"
-                );
-                let (lower, upper) = bound_params.size_hint();
-                let mut params_vec: smallvec::SmallVec<
-                    [drizzle_postgres::values::PostgresValue<'_>; 8],
-                > = smallvec::SmallVec::with_capacity(upper.unwrap_or(lower));
-                params_vec.extend(bound_params.map(drizzle_postgres::values::PostgresValue::from));
-                let params_refs: smallvec::SmallVec<[&drizzle_postgres::values::PostgresValue<'_>; 8]> =
-                    params_vec.iter().collect();
-
-                let context = || {
-                    drizzle_core::error::QueryContext::new(
-                        sql_str,
-                        &params_vec.iter().collect::<Vec<_>>(),
-                    )
-                };
-                let result = self
-                    .statement_cache
-                    .query(client, sql_str, &params_refs)
-                    .await;
-                let rows = result.with_query(context)?;
-
-                let mut results = Vec::with_capacity(rows.len());
-                // Consume rows by value so each decoded row can be dropped immediately.
-                // Iterating by reference keeps the full row buffer live for the entire decode pass.
-                for row in rows {
-                    results.push(<Marker as drizzle_core::row::DecodeSelectedRef<
-                        &$row,
-                        T,
-                    >>::decode(&row)?);
-                }
-
-                Ok(results)
-            }
-
-            /// Binds `params`, runs the query, and decodes its single row into `T`.
-
-            ///
-
-            /// # Errors
-
-            ///
-
-            /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
-
-            /// statement's placeholders (missing, duplicated, or extra), an error
-
-            /// when the query returns several rows or fails, or
-
-            /// a decode error when the row does not fit `T`.
-
-            ///
-
-            /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
-
-            ///
-
-            /// # Panics
-
-            ///
-
-            /// In debug builds, panics when `N` differs from the number of placeholders.
-            pub async fn get<'a, T, const N: usize>(
-                &self,
-                client: &$client,
-                params: [drizzle_core::param::ParamBind<'a, drizzle_postgres::values::PostgresValue<'a>>; N],
-            ) -> drizzle_core::error::Result<Option<T>>
-            where
-                for<'r> Marker: drizzle_core::row::DecodeSelectedRef<&'r $row, T>,
-            {
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!("postgres.prepared", "async.owned_get");
-                let (sql_str, bound_params) = self.inner.bind(params)?;
-                #[cfg(feature = "profiling")]
-                drizzle_core::drizzle_profile_scope!(
-                    "postgres.prepared",
-                    "async.owned_get.collect"
-                );
-                let (lower, upper) = bound_params.size_hint();
-                let mut params_vec: smallvec::SmallVec<
-                    [drizzle_postgres::values::PostgresValue<'_>; 8],
-                > = smallvec::SmallVec::with_capacity(upper.unwrap_or(lower));
-                params_vec.extend(bound_params.map(drizzle_postgres::values::PostgresValue::from));
-                let params_refs: smallvec::SmallVec<[&drizzle_postgres::values::PostgresValue<'_>; 8]> =
-                    params_vec.iter().collect();
-
-                let context = || {
-                    drizzle_core::error::QueryContext::new(
-                        sql_str,
-                        &params_vec.iter().collect::<Vec<_>>(),
-                    )
-                };
-                let result = self
-                    .statement_cache
-                    .query_opt(client, sql_str, &params_refs)
-                    .await;
-                let row = result.with_query(context)?;
-                row.map(|row| <Marker as drizzle_core::row::DecodeSelectedRef<&$row, T>>::decode(&row)).transpose()
-            }
-        }
-    };
-}
-
-pub(crate) use postgres_prepared_async_impl;
-pub(crate) use postgres_prepared_sync_impl;

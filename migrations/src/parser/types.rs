@@ -775,24 +775,6 @@ impl ParseResult {
         self.policies.get(&entity_key(dialect, name))
     }
 
-    /// Get all tables for a specific dialect
-    pub fn tables_for_dialect(&self, dialect: Dialect) -> impl Iterator<Item = &ParsedTable> {
-        let prefix = format!("{}:", dialect_key(dialect));
-        self.tables
-            .iter()
-            .filter(move |(k, _)| k.starts_with(&prefix))
-            .map(|(_, v)| v)
-    }
-
-    /// Get all indexes for a specific dialect
-    pub fn indexes_for_dialect(&self, dialect: Dialect) -> impl Iterator<Item = &ParsedIndex> {
-        let prefix = format!("{}:", dialect_key(dialect));
-        self.indexes
-            .iter()
-            .filter(move |(k, _)| k.starts_with(&prefix))
-            .map(|(_, v)| v)
-    }
-
     /// Get all table names (without dialect prefix)
     #[must_use]
     pub fn table_names(&self) -> Vec<&str> {

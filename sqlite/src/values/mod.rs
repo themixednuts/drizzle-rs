@@ -236,6 +236,11 @@ impl SQLParam for SQLiteValue<'_> {
     const DIALECT: Dialect = Dialect::SQLite;
     type DialectMarker = drizzle_core::dialect::SQLiteDialect;
 
+    #[cfg(feature = "uuid")]
+    fn uuid_text(value: &uuid::Uuid) -> Option<Self> {
+        Some(SQLiteValue::Text(value.to_string().into()))
+    }
+
     fn write_literal(&self, buf: &mut String) -> bool {
         use core::fmt::Write;
         match self {

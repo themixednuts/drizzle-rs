@@ -829,6 +829,10 @@ impl<C> super::ExprSources for Excluded<C> {
     type Sources = ();
 }
 
+impl<C> super::HasAggStatus for Excluded<C> {
+    type Status = super::AllScalar;
+}
+
 impl<'a, V, C> Expr<'a, V> for Excluded<C>
 where
     V: SQLParam + 'a,

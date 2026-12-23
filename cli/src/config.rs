@@ -749,7 +749,7 @@ impl PostgresSslMode {
 
 /// Connection settings for the PostgreSQL drivers, built by
 /// [`PostgresCreds::connection_config`].
-#[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
+#[cfg(feature = "tokio-postgres")]
 pub struct PostgresConnectionConfig {
     /// Connection settings for `tokio-postgres` / `postgres`.
     pub config: tokio_postgres::Config,
@@ -757,7 +757,7 @@ pub struct PostgresConnectionConfig {
     pub ssl: PostgresSslMode,
 }
 
-#[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
+#[cfg(feature = "tokio-postgres")]
 impl PostgresCreds {
     /// Builds driver connection settings from these credentials.
     ///
@@ -2096,7 +2096,7 @@ mod tests {
         assert!(url_error.to_string().contains("must start with mysql://"));
     }
 
-    #[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
+    #[cfg(feature = "tokio-postgres")]
     #[test]
     fn postgres_host_credentials_are_structured_without_url_encoding() {
         let credentials = PostgresCreds::Host {

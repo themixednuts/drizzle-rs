@@ -353,7 +353,7 @@
     clippy::single_component_path_imports
 )]
 
-#[cfg(all(not(feature = "std"), feature = "alloc"))]
+#[cfg(any(feature = "std", feature = "alloc"))]
 extern crate alloc;
 
 #[macro_use]
@@ -368,7 +368,7 @@ mod transaction;
 #[doc(hidden)]
 pub(crate) use drizzle_builder_join_impl;
 #[doc(hidden)]
-pub(crate) use drizzle_pg_builder_join_impl;
+pub(crate) use drizzle_builder_lateral_join_impl;
 #[doc(hidden)]
 pub(crate) use drizzle_pg_builder_join_using_impl;
 
@@ -686,7 +686,7 @@ pub mod postgres {
     #[doc(inline)]
     pub use drizzle_postgres::{
         AccessMode, IsolationLevel, SnapshotId, TransactionConfig, attrs, builder, common, expr,
-        helpers, traits, transaction, types, values,
+        helpers, setting, traits, transaction, types, values,
     };
 
     #[cfg(any(
@@ -843,7 +843,7 @@ pub mod mysql {
     pub use drizzle_mysql::{
         AccessMode, IndexKeyPart, IndexOrder, IsolationLevel, MySQLDialect, MySQLMutationResult,
         ParamBind, TransactionConfig, ViewAlgorithm, ViewCheckOption, ViewSqlSecurity, attrs,
-        builder, common, driver, helpers, index, traits, transaction, types, values,
+        builder, common, driver, helpers, index, traits, transaction, types, values, variable,
     };
 
     /// Blocking adapter backed by the `mysql` crate.

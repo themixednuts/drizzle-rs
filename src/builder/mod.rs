@@ -1,3 +1,23 @@
+#[cfg(all(
+    feature = "query",
+    any(feature = "sqlite", feature = "postgres", feature = "mysql")
+))]
+pub(crate) mod relational;
+
+#[cfg(any(
+    feature = "rusqlite",
+    feature = "libsql",
+    feature = "turso",
+    feature = "d1",
+    feature = "durable",
+    feature = "postgres-sync",
+    feature = "tokio-postgres",
+    feature = "hyperdrive",
+    feature = "mysql-sync",
+    feature = "mysql-async"
+))]
+pub mod prepared;
+
 #[cfg(feature = "sqlite")]
 #[macro_use]
 pub mod sqlite;
@@ -57,19 +77,6 @@ pub(crate) fn refuse_data_loss(
     ))
 }
 
-/// Maps a relational query runner to the detached prepared-query driver marker.
-///
-/// Each dialect implements it for `&Drizzle<Conn, _>` (mapping to `Conn`) and
-/// for its transaction references (mapping to that driver's connection type),
-/// so a query prepared inside a transaction produces the same prepared query,
-/// with the same SQL shape and executors, as one prepared on the database
-/// handle.
-#[cfg(feature = "query")]
-pub trait RelationalPreparedDriver {
-    /// Connection type the prepared query will execute against.
-    type PreparedDriver;
-}
-
 /// Implements `.prepare()` on a driver's `DrizzleBuilder` alias.
 ///
 /// Expects `DrizzleBuilder`, `QueryBuilder`, `builder`, `prepare_render`,
@@ -78,7 +85,7 @@ pub trait RelationalPreparedDriver {
 #[macro_export]
 macro_rules! drizzle_prepare_impl {
     () => {
-        impl<'a: 'b, 'b, S, Schema, State, Table, Mk, Rw, Grouped>
+        impl<'a, 'b, S, Schema, State, Table, Mk, Rw, Grouped>
             DrizzleBuilder<'a, S, QueryBuilder<'b, Schema, State, Table, Mk, Rw, Grouped>, State>
         {
             /// Renders this query once into a reusable prepared statement.
@@ -95,7 +102,7 @@ macro_rules! drizzle_prepare_impl {
             /// prepare there. Reach for it to bind by name, or to move SQL
             /// rendering out of a hot loop.
             #[inline]
-            pub fn prepare(self) -> prepared::PreparedStatement<'b, Mk, Rw>
+            pub fn prepare(self) -> prepared::PreparedStatement<'b, Mk, Rw, Grouped>
             where
                 State: builder::ExecutableState,
             {
@@ -117,7 +124,7 @@ macro_rules! drizzle_prepare_impl {
 #[macro_export]
 macro_rules! drizzle_tx_prepare_impl {
     ($($conn:lifetime)?) => {
-        impl<'a: 'b, 'b, $($conn,)? Schema, State, Table, Mk, Rw, Grouped>
+        impl<'a, 'b, $($conn,)? Schema, State, Table, Mk, Rw, Grouped>
             TransactionBuilder<
                 'a,
                 $($conn,)?
@@ -141,7 +148,7 @@ macro_rules! drizzle_tx_prepare_impl {
             /// connection after the transaction ends; inside the transaction,
             /// use the builder's own `.execute()`/`.all()`/`.get()` instead.
             #[inline]
-            pub fn prepare(self) -> prepared::PreparedStatement<'b, Mk, Rw>
+            pub fn prepare(self) -> prepared::PreparedStatement<'b, Mk, Rw, Grouped>
             where
                 State: builder::ExecutableState,
             {

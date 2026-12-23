@@ -33,12 +33,13 @@ error[E0277]: selected column decodes as `drizzle::core::MaybeNull<u64>`, but th
    = note: 1 redundant requirement hidden
    = note: required for `Cons<u64, Cons<drizzle::core::MaybeNull<u64>, Nil>>` to implement `for<'row> drizzle_core::row::TypeListCompatible<MySQLRow<'row, Row>, Cons<u64, Cons<u64, Nil>>>`
    = note: required for `Scoped<SelectCols<(users::Id, ColumnBinOp<posts::Id, u64, drizzle::core::types::AddOp, MySQLDialect, drizzle::mysql::types::BigIntUnsigned, drizzle::core::expr::NonNull>)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::expr::NonNull, Src<Posts>), (drizzle::core::expr::NonNull, Src<Users>))>)>` to implement `for<'row> MarkerColumnCountValid<MySQLRow<'row, Row>, (u64, u64), (u64, u64), ((((), ()), (((), ScopeFound), ((), ScopeFound))), (ScopeFound, ((ScopeFound, ()), ())))>`
+   = note: required for `Scoped<SelectCols<(users::Id, ColumnBinOp<posts::Id, u64, drizzle::core::types::AddOp, MySQLDialect, drizzle::mysql::types::BigIntUnsigned, drizzle::core::expr::NonNull>)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::expr::NonNull, Src<Posts>), (drizzle::core::expr::NonNull, Src<Users>))>)>` to implement `for<'row> drizzle_core::row::DecodeQuery<&'row MySQLRow<'row, Row>, (u64, u64), (u64, u64), (), (((((), ()), (((), ScopeFound), ((), ScopeFound))), (ScopeFound, ((ScopeFound, ()), ()))), ())>`
 note: required by a bound in `drizzle::builder::mysql::mysql_sync::<impl drizzle::builder::mysql::common::DrizzleBuilder<'db, &'db mut Drizzle<Connection, Schema>, Schema, QueryBuilder<'q, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
   --> src/builder/mysql/mysql_sync/mod.rs
    |
    | impl<'db, 'q, Connection, Schema, State, Table, Mk, Rw, Grouped>
 ...
-   |     pub fn all<R, ScopeProof, AggProof>(self) -> Result<Vec<R>>
+   |     pub fn all<R, Proof>(self) -> Result<Vec<R>>
 ...
-   |             + MarkerColumnCountValid<MySQLRow<'row, Row>, Rw, R, ScopeProof>,
-   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::mysql::mysql_sync::<impl DrizzleBuilder<'db, &mut Drizzle<Connection, Schema>, Schema, QueryBuilder<'q, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |         for<'row> Mk: DecodeQuery<&'row MySQLRow<'row, Row>, Rw, R, Grouped, Proof>,
+   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::mysql::mysql_sync::<impl DrizzleBuilder<'db, &mut Drizzle<Connection, Schema>, Schema, QueryBuilder<'q, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`

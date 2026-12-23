@@ -37,15 +37,6 @@ impl OpclassDef {
         }
     }
 
-    /// Mark as default operator class
-    #[must_use]
-    pub const fn default_opclass(self) -> Self {
-        Self {
-            default: true,
-            ..self
-        }
-    }
-
     /// Converts to the runtime [`Opclass`].
     #[must_use]
     pub const fn into_opclass(self) -> Opclass {

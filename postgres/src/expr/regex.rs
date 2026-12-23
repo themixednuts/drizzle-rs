@@ -1,9 +1,9 @@
 //! `PostgreSQL` POSIX regular expression operators. Documented in [`crate::expr`].
 
 use crate::values::PostgresValue;
-use drizzle_core::expr::{Expr, NonNull, SQLExpr};
+use drizzle_core::expr::{Expr, NonNull, SQLExpr, raw_operator_sql};
 use drizzle_core::scope::Arg;
-use drizzle_core::sql::{SQL, SQLChunk};
+use drizzle_core::sql::SQL;
 use drizzle_types::postgres::types::Boolean;
 
 /// Tests whether text matches a regular expression, case-sensitively (`~`).
@@ -32,11 +32,11 @@ where
     E: Expr<'a, PostgresValue<'a>>,
     E::SQLType: drizzle_types::Textual,
 {
-    SQLExpr::new(
-        expr.to_sql()
-            .push(SQLChunk::Raw("~".into()))
-            .append(SQL::param(PostgresValue::Text(pattern.into()))),
-    )
+    SQLExpr::new(raw_operator_sql(
+        expr.to_sql(),
+        "~",
+        SQL::param(PostgresValue::Text(pattern.into())),
+    ))
 }
 
 /// Tests whether text matches a regular expression, ignoring case (`~*`).
@@ -65,11 +65,11 @@ where
     E: Expr<'a, PostgresValue<'a>>,
     E::SQLType: drizzle_types::Textual,
 {
-    SQLExpr::new(
-        expr.to_sql()
-            .push(SQLChunk::Raw("~*".into()))
-            .append(SQL::param(PostgresValue::Text(pattern.into()))),
-    )
+    SQLExpr::new(raw_operator_sql(
+        expr.to_sql(),
+        "~*",
+        SQL::param(PostgresValue::Text(pattern.into())),
+    ))
 }
 
 /// Tests whether text does not match a regular expression, case-sensitively (`!~`).
@@ -98,11 +98,11 @@ where
     E: Expr<'a, PostgresValue<'a>>,
     E::SQLType: drizzle_types::Textual,
 {
-    SQLExpr::new(
-        expr.to_sql()
-            .push(SQLChunk::Raw("!~".into()))
-            .append(SQL::param(PostgresValue::Text(pattern.into()))),
-    )
+    SQLExpr::new(raw_operator_sql(
+        expr.to_sql(),
+        "!~",
+        SQL::param(PostgresValue::Text(pattern.into())),
+    ))
 }
 
 /// Tests whether text does not match a regular expression, ignoring case (`!~*`).
@@ -131,11 +131,11 @@ where
     E: Expr<'a, PostgresValue<'a>>,
     E::SQLType: drizzle_types::Textual,
 {
-    SQLExpr::new(
-        expr.to_sql()
-            .push(SQLChunk::Raw("!~*".into()))
-            .append(SQL::param(PostgresValue::Text(pattern.into()))),
-    )
+    SQLExpr::new(raw_operator_sql(
+        expr.to_sql(),
+        "!~*",
+        SQL::param(PostgresValue::Text(pattern.into())),
+    ))
 }
 
 /// Method forms of the regex operators, available on every `PostgreSQL` expression.

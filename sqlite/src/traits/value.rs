@@ -230,6 +230,27 @@ pub fn decode_projected_sqlite_value(
     }
 }
 
+/// Decodes a date or time field of a relational query's JSON.
+///
+/// The projection holds the column's text as it is stored, which is not the
+/// form the `serde` impls of `chrono`, `time` and `jiff` read, so it goes
+/// through the same parsers as a cell of a plain select.
+///
+/// # Errors
+///
+/// Returns [`DrizzleError::ConversionError`] when the value is not a JSON
+/// string or the string is not a value of `T`.
+#[cfg(feature = "query")]
+#[doc(hidden)]
+pub fn decode_projected_temporal<T: FromSQLiteValue>(
+    projected: &serde_json::Value,
+) -> Result<T, DrizzleError> {
+    let text = projected.as_str().ok_or_else(|| {
+        DrizzleError::ConversionError("a date or time value is not a JSON string".into())
+    })?;
+    T::from_sqlite_text(text)
+}
+
 #[cfg(feature = "query")]
 fn decode_projected_blob(value: &str) -> Result<Vec<u8>, DrizzleError> {
     let (chunks, remainder) = value.as_bytes().as_chunks::<2>();
@@ -1174,10 +1195,10 @@ impl FromSQLiteValue for chrono::DateTime<chrono::Utc> {
 
 /// Parsers for the text chrono values are stored as.
 ///
-/// The SQLite conversions write a `NaiveDateTime` with a space between date
-/// and time, as SQLite's own date and time functions do, and chrono's
-/// `FromStr` reads only ISO 8601's `T`. Each parser accepts both, and reads a
-/// date and time without an offset as UTC.
+/// The SQLite conversions write a space between date and time, as SQLite's own
+/// date and time functions do, and chrono's `FromStr` reads only ISO 8601's
+/// `T`, which versions before 0.6.0 wrote for a `DateTime`. Each parser accepts
+/// both, and reads a date and time without an offset as UTC.
 #[cfg(feature = "chrono")]
 pub(crate) mod chrono_text {
     use chrono::{DateTime, FixedOffset, NaiveDateTime, Offset, ParseResult, Utc};
@@ -1425,8 +1446,8 @@ impl_from_sqlite_value_jiff! {
         |value| parse_jiff(value, "jiff::civil::Time");
     jiff::civil::DateTime => "jiff::civil::DateTime",
         |value| parse_jiff(value, "jiff::civil::DateTime");
-    // RFC 3339 as the conversion writes it; text without an offset (as
-    // SQLite's own `CURRENT_TIMESTAMP` writes) is UTC.
+    // RFC 3339, which versions before 0.6.0 wrote; text without an offset, as
+    // the conversion and SQLite's own `CURRENT_TIMESTAMP` write, is UTC.
     jiff::Timestamp => "jiff::Timestamp", |value: &str| {
         value.parse().or_else(|_| {
             let civil: jiff::civil::DateTime = parse_jiff(value, "jiff::Timestamp")?;

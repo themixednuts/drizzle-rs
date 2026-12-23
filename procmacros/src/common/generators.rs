@@ -14,19 +14,12 @@ use crate::paths::core as core_paths;
 ///
 /// This trait is implemented by each supported SQL dialect to provide
 /// the appropriate fully-qualified paths for their respective types.
-#[allow(dead_code)]
 pub trait GeneratorPaths {
     /// Returns the path to the dialect's value type (e.g., `SQLiteValue`, `PostgresValue`)
     fn value_type() -> TokenStream;
 
     /// Returns the path to the dialect's schema type (e.g., `SQLiteSchemaType`, `PostgresSchemaType`)
     fn schema_type() -> TokenStream;
-
-    /// Returns the path to the dialect's column trait
-    fn column_trait() -> TokenStream;
-
-    /// Returns the path to the dialect's table trait
-    fn table_trait() -> TokenStream;
 }
 
 /// Type alias for dialect selection
@@ -50,14 +43,6 @@ mod sqlite_impl {
 
         fn schema_type() -> TokenStream {
             crate::paths::sqlite::sqlite_schema_type()
-        }
-
-        fn column_trait() -> TokenStream {
-            crate::paths::sqlite::sqlite_column()
-        }
-
-        fn table_trait() -> TokenStream {
-            crate::paths::sqlite::sqlite_table()
         }
     }
 
@@ -86,14 +71,6 @@ mod postgres_impl {
         fn schema_type() -> TokenStream {
             crate::paths::postgres::postgres_schema_type()
         }
-
-        fn column_trait() -> TokenStream {
-            crate::paths::postgres::postgres_column()
-        }
-
-        fn table_trait() -> TokenStream {
-            crate::paths::postgres::postgres_table()
-        }
     }
 
     impl Dialect for PostgresDialect {}
@@ -120,14 +97,6 @@ mod mysql_impl {
 
         fn schema_type() -> TokenStream {
             crate::paths::mysql::mysql_schema_type()
-        }
-
-        fn column_trait() -> TokenStream {
-            crate::paths::mysql::mysql_column()
-        }
-
-        fn table_trait() -> TokenStream {
-            crate::paths::mysql::mysql_table()
         }
     }
 

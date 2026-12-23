@@ -12,16 +12,26 @@ mod context;
 mod default;
 mod diagnostics;
 pub mod enum_utils;
+#[cfg_attr(
+    not(all(feature = "sqlite", feature = "postgres", feature = "mysql")),
+    allow(dead_code)
+)]
 pub mod generators;
 mod helpers;
 pub mod insert_select;
 pub mod model_markers;
 pub mod paths;
 #[cfg(feature = "query")]
+#[cfg_attr(
+    not(all(feature = "sqlite", feature = "postgres", feature = "mysql")),
+    allow(dead_code)
+)]
 pub mod query;
 pub mod ref_gen;
 #[cfg(feature = "query")]
 pub mod relations;
+#[cfg(any(feature = "postgres", feature = "mysql"))]
+pub mod table_alias;
 mod table_pipeline;
 pub mod type_mapping;
 mod type_utils;

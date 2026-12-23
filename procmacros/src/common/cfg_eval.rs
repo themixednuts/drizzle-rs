@@ -17,7 +17,6 @@ use syn::{Attribute, Data, DeriveInput, Fields, Ident, Meta, Result, Token};
 /// Field attributes the table and view macros read; the `__DrizzleCfgEval`
 /// derive registers each as a helper so the carrier can hold them. Besides
 /// `column`, these are the SQLite column-type shorthands (`#[text]`, ...).
-#[allow(dead_code)]
 pub const FIELD_HELPERS: &[&str] = &[
     "column", "integer", "text", "blob", "real", "number", "numeric", "boolean", "any", "INTEGER",
     "TEXT", "BLOB", "REAL", "NUMBER", "NUMERIC", "BOOLEAN", "ANY",

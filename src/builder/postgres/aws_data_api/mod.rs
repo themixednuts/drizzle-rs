@@ -189,6 +189,19 @@ impl<Schema> Drizzle<Schema> {
         Ok(out.number_of_records_updated.max(0).cast_unsigned())
     }
 
+    crate::builder::postgres::common::postgres_setting_method! { @define
+        /// Reads a [`setting`](crate::postgres::setting) with `.get()`.
+        ///
+        /// Changing one needs a transaction: the Data API runs each statement
+        /// on whichever connection is free.
+        ///
+        /// # Errors
+        ///
+        /// Returns an error when the request fails or the value cannot be
+        /// decoded.
+        [async] SessionStatement, LocalStatement => awaited
+    }
+
     /// Runs any SQL value and collects its rows into `C` (for example
     /// `Vec<R>`).
     ///
@@ -241,7 +254,9 @@ impl<Schema> Drizzle<Schema> {
             .run_statement(&sql_str, sql_params, None::<&str>)
             .await
             .with_query(|| QueryContext::new(&sql_str, &params))?;
-        Ok(Rows::new(decode_rows(out)))
+        Ok(Rows::new(decode_rows(out), |row| {
+            R::try_from(row).map_err(Into::into)
+        }))
     }
 
     /// Runs any SQL value and decodes its first row into `R`.
@@ -687,22 +702,20 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
 
     /// Runs the query and decodes every row into `R`.
     ///
-    /// The scope and grouping checks apply as on the other drivers, but `R`
-    /// is not checked against the selection at compile time: it only needs
-    /// `TryFrom<&Row>`, so a mismatch, including a non-`Option` field for a
-    /// `NULL` value, is a runtime decode error.
+    /// # Compile-time checks
+    ///
+    /// As on the other drivers: every column read belongs to a joined table,
+    /// aggregates stand only next to grouped columns, and `R` matches the
+    /// selection, with `Option<T>` wherever a value can be `NULL`.
     ///
     /// # Errors
     ///
     /// Returns an error when the Data API request fails or a row cannot be
     /// decoded into `R`.
-    pub async fn all<R, Proof, AggProof>(self) -> drizzle_core::error::Result<Vec<R>>
+    pub async fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
     where
         State: builder::ExecutableState,
-        Mk: drizzle_core::row::MarkerScopeValidFor<Proof>
-            + drizzle_core::row::MarkerAggValidFor<Grouped, AggProof>,
-        R: for<'r> TryFrom<&'r Row>,
-        for<'r> <R as TryFrom<&'r Row>>::Error: Into<drizzle_core::error::DrizzleError>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r Row, Rw, R, Grouped, Proof>,
     {
         let (sql_str, params) = {
             #[cfg(feature = "profiling")]
@@ -721,7 +734,7 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
         let rows = decode_rows(out);
         let mut decoded = Vec::with_capacity(rows.len());
         for row in &rows {
-            decoded.push(R::try_from(row).map_err(Into::into)?);
+            decoded.push(<Mk as drizzle_core::row::DecodeSelectedRef<&Row, R>>::decode(row)?);
         }
         Ok(decoded)
     }
@@ -733,13 +746,10 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
     ///
     /// Returns an error when the Data API request fails. Decoding errors
     /// surface per row.
-    pub async fn rows<Proof, AggProof>(self) -> drizzle_core::error::Result<Rows<Rw>>
+    pub async fn rows<Proof>(self) -> drizzle_core::error::Result<Rows<Rw>>
     where
         State: builder::ExecutableState,
-        Mk: drizzle_core::row::MarkerScopeValidFor<Proof>
-            + drizzle_core::row::MarkerAggValidFor<Grouped, AggProof>,
-        Rw: for<'r> TryFrom<&'r Row>,
-        for<'r> <Rw as TryFrom<&'r Row>>::Error: Into<drizzle_core::error::DrizzleError>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r Row, Rw, Rw, Grouped, Proof>,
     {
         let (sql_str, params) = {
             #[cfg(feature = "profiling")]
@@ -755,7 +765,9 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
             .run_statement(&sql_str, sql_params, None::<&str>)
             .await
             .with_query(|| QueryContext::new(&sql_str, &params))?;
-        Ok(Rows::new(decode_rows(out)))
+        Ok(Rows::new(decode_rows(out), |row| {
+            <Mk as drizzle_core::row::DecodeSelectedRef<&Row, Rw>>::decode(row)
+        }))
     }
 
     /// Runs the query and decodes its first row into `R`.
@@ -773,16 +785,13 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
     ///
     /// Returns an error
     /// when the Data API request fails or the row cannot be decoded into `R`.
-    pub async fn get<R, Proof, AggProof>(
+    pub async fn get<R, Proof>(
         self,
     ) -> drizzle_core::error::Result<drizzle_core::row::GetRow<Mk, Grouped, State, R>>
     where
         Mk: drizzle_core::row::QueryRows<Grouped, State>,
         State: builder::ExecutableState,
-        Mk: drizzle_core::row::MarkerScopeValidFor<Proof>
-            + drizzle_core::row::MarkerAggValidFor<Grouped, AggProof>,
-        R: for<'r> TryFrom<&'r Row>,
-        for<'r> <R as TryFrom<&'r Row>>::Error: Into<drizzle_core::error::DrizzleError>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r Row, Rw, R, Grouped, Proof>,
     {
         let (sql_str, params) = {
             #[cfg(feature = "profiling")]
@@ -801,7 +810,7 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
         let rows = decode_rows(out);
         let row = rows.into_iter().next();
         let row = row
-            .map(|row| R::try_from(&row).map_err(Into::into))
+            .map(|row| <Mk as drizzle_core::row::DecodeSelectedRef<&Row, R>>::decode(&row))
             .transpose()?;
         drizzle_core::row::first_row::<Mk, Grouped, State, R>(row)
     }

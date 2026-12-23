@@ -66,7 +66,6 @@ drizzle-sqlite = { path = "./sqlite", version = "=0.5.0", default-features = fal
 drizzle-migrations = { path = "./migrations", version = "=0.5.0" }
 drizzle-types = { path = "./types", version = "=0.5.0", default-features = false }
 drizzle-seed = { path = "./seed", version = "=0.5.0", default-features = false }
-anyhow = { version = "1.0" }
 clap = { version = "4.5", features = ["derive", "env", "color"] }
 bytes = { version = "1.11.1" }
 compact_str = { version = "0.10", default-features = false }
@@ -156,6 +155,7 @@ eframe = { version = "0.33" }
 bytes = { workspace = true }
 compact_str = { workspace = true }
 trybuild = { version = "1.0" }
+tempfile = { workspace = true }
 glob = { workspace = true }
 
 # External crates for type inference tests

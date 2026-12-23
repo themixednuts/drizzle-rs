@@ -190,15 +190,6 @@ impl IndexDef {
         }
     }
 
-    /// Marks the index as created by `SQLite` for a `UNIQUE` constraint.
-    #[must_use]
-    pub const fn auto_origin(self) -> Self {
-        Self {
-            origin: IndexOrigin::Auto,
-            ..self
-        }
-    }
-
     /// Converts to the runtime [`Index`].
     #[must_use]
     pub fn into_index(self) -> Index {

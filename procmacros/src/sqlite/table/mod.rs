@@ -231,7 +231,7 @@ pub fn table_attr_macro(input: &DeriveInput, attrs: &TableAttributes) -> Result<
 #[cfg(feature = "query")]
 pub fn generate_query_api_impls(ctx: &MacroContext) -> TokenStream {
     use crate::common::query::{FieldJsonInfo, TableKeys, generate_query_api};
-    use crate::sqlite::field::SQLiteType;
+    use crate::sqlite::field::{SQLiteType, TypeCategory};
 
     let struct_ident = ctx.struct_ident;
     let select_model_ident = &ctx.select_model_ident;
@@ -267,6 +267,8 @@ pub fn generate_query_api_impls(ctx: &MacroContext) -> TokenStream {
                 crate::common::query::FieldStorageKind::Bool
             } else if f.uses_sqlite_column_codec() {
                 crate::common::query::FieldStorageKind::SQLiteColumn
+            } else if matches!(f.type_category(), TypeCategory::DateTime) {
+                crate::common::query::FieldStorageKind::SQLiteTemporal
             } else if matches!(f.column_type, SQLiteType::Blob) {
                 crate::common::query::FieldStorageKind::Blob
             } else {

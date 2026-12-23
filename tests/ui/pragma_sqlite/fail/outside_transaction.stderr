@@ -1,0 +1,60 @@
+error[E0277]: `SetSetting<bool, OutsideTransaction>` cannot be run inside a transaction
+  --> tests/ui/pragma_sqlite/fail/outside_transaction.rs:12:19
+   |
+12 |         tx.pragma(pragma::FOREIGN_KEYS.set(true))?;
+   |            ------ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `TransactionPragma` is not implemented for `SetSetting<bool, OutsideTransaction>`
+   |            |
+   |            required by a bound introduced by this call
+   |
+   = note: SQLite may ignore or reject this PRAGMA inside a transaction; run it with `db.pragma(..)` before starting one
+help: the trait `TransactionPragma` is implemented for `SetSetting<T>`
+  --> sqlite/src/pragma/setting.rs
+   |
+   | impl<T: PragmaValue> TransactionPragma for SetSetting<T, Anytime> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `drizzle::sqlite::rusqlite::Transaction::<'conn, Schema>::pragma`
+  --> src/builder/sqlite/common.rs
+   |
+   |         pub $($async)? fn pragma<P>(&self, pragma: P) -> drizzle_core::error::Result<P::Output>
+   |         where
+   |             P: drizzle_sqlite::pragma::$bound,
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Transaction::<'conn, Schema>::pragma`
+   |
+  ::: src/transaction/sqlite/rusqlite/mod.rs
+   |
+   | impl<'conn, Schema> Transaction<'conn, Schema> {
+...
+   |     crate::builder::sqlite::common::sqlite_pragma_method!(transaction [], |this, sql| this.rows::<_, drizzle_sqlite::pragma::PragmaRow>(sql).and_then(|rows| rows.collect()));
+   |     ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- in this macro invocation
+   = note: this error originates in the macro `crate::builder::sqlite::common::sqlite_pragma_method` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Pragma` cannot be run inside a transaction
+  --> tests/ui/pragma_sqlite/fail/outside_transaction.rs:14:19
+   |
+14 |         tx.pragma(Pragma::ForeignKeys(true))?;
+   |            ------ ^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `TransactionPragma` is not implemented for `Pragma`
+   |            |
+   |            required by a bound introduced by this call
+   |
+   = note: SQLite may ignore or reject this PRAGMA inside a transaction; run it with `db.pragma(..)` before starting one
+   = help: the following other types implement trait `TransactionPragma`:
+             GetSetting<T>
+             Maintenance
+             SetSetting<T>
+             drizzle::sqlite::pragma::Check
+             drizzle::sqlite::pragma::Inspect<T>
+note: required by a bound in `drizzle::sqlite::rusqlite::Transaction::<'conn, Schema>::pragma`
+  --> src/builder/sqlite/common.rs
+   |
+   |         pub $($async)? fn pragma<P>(&self, pragma: P) -> drizzle_core::error::Result<P::Output>
+   |         where
+   |             P: drizzle_sqlite::pragma::$bound,
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Transaction::<'conn, Schema>::pragma`
+   |
+  ::: src/transaction/sqlite/rusqlite/mod.rs
+   |
+   | impl<'conn, Schema> Transaction<'conn, Schema> {
+...
+   |     crate::builder::sqlite::common::sqlite_pragma_method!(transaction [], |this, sql| this.rows::<_, drizzle_sqlite::pragma::PragmaRow>(sql).and_then(|rows| rows.collect()));
+   |     ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- in this macro invocation
+   = note: this error originates in the macro `crate::builder::sqlite::common::sqlite_pragma_method` (in Nightly builds, run with -Z macro-backtrace for more info)

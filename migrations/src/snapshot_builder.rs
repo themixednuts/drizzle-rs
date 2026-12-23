@@ -21,10 +21,9 @@
 //! enum types carry their declared `#[postgres_enum(schema = "...")]` schema
 //! — all matching the runtime producer. Remaining deliberate divergence:
 //!
-//! * Custom (non-enum) column types resolve `type_schema` to `public`; the
-//!   runtime reads `DrizzlePostgresColumn::SCHEMA`, whose default is
-//!   `public` but which a hand-written trait impl could override — the
-//!   parser cannot evaluate user trait impls.
+//! * Custom (non-enum) column types are recorded as `TEXT` with a warning;
+//!   the runtime reads `DrizzlePostgresColumn`, but the parser cannot
+//!   evaluate user trait impls.
 
 use crate::mysql::MySQLSnapshot;
 use crate::parser::{
@@ -680,17 +679,19 @@ fn build_postgres_snapshot(result: &ParseResult) -> PostgresSnapshot {
             });
 
             // Enum/custom types carry the TYPE's own schema: for enums the
-            // declared `#[postgres_enum(schema = "...")]`, otherwise the
-            // `DrizzlePostgresColumn::SCHEMA` default of `public` (the
-            // parser cannot evaluate user trait impls, so custom non-enum
-            // types resolve to `public` like the trait default). A declared
+            // declared `#[postgres_enum(schema = "...")]`, otherwise (an
+            // enum missing from the parsed files) the
+            // `DrizzlePostgresColumn::SCHEMA` default of `public`. A declared
             // enum is an enum whatever its name looks like (`TimeUnit`,
-            // `LineItemStatus` start like built-in type names).
+            // `LineItemStatus` start like built-in type names). Every other
+            // column type the parser records is built in (`BYTEA`, `BOX`) and
+            // has no schema, as in the macros.
             let type_schema = if enum_schemas.contains_key(sql_type.as_str())
-                || matches!(
-                    crate::postgres::grammar::PgTypeCategory::from_sql_type(&sql_type),
-                    crate::postgres::grammar::PgTypeCategory::Custom
-                ) {
+                || (spec.enum_marker
+                    && matches!(
+                        crate::postgres::grammar::PgTypeCategory::from_sql_type(&sql_type),
+                        crate::postgres::grammar::PgTypeCategory::Custom
+                    )) {
                 Some(Cow::Owned(type_schema_of(&sql_type)))
             } else {
                 None
@@ -717,12 +718,23 @@ fn build_postgres_snapshot(result: &ParseResult) -> PostgresSnapshot {
                 pk_columns.push(col_name.clone());
             }
 
-            if spec.unique && !spec.primary {
+            // A table-level `unique(columns(col))` of the same name is this
+            // constraint again, with its options; the table's one stands.
+            let unique_name = format!("{table_name}_{col_name}_key");
+            let repeated_on_table = table.spec.unique_constraints.iter().any(|unique| {
+                unique.columns.len() == 1
+                    && maps.field(&table.name, &unique.columns[0]) == col_name
+                    && unique
+                        .name
+                        .as_ref()
+                        .is_none_or(|explicit| *explicit == unique_name)
+            });
+            if spec.unique && !spec.primary && !repeated_on_table {
                 snapshot.add_entity(PostgresEntity::UniqueConstraint(
                     UniqueConstraint::from_strings(
                         schema_name.clone(),
                         table_name.clone(),
-                        format!("{table_name}_{col_name}_key"),
+                        unique_name,
                         vec![col_name.clone()],
                     ),
                 ));
@@ -2202,6 +2214,100 @@ pub struct Sessions {
             })
             .expect("pk");
         assert_eq!(pk.name.as_ref(), "users_pkey");
+    }
+
+    #[test]
+    fn inferred_postgres_types_are_never_custom() {
+        use crate::postgres::ddl::PostgresEntity;
+
+        // Every Rust type the parser maps to a PostgreSQL type by itself.
+        let types = [
+            ("Vec<u8>", "BYTEA"),
+            ("[u8; 4]", "BYTEA"),
+            ("ArrayVec<u8, 4>", "BYTEA"),
+            ("[char; 4]", "CHAR"),
+            ("ArrayString<4>", "VARCHAR"),
+            ("Uuid", "UUID"),
+            ("serde_json::Value", "JSONB"),
+            ("DateTime<Utc>", "TIMESTAMPTZ"),
+            ("NaiveDate", "DATE"),
+            ("NaiveTime", "TIME"),
+            ("NaiveDateTime", "TIMESTAMP"),
+            ("Point<f64>", "POINT"),
+            ("Rect<f64>", "BOX"),
+            ("LineString<f64>", "PATH"),
+            ("IpInet", "INET"),
+            ("IpCidr", "CIDR"),
+            ("MacAddress", "MACADDR"),
+            ("BitVec", "VARBIT"),
+            ("String", "TEXT"),
+            ("i16", "SMALLINT"),
+            ("i32", "INTEGER"),
+            ("i64", "BIGINT"),
+            ("f32", "REAL"),
+            ("f64", "DOUBLE PRECISION"),
+            ("bool", "BOOLEAN"),
+        ];
+        let fields: String = types
+            .iter()
+            .enumerate()
+            .map(|(index, (rust, _))| format!("    pub c{index}: {rust},\n"))
+            .collect();
+        let snap = postgres_snapshot(&format!(
+            "#[PostgresTable]\npub struct Everything {{\n{fields}}}\n"
+        ));
+        for (index, (rust, sql)) in types.iter().enumerate() {
+            let column = snap
+                .ddl
+                .iter()
+                .find_map(|entity| match entity {
+                    PostgresEntity::Column(c) if c.name == format!("c{index}") => Some(c),
+                    _ => None,
+                })
+                .expect("column");
+            assert_eq!(column.type_schema, None, "{rust}");
+            assert_eq!(column.type_sql(), *sql, "{rust}");
+        }
+    }
+
+    #[test]
+    fn unique_on_column_and_table_is_one_constraint() {
+        use crate::postgres::ddl::PostgresEntity;
+
+        let snap = postgres_snapshot(
+            r#"
+#[PostgresTable(
+    unique(columns(email), name = "users_email_key", deferrable),
+    unique(columns(phone), name = "phone_once")
+)]
+pub struct Users {
+    #[column(primary)]
+    pub id: i32,
+    #[column(unique)]
+    pub email: String,
+    #[column(unique)]
+    pub phone: String,
+}
+"#,
+        );
+        let mut uniques: Vec<_> = snap
+            .ddl
+            .iter()
+            .filter_map(|entity| match entity {
+                PostgresEntity::UniqueConstraint(u) => Some((u.name.as_ref(), u.deferrable)),
+                _ => None,
+            })
+            .collect();
+        uniques.sort_unstable();
+        // `phone_once` has another name, so `phone` really has two.
+        assert_eq!(
+            uniques,
+            [
+                ("phone_once", false),
+                ("users_email_key", true),
+                ("users_phone_key", false),
+            ]
+        );
     }
 
     #[test]
