@@ -35,7 +35,6 @@ use time::{OffsetDateTime, format_description};
 pub async fn exec(cli: Cli) -> Result<Code, Fail> {
     match cli.cmd {
         Cmd::Run(args) => run(args),
-        Cmd::Capture(args) => crate::capture::run(args),
         Cmd::Serve(args) => crate::load::serve(args).await,
         Cmd::Load(args) => crate::load::run(args).await,
         Cmd::Parity(args) => crate::parity::run(args).await,
