@@ -1,0 +1,5 @@
+error: all columns of an index must belong to the same table
+  --> tests/ui/postgres_macro_errors/fail/index_over_two_tables.rs:18:32
+   |
+18 | struct EmailsIdx(Users::email, Accounts::email);
+   |                                ^^^^^^^^^^^^^^^

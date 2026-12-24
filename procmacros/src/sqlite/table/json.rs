@@ -43,25 +43,3 @@ pub fn column_value_type(info: &FieldInfo) -> TokenStream {
         quote! { drizzle::core::Json<#base_type> }
     }
 }
-
-/// Wraps a JSON column's `DEFAULT_FN`, which returns the payload (or
-/// `Option<Payload>`), so it yields the column's `Json<Payload>` value type.
-pub fn wrap_default_fn(func: &syn::Expr, is_nullable: bool) -> TokenStream {
-    if is_nullable {
-        quote! {
-            ::std::option::Option::Some(|| {
-                ::std::option::Option::map((#func)(), drizzle::core::Json)
-            })
-        }
-    } else {
-        quote! { ::std::option::Option::Some(|| drizzle::core::Json((#func)())) }
-    }
-}
-
-/// Converts the payload expression `value` into the insert or update model
-/// field that holds it. The field type selects the conversion.
-pub fn model_value(value: &TokenStream) -> TokenStream {
-    quote! {
-        drizzle::core::json::JsonColumnValue::from_json(drizzle::core::Json(#value))
-    }
-}

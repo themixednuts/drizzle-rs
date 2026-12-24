@@ -1,4 +1,5 @@
 use super::context::MacroContext;
+use crate::common::table_constraints::TableConstraints;
 use proc_macro2::TokenStream;
 use quote::quote;
 
@@ -140,8 +141,8 @@ pub fn generate_schema_sql_const(ctx: &MacroContext<'_>) -> TokenStream {
     }
 
     for unique in &ctx.attrs.unique_constraints {
-        let column_names = super::traits::table_unique_column_names(ctx, &unique.columns);
-        let name = super::traits::table_unique_name(ctx, &column_names, &unique.name);
+        let column_names = ctx.column_names(&unique.columns);
+        let name = ctx.unique_name(&column_names, unique.name.as_ref());
         let columns = column_names
             .iter()
             .map(|column| quoted(column))
@@ -155,14 +156,14 @@ pub fn generate_schema_sql_const(ctx: &MacroContext<'_>) -> TokenStream {
     // accepts as a table constraint (error 3813 otherwise).
     for field in ctx.field_infos {
         if let Some(check) = &field.check_constraint {
-            let name = super::traits::column_check_name(ctx, field);
+            let name = ctx.column_check_name(field);
             let entry = format!("CONSTRAINT {} CHECK ({check})", quoted(&name));
             push_entry(quote!(#entry));
         }
     }
 
     for (index, check) in ctx.attrs.check_constraints.iter().enumerate() {
-        let name = super::traits::table_check_name(ctx, index, &check.name);
+        let name = ctx.table_check_name(index, check.name.as_ref());
         let entry = format!("CONSTRAINT {} CHECK ({})", quoted(&name), check.expr);
         push_entry(quote!(#entry));
     }

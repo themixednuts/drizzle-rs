@@ -15,30 +15,6 @@ use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
 use syn::Result;
 
-/// Generate a const that references the original marker tokens from the attribute.
-///
-/// This creates a hidden const that uses the exact tokens from `#[column(primary, unique)]`,
-/// enabling rust-analyzer to resolve them and provide hover documentation.
-fn generate_marker_const(info: &FieldInfo, _zst_ident: &TokenStream) -> TokenStream {
-    if info.marker_exprs.is_empty() {
-        return TokenStream::new();
-    }
-
-    let field_name = info.ident.to_string().to_uppercase();
-    let marker_const_name = format_ident!("_ATTR_MARKERS_{}", field_name);
-    let markers = &info.marker_exprs;
-
-    quote! {
-        /// Hidden const that references the original attribute markers.
-        /// This enables IDE hover documentation for `#[column(...)]` attributes.
-        #[doc(hidden)]
-        #[allow(dead_code, non_upper_case_globals)]
-        const #marker_const_name: () = {
-            #( let _ = #markers; )*
-        };
-    }
-}
-
 pub(super) fn generate_column_comparison_operand_impls(
     info: &FieldInfo,
     zst_ident: &impl ToTokens,
@@ -131,7 +107,7 @@ pub fn generate_column_definitions(
             || quote! { ::std::option::Option::None::<fn() -> Self::Type> },
             |func| {
                 if info.is_json_payload() {
-                    super::json::wrap_default_fn(func, info.is_nullable)
+                    crate::common::generators::json_default_fn(func, info.is_nullable)
                 } else {
                     quote! { ::std::option::Option::Some(#func) }
                 }
@@ -299,7 +275,11 @@ pub fn generate_column_definitions(
         let to_sql_impl = generate_to_sql(&zst_ident, &to_sql_body);
 
         // Generate marker const using original tokens for IDE documentation
-        let marker_const = generate_marker_const(info, &zst_ident);
+        let marker_const = crate::common::generators::attr_markers(
+            "",
+            &info.ident.to_string().to_uppercase(),
+            &info.marker_exprs,
+        );
 
         let column_membership_impl = quote! {
             impl #column_of<#struct_ident> for #zst_ident {}

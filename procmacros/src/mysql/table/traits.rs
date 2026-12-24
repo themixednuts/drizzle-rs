@@ -1,5 +1,6 @@
 use super::context::MacroContext;
-use crate::common::ref_gen::{self, ColumnRefInput, ConstraintRefInput, ForeignKeyRefInput};
+use crate::common::ref_gen::{self, ColumnRefInput, ForeignKeyRefInput};
+use crate::common::table_constraints;
 use crate::generators::{DrizzleTableConfig, generate_drizzle_table};
 use crate::mysql::field::FieldInfo;
 use crate::mysql::generators::{
@@ -8,17 +9,15 @@ use crate::mysql::generators::{
 use crate::paths::core as core_paths;
 use crate::paths::mysql as mysql_paths;
 use drizzle_types::mysql::MySQLType;
-use heck::ToUpperCamelCase;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use std::collections::HashSet;
-use syn::{Ident, Result};
+use syn::Result;
 
 /// Generate trait implementations for the `MySQL` table
 pub(super) fn generate_table_impls(
     ctx: &MacroContext,
     column_zst_idents: &[TokenStream],
-    _required_fields_pattern: &[bool],
 ) -> Result<TokenStream> {
     let columns_len = column_zst_idents.len();
     let struct_ident = ctx.struct_ident;
@@ -106,9 +105,9 @@ pub(super) fn generate_table_impls(
             ctx.struct_vis,
         );
     let (table_unique_constraint_impls, table_unique_constraint_idents) =
-        generate_table_unique_constraints(ctx, struct_ident, ctx.struct_vis);
+        table_constraints::unique_constraint_markers(ctx);
     let (check_constraint_impls, check_constraint_idents) =
-        generate_check_constraints(ctx, struct_ident, ctx.struct_vis);
+        table_constraints::check_constraint_markers(ctx);
 
     let mut constraint_idents = Vec::new();
     if let Some(pk_ident) = pk_constraint_ident {
@@ -329,46 +328,7 @@ pub(super) fn generate_table_impls(
             initially_deferred: false,
         });
     }
-    let mut table_ref_constraints: Vec<ConstraintRefInput> = ctx
-        .field_infos
-        .iter()
-        .filter_map(|field| {
-            let expr = field.check_constraint.as_ref()?;
-            Some(ConstraintRefInput {
-                name: Some(column_check_name(ctx, field)),
-                name_explicit: false,
-                kind: quote! { drizzle::core::SQLConstraintKind::Check },
-                columns: vec![field.column_name.clone()],
-                check_expression: Some(expr.clone()),
-                deferrable: false,
-                initially_deferred: false,
-            })
-        })
-        .collect();
-    for unique in &ctx.attrs.unique_constraints {
-        let columns = table_unique_column_names(ctx, &unique.columns);
-        let name = table_unique_name(ctx, &columns, &unique.name);
-        table_ref_constraints.push(ConstraintRefInput {
-            name: Some(name),
-            name_explicit: unique.name.is_some(),
-            kind: quote! { drizzle::core::SQLConstraintKind::Unique },
-            columns,
-            check_expression: None,
-            deferrable: false,
-            initially_deferred: false,
-        });
-    }
-    for (idx, check) in ctx.attrs.check_constraints.iter().enumerate() {
-        table_ref_constraints.push(ConstraintRefInput {
-            name: Some(table_check_name(ctx, idx, &check.name)),
-            name_explicit: check.name.is_some(),
-            kind: quote! { drizzle::core::SQLConstraintKind::Check },
-            columns: Vec::new(),
-            check_expression: Some(check.expr.clone()),
-            deferrable: false,
-            initially_deferred: false,
-        });
-    }
+    let table_ref_constraints = table_constraints::constraint_refs(ctx);
     let is_temporary = ctx.attrs.temporary;
     let engine = ctx.attrs.engine.as_ref().map_or_else(
         || quote! { ::core::option::Option::None },
@@ -653,196 +613,4 @@ fn generate_mysql_constraint_capabilities(ctx: &MacroContext, has_check: bool) -
     let check_impl = has_check.then(|| quote!(impl #has_constraint<#check_kind> for #table {}));
 
     quote!(#primary_impl #foreign_impl #unique_impl #check_impl)
-}
-
-fn table_unique_column_data(
-    ctx: &MacroContext,
-    unique: &crate::mysql::table::attributes::UniqueConstraintAttr,
-) -> (Vec<TokenStream>, Vec<String>, Vec<TokenStream>) {
-    let col_zsts = unique
-        .columns
-        .iter()
-        .map(|src| crate::common::column_types::column_type(ctx.struct_ident, src))
-        .collect::<Vec<_>>();
-    let col_names = table_unique_column_names(ctx, &unique.columns);
-    let source_checks = unique
-        .columns
-        .iter()
-        .map(|src| {
-            let table = ctx.struct_ident;
-            quote! {
-                const _: () = { let _ = &#table::#src; };
-            }
-        })
-        .collect::<Vec<_>>();
-
-    (col_zsts, col_names, source_checks)
-}
-
-pub(super) fn table_unique_column_names(ctx: &MacroContext, columns: &[Ident]) -> Vec<String> {
-    columns
-        .iter()
-        .map(|src| {
-            ctx.field_infos
-                .iter()
-                .find(|field| &field.ident == src)
-                .map_or_else(|| src.to_string(), |field| field.column_name.clone())
-        })
-        .collect()
-}
-
-pub(super) fn table_unique_name(
-    ctx: &MacroContext,
-    columns: &[String],
-    explicit: &Option<String>,
-) -> String {
-    explicit
-        .clone()
-        .unwrap_or_else(|| format!("{}_{}_key", ctx.table_name, columns.join("_")))
-}
-
-/// Name of a column-level `CHECK`, shared by the snapshot and `CREATE TABLE`.
-pub(super) fn column_check_name(ctx: &MacroContext, field: &FieldInfo) -> String {
-    format!("{}_{}_check", ctx.table_name, field.column_name)
-}
-
-pub(super) fn table_check_name(
-    ctx: &MacroContext,
-    idx: usize,
-    explicit: &Option<String>,
-) -> String {
-    explicit.clone().unwrap_or_else(|| {
-        if ctx.attrs.check_constraints.len() == 1 {
-            format!("{}_check", ctx.table_name)
-        } else {
-            format!("{}_check{}", ctx.table_name, idx + 1)
-        }
-    })
-}
-
-fn generate_table_unique_constraints(
-    ctx: &MacroContext,
-    struct_ident: &Ident,
-    struct_vis: &syn::Visibility,
-) -> (TokenStream, Vec<Ident>) {
-    let sql_constraint = core_paths::sql_constraint();
-    let unique_kind = core_paths::unique_kind();
-    let columns_belong_to = core_paths::columns_belong_to();
-    let non_empty_col_set = core_paths::non_empty_col_set();
-    let no_duplicate_col_set = core_paths::no_duplicate_col_set();
-
-    let mut impls = Vec::new();
-    let mut idents = Vec::new();
-
-    for (idx, unique) in ctx.attrs.unique_constraints.iter().enumerate() {
-        let uq_ident = format_ident!("__UniqueComposite_{}_{}", struct_ident, idx);
-        let (col_zsts, _, source_checks) = table_unique_column_data(ctx, unique);
-        let col_tuple = quote! { (#(#col_zsts,)*) };
-
-        impls.push(quote! {
-            #[doc(hidden)]
-            #[allow(non_camel_case_types)]
-            #[derive(Clone, Copy)]
-            #struct_vis struct #uq_ident;
-
-            const _: () = {
-                struct __ValidateUnique;
-                impl #no_duplicate_col_set<#col_tuple> for __ValidateUnique {}
-
-                const fn assert_unique()
-                where
-                    (): #non_empty_col_set<#col_tuple>
-                        + #columns_belong_to<#struct_ident, #col_tuple>,
-                    __ValidateUnique: #no_duplicate_col_set<#col_tuple>,
-                {
-                }
-                assert_unique();
-            };
-
-            #(#source_checks)*
-
-            impl #sql_constraint for #uq_ident {
-                type Table = #struct_ident;
-                type Kind = #unique_kind;
-                type Columns = #col_tuple;
-            }
-        });
-
-        idents.push(uq_ident);
-    }
-
-    (quote! { #(#impls)* }, idents)
-}
-
-fn generate_check_constraints(
-    ctx: &MacroContext,
-    struct_ident: &Ident,
-    struct_vis: &syn::Visibility,
-) -> (TokenStream, Vec<Ident>) {
-    let sql_constraint = core_paths::sql_constraint();
-    let check_kind = core_paths::check_kind();
-    let columns_belong_to = core_paths::columns_belong_to();
-    let non_empty_col_set = core_paths::non_empty_col_set();
-    let no_duplicate_col_set = core_paths::no_duplicate_col_set();
-
-    let mut impls = Vec::new();
-    let mut idents = Vec::new();
-
-    for field in ctx
-        .field_infos
-        .iter()
-        .filter(|f| f.check_constraint.as_ref().is_some())
-    {
-        let field_pascal = field.ident.to_string().to_upper_camel_case();
-        let chk_ident = format_ident!("__Check_{}_{}", struct_ident, field_pascal);
-        let col_ident = crate::common::column_types::column_type(struct_ident, &field.ident);
-
-        impls.push(quote! {
-            #[doc(hidden)]
-            #[allow(non_camel_case_types)]
-            #struct_vis struct #chk_ident;
-
-            const _: () = {
-                struct __ValidateCheck;
-                impl #no_duplicate_col_set<(#col_ident,)> for __ValidateCheck {}
-
-                const fn assert_check()
-                where
-                    (): #non_empty_col_set<(#col_ident,)>
-                        + #columns_belong_to<#struct_ident, (#col_ident,)>,
-                    __ValidateCheck: #no_duplicate_col_set<(#col_ident,)>,
-                {
-                }
-                assert_check();
-            };
-
-            impl #sql_constraint for #chk_ident {
-                type Table = #struct_ident;
-                type Kind = #check_kind;
-                type Columns = (#col_ident,);
-            }
-        });
-
-        idents.push(chk_ident);
-    }
-
-    for (idx, _check) in ctx.attrs.check_constraints.iter().enumerate() {
-        let chk_ident = format_ident!("__CheckComposite_{}_{}", struct_ident, idx);
-
-        impls.push(quote! {
-            #[doc(hidden)]
-            #[allow(non_camel_case_types)]
-            #struct_vis struct #chk_ident;
-
-            impl #sql_constraint for #chk_ident {
-                type Table = #struct_ident;
-                type Kind = #check_kind;
-                type Columns = ();
-            }
-        });
-
-        idents.push(chk_ident);
-    }
-
-    (quote! { #(#impls)* }, idents)
 }

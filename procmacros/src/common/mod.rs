@@ -8,7 +8,6 @@ pub mod cfg_eval;
 pub mod column_types;
 pub mod constraint;
 pub mod constraints;
-mod context;
 mod default;
 mod diagnostics;
 #[cfg_attr(not(any(feature = "sqlite", feature = "postgres")), allow(dead_code))]
@@ -20,8 +19,9 @@ pub mod enum_utils;
 )]
 pub mod generators;
 mod helpers;
+pub mod index;
 pub mod insert_select;
-pub mod model_markers;
+pub mod models;
 pub mod paths;
 #[cfg(feature = "query")]
 #[cfg_attr(
@@ -34,13 +34,14 @@ pub mod ref_gen;
 pub mod relations;
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 pub mod table_alias;
+pub mod table_constraints;
 mod table_pipeline;
 pub mod type_mapping;
 mod type_utils;
+pub mod view;
 pub mod view_query;
 
 pub use constraint::Constraint;
-pub use context::ModelType;
 pub use default::render_default;
 pub use diagnostics::{
     duplicate_schema_fields, references_required_message, reject_schema_trait_derives,
@@ -50,8 +51,7 @@ pub use helpers::{
     extract_struct_fields, make_uppercase_path, parse_column_reference, parse_relation_name,
 };
 pub use table_pipeline::{
-    count_primary_keys, forwarded_struct_attrs, required_fields_pattern, struct_fields,
-    table_name_from_attrs,
+    count_primary_keys, forwarded_struct_attrs, struct_fields, table_name_from_attrs,
 };
 pub use type_mapping::{generate_arithmetic_ops, generate_expr_impl, rust_type_to_nullability};
 #[cfg(feature = "postgres")]

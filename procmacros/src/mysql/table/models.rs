@@ -1,66 +1,72 @@
-use super::super::context::{MacroContext, ModelType};
+use super::context::MacroContext;
+use crate::common::models::{self, ModelField, Models};
+use crate::common::rust_type_to_nullability;
 use crate::paths::core as core_paths;
+use crate::paths::mysql as mysql_paths;
 use proc_macro2::TokenStream;
-use quote::quote;
+use quote::{ToTokens, quote};
 
-/// Generate SELECT model struct
-pub fn generate_select_model(ctx: &MacroContext) -> TokenStream {
-    let select_ident = &ctx.select_model_ident;
-    let partial_select_ident = &ctx.select_model_partial_ident;
-    let struct_vis = ctx.struct_vis;
-
-    let mut select_fields = Vec::new();
-    let mut partial_select_fields = Vec::new();
-    let mut select_field_names = Vec::new();
-    let mut select_types = Vec::new();
-    let mut partial_types = Vec::new();
-    let mut tuple_indices = Vec::new();
-
-    for (i, field_info) in ctx.field_infos.iter().enumerate() {
-        let field_name = &field_info.ident;
-        let select_type = MacroContext::get_field_type_for_model(field_info, ModelType::Select);
-        let partial_type =
-            MacroContext::get_field_type_for_model(field_info, ModelType::PartialSelect);
-
-        select_fields.push(quote! {
-            pub #field_name: #select_type,
-        });
-
-        partial_select_fields.push(quote! {
-            pub #field_name: #partial_type,
-        });
-        partial_types.push(partial_type);
-
-        select_field_names.push(field_name);
-        select_types.push(select_type);
-        tuple_indices.push(syn::Index::from(i));
+/// Generates the `Select`, `PartialSelect`, `Insert` and `Update` models.
+pub fn generate_model_definitions(ctx: &MacroContext) -> TokenStream {
+    let value = mysql_paths::mysql_value();
+    let insert_value = mysql_paths::mysql_insert_value();
+    let update_value = mysql_paths::mysql_update_value();
+    let fields = ctx
+        .field_infos
+        .iter()
+        .map(|field| {
+            let base_type = &field.base_type;
+            let sql_type = field.sql_type_marker();
+            let nullable = rust_type_to_nullability(&field.field_type);
+            ModelField {
+                ident: &field.ident,
+                column_name: &field.column_name,
+                base_type,
+                select_type: field.field_type.to_token_stream(),
+                insert_type: quote!(#insert_value<'a, #value<'a>, #base_type>),
+                update_type: quote! {
+                    #update_value<'a, #value<'a>, #base_type, #sql_type, #nullable>
+                },
+                from_json: field
+                    .is_json_payload()
+                    .then(|| quote!(drizzle::core::json::JsonColumnValue::from_json)),
+                nullable: field.is_nullable,
+                default_fn: field.default_fn.as_ref().map(ToTokens::to_token_stream),
+                required: !MacroContext::is_field_optional_in_insert(field),
+                writable: field.generated_column.is_none(),
+            }
+        })
+        .collect();
+    let models = models::generate(&Models {
+        struct_ident: ctx.struct_ident,
+        vis: ctx.struct_vis,
+        select: &ctx.select_model_ident,
+        partial_select: &ctx.select_model_partial_ident,
+        insert: &ctx.insert_model_ident,
+        update: &ctx.update_model_ident,
+        value,
+        insert_value,
+        update_value,
+        fields,
+    });
+    let row_impls = select_row_impls(ctx);
+    quote! {
+        #models
+        #row_impls
     }
-    // Debug/Clone/PartialEq/Default exist when every field type has them;
-    // nothing is required of user types (JSON payloads, custom columns).
-    let select_std_impls = crate::common::generators::model_std_impls(
-        select_ident,
-        &select_field_names
-            .iter()
-            .copied()
-            .zip(select_types.iter().cloned())
-            .collect::<Vec<_>>(),
-    );
-    let partial_std_impls = crate::common::generators::model_std_impls(
-        partial_select_ident,
-        &select_field_names
-            .iter()
-            .copied()
-            .zip(partial_types.iter().cloned())
-            .collect::<Vec<_>>(),
-    );
-    let field_count = select_types.len();
+}
+
+/// Reads the select model from the columns of a row, in table order.
+fn select_row_impls(ctx: &MacroContext) -> TokenStream {
+    let select_ident = &ctx.select_model_ident;
+    let field_count = ctx.field_infos.len();
     let row_field_inits = ctx
         .field_infos
         .iter()
-        .zip(select_types.iter())
         .enumerate()
-        .map(|(index, (field, field_type))| {
+        .map(|(index, field)| {
             let field_name = &field.ident;
+            let field_type = &field.field_type;
             if field.is_custom_type {
                 let codec_type = field.codec_type();
                 let decode = if field.is_json_payload() {
@@ -90,25 +96,16 @@ pub fn generate_select_model(ctx: &MacroContext) -> TokenStream {
         .collect::<Vec<_>>();
     let type_set_cons = core_paths::type_set_cons();
     let type_set_nil = core_paths::type_set_nil();
-    let column_list = select_types.iter().rev().fold(
-        quote!(#type_set_nil),
-        |tail, ty| quote!(#type_set_cons<#ty, #tail>),
-    );
+    let column_list = ctx
+        .field_infos
+        .iter()
+        .rev()
+        .fold(quote!(#type_set_nil), |tail, field| {
+            let ty = &field.field_type;
+            quote!(#type_set_cons<#ty, #tail>)
+        });
 
     quote! {
-        #struct_vis struct #select_ident {
-            #(#select_fields)*
-        }
-        #select_std_impls
-
-        impl From<(#(#select_types,)*)> for #select_ident {
-            fn from(tuple: (#(#select_types,)*)) -> Self {
-                Self {
-                    #(#select_field_names: tuple.#tuple_indices,)*
-                }
-            }
-        }
-
         impl<'__drizzle_row, __DrizzleRow: drizzle::mysql::driver::MySQLRowAccess + ?Sized>
             drizzle::core::FromDrizzleRow<
                 drizzle::mysql::driver::MySQLRow<'__drizzle_row, __DrizzleRow>
@@ -151,10 +148,5 @@ pub fn generate_select_model(ctx: &MacroContext) -> TokenStream {
         {
             type Columns = #column_list;
         }
-
-        #struct_vis struct #partial_select_ident {
-            #(#partial_select_fields)*
-        }
-        #partial_std_impls
     }
 }

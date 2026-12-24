@@ -1,8 +1,7 @@
 use crate::common::ref_gen::ColumnRefFlags;
-use crate::common::view_query::{self, ViewQuery};
-use crate::common::{
-    make_uppercase_path, required_fields_pattern, struct_fields, table_name_from_attrs,
-};
+use crate::common::view::{DefinitionTokens, ViewDefinition};
+use crate::common::view_query;
+use crate::common::{make_uppercase_path, struct_fields, table_name_from_attrs};
 use crate::generators::{DrizzleTableConfig, generate_drizzle_table};
 use crate::mysql::field::FieldInfo;
 use crate::mysql::generators::{
@@ -29,12 +28,6 @@ pub struct ViewAttributes {
     sql_security: Option<ViewSqlSecurity>,
     check_option: Option<ViewCheckOption>,
     marker_exprs: Vec<ExprPath>,
-}
-
-enum ViewDefinition {
-    Literal(String),
-    Expr(Expr),
-    Query(ViewQuery),
 }
 
 #[derive(Clone, Copy)]
@@ -225,9 +218,6 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
         check_constraints: Vec::new(),
         marker_exprs: Vec::new(),
     };
-    let required_fields_pattern = required_fields_pattern(&field_infos, |field| {
-        MacroContext::is_field_optional_in_insert(field)
-    });
     let ctx = MacroContext {
         struct_ident,
         struct_vis,
@@ -253,8 +243,7 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
         column_definitions::generate_column_definitions(&ctx)?;
     let column_fields = column_definitions::generate_column_fields(&ctx, &column_zst_idents);
     let column_accessors = column_definitions::generate_column_accessors(&ctx, &column_zst_idents);
-    let model_definitions =
-        models::generate_model_definitions(&ctx, &column_zst_idents, &required_fields_pattern);
+    let model_definitions = models::generate_model_definitions(&ctx);
     let alias_definitions = alias::generate_aliased_table(&ctx);
     // FK ZSTs and relation impls are logical-only for views (no SQL
     // constraints), but the query API still needs the markers to exist.
@@ -272,7 +261,8 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
         &crate::common::constraints::DialectTypes::mysql(),
     )?;
 
-    let view_marker_const = generate_view_marker_const(struct_ident, &attrs.marker_exprs);
+    let view_marker_const =
+        crate::common::generators::attr_markers("VIEW_", struct_ident, &attrs.marker_exprs);
     let view_name_lit = syn::LitStr::new(&view_name, proc_macro2::Span::call_site());
     let database_lit = attrs
         .database
@@ -293,28 +283,22 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
         },
     );
 
-    let (definition_sql, definition_expr, query_definition) = match &attrs.definition {
-        Some(ViewDefinition::Literal(sql)) => (sql.clone(), None, None),
-        Some(ViewDefinition::Expr(expression)) => (String::new(), Some(expression.clone()), None),
-        Some(ViewDefinition::Query(query)) => (String::new(), None, Some(query)),
-        None => (String::new(), None, None),
-    };
-    let query_const_sql = query_definition.map(|query| {
-        let field_names = field_infos
-            .iter()
-            .map(|field| field.column_name.clone())
-            .collect::<Vec<_>>();
-        view_query::generate_const_sql(query, &field_names, view_query::Dialect::MySQL)
-    });
-    let query_validation = query_definition
-        .map(|query| {
-            view_query::generate_validation(query, field_infos.len(), view_query::Dialect::MySQL)
-        })
-        .transpose()?;
-    let definition_lit = syn::LitStr::new(&definition_sql, proc_macro2::Span::call_site());
-    let definition_const = query_const_sql
-        .as_ref()
-        .map_or_else(|| quote!(#definition_lit), Clone::clone);
+    let mysql_value = mysql_paths::mysql_value();
+    let mysql_schema_type = mysql_paths::mysql_schema_type();
+    let column_names: Vec<String> = field_infos
+        .iter()
+        .map(|field| field.column_name.clone())
+        .collect();
+    let definition = DefinitionTokens::new(
+        attrs.definition.as_ref(),
+        &column_names,
+        view_query::Dialect::MySQL,
+        &mysql_schema_type,
+        &mysql_value,
+    )?;
+    let definition_const = &definition.const_sql;
+    let definition_sql = &definition.definition_sql;
+    let query_validation = &definition.validation;
 
     let algorithm = algorithm_tokens(attrs.algorithm);
     let sql_security = security_tokens(attrs.sql_security);
@@ -327,26 +311,18 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
 
     let sql = core_paths::sql();
     let sql_schema = core_paths::sql_schema();
-    let sql_view = core_paths::sql_view();
     let sql_view_info = core_paths::sql_view_info();
     let no_primary_key = core_paths::no_constraint();
     let no_constraint = core_paths::no_constraint();
     let schema_item_tables = core_paths::schema_item_tables();
     let type_set_nil = core_paths::type_set_nil();
-    let sql_to_sql = core_paths::to_sql();
     let std_cow = std_paths::cow();
-    let mysql_value = mysql_paths::mysql_value();
-    let mysql_schema_type = mysql_paths::mysql_schema_type();
 
     let table_ref = core_paths::table_ref();
     let column_ref = core_paths::column_ref();
     let column_flags = core_paths::column_flags();
     let column_dialect = core_paths::column_dialect();
     let table_dialect = core_paths::table_dialect();
-    let column_names = field_infos
-        .iter()
-        .map(|field| &field.column_name)
-        .collect::<Vec<_>>();
     let column_refs = field_infos.iter().map(|field| {
         let name = &field.column_name;
         let sql_type = field.sql_type_expr();
@@ -428,12 +404,7 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
             static VIEW: #struct_ident = #struct_ident::new();
             #mysql_schema_type::View(&VIEW)
         }),
-        &create_view_const_sql(
-            attrs,
-            &ddl_qualified_name,
-            &definition_lit,
-            query_const_sql.as_ref(),
-        ),
+        &create_view_const_sql(attrs, &ddl_qualified_name, &definition),
         Some(&crate::common::generators::table_name_scope(&struct_ident)),
     );
     let to_sql_impl = generate_to_sql(
@@ -441,23 +412,8 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
         &quote!(#sql::table(<Self as drizzle::core::DrizzleTable>::TABLE_REF)),
     );
 
-    let definition_body = definition_expr.as_ref().map_or_else(
-        || quote!(#sql::raw(Self::VIEW_DEFINITION_SQL)),
-        |expression| quote!(#sql_to_sql::to_sql(&#expression)),
-    );
-    let definition_info = if definition_expr.is_some() {
-        quote! {
-            {
-                // A view body cannot take bound parameters, so values the
-                // definition binds are written as literals.
-                let definition =
-                    <Self as #sql_view<'_, #mysql_schema_type, #mysql_value<'_>>>::definition(self);
-                #std_cow::Owned(definition.inline_sql().unwrap_or_else(|| definition.sql()))
-            }
-        }
-    } else {
-        quote!(#std_cow::Borrowed(Self::VIEW_DEFINITION_SQL))
-    };
+    let sql_view_impl =
+        definition.sql_view_impl(struct_ident, &mysql_schema_type, &mysql_value, is_existing);
     let columns_len = column_zst_idents.len();
 
     #[cfg(feature = "query")]
@@ -515,19 +471,11 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
             type Tables = #type_set_nil;
         }
 
-        impl<'a> #sql_view<'a, #mysql_schema_type, #mysql_value<'a>> for #struct_ident {
-            fn definition(&self) -> #sql<'a, #mysql_value<'a>> {
-                #definition_body
-            }
-
-            fn is_existing(&self) -> bool {
-                #is_existing
-            }
-        }
+        #sql_view_impl
 
         impl #sql_view_info for #struct_ident {
             fn definition_sql(&self) -> #std_cow<'static, str> {
-                #definition_info
+                #definition_sql
             }
 
             fn is_existing(&self) -> bool {
@@ -632,12 +580,8 @@ fn check_option_tokens(value: Option<ViewCheckOption>) -> TokenStream {
 fn create_view_const_sql(
     attrs: &ViewAttributes,
     qualified_name: &str,
-    definition: &syn::LitStr,
-    query_definition: Option<&TokenStream>,
+    definition: &DefinitionTokens,
 ) -> TokenStream {
-    if attrs.existing || matches!(attrs.definition, Some(ViewDefinition::Expr(_))) {
-        return quote!("");
-    }
     let mut prefix = String::from("CREATE ");
     if let Some(algorithm) = attrs.algorithm {
         prefix.push_str(match algorithm {
@@ -659,25 +603,5 @@ fn create_view_const_sql(
         ViewCheckOption::Cascaded => " WITH CASCADED CHECK OPTION;",
         ViewCheckOption::Local => " WITH LOCAL CHECK OPTION;",
     });
-    if let Some(query) = query_definition {
-        let const_format = crate::common::paths::const_format();
-        quote!(#const_format::concatcp!(#prefix, #query, #suffix))
-    } else {
-        let sql = format!("{prefix}{}{suffix}", definition.value());
-        quote!(#sql)
-    }
-}
-
-fn generate_view_marker_const(struct_ident: &syn::Ident, markers: &[ExprPath]) -> TokenStream {
-    if markers.is_empty() {
-        return TokenStream::new();
-    }
-    let name = format_ident!("_VIEW_ATTR_MARKERS_{}", struct_ident);
-    quote! {
-        #[doc(hidden)]
-        #[allow(dead_code, non_upper_case_globals)]
-        const #name: () = {
-            #(let _ = #markers;)*
-        };
-    }
+    definition.create_sql(&prefix, suffix)
 }

@@ -1,13 +1,7 @@
 use super::attributes::{CompositeForeignKeyAttr, TableAttributes};
-use crate::common::rust_type_to_nullability;
-use crate::paths::postgres as pg_paths;
+use crate::common::table_constraints::{Check, TableConstraints, UniqueKey};
 use crate::postgres::field::{FieldInfo, PostgreSQLReference};
-use proc_macro2::TokenStream;
-use quote::quote;
 use syn::{Ident, Visibility};
-
-// Re-export ModelType from common for convenience
-pub use crate::common::ModelType;
 
 /// Context object containing all the information needed for `PostgreSQL` table macro generation
 pub struct MacroContext<'a> {
@@ -42,16 +36,7 @@ impl MacroContext<'_> {
         &self,
         foreign_key: &CompositeForeignKeyAttr,
     ) -> Vec<String> {
-        foreign_key
-            .source_columns
-            .iter()
-            .map(|source| {
-                self.field_infos
-                    .iter()
-                    .find(|field| &field.ident == source)
-                    .map_or_else(|| source.to_string(), |field| field.column_name.clone())
-            })
-            .collect()
+        self.column_names(&foreign_key.source_columns)
     }
 
     /// Name of `field`'s foreign key `reference`: its explicit name, else
@@ -107,34 +92,49 @@ impl MacroContext<'_> {
             || field.is_generated_identity
             || field.generated_column.is_some()
     }
+}
 
-    /// Gets the appropriate field type for a specific model.
-    pub(crate) fn get_field_type_for_model(
-        field: &FieldInfo,
-        model_type: ModelType,
-    ) -> TokenStream {
-        let base_type = &field.base_type;
+impl TableConstraints for MacroContext<'_> {
+    type Field = FieldInfo;
 
-        match model_type {
-            ModelType::Select => {
-                let ty = &field.field_type;
-                quote!(#ty)
-            }
-            ModelType::PartialSelect => {
-                quote!(::std::option::Option<#base_type>)
-            }
-            ModelType::Insert => {
-                let postgres_insert_value = pg_paths::postgres_insert_value();
-                let postgres_value = pg_paths::postgres_value();
-                quote!(#postgres_insert_value<'a, #postgres_value<'a>, #base_type>)
-            }
-            ModelType::Update => {
-                let postgres_update_value = pg_paths::postgres_update_value();
-                let postgres_value = pg_paths::postgres_value();
-                let sql_type = field.sql_type_marker();
-                let nullable = rust_type_to_nullability(&field.field_type);
-                quote!(#postgres_update_value<'a, #postgres_value<'a>, #base_type, #sql_type, #nullable>)
-            }
-        }
+    const UNIQUE_SUFFIX: &'static str = "_key";
+
+    fn struct_ident(&self) -> &Ident {
+        self.struct_ident
+    }
+
+    fn struct_vis(&self) -> &Visibility {
+        self.struct_vis
+    }
+
+    fn table_name(&self) -> &str {
+        &self.table_name
+    }
+
+    fn fields(&self) -> &[Self::Field] {
+        self.field_infos
+    }
+
+    fn field_check(field: &Self::Field) -> Option<&String> {
+        field.check_constraint.as_ref()
+    }
+
+    fn unique_keys(&self) -> impl Iterator<Item = UniqueKey<'_>> {
+        self.attrs
+            .unique_constraints
+            .iter()
+            .map(|unique| UniqueKey {
+                columns: &unique.columns,
+                name: unique.name.as_ref(),
+                deferrable: unique.deferrable,
+                initially_deferred: unique.initially_deferred,
+            })
+    }
+
+    fn checks(&self) -> impl ExactSizeIterator<Item = Check<'_>> {
+        self.attrs.check_constraints.iter().map(|check| Check {
+            name: check.name.as_ref(),
+            expr: &check.expr,
+        })
     }
 }

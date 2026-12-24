@@ -13,7 +13,7 @@ use crate::paths::core as core_paths;
 use heck::ToUpperCamelCase;
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use syn::Result;
 
 /// Dialect-specific type tokens needed for const fn column/table name resolution.
@@ -774,7 +774,7 @@ pub fn generate_constraint_capabilities<F: ConstraintFieldInfo>(
 
 /// Per referenced table: its ident, and each key's declaring column names and
 /// constant expressions for the referenced columns' names.
-type FkTargetMap = HashMap<String, (Ident, Vec<(Vec<String>, Vec<TokenStream>)>)>;
+type FkTargetMap = BTreeMap<String, (Ident, Vec<(Vec<String>, Vec<TokenStream>)>)>;
 
 pub fn generate_relations<F: ConstraintFieldInfo, C: CompositeForeignKeyRef>(
     field_infos: &[F],
@@ -785,7 +785,7 @@ pub fn generate_relations<F: ConstraintFieldInfo, C: CompositeForeignKeyRef>(
     let relation_marker = core_paths::relation_marker();
     let joinable_marker = core_paths::joinable_marker();
 
-    let mut target_map: FkTargetMap = HashMap::new();
+    let mut target_map: FkTargetMap = BTreeMap::new();
 
     for field in field_infos {
         let Some(fk) = field.foreign_key() else {

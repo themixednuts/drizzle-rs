@@ -10,9 +10,7 @@ pub mod traits;
 mod validation;
 
 use super::field::{FieldInfo, generate_table_meta_json};
-use crate::common::{
-    count_primary_keys, required_fields_pattern, struct_fields, table_name_from_attrs,
-};
+use crate::common::{count_primary_keys, struct_fields, table_name_from_attrs};
 use alias::generate_aliased_table;
 pub use attributes::TableAttributes;
 use column_definitions::{
@@ -80,20 +78,12 @@ pub fn table_attr_macro(input: &DeriveInput, attrs: &TableAttributes) -> Result<
     }
     crate::common::constraints::validate_keys(&field_infos, &attrs.composite_foreign_keys)?;
 
-    // Calculate required fields pattern for const generic
-    let required_fields_pattern = required_fields_pattern(&field_infos, |info| {
-        info.is_nullable
-            || info.has_default
-            || info.default_fn.is_some()
-            || info.generated_column.is_some()
-            || info.is_rowid_alias(attrs.without_rowid)
-    });
-
     // Generate table metadata JSON for drizzle-kit compatible migrations
     let table_meta_json = generate_table_meta_json(&table_name, &field_infos, attrs);
 
     // Generate table marker const for IDE hover documentation
-    let table_marker_const = generate_table_marker_const(struct_ident, &attrs.marker_exprs);
+    let table_marker_const =
+        crate::common::generators::attr_markers("TABLE_", struct_ident, &attrs.marker_exprs);
 
     let ctx = MacroContext {
         struct_ident,
@@ -126,9 +116,8 @@ pub fn table_attr_macro(input: &DeriveInput, attrs: &TableAttributes) -> Result<
     let (column_definitions, column_zst_idents) = generate_column_definitions(&ctx)?;
     let column_fields = generate_column_fields(&ctx, &column_zst_idents);
     let column_accessors = generate_column_accessors(&ctx, &column_zst_idents);
-    let table_impls = generate_table_impls(&ctx, &column_zst_idents, &required_fields_pattern)?;
-    let model_definitions =
-        generate_model_definitions(&ctx, &column_zst_idents, &required_fields_pattern);
+    let table_impls = generate_table_impls(&ctx, &column_zst_idents)?;
+    let model_definitions = generate_model_definitions(&ctx);
     let alias_definitions = generate_aliased_table(&ctx)?;
 
     let row_impls = drivers::generate_row_impls(&ctx)?;
@@ -254,15 +243,7 @@ pub fn generate_query_api_impls(ctx: &MacroContext) -> TokenStream {
                 projection: crate::common::query::FieldProjectionKind::Native,
                 enum_storage: None,
                 base_type: f.base_type.clone(),
-                select_type: crate::sqlite::table::context::MacroContext::get_field_type_for_model(
-                    f,
-                    crate::common::ModelType::Select,
-                ),
-                partial_select_type:
-                    crate::sqlite::table::context::MacroContext::get_field_type_for_model(
-                        f,
-                        crate::common::ModelType::PartialSelect,
-                    ),
+                select_type: f.get_select_type(),
             }
         })
         .collect();
@@ -277,34 +258,4 @@ pub fn generate_query_api_impls(ctx: &MacroContext) -> TokenStream {
         &keys,
         &field_json_infos,
     )
-}
-
-/// Generate a const that references the original table marker tokens from the attribute.
-///
-/// This creates hidden const bindings that use the exact tokens from `#[SQLiteTable(STRICT)]`,
-/// enabling rust-analyzer to resolve them and provide hover documentation.
-fn generate_table_marker_const(
-    struct_ident: &Ident,
-    marker_exprs: &[syn::ExprPath],
-) -> TokenStream {
-    if marker_exprs.is_empty() {
-        return TokenStream::new();
-    }
-
-    let marker_const_name = format_ident!(
-        "_TABLE_ATTR_MARKERS_{}",
-        struct_ident.to_string().to_ascii_uppercase()
-    );
-
-    // Generate individual let bindings for each marker since they may be different types
-    // (TableMarker for STRICT/WITHOUT_ROWID, NameMarker for NAME)
-    quote! {
-        /// Hidden const that references the original table attribute markers.
-        /// This enables IDE hover documentation for `#[SQLiteTable(...)]` attributes.
-        #[doc(hidden)]
-        #[allow(dead_code)]
-        const #marker_const_name: () = {
-            #( let _ = #marker_exprs; )*
-        };
-    }
 }

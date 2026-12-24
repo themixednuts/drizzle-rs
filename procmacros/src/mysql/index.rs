@@ -1,7 +1,8 @@
-use crate::paths::core as core_paths;
+use crate::common::index::{self, Index};
+use crate::paths::{core as core_paths, mysql as mysql_paths};
 use proc_macro2::TokenStream;
-use quote::{ToTokens, quote};
-use syn::{DeriveInput, Error, Expr, Meta, Result, Token, Type, parse::Parse};
+use quote::quote;
+use syn::{DeriveInput, Error, ExprPath, Field, Meta, Result, Token, parse::Parse};
 
 /// Options accepted by `MySQLIndex`.
 #[derive(Clone, Default)]
@@ -20,7 +21,7 @@ enum IndexOrder {
 }
 
 struct IndexKeyPart {
-    column: Expr,
+    column: ExprPath,
     prefix: Option<u32>,
     order: Option<IndexOrder>,
     expression: Option<String>,
@@ -201,40 +202,16 @@ fn set_option(
 /// Generate the driver-neutral implementation for a MySQL index declaration.
 pub fn mysql_index_attr_macro(attr: IndexAttributes, input: &DeriveInput) -> Result<TokenStream> {
     let struct_ident = &input.ident;
-    let struct_vis = &input.vis;
-    let columns = index_columns(input)?;
-    let table_type = extract_table_from_column(
-        &columns
-            .first()
-            .ok_or_else(|| {
-                Error::new_spanned(struct_ident, "MySQLIndex requires at least one column")
-            })?
-            .column,
-    )?;
+    let (table_type, columns) = index::index_columns(input, "MySQLIndex")?;
+    let columns = columns
+        .into_iter()
+        .map(|(field, column)| key_part(field, column))
+        .collect::<Result<Vec<_>>>()?;
 
-    let expected_table = table_type.to_token_stream().to_string();
-    for column in &columns {
-        let column_table = extract_table_from_column(&column.column)?;
-        if column_table.to_token_stream().to_string() != expected_table {
-            return Err(Error::new_spanned(
-                &column.column,
-                "all columns in a MySQL index must belong to the same table",
-            ));
-        }
-    }
-
-    let sql = core_paths::sql();
-    let sql_schema = core_paths::sql_schema();
-    let sql_index = core_paths::sql_index();
-    let drizzle_index = core_paths::drizzle_index();
-    let schema_item_tables = core_paths::schema_item_tables();
-    let type_set_nil = core_paths::type_set_nil();
-    let to_sql = core_paths::to_sql();
     let expr = core_paths::expr();
     let const_format = crate::common::paths::const_format();
 
-    let mysql_value = quote!(drizzle::mysql::values::MySQLValue);
-    let mysql_schema_type = quote!(drizzle::mysql::common::MySQLSchemaType);
+    let mysql_value = mysql_paths::mysql_value();
     let mysql_index_column = quote!(drizzle::mysql::traits::MySQLIndexColumn);
     let mysql_column = quote!(drizzle::mysql::traits::MySQLColumn);
     let mysql_table = quote!(drizzle::mysql::traits::MySQLTable);
@@ -265,18 +242,7 @@ pub fn mysql_index_attr_macro(attr: IndexAttributes, input: &DeriveInput) -> Res
 
     let column_names: Vec<_> = columns
         .iter()
-        .map(|part| {
-            let column = &part.column;
-            quote! {{
-                const fn column_name<'a, C>(_: &C) -> &'a str
-                where
-                    C: #sql_schema<'a, &'static str, #mysql_value<'a>>,
-                {
-                    C::NAME
-                }
-                column_name(&#column)
-            }}
-        })
+        .map(|part| index::column_name(&part.column, &mysql_value))
         .collect();
     let column_sql_parts: Vec<_> = columns
         .iter()
@@ -341,28 +307,19 @@ pub fn mysql_index_attr_macro(attr: IndexAttributes, input: &DeriveInput) -> Res
                     order: #order,
                 })
             } else {
-                let column = &part.column;
+                let name = index::column_name(&part.column, &mysql_value);
                 let length = part.prefix.map_or_else(
                     || quote!(::core::option::Option::None),
                     |length| quote!(::core::option::Option::Some(#length)),
                 );
                 quote!(drizzle::mysql::index::IndexKeyPart::Column {
-                    name: {
-                        const fn column_name<'a, C>(_: &C) -> &'a str
-                        where
-                            C: #sql_schema<'a, &'static str, #mysql_value<'a>>,
-                        {
-                            C::NAME
-                        }
-                        column_name(&#column)
-                    },
+                    name: #name,
                     length: #length,
                     order: #order,
                 })
             }
         })
         .collect();
-    let is_unique = attr.unique;
     let const_sql = quote! {
         #const_format::concatcp!(
             #create_prefix,
@@ -413,50 +370,39 @@ pub fn mysql_index_attr_macro(attr: IndexAttributes, input: &DeriveInput) -> Res
         Some(_) => unreachable!("validated MySQL index lock"),
     };
 
-    Ok(quote! {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-        #struct_vis struct #struct_ident;
-
-        impl #struct_ident {
-            pub const COLUMN_NAMES: &'static [&'static str] = &[#(#column_names),*];
+    let index_impls = index::generate_index(&Index {
+        ident: struct_ident,
+        vis: &input.vis,
+        table: &table_type,
+        name: &index_name,
+        column_names: &column_names,
+        unique: attr.unique,
+        where_clause: None,
+        value: mysql_value,
+        schema_type: mysql_paths::mysql_schema_type(),
+        items: quote! {
             pub const KEY_PARTS: &'static [drizzle::mysql::index::IndexKeyPart] = &[#(#key_parts),*];
             pub const DDL_SQL: &'static str = #const_sql;
             pub const METHOD: ::core::option::Option<drizzle::mysql::index::MySQLIndexMethod> = #method;
             pub const ALGORITHM: ::core::option::Option<drizzle::mysql::index::MySQLIndexAlgorithm> = #algorithm;
             pub const LOCK: ::core::option::Option<drizzle::mysql::index::MySQLIndexLock> = #lock;
+        },
+        sql: quote!(Self::DDL_SQL),
+        create_sql: quote!(::std::borrow::ToOwned::to_owned(Self::DDL_SQL)),
+        // MySQL index names are unique per table.
+        name_scope: quote! {
+            ::core::option::Option::Some((
+                #const_format::concatcp!(
+                    "index on ",
+                    <#table_type as drizzle::core::DrizzleTable>::TABLE_REF.name
+                ),
+                #index_name,
+            ))
+        },
+    });
 
-            pub const fn new() -> Self {
-                Self
-            }
-
-            pub fn create_index_sql() -> ::std::string::String {
-                Self::DDL_SQL.to_owned()
-            }
-
-            pub const fn ddl_sql() -> &'static str {
-                Self::DDL_SQL
-            }
-        }
-
-        impl ::core::default::Default for #struct_ident {
-            fn default() -> Self {
-                Self::new()
-            }
-        }
-
-        impl<'a> #sql_index<'a, #mysql_schema_type, #mysql_value<'a>> for #struct_ident {
-            type Table = #table_type;
-        }
-
-        impl #drizzle_index for #struct_ident {
-            const INDEX_NAME: &'static str = #index_name;
-            const COLUMN_NAMES: &'static [&'static str] = Self::COLUMN_NAMES;
-            const IS_UNIQUE: bool = #is_unique;
-
-            fn table_ref() -> &'static drizzle::core::TableRef {
-                &<#table_type as drizzle::core::DrizzleTable>::TABLE_REF
-            }
-        }
+    Ok(quote! {
+        #index_impls
 
         impl drizzle::mysql::index::__private::MySQLSchemaItemSealed for #struct_ident {}
 
@@ -466,156 +412,79 @@ pub fn mysql_index_attr_macro(attr: IndexAttributes, input: &DeriveInput) -> Res
             const INDEX_ALGORITHM: ::core::option::Option<drizzle::mysql::index::MySQLIndexAlgorithm> = Self::ALGORITHM;
             const INDEX_LOCK: ::core::option::Option<drizzle::mysql::index::MySQLIndexLock> = Self::LOCK;
         }
-
-        impl<'a> #sql_schema<'a, #mysql_schema_type, #mysql_value<'a>> for #struct_ident {
-            const NAME: &'static str = #index_name;
-            const TYPE: #mysql_schema_type = {
-                static INDEX: #struct_ident = #struct_ident::new();
-                #mysql_schema_type::Index(&INDEX)
-            };
-            const SQL: &'static str = Self::DDL_SQL;
-            // MySQL index names are unique per table.
-            const NAME_SCOPE: ::core::option::Option<(&'static str, &'static str)> =
-                ::core::option::Option::Some((
-                    #const_format::concatcp!(
-                        "index on ",
-                        <#table_type as drizzle::core::DrizzleTable>::TABLE_REF.name
-                    ),
-                    #index_name,
-                ));
-        }
-
-        impl<'a> #to_sql<'a, #mysql_value<'a>> for #struct_ident {
-            fn to_sql(&self) -> #sql<'a, #mysql_value<'a>> {
-                #sql::raw(Self::DDL_SQL)
-            }
-        }
-
-        impl #schema_item_tables for #struct_ident {
-            type Tables = #type_set_nil;
-        }
     })
 }
 
-fn index_columns(input: &DeriveInput) -> Result<Vec<IndexKeyPart>> {
-    let syn::Data::Struct(data) = &input.data else {
-        return Err(Error::new_spanned(
-            input,
-            "MySQLIndex can only be applied to a tuple struct",
-        ));
+/// Reads the `#[index(...)]` options of one key part.
+fn key_part(field: &Field, column: ExprPath) -> Result<IndexKeyPart> {
+    let mut part = IndexKeyPart {
+        column,
+        prefix: None,
+        order: None,
+        expression: None,
     };
-    let syn::Fields::Unnamed(fields) = &data.fields else {
-        return Err(Error::new_spanned(
-            input,
-            "MySQLIndex requires a tuple struct such as `struct UsersEmailIdx(Users::email);`",
-        ));
-    };
-
-    fields
-        .unnamed
-        .iter()
-        .map(|field| {
-            let column = match &field.ty {
-                Type::Path(path) if path.qself.is_none() => Expr::Path(syn::ExprPath {
-                    attrs: Vec::new(),
-                    qself: None,
-                    path: path.path.clone(),
-                }),
-                _ => {
-                    return Err(Error::new_spanned(
-                        &field.ty,
-                        "MySQL index columns must be paths such as `Users::email`",
+    for attr in &field.attrs {
+        if !attr.path().is_ident("index") {
+            continue;
+        }
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("asc") || meta.path.is_ident("desc") {
+                if part.order.is_some() {
+                    return Err(meta.error("MySQL index key part accepts one direction"));
+                }
+                part.order = Some(if meta.path.is_ident("asc") {
+                    IndexOrder::Asc
+                } else {
+                    IndexOrder::Desc
+                });
+                return Ok(());
+            }
+            if meta.path.is_ident("prefix") {
+                if part.prefix.is_some() {
+                    return Err(meta.error(
+                        "MySQL index key part accepts `prefix` only once",
                     ));
                 }
-            };
-            let mut part = IndexKeyPart {
-                column,
-                prefix: None,
-                order: None,
-                expression: None,
-            };
-            for attr in &field.attrs {
-                if !attr.path().is_ident("index") {
-                    continue;
+                let value: syn::LitInt = meta.value()?.parse()?;
+                let length = value.base10_parse::<u32>()?;
+                if length == 0 {
+                    return Err(Error::new_spanned(
+                        value,
+                        "MySQL index prefix length must be greater than zero",
+                    ));
                 }
-                attr.parse_nested_meta(|meta| {
-                    if meta.path.is_ident("asc") || meta.path.is_ident("desc") {
-                        if part.order.is_some() {
-                            return Err(meta.error("MySQL index key part accepts one direction"));
-                        }
-                        part.order = Some(if meta.path.is_ident("asc") {
-                            IndexOrder::Asc
-                        } else {
-                            IndexOrder::Desc
-                        });
-                        return Ok(());
-                    }
-                    if meta.path.is_ident("prefix") {
-                        if part.prefix.is_some() {
-                            return Err(meta.error(
-                                "MySQL index key part accepts `prefix` only once",
-                            ));
-                        }
-                        let value: syn::LitInt = meta.value()?.parse()?;
-                        let length = value.base10_parse::<u32>()?;
-                        if length == 0 {
-                            return Err(Error::new_spanned(
-                                value,
-                                "MySQL index prefix length must be greater than zero",
-                            ));
-                        }
-                        part.prefix = Some(length);
-                        return Ok(());
-                    }
-                    if meta.path.is_ident("expr") {
-                        if part.expression.is_some() {
-                            return Err(meta.error(
-                                "MySQL index key part accepts `expr` only once",
-                            ));
-                        }
-                        let value: syn::LitStr = meta.value()?.parse()?;
-                        let expression = value.value();
-                        if expression.trim().is_empty() {
-                            return Err(Error::new_spanned(
-                                value,
-                                "MySQL index expression cannot be empty",
-                            ));
-                        }
-                        part.expression = Some(expression.trim().to_string());
-                        return Ok(());
-                    }
-                    Err(meta.error(
-                        "unsupported MySQL index key-part option; accepted options are `expr`, `prefix`, `asc`, and `desc`",
-                    ))
-                })?;
+                part.prefix = Some(length);
+                return Ok(());
             }
-            if part.expression.is_some() && part.prefix.is_some() {
-                return Err(Error::new_spanned(
-                    &field.ty,
-                    "MySQL functional index expressions cannot have a prefix length",
-                ));
+            if meta.path.is_ident("expr") {
+                if part.expression.is_some() {
+                    return Err(meta.error(
+                        "MySQL index key part accepts `expr` only once",
+                    ));
+                }
+                let value: syn::LitStr = meta.value()?.parse()?;
+                let expression = value.value();
+                if expression.trim().is_empty() {
+                    return Err(Error::new_spanned(
+                        value,
+                        "MySQL index expression cannot be empty",
+                    ));
+                }
+                part.expression = Some(expression.trim().to_string());
+                return Ok(());
             }
-            Ok(part)
-        })
-        .collect()
-}
-
-fn extract_table_from_column(column: &Expr) -> Result<Type> {
-    let Expr::Path(column) = column else {
+            Err(meta.error(
+                "unsupported MySQL index key-part option; accepted options are `expr`, `prefix`, `asc`, and `desc`",
+            ))
+        })?;
+    }
+    if part.expression.is_some() && part.prefix.is_some() {
         return Err(Error::new_spanned(
-            column,
-            "MySQL index columns must be paths such as `Users::email`",
-        ));
-    };
-    if column.path.segments.len() != 2 {
-        return Err(Error::new_spanned(
-            column,
-            "MySQL index columns must use the form `Table::column`",
+            &field.ty,
+            "MySQL functional index expressions cannot have a prefix length",
         ));
     }
-
-    let table = &column.path.segments[0].ident;
-    syn::parse_str(&table.to_string()).map_err(|_| Error::new_spanned(table, "invalid table name"))
+    Ok(part)
 }
 
 #[cfg(test)]

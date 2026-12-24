@@ -1,8 +1,8 @@
 use crate::common::ref_gen::ColumnRefFlags;
-use crate::common::view_query::{self, ViewQuery};
+use crate::common::view::{DefinitionTokens, ViewDefinition};
+use crate::common::view_query;
 use crate::common::{
-    count_primary_keys, make_uppercase_path, required_fields_pattern, struct_fields,
-    table_name_from_attrs,
+    count_primary_keys, make_uppercase_path, struct_fields, table_name_from_attrs,
 };
 use crate::generators::{DrizzleTableConfig, generate_drizzle_table};
 use crate::paths::{
@@ -18,7 +18,7 @@ use crate::sqlite::table::{
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::spanned::Spanned;
-use syn::{DeriveInput, Expr, ExprPath, Meta, Result, parse::Parse};
+use syn::{DeriveInput, ExprPath, Meta, Result, parse::Parse};
 
 #[derive(Default)]
 pub struct ViewAttributes {
@@ -27,12 +27,6 @@ pub struct ViewAttributes {
     pub(crate) existing: bool,
     /// Original marker paths for IDE hover documentation
     pub(crate) marker_exprs: Vec<ExprPath>,
-}
-
-pub enum ViewDefinition {
-    Literal(String),
-    Expr(Expr),
-    Query(ViewQuery),
 }
 
 impl Parse for ViewAttributes {
@@ -91,8 +85,8 @@ impl Parse for ViewAttributes {
                                     "cannot use both `query(...)` and `DEFINITION`",
                                 ));
                             }
-                            let query: ViewQuery = syn::parse2(list.tokens.clone())?;
-                            attrs.definition = Some(ViewDefinition::Query(query));
+                            attrs.definition =
+                                Some(ViewDefinition::Query(syn::parse2(list.tokens.clone())?));
                             continue;
                         }
                     }
@@ -165,13 +159,6 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
         marker_exprs: Vec::new(),
     };
 
-    let required_fields_pattern = required_fields_pattern(&field_infos, |info| {
-        info.is_nullable
-            || info.has_default
-            || info.default_fn.is_some()
-            || info.is_rowid_alias(table_attrs.without_rowid)
-    });
-
     let ctx = MacroContext {
         struct_ident,
         struct_vis: &input.vis,
@@ -196,8 +183,7 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
         column_definitions::generate_column_definitions(&ctx)?;
     let column_fields = column_definitions::generate_column_fields(&ctx, &column_zst_idents);
     let column_accessors = column_definitions::generate_column_accessors(&ctx, &column_zst_idents);
-    let model_definitions =
-        models::generate_model_definitions(&ctx, &column_zst_idents, &required_fields_pattern);
+    let model_definitions = models::generate_model_definitions(&ctx);
     let alias_definitions = alias::generate_aliased_table(&ctx)?;
 
     // Generate FK ZSTs and relation impls (logical-only, no SQL constraints in views)
@@ -215,75 +201,46 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
         &crate::common::constraints::DialectTypes::sqlite(),
     )?;
     let row_impls = drivers::generate_row_impls(&ctx)?;
-    let view_marker_const = generate_view_marker_const(struct_ident, &attrs.marker_exprs);
+    let view_marker_const =
+        crate::common::generators::attr_markers("VIEW_", struct_ident, &attrs.marker_exprs);
 
     let view_name_lit = syn::LitStr::new(&view_name, proc_macro2::Span::call_site());
-    let (definition_sql, definition_expr, query_def) = match &attrs.definition {
-        Some(ViewDefinition::Literal(sql)) => (sql.clone(), None, None),
-        Some(ViewDefinition::Expr(expr)) => (String::new(), Some(expr.clone()), None),
-        Some(ViewDefinition::Query(q)) => (String::new(), None, Some(q)),
-        None => (String::new(), None, None),
-    };
-
-    // For query definitions, generate the concatcp! expression for the SELECT SQL
-    let query_const_select_sql = if let Some(q) = query_def {
-        let field_names: Vec<String> = ctx
-            .field_infos
-            .iter()
-            .map(|f| f.column_name.clone())
-            .collect();
-        Some(view_query::generate_const_sql(
-            q,
-            &field_names,
-            view_query::Dialect::SQLite,
-        ))
-    } else {
-        None
-    };
-
-    // For query definitions, generate a validation block
-    let query_validation = if let Some(q) = query_def {
-        Some(view_query::generate_validation(
-            q,
-            ctx.field_infos.len(),
-            view_query::Dialect::SQLite,
-        )?)
-    } else {
-        None
-    };
-
-    let definition_lit = syn::LitStr::new(&definition_sql, proc_macro2::Span::call_site());
-    // The const for VIEW_DEFINITION_SQL: either a string literal or a concatcp! expression
-    let view_definition_sql_const: TokenStream = query_const_select_sql
-        .as_ref()
-        .map_or_else(|| quote! { #definition_lit }, Clone::clone);
-    let has_definition_literal = matches!(attrs.definition, Some(ViewDefinition::Literal(_)));
+    let sqlite_value = sqlite_paths::sqlite_value();
+    let sqlite_schema_type = sqlite_paths::sqlite_schema_type();
+    let column_names: Vec<String> = ctx
+        .field_infos
+        .iter()
+        .map(|field| field.column_name.clone())
+        .collect();
+    let definition = DefinitionTokens::new(
+        attrs.definition.as_ref(),
+        &column_names,
+        view_query::Dialect::SQLite,
+        &sqlite_schema_type,
+        &sqlite_value,
+    )?;
+    let definition_const = &definition.const_sql;
+    let definition_sql = &definition.definition_sql;
+    let query_validation = &definition.validation;
     let is_existing = attrs.existing;
 
     let ddl_view_def = ddl_paths::sqlite::view_def();
     let mut ddl_view_expr = quote! { #ddl_view_def::new(#view_name_lit) };
-    if has_definition_literal {
-        ddl_view_expr = quote! { #ddl_view_expr.definition(#definition_lit) };
+    if let Some(ViewDefinition::Literal(select)) = &attrs.definition {
+        ddl_view_expr = quote! { #ddl_view_expr.definition(#select) };
     }
-    // Query definitions: DDL definition is set at runtime from the const SQL
     if attrs.existing {
         ddl_view_expr = quote! { #ddl_view_expr.existing() };
     }
 
     let sql = core_paths::sql();
     let sql_schema = core_paths::sql_schema();
-    let _sql_table_info = core_paths::sql_table_info();
-    let _sql_column_info = core_paths::sql_column_info();
-    let sql_view = core_paths::sql_view();
     let sql_view_info = core_paths::sql_view_info();
     let no_primary_key = core_paths::no_constraint();
     let no_constraint = core_paths::no_constraint();
     let schema_item_tables = core_paths::schema_item_tables();
     let type_set_nil = core_paths::type_set_nil();
-    let sql_to_sql = core_paths::to_sql();
     let std_cow = std_paths::cow();
-    let sqlite_value = sqlite_paths::sqlite_value();
-    let sqlite_schema_type = sqlite_paths::sqlite_schema_type();
     let columns_len = column_zst_idents.len();
 
     // Generate TABLE_REF for view (minimal metadata)
@@ -323,11 +280,10 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
             }
         })
         .collect();
-    let view_col_names: Vec<&String> = ctx.field_infos.iter().map(|f| &f.column_name).collect();
     let view_table_ref_const = quote! {
         const TABLE_REF: #table_ref_path = #table_ref_path {
             name: Self::VIEW_NAME,
-            column_names: &[#(#view_col_names),*],
+            column_names: &[#(#column_names),*],
             schema: ::core::option::Option::None,
             qualified_name: Self::VIEW_NAME,
             columns: &[#(#view_column_ref_literals),*],
@@ -366,20 +322,7 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
     });
     let sqlite_table_impl =
         generate_sqlite_table(struct_ident, &quote! { false }, &quote! { false });
-    let view_const_sql = if has_definition_literal {
-        // Literal definition: build the entire CREATE VIEW SQL at proc-macro time
-        let sql = format!("CREATE VIEW \"{view_name}\" AS {definition_sql}");
-        quote! { #sql }
-    } else if let Some(ref select_sql) = query_const_select_sql {
-        // Query DSL: build CREATE VIEW using concatcp! with the generated SELECT SQL
-        let create_prefix = format!("CREATE VIEW \"{view_name}\" AS ");
-        let const_format = crate::common::paths::const_format();
-        quote! {
-            #const_format::concatcp!(#create_prefix, #select_sql)
-        }
-    } else {
-        quote! { "" }
-    };
+    let view_const_sql = definition.create_sql(&format!("CREATE VIEW \"{view_name}\" AS "), "");
     let sql_schema_impl = generate_sql_schema(
         struct_ident,
         &quote! { Self::VIEW_NAME },
@@ -394,48 +337,24 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
         Some(&crate::common::generators::table_name_scope(&struct_ident)),
     );
     let table_ref = core_paths::table_ref();
-    let view_column_names: Vec<&String> = ctx.field_infos.iter().map(|f| &f.column_name).collect();
     let to_sql_impl = generate_to_sql(
         struct_ident,
         &quote! {
-            #sql::table(#table_ref::sql(Self::VIEW_NAME, &[#(#view_column_names),*]))
+            #sql::table(#table_ref::sql(Self::VIEW_NAME, &[#(#column_names),*]))
         },
     );
 
-    let sql_view_definition = definition_expr.as_ref().map_or_else(
-        // Both literal and query definitions use VIEW_DEFINITION_SQL (which is const)
-        || quote! { #sql::raw(Self::VIEW_DEFINITION_SQL) },
-        |definition_expr| quote! { #sql_to_sql::to_sql(&#definition_expr) },
+    let sql_view_impl = definition.sql_view_impl(
+        struct_ident,
+        &sqlite_schema_type,
+        &sqlite_value,
+        is_existing,
     );
-    let sql_view_definition_sql = if definition_expr.is_some() {
-        quote! {
-            {
-                // A view body cannot take bound parameters, so values the
-                // definition binds are written as literals.
-                let definition =
-                    <Self as #sql_view<'_, #sqlite_schema_type, #sqlite_value<'_>>>::definition(self);
-                #std_cow::Owned(definition.inline_sql().unwrap_or_else(|| definition.sql()))
-            }
-        }
-    } else {
-        quote! { #std_cow::Borrowed(Self::VIEW_DEFINITION_SQL) }
-    };
-    let sql_view_impl = quote! {
-        impl<'a> #sql_view<'a, #sqlite_schema_type, #sqlite_value<'a>> for #struct_ident {
-            fn definition(&self) -> #sql<'a, #sqlite_value<'a>> {
-                #sql_view_definition
-            }
-
-            fn is_existing(&self) -> bool {
-                #is_existing
-            }
-        }
-    };
 
     let sql_view_info_impl = quote! {
         impl #sql_view_info for #struct_ident {
             fn definition_sql(&self) -> #std_cow<'static, str> {
-                #sql_view_definition_sql
+                #definition_sql
             }
 
             fn is_existing(&self) -> bool {
@@ -462,7 +381,7 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
 
         impl #struct_ident {
             pub const VIEW_NAME: &'static str = #view_name_lit;
-            pub const VIEW_DEFINITION_SQL: &'static str = #view_definition_sql_const;
+            pub const VIEW_DEFINITION_SQL: &'static str = #definition_const;
             pub const DDL_VIEW: #ddl_view_def = #ddl_view_expr;
 
             pub fn create_view_sql() -> ::std::string::String {
@@ -519,25 +438,4 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
         #query_validation
 
     })
-}
-
-fn generate_view_marker_const(
-    struct_ident: &syn::Ident,
-    marker_exprs: &[syn::ExprPath],
-) -> TokenStream {
-    if marker_exprs.is_empty() {
-        return TokenStream::new();
-    }
-
-    let marker_const_name = format_ident!("_VIEW_ATTR_MARKERS_{}", struct_ident);
-
-    quote! {
-        /// Hidden const that references the original view attribute markers.
-        /// This enables IDE hover documentation for `#[SQLiteView(...)]` attributes.
-        #[doc(hidden)]
-        #[allow(dead_code, non_upper_case_globals)]
-        const #marker_const_name: () = {
-            #( let _ = #marker_exprs; )*
-        };
-    }
 }

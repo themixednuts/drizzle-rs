@@ -5,15 +5,10 @@
 //! single source of truth for field analysis decisions.
 
 use super::attributes::TableAttributes;
-use crate::common::rust_type_to_nullability;
-use crate::paths::sqlite as sqlite_paths;
+use crate::common::table_constraints::{Check, TableConstraints, UniqueKey};
 use crate::sqlite::field::FieldInfo;
-use proc_macro2::{Ident, TokenStream};
-use quote::quote;
+use proc_macro2::Ident;
 use syn::Visibility;
-
-// Re-export ModelType from common for convenience
-pub use crate::common::ModelType;
 
 /// Context struct holding all information needed for macro generation.
 ///
@@ -63,88 +58,49 @@ impl MacroContext<'_> {
         // Primary key fields that can auto-increment are optional
         self.can_field_autoincrement(field)
     }
+}
 
-    // =========================================================================
-    // Type Generation Methods - Using TypeCategory for consistency
-    // =========================================================================
+impl<'a> TableConstraints for MacroContext<'a> {
+    type Field = FieldInfo<'a>;
 
-    /// Gets the appropriate field type for a specific model.
-    ///
-    /// Uses `TypeCategory` for consistent type handling across the codebase.
-    pub(crate) fn get_field_type_for_model(
-        field: &FieldInfo,
-        model_type: ModelType,
-    ) -> TokenStream {
-        let base_type = field.base_type;
-        let sqlite_value = sqlite_paths::sqlite_value();
-        let sqlite_insert_value = sqlite_paths::sqlite_insert_value();
+    const UNIQUE_SUFFIX: &'static str = "_unique";
 
-        match model_type {
-            ModelType::Select => {
-                // Select model uses get_select_type() which handles
-                // nullable/default logic and custom select_type overrides
-                field.get_select_type()
-            }
-            ModelType::Insert => {
-                // Use TypeCategory to determine the insert value type
-                let insert_value_inner = field.insert_value_inner_type();
-                quote!(#sqlite_insert_value<'a, #sqlite_value<'a>, #insert_value_inner>)
-            }
-            ModelType::Update => {
-                let sqlite_update_value = sqlite_paths::sqlite_update_value();
-                let sql_type = field.sql_type_marker();
-                let nullable = rust_type_to_nullability(field.field_type);
-                let value_type = field.update_value_inner_type();
-                quote!(#sqlite_update_value<'a, #sqlite_value<'a>, #value_type, #sql_type, #nullable>)
-            }
-            ModelType::PartialSelect => {
-                quote!(::std::option::Option<#base_type>)
-            }
-        }
+    fn struct_ident(&self) -> &Ident {
+        self.struct_ident
     }
 
-    /// Gets the default value expression for insert model
-    pub(crate) fn get_insert_default_value(field: &FieldInfo) -> TokenStream {
-        let name = field.ident;
-        let sqlite_insert_value = sqlite_paths::sqlite_insert_value();
-
-        if field.generated_column.is_some() {
-            return quote! { #name: #sqlite_insert_value::Omit };
-        }
-
-        // DEFAULT_FN supplies an application-side value for an omitted field.
-        if let Some(f) = &field.default_fn {
-            return quote! { #name: ((#f)()).into() };
-        }
-
-        // DEFAULT is database-side; DEFAULT_FN is application-side.
-        quote! { #name: #sqlite_insert_value::Omit }
+    fn struct_vis(&self) -> &Visibility {
+        self.struct_vis
     }
 
-    // =========================================================================
-    // Field Conversion Methods
-    // =========================================================================
+    fn table_name(&self) -> &str {
+        &self.table_name
+    }
 
-    /// Generates field conversion for update `ToSQL`.
-    ///
-    /// Matches on `SQLiteUpdateValue` variants to produce `(column_name, SQL)` pairs
-    /// for use with `SQL::assignments_sql()`.
-    pub(crate) fn get_update_field_conversion(field: &FieldInfo) -> TokenStream {
-        let name = field.ident;
-        let column_name = &field.column_name;
-        let sqlite_value = sqlite_paths::sqlite_value();
-        let sqlite_update_value = sqlite_paths::sqlite_update_value();
+    fn fields(&self) -> &[Self::Field] {
+        self.field_infos
+    }
 
-        quote! {
-            match &self.#name {
-                #sqlite_update_value::Skip => {},
-                #sqlite_update_value::Null => {
-                    assignments.push((#column_name, SQL::param(#sqlite_value::Null)));
-                },
-                #sqlite_update_value::Value(wrapper) => {
-                    assignments.push((#column_name, wrapper.value.clone()));
-                },
-            }
-        }
+    fn field_check(field: &Self::Field) -> Option<&String> {
+        field.check_constraint.as_ref()
+    }
+
+    fn unique_keys(&self) -> impl Iterator<Item = UniqueKey<'_>> {
+        self.attrs
+            .unique_constraints
+            .iter()
+            .map(|unique| UniqueKey {
+                columns: &unique.columns,
+                name: unique.name.as_ref(),
+                deferrable: false,
+                initially_deferred: false,
+            })
+    }
+
+    fn checks(&self) -> impl ExactSizeIterator<Item = Check<'_>> {
+        self.attrs.check_constraints.iter().map(|check| Check {
+            name: check.name.as_ref(),
+            expr: &check.expr,
+        })
     }
 }
