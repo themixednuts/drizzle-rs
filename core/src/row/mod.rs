@@ -29,9 +29,20 @@
 //! - [`StrictDecodeMarker`]: a raw `sql!` projection has an explicit type.
 
 mod count;
+mod group;
 pub use count::{
     ExactlyOne, GetRow, GroupingRows, QueryRows, RowCount, SelectionRows, StatusRows, ZeroOrMore,
     first_row,
+};
+pub use group::{
+    AggSkip, GroupByIdentity, GroupedBy, IntoGroupBy, MarkerAggValidFor, ScalarCheck,
+    ScalarColumnsIn, SingleColGroupCheck,
+};
+#[doc(hidden)]
+pub use group::{
+    AndGroupedBy, FoundOrAllGrouped, FoundOrGrouped, GroupedColumn, GroupedExprs, GroupedKey,
+    GroupedSources, InGroupBy, InSubquery, KnownOrListed, ReadsOnly, SourceGrouped, StarGrouped,
+    TableFieldsGrouped, UngroupedList,
 };
 
 // Driver-specific leaf FromDrizzleRow implementations
@@ -206,7 +217,7 @@ pub struct MaybeNull<T>(PhantomData<T>);
 /// widens a column to [`MaybeNull`] when an outer join can make it NULL.
 #[doc(hidden)]
 pub trait ProjectionIn<Scope, Proof> {
-    /// Column types the decode target is checked against.
+    /// The Rust type each column decodes into.
     type Columns: crate::TypeSet;
 }
 
@@ -236,13 +247,14 @@ where
 /// source to be in scope, and `Option` on every field read from the nullable
 /// side of an outer join.
 pub trait SelectTableFields {
-    /// `Cons<TableFields<Source, Cons<Field, ...>>, ...>`.
+    /// `Cons<TableFields<Source, Cons<Field, ...>, Cons<Column, ...>>, ...>`.
     type TableFields;
 }
 
-/// Field types (a `Cons` list) that a `FromRow` selector reads from `Source`.
+/// The fields that a `FromRow` selector reads from `Source`: their types and
+/// the columns they read, each as a `Cons` list.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct TableFields<Source, Fields>(PhantomData<(Source, Fields)>);
+pub struct TableFields<Source, Fields, Columns = Nil>(PhantomData<(Source, Fields, Columns)>);
 
 /// The field list `Self` can hold values from a source with nullability
 /// `Nullable`: any fields for [`NonNull`](crate::expr::NonNull), only
@@ -270,343 +282,13 @@ pub trait TableFieldsIn<Scope, Proof> {}
 
 impl<Scope> TableFieldsIn<Scope, ()> for Nil {}
 
-impl<Source, Fields, Tail, Scope, Witness, TailProof> TableFieldsIn<Scope, (Witness, TailProof)>
-    for Cons<TableFields<Source, Fields>, Tail>
+impl<Source, Fields, Columns, Tail, Scope, Witness, TailProof>
+    TableFieldsIn<Scope, (Witness, TailProof)> for Cons<TableFields<Source, Fields, Columns>, Tail>
 where
     Source: ScopeEntry,
     Scope: ScopeContains<Source::Key, Witness>,
     Fields: FieldsAcceptNullability<<Scope as ScopeContains<Source::Key, Witness>>::Nullable>,
     Tail: TableFieldsIn<Scope, TailProof>,
-{
-}
-
-// =============================================================================
-// GROUP BY column tracking
-// =============================================================================
-
-/// Something that can be passed to `.group_by()`: a column or a tuple of
-/// columns.
-///
-/// The table macros implement this for each column; tuples are implemented
-/// here. `Columns` lists the grouped columns so the SELECT list can be
-/// checked against them ([`MarkerAggValidFor`]).
-pub trait IntoGroupBy<'a, V: crate::SQLParam + 'a>:
-    crate::ToSQL<'a, V> + crate::expr::ExprSources
-{
-    /// Grouped columns as a type-level list (`Cons<Col1, Cons<Col2, Nil>>`),
-    /// or [`PkGroup<T>`] when grouping by a table's single primary key.
-    type Columns;
-}
-
-// Single column → Cons<Self, Nil>
-// (Implemented by proc macros for each column ZST)
-
-/// GROUP BY marker: the group key is `Table`'s single-column primary key.
-///
-/// The table macros produce this when `.group_by(col)` is called with a
-/// table's only primary-key column. Every other column of that table depends
-/// on its primary key (SQL:1999 functional dependency), so any column of
-/// `Table` may be selected without being listed in GROUP BY. Columns of
-/// other tables (for example joined ones) must still be aggregated.
-///
-/// Grouping by the bare primary key also lets the database read groups in
-/// key order instead of sorting the whole result, which helps
-/// `GROUP BY ... ORDER BY pk LIMIT n`.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct PkGroup<Table>(PhantomData<Table>);
-
-// Tuple impls: (Col1, Col2) → Cons<Col1, Cons<Col2, Nil>>
-macro_rules! impl_into_group_by_tuple {
-    // 1-tuple: skip (single column uses direct impl)
-    ($T0:ident; $i0:tt) => {};
-    // 2-tuple
-    ($T0:ident, $T1:ident; $i0:tt, $i1:tt) => {
-        impl<'a, V: crate::SQLParam + 'a, $T0, $T1> IntoGroupBy<'a, V> for ($T0, $T1)
-        where
-            $T0: crate::ToSQL<'a, V> + crate::expr::ExprSources,
-            $T1: crate::ToSQL<'a, V> + crate::expr::ExprSources,
-        {
-            type Columns = Cons<$T0, Cons<$T1, Nil>>;
-        }
-    };
-    // 3+ tuples
-    ($T0:ident, $T1:ident, $($rest:ident),+; $i0:tt, $i1:tt, $($ri:tt),+) => {
-        impl<'a, V: crate::SQLParam + 'a, $T0, $T1, $($rest),+> IntoGroupBy<'a, V> for ($T0, $T1, $($rest),+)
-        where
-            $T0: crate::ToSQL<'a, V> + crate::expr::ExprSources,
-            $T1: crate::ToSQL<'a, V> + crate::expr::ExprSources,
-            $($rest: crate::ToSQL<'a, V> + crate::expr::ExprSources,)+
-        {
-            type Columns = impl_into_group_by_tuple!(@cons $T0, $T1, $($rest),+);
-        }
-    };
-    // Helper: build nested Cons type
-    (@cons $T:ident) => { Cons<$T, Nil> };
-    (@cons $T:ident, $($rest:ident),+) => { Cons<$T, impl_into_group_by_tuple!(@cons $($rest),+)> };
-}
-
-with_col_sizes_8!(impl_into_group_by_tuple);
-
-#[cfg(any(
-    feature = "col16",
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_16!(impl_into_group_by_tuple);
-
-// =============================================================================
-// Scalar column validation against grouped columns
-// =============================================================================
-
-/// Every non-aggregate column in a selected tuple is in the `Grouped` list.
-/// Aggregate columns are skipped.
-///
-/// `Proof` is a witness type the compiler infers (like
-/// [`ListContains`](crate::scope::ListContains)).
-#[diagnostic::on_unimplemented(
-    message = "non-aggregate column in SELECT is not in GROUP BY",
-    label = "this column must appear in .group_by(...) or be wrapped in an aggregate function",
-    note = "when using GROUP BY, every non-aggregate column in SELECT must be listed in GROUP BY, \
-            unless the group key is the column's table primary key (`.group_by(table.pk)`)"
-)]
-pub trait ScalarColumnsIn<Grouped, Proof> {}
-
-/// GROUP BY proof: the column is an aggregate, so it need not be grouped.
-pub struct AggSkip;
-
-/// GROUP BY proof: the scalar column is in the grouped list at the position
-/// `W` proves.
-pub struct ScalarCheck<W>(core::marker::PhantomData<W>);
-
-/// GROUP BY proof: the scalar column is allowed because the group key is its
-/// table's primary key (functional dependency).
-pub struct PkDependent;
-
-/// GROUP BY proof: the scalar expression reads no column of the query, as `W`
-/// proves, so it has one value for every row.
-pub struct ConstantCheck<W>(core::marker::PhantomData<W>);
-
-// 1-tuple
-impl<E, Grouped, Proof> ScalarColumnsIn<Grouped, (Proof,)> for (E,) where
-    E: SingleColGroupCheck<Grouped, Proof>
-{
-}
-
-/// GROUP BY check for one selected column: aggregates pass, scalars must be
-/// grouped.
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` is selected next to an aggregate but is not grouped",
-    label = "this query mixes aggregated and ungrouped columns",
-    note = "add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`"
-)]
-pub trait SingleColGroupCheck<Grouped, Proof> {}
-
-/// The column an expression is matched as when checking GROUP BY.
-///
-/// An aliased column (`AliasedExpr<Col>`) matches as `Col`; a bare column or
-/// any other expression matches as itself.
-pub trait GroupByIdentity {
-    /// The type looked up in the grouped column list.
-    type Identity;
-}
-
-// Default: identity is self (bare column ZSTs)
-// (implemented by proc macros for each column ZST)
-
-// AliasedExpr unwraps to inner
-impl<E: GroupByIdentity> GroupByIdentity for crate::expr::AliasedExpr<E> {
-    type Identity = E::Identity;
-}
-
-// SQLExpr: identity is self (for aggregate expressions, this won't be checked anyway)
-impl<V: crate::SQLParam, T, N, A, S> GroupByIdentity for crate::expr::SQLExpr<'_, V, T, N, A, S>
-where
-    T: crate::types::DataType,
-    N: crate::expr::Nullability,
-    A: crate::expr::AggregateKind,
-{
-    type Identity = Self;
-}
-
-// ColumnBinOp: identity is self (complex expressions won't match GROUP BY)
-impl<Lhs, Rhs, Op, D, SQLType, Nullable> GroupByIdentity
-    for crate::expr::ColumnBinOp<Lhs, Rhs, Op, D, SQLType, Nullable>
-{
-    type Identity = Self;
-}
-
-// ColumnNeg: identity is self
-impl<T, D, SQLType, Nullable> GroupByIdentity for crate::expr::ColumnNeg<T, D, SQLType, Nullable> {
-    type Identity = Self;
-}
-
-// Aggregate expressions → always OK
-impl<E, Grouped> SingleColGroupCheck<Grouped, AggSkip> for E where
-    E: crate::expr::HasAggStatus<Status = crate::expr::AllAgg>
-{
-}
-
-// Scalar expressions → base column identity must be in Grouped list
-impl<E, Grouped, W> SingleColGroupCheck<Grouped, ScalarCheck<W>> for E
-where
-    E: crate::expr::HasAggStatus<Status = crate::expr::AllScalar> + GroupByIdentity,
-    Grouped: crate::scope::ListContains<E::Identity, W>,
-{
-}
-
-// Scalar expressions under a primary-key group → the whole row of that table
-// is functionally dependent on the group key, so any column of the grouped
-// table passes. No overlap with the `ScalarCheck` impl above: `PkGroup<T>`
-// never implements `ListContains`.
-impl<E, T> SingleColGroupCheck<PkGroup<T>, PkDependent> for E
-where
-    E: crate::expr::HasAggStatus<Status = crate::expr::AllScalar> + GroupByIdentity,
-    E::Identity: crate::traits::ColumnOf<T>,
-{
-}
-
-// Scalar expressions next to an aggregate without GROUP BY → fine as long as
-// they read no column, that is, when their sources resolve in an empty scope.
-impl<E, W> SingleColGroupCheck<(), ConstantCheck<W>> for E
-where
-    E: crate::expr::HasAggStatus<Status = crate::expr::AllScalar> + crate::expr::ExprSources,
-    E::Sources: crate::scope::SourcesIn<Nil, W>,
-{
-}
-
-// N-tuple: check head element, recurse on tail
-// Uses (HeadProof, TailProof) witness structure, like ListIncludes.
-
-// 2-tuple
-impl<T0, T1, Grouped, P0, P1> ScalarColumnsIn<Grouped, (P0, P1)> for (T0, T1)
-where
-    T0: SingleColGroupCheck<Grouped, P0>,
-    T1: SingleColGroupCheck<Grouped, P1>,
-{
-}
-
-// 3+ tuples: check head, recurse on (T1, T2, ...)
-macro_rules! impl_scalar_columns_in {
-    // 1-tuple: skip (handled above directly)
-    ($T0:ident; $i0:tt) => {};
-    // 2-tuple: skip (handled above directly)
-    ($T0:ident, $T1:ident; $i0:tt, $i1:tt) => {};
-    // 3+ tuples: head + tail recursion
-    ($T0:ident, $($rest:ident),+; $i0:tt, $($ri:tt),+) => {
-        impl<$T0, $($rest),+, Grouped, HeadProof, TailProof>
-            ScalarColumnsIn<Grouped, (HeadProof, TailProof)>
-            for ($T0, $($rest),+)
-        where
-            $T0: SingleColGroupCheck<Grouped, HeadProof>,
-            ($($rest,)+): ScalarColumnsIn<Grouped, TailProof>,
-        {}
-    };
-}
-
-with_col_sizes!(impl_scalar_columns_in);
-
-// =============================================================================
-// MarkerAggValidFor — top-level bound on terminal methods
-// =============================================================================
-
-/// The SELECT list is valid for the query's GROUP BY.
-///
-/// `.all()`, `.get()` and `.rows()` require this bound.
-///
-/// - `Grouped = ()` (no GROUP BY): an explicit SELECT list with an aggregate
-///   collapses to one row, so its other expressions must be aggregates too, or
-///   read no column of the query (constants, raw SQL, uncorrelated
-///   subqueries). A list without aggregates is always accepted.
-/// - `Grouped = Cons<...>`: each non-aggregate column of an explicit SELECT
-///   list must be in the list.
-/// - `Grouped = PkGroup<T>`: each non-aggregate column must belong to `T`.
-///
-/// `SELECT *`, raw SQL and `FromRow` selections are not checked.
-#[diagnostic::on_unimplemented(
-    message = "non-aggregate column in SELECT is not in GROUP BY",
-    label = "add this column to .group_by(...) or wrap it in an aggregate function"
-)]
-pub trait MarkerAggValidFor<Grouped, Proof = ()> {}
-
-// A statement without a SELECT list, such as DELETE, has nothing to group.
-impl MarkerAggValidFor<()> for () {}
-
-// No GROUP BY: only an explicit SELECT list can be checked.
-impl<Scope, Used> MarkerAggValidFor<()> for Scoped<SelectStar, Scope, Used> {}
-
-impl<Scope, Used> MarkerAggValidFor<()> for Scoped<SelectExpr, Scope, Used> {}
-
-impl<Scope, Used, R> MarkerAggValidFor<()> for Scoped<SelectAs<R>, Scope, Used> {}
-
-impl<Scope, Used, Cols, Proof> MarkerAggValidFor<(), Proof>
-    for Scoped<SelectCols<Cols>, Scope, Used>
-where
-    Cols: crate::expr::HasAggStatus,
-    Cols::Status: UngroupedList<Cols, Proof>,
-{
-}
-
-/// A SELECT list `Cols` whose combined aggregate status is `Self` is valid
-/// without GROUP BY.
-#[doc(hidden)]
-#[diagnostic::on_unimplemented(
-    message = "aggregates and plain columns are selected together without GROUP BY",
-    label = "this query mixes aggregated and ungrouped columns",
-    note = "add the plain columns to `.group_by(...)`, or wrap them in an aggregate such as \
-            `max(...)`"
-)]
-pub trait UngroupedList<Cols, Proof> {}
-
-impl<Cols> UngroupedList<Cols, ()> for crate::expr::AllScalar {}
-
-impl<Cols> UngroupedList<Cols, ()> for crate::expr::AllAgg {}
-
-impl<Cols, Proof> UngroupedList<Cols, Proof> for crate::expr::MixedAgg where
-    Cols: ScalarColumnsIn<(), Proof>
-{
-}
-
-// SelectStar with GROUP BY: can't check at compile time, always passes
-impl<Scope, Used, Head, Tail> MarkerAggValidFor<Cons<Head, Tail>>
-    for Scoped<SelectStar, Scope, Used>
-{
-}
-
-// SelectExpr with GROUP BY: can't check, always passes
-impl<Scope, Used, Head, Tail> MarkerAggValidFor<Cons<Head, Tail>>
-    for Scoped<SelectExpr, Scope, Used>
-{
-}
-
-// SelectAs with GROUP BY: user-specified type, always passes
-impl<Scope, Used, R, Head, Tail> MarkerAggValidFor<Cons<Head, Tail>>
-    for Scoped<SelectAs<R>, Scope, Used>
-{
-}
-
-// SelectCols with GROUP BY: check each scalar column is in the Grouped list
-impl<Scope, Used, Cols, Head, Tail, Proof> MarkerAggValidFor<Cons<Head, Tail>, Proof>
-    for Scoped<SelectCols<Cols>, Scope, Used>
-where
-    Cols: ScalarColumnsIn<Cons<Head, Tail>, Proof>,
-{
-}
-
-// GROUP BY a table's primary key (`Grouped = PkGroup<T>`): same shape as the
-// Cons impls above, but scalar columns are checked for membership in the
-// grouped table instead of the grouped column list.
-impl<Scope, Used, T> MarkerAggValidFor<PkGroup<T>> for Scoped<SelectStar, Scope, Used> {}
-
-impl<Scope, Used, T> MarkerAggValidFor<PkGroup<T>> for Scoped<SelectExpr, Scope, Used> {}
-
-impl<Scope, Used, R, T> MarkerAggValidFor<PkGroup<T>> for Scoped<SelectAs<R>, Scope, Used> {}
-
-impl<Scope, Used, Cols, T, Proof> MarkerAggValidFor<PkGroup<T>, Proof>
-    for Scoped<SelectCols<Cols>, Scope, Used>
-where
-    Cols: ScalarColumnsIn<PkGroup<T>, Proof>,
 {
 }
 
@@ -1745,8 +1427,8 @@ impl<T> WrapNullable<T> for crate::expr::Null {
 /// - columns (generated by the table macros);
 /// - `SQLExpr<V, T, N, A, S>`: [`SQLTypeToRust`] of `T`, wrapped in `Option`
 ///   when `N` is [`Null`](crate::expr::Null);
-/// - raw `SQL<'a, V>`: `()`, so the caller must name the row type
-///   (`.all::<T>()`).
+/// - raw `SQL<'a, V>`: `()`, which is not decoded. Give it a type with
+///   `raw_non_null` or `raw_nullable`.
 #[diagnostic::on_unimplemented(
     message = "cannot infer Rust type for expression `{Self}`",
     label = "use typed expressions or derive FromRow to specify the Rust type",
@@ -1770,7 +1452,8 @@ where
     type ValueType = <N as WrapNullable<<T as SQLTypeToRust<V::DialectMarker>>::RustType>>::Output;
 }
 
-/// Raw SQL has no known type (`()`); the caller must name the row type.
+/// Raw SQL has no known type (`()`). Give it one with `raw_non_null` or
+/// `raw_nullable` to decode it.
 impl<V: crate::SQLParam> ExprValueType for crate::sql::SQL<'_, V> {
     type ValueType = ();
 }

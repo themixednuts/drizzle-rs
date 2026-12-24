@@ -693,9 +693,15 @@ where
 {
     /// Adds a GROUP BY clause. Pass one expression or a tuple.
     ///
-    /// Every selected column that is not inside an aggregate must appear in
-    /// the GROUP BY list, or belong to a table grouped by its single-column
-    /// primary key. This is checked by `prepare` and when the query runs.
+    /// A grouped query returns one row per group, so everything it selects must
+    /// have one value per group. That holds for an aggregate, a constant, a
+    /// grouped expression, and any expression whose columns are all grouped.
+    /// Grouping by a table's single-column primary key determines the whole
+    /// row, so it covers every column of that table.
+    ///
+    /// The query is checked when it is prepared or run. Two cases must list
+    /// their columns: an aliased table grouped by its key, and an expression
+    /// over grouped columns when `GROUP BY` also has a computed expression.
     #[allow(clippy::type_complexity)]
     pub fn group_by<Gr>(
         self,
@@ -707,7 +713,7 @@ where
         T,
         <M as drizzle_core::HasScope>::With<Gr::Sources>,
         R,
-        Gr::Columns,
+        Gr::Grouped,
     >
     where
         M: drizzle_core::HasScope,

@@ -376,16 +376,7 @@ macro_rules! impl_tuple_expr_sources {
     };
 }
 
-with_col_sizes_8!(impl_tuple_expr_sources);
-
-#[cfg(any(
-    feature = "col16",
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_16!(impl_tuple_expr_sources);
+with_col_sizes!(impl_tuple_expr_sources);
 
 /// A typed SQL expression.
 ///

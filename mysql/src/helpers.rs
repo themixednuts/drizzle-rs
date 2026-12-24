@@ -9,7 +9,8 @@
 use crate::prelude::*;
 use crate::{traits::MySQLTable, values::MySQLValue};
 use drizzle_core::{
-    SQL, SQLChunk, SQLIndex, SQLIndexInfo, SQLTableInfo, ToSQL, Token, helpers, traits::SQLModel,
+    SQL, SQLChunk, SQLIndex, SQLIndexInfo, SQLTableInfo, ToSQL, Token, expr::ExprSources, helpers,
+    scope::WithoutColumns, traits::SQLModel,
 };
 
 pub use drizzle_core::Join;
@@ -551,17 +552,20 @@ pub(crate) fn unqualified_columns<'a>(
 ///
 /// It keeps its operand unrendered so that, after a set operation, the
 /// builder can write a column without its table name.
+///
+/// Terms over different columns have different types; order by several with a
+/// tuple: `order_by((asc(a), desc(b)))`.
 #[derive(Debug, Clone, Copy)]
 pub struct OrderExpr<T> {
     value: T,
     direction: drizzle_core::OrderBy,
 }
 
-impl<T: drizzle_core::expr::ExprSources> drizzle_core::expr::ExprSources for OrderExpr<T> {
-    type Sources = T::Sources;
+impl<T: ExprSources<Sources: WithoutColumns>> ExprSources for OrderExpr<T> {
+    type Sources = <T::Sources as WithoutColumns>::Tree;
 }
 
-impl<T: drizzle_core::expr::ExprSources> drizzle_core::OrderTerm for OrderExpr<T> {}
+impl<T: ExprSources<Sources: WithoutColumns>> drizzle_core::OrderTerm for OrderExpr<T> {}
 
 /// An output alias names a SELECT output, not a FROM source.
 impl drizzle_core::expr::ExprSources for OutputAlias {

@@ -7,6 +7,7 @@
 //! impl the query builder uses to check, when a query runs, that every table
 //! the struct reads is in scope and that outer-joined fields are `Option`.
 
+use crate::common::column_types::field_key;
 use crate::common::{extract_struct_fields, parse_column_reference};
 use crate::paths::core as core_paths;
 use proc_macro2::TokenStream;
@@ -114,9 +115,10 @@ fn should_decode_named_fields_by_name(
         .any(|field| parse_column_reference(field).is_some())
 }
 
-/// Builds `Cons<TableFields<Table, Cons<Field, ...>>, ...>`: every table the
-/// selector reads, with the field types read from it, so strict decode can
-/// check that each table is in scope and outer-joined ones decode to `Option`.
+/// Builds `Cons<TableFields<Table, Cons<Field, ...>, Cons<Column, ...>>, ...>`:
+/// every table the selector reads, with the field types and columns read from
+/// it. Strict decode checks that each table is in scope, that outer-joined
+/// ones decode to `Option`, and that the columns are grouped.
 fn build_table_fields_type(
     fields: &syn::punctuated::Punctuated<Field, syn::token::Comma>,
     default_from: Option<&ExprPath>,
@@ -130,20 +132,48 @@ fn build_table_fields_type(
         )
     };
 
+    // The table's field that `field` reads: named by `#[column(...)]`, else
+    // the field of the same name.
+    let field_column = |field: &Field| {
+        parse_column_reference(field).map_or_else(
+            || field.ident.clone(),
+            |column_ref| {
+                column_ref
+                    .path
+                    .segments
+                    .last()
+                    .map(|segment| segment.ident.clone())
+            },
+        )
+    };
+
     collect_required_tables(fields, default_from)
         .iter()
         .rev()
         .fold(type_set_nil.clone(), |acc, table_path| {
-            let table_fields = fields
+            let (field_types, columns) = fields
                 .iter()
                 .rev()
                 .filter(|field| field_table(field).is_some_and(|t| path_eq(&t, table_path)))
-                .fold(type_set_nil.clone(), |acc, field| {
-                    let ty = &field.ty;
-                    quote!(#type_set_cons<#ty, #acc>)
-                });
+                .fold(
+                    (type_set_nil.clone(), type_set_nil.clone()),
+                    |(field_types, columns), field| {
+                        let ty = &field.ty;
+                        let field_types = quote!(#type_set_cons<#ty, #field_types>);
+                        let Some(key) = field_column(field).as_ref().map(field_key) else {
+                            return (field_types, columns);
+                        };
+                        let column = quote! {
+                            <#table_path as drizzle::core::scope::NamedColumn<#key>>::Column
+                        };
+                        (field_types, quote!(#type_set_cons<#column, #columns>))
+                    },
+                );
             quote! {
-                #type_set_cons<drizzle::core::TableFields<#table_path, #table_fields>, #acc>
+                #type_set_cons<
+                    drizzle::core::TableFields<#table_path, #field_types, #columns>,
+                    #acc
+                >
             }
         })
 }

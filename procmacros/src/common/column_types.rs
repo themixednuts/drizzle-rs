@@ -140,6 +140,22 @@ fn visibility_one_level_down(vis: &syn::Visibility) -> TokenStream {
 /// inside are as visible as the table (see [`visibility_one_level_down`]).
 /// The insert markers are `pub`: the insert model is always `pub` and names
 /// them in its default type parameter, and they name nothing private.
+/// `field`'s name as the const argument of `drizzle::core::NamedColumn`: its
+/// 64-bit FNV-1a hash.
+///
+/// A `FromRow` derive knows a column only as `Users::name`, a value whose type
+/// it cannot name (the module `users` need not be in scope there). It looks
+/// the type up on `Users` through this key.
+pub fn field_key(field: &Ident) -> u64 {
+    field
+        .unraw()
+        .to_string()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        })
+}
+
 /// Type-level SQL name used to compare scope entries (see `drizzle_core::scope`).
 fn sql_name_key(sql_identity: &str) -> TokenStream {
     const NIBBLES: [&str; 16] = [
@@ -222,6 +238,34 @@ pub fn generate_columns_module(
             pub struct #not_set;
         }
     });
+    let alias = format_ident!("{}Alias", table);
+    let column_list = |column: &dyn Fn(&Ident) -> TokenStream| {
+        fields
+            .iter()
+            .rev()
+            .fold(quote!(drizzle::core::Nil), |tail, field| {
+                let column = column(field);
+                quote!(drizzle::core::Cons<#column, #tail>)
+            })
+    };
+    let columns = column_list(&|field| column_type(table, field));
+    let aliased_columns = column_list(&|field| {
+        let column = aliased_column_type(table, field);
+        quote!(#column<Tag>)
+    });
+    let named_columns = fields.iter().map(|field| {
+        let key = field_key(field);
+        let column = column_type(table, field);
+        let aliased = aliased_column_type(table, field);
+        quote! {
+            impl drizzle::core::scope::NamedColumn<#key> for #table {
+                type Column = #column;
+            }
+            impl<Tag: drizzle::core::Tag> drizzle::core::scope::NamedColumn<#key> for #alias<Tag> {
+                type Column = #aliased<Tag>;
+            }
+        }
+    });
     quote! {
         #[doc = #doc]
         #[allow(non_camel_case_types, dead_code)]
@@ -240,5 +284,15 @@ pub fn generate_columns_module(
             type Nullable = drizzle::core::expr::NonNull;
             type Sources = ();
         }
+
+        impl drizzle::core::scope::SourceColumns for #table {
+            type Columns = #columns;
+        }
+
+        impl<Tag: drizzle::core::Tag> drizzle::core::scope::SourceColumns for #alias<Tag> {
+            type Columns = #aliased_columns;
+        }
+
+        #(#named_columns)*
     }
 }

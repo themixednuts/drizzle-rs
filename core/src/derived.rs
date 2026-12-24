@@ -10,8 +10,8 @@ use core::marker::PhantomData;
 
 use crate::expr::{AllScalar, Expr, HasAggStatus, Scalar};
 use crate::row::{
-    ExprValueType, GroupByIdentity, HasSelectModel, IntoGroupBy, IntoSelectTarget, Scoped,
-    SelectCols, SelectStar,
+    ExprValueType, GroupByIdentity, GroupedBy, HasSelectModel, IntoGroupBy, IntoSelectTarget,
+    Scoped, SelectCols, SelectStar,
 };
 use crate::{Cons, Nil, SQL, SQLColumnInfo, SQLParam, SQLSchemaType, SQLTable, Tag, ToSQL, Token};
 
@@ -116,6 +116,16 @@ impl<V: SQLParam, Name, Projection, Query: crate::expr::ExprSources> crate::scop
     type Sources = Query::Sources;
 }
 
+impl<V, Name, Projection, Query> crate::scope::SourceColumns
+    for Derived<'_, V, Name, Projection, Query>
+where
+    V: SQLParam,
+    Name: Tag,
+    Projection: DerivedProjection<Name>,
+{
+    type Columns = Projection::Columns;
+}
+
 impl<'a, V, Name, Projection, Query> HasSelectModel for Derived<'a, V, Name, Projection, Query>
 where
     V: SQLParam,
@@ -132,6 +142,8 @@ where
 pub trait DerivedProjection<Name: Tag>: private::Projection {
     /// The typed columns returned by [`Derived::fields`].
     type Fields;
+    /// The typed columns as a `Cons` list.
+    type Columns;
     /// The row type of `SELECT *` from the derived source.
     type Row;
 
@@ -222,6 +234,7 @@ where
     Marker: DerivedProjection<Name>,
 {
     type Fields = Marker::Fields;
+    type Columns = Marker::Columns;
     type Row = Marker::Row;
 
     const COLUMN_COUNT: usize = Marker::COLUMN_COUNT;
@@ -253,9 +266,11 @@ where
     Schema: SQLSchemaType,
     Name: Tag + 'static,
     Table: SQLTable<'a, Schema, V> + HasSelectModel,
-    Table::Aliased<Name>: HasSelectModel<SelectModel = Table::SelectModel>,
+    Table::Aliased<Name>:
+        HasSelectModel<SelectModel = Table::SelectModel> + crate::scope::SourceColumns,
 {
     type Fields = Table::Aliased<Name>;
+    type Columns = <Table::Aliased<Name> as crate::scope::SourceColumns>::Columns;
     type Row = Table::SelectModel;
 
     const COLUMN_COUNT: usize = Table::COLUMN_COUNT;
@@ -351,7 +366,7 @@ where
 
 // A derived field reads the derived source named `Name`.
 impl<Name, Output> crate::expr::ExprSources for DerivedField<Name, Output> {
-    type Sources = crate::scope::Src<crate::scope::AliasKey<Name>>;
+    type Sources = crate::scope::Src<crate::scope::AliasKey<Name>, Self>;
 }
 
 impl<'a, V, Name, Output> IntoGroupBy<'a, V> for DerivedField<Name, Output>
@@ -360,7 +375,7 @@ where
     Name: Tag,
     Output: ProjectionOutput,
 {
-    type Columns = Cons<Self, Nil>;
+    type Grouped = GroupedBy<Nil, Cons<Self, Nil>>;
 }
 
 /// Supplies the static output name for one SELECT expression.
@@ -417,6 +432,7 @@ macro_rules! impl_derived_projection_tuple {
             $($output: ProjectionOutput + ExprValueType,)+
         {
             type Fields = ($(DerivedField<Name, $output>,)+);
+            type Columns = impl_derived_projection_tuple!(@cons Name $($output),+);
             type Row = ($(<$output as ExprValueType>::ValueType,)+);
 
             const COLUMN_COUNT: usize = impl_derived_projection_tuple!(@count $($output),+);
@@ -448,6 +464,10 @@ macro_rules! impl_derived_projection_tuple {
             $($output: ProjectionOutput + ExprValueType,)+
         {
         }
+    };
+    (@cons $name:ident $head:ident) => { Cons<DerivedField<$name, $head>, Nil> };
+    (@cons $name:ident $head:ident, $($tail:ident),+) => {
+        Cons<DerivedField<$name, $head>, impl_derived_projection_tuple!(@cons $name $($tail),+)>
     };
     (@count $head:ident $(,$tail:ident)*) => {
         1usize $(+ { let _ = stringify!($tail); 1usize })*

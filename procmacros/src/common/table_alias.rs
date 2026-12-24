@@ -185,7 +185,7 @@ fn generate_untagged(
             }
             // Columns of an aliased source read that alias.
             impl drizzle::core::expr::ExprSources for #aliased_field_type {
-                type Sources = drizzle::core::Src<drizzle::core::AliasKey<__DrizzleAliasTag>>;
+                type Sources = drizzle::core::Src<drizzle::core::AliasKey<__DrizzleAliasTag>, Self>;
             }
             impl drizzle::core::IntoSelectTarget for #aliased_field_type {
                 type Marker = drizzle::core::SelectCols<(#aliased_field_type,)>;
@@ -197,7 +197,10 @@ fn generate_untagged(
                 type Identity = #aliased_field_type;
             }
             impl<'a> drizzle::core::IntoGroupBy<'a, #value<'a>> for #aliased_field_type {
-                type Columns = drizzle::core::Cons<#aliased_field_type, drizzle::core::Nil>;
+                type Grouped = drizzle::core::GroupedBy<
+                    drizzle::core::Nil,
+                    drizzle::core::Cons<#aliased_field_type, drizzle::core::Nil>,
+                >;
             }
             #custom_comparison_operand_impls
         }

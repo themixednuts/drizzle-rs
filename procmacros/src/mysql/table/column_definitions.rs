@@ -379,14 +379,18 @@ pub fn generate_column_definitions(
             quote! {}
         };
 
-        // Grouping by a table's sole primary key functionally determines the
-        // whole row (SQL:1999), so `.group_by(table.pk)` produces the
-        // `PkGroup` marker, which lets any scalar column of the table appear
-        // in SELECT. Composite-PK members keep exact-list semantics.
-        let group_by_columns_ty = if info.constraint.is_inline_primary() {
-            quote! { drizzle::core::PkGroup<#struct_ident> }
+        // Grouping by a table's sole primary key determines the whole row
+        // (SQL:1999), so it groups the table and any of its columns may be
+        // selected. A member of a composite key groups only itself.
+        let grouped_ty = if info.constraint.is_inline_primary() {
+            quote! { drizzle::core::GroupedBy<drizzle::core::Cons<#struct_ident, drizzle::core::Nil>> }
         } else {
-            quote! { drizzle::core::Cons<#zst_ident, drizzle::core::Nil> }
+            quote! {
+                drizzle::core::GroupedBy<
+                    drizzle::core::Nil,
+                    drizzle::core::Cons<#zst_ident, drizzle::core::Nil>,
+                >
+            }
         };
 
         let column_code = quote! {
@@ -425,7 +429,7 @@ pub fn generate_column_definitions(
             }
             #to_sql_impl
             impl<'a> drizzle::core::IntoGroupBy<'a, #mysql_value<'a>> for #zst_ident {
-                type Columns = #group_by_columns_ty;
+                type Grouped = #grouped_ty;
             }
             #expr_impl
             #custom_comparison_operand_impls

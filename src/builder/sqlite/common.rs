@@ -1122,7 +1122,7 @@ macro_rules! impl_select_methods {
         pub fn group_by<Gr>(
             self,
             columns: Gr,
-        ) -> DrizzleBuilder<'d, Runner, Schema, SelectBuilder<'a, Schema, SelectGroupSet, T, <M as drizzle_core::HasScope>::With<Gr::Sources>, R, Gr::Columns>, SelectGroupSet>
+        ) -> DrizzleBuilder<'d, Runner, Schema, SelectBuilder<'a, Schema, SelectGroupSet, T, <M as drizzle_core::HasScope>::With<Gr::Sources>, R, Gr::Grouped>, SelectGroupSet>
         where
             M: drizzle_core::HasScope,
             Gr: drizzle_core::IntoGroupBy<'a, SQLiteValue<'a>>,

@@ -327,7 +327,7 @@ macro_rules! select_method {
                 T,
                 <M as drizzle_core::HasScope>::With<Gr::Sources>,
                 R,
-                Gr::Columns,
+                Gr::Grouped,
             >,
             SelectGroupSet,
         >

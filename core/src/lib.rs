@@ -172,15 +172,17 @@ pub use relation::{
 #[cfg(any(feature = "tokio-postgres", feature = "postgres-sync"))]
 #[doc(hidden)]
 pub use row::AnyNullProbe;
+#[doc(hidden)]
+pub use row::MaybeNull;
+#[doc(hidden)]
+pub use row::ProjectionIn;
 pub use row::{
-    DecodeSelectedRef, ExprValueType, FromDrizzleRow, GroupByIdentity, HasSelectModel, IntoGroupBy,
-    IntoSelectTarget, JoinedStarRow, LeftLateralSelection, MarkerAggValidFor,
-    MarkerColumnCountValid, MarkerScopeValidFor, NullProbeRow, PkGroup, ResolveRow, RowColumnList,
+    DecodeSelectedRef, ExprValueType, FromDrizzleRow, GroupByIdentity, GroupedBy, HasSelectModel,
+    IntoGroupBy, IntoSelectTarget, JoinedStarRow, LeftLateralSelection, MarkerAggValidFor,
+    MarkerColumnCountValid, MarkerScopeValidFor, NullProbeRow, ResolveRow, RowColumnList,
     SQLTypeToRust, SelectAs, SelectAsFrom, SelectCols, SelectExpr, SelectStar, SelectTableFields,
     SelectedExpressionList, TableFields, WrapNullable,
 };
-#[doc(hidden)]
-pub use row::{MaybeNull, ProjectionIn};
 pub use schema::{OrderBy, OrderTerm, Ordered, asc, desc};
 // With both PostgreSQL drivers enabled, the row conversions take the shared
 // `postgres-types` items from `tokio_postgres`; `postgres` is still a needed
@@ -189,8 +191,8 @@ pub use schema::{OrderBy, OrderTerm, Ordered, asc, desc};
 use ::postgres as _;
 
 pub use scope::{
-    AliasKey, FromMarker, FullJoin, HasScope, InnerJoin, JoinStep, Lateral, LeftJoin, OuterJoined,
-    RightJoin, ScopeContains, ScopeEntry, Scoped, SelectSources, SetOperand, Src,
+    AliasKey, AnyColumn, FromMarker, FullJoin, HasScope, InnerJoin, JoinStep, Lateral, LeftJoin,
+    OuterJoined, RightJoin, ScopeContains, ScopeEntry, Scoped, SelectSources, SetOperand, Src,
 };
 pub use sql::{
     ColumnDialect, ColumnFlags, ColumnRef, ColumnSqlRef, ConstraintRef, EnumVariantRef,

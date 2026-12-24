@@ -552,11 +552,11 @@ pub mod core {
     /// Row inference types and traits.
     #[doc(inline)]
     pub use drizzle_core::row::{
-        DecodeSelectedRef, ExprValueType, FromDrizzleRow, GroupByIdentity, HasSelectModel,
-        IntoGroupBy, IntoSelectTarget, JoinedStarRow, LeftLateralSelection, MarkerColumnCountValid,
-        MarkerScopeValidFor, NullProbeRow, OuterJoined, PkGroup, ResolveRow, RowColumnList,
-        SQLTypeToRust, Scoped, SelectAs, SelectAsFrom, SelectCols, SelectExpr, SelectStar,
-        WrapNullable,
+        DecodeSelectedRef, ExprValueType, FromDrizzleRow, GroupByIdentity, GroupedBy,
+        HasSelectModel, IntoGroupBy, IntoSelectTarget, JoinedStarRow, LeftLateralSelection,
+        MarkerColumnCountValid, MarkerScopeValidFor, NullProbeRow, OuterJoined, ResolveRow,
+        RowColumnList, SQLTypeToRust, Scoped, SelectAs, SelectAsFrom, SelectCols, SelectExpr,
+        SelectStar, WrapNullable,
     };
     #[doc(inline)]
     pub use drizzle_core::scope::{

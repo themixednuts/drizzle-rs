@@ -20,6 +20,7 @@ crate::common::expressions::shared_expression_suite!(mysql, MySQLTable, MySQLSch
 crate::common::foreign_keys::shared_foreign_key_suite!(mysql, MySQLTable, MySQLSchema);
 crate::common::errors::shared_error_kind_suite!(mysql, MySQLTable, MySQLSchema);
 crate::common::get_rows::shared_get_rows_suite!(mysql, MySQLTable, MySQLSchema);
+crate::common::group_by::shared_group_by_suite!(mysql, MySQLTable, MySQLSchema, MySQLFromRow);
 crate::common::comment::shared_comment_suite!(mysql, MySQLTable, MySQLSchema);
 crate::common::wrappers::shared_wrapper_type_suite!(mysql, MySQLTable, MySQLSchema);
 #[cfg(feature = "serde")]

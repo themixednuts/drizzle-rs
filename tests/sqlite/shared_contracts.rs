@@ -25,6 +25,8 @@ crate::common::expressions::shared_expression_suite!(sqlite, SQLiteTable, SQLite
 crate::common::foreign_keys::shared_foreign_key_suite!(sqlite, SQLiteTable, SQLiteSchema);
 crate::common::errors::shared_error_kind_suite!(sqlite, SQLiteTable, SQLiteSchema);
 crate::common::get_rows::shared_get_rows_suite!(sqlite, SQLiteTable, SQLiteSchema);
+crate::common::group_by::shared_group_by_suite!(sqlite, SQLiteTable, SQLiteSchema, SQLiteFromRow);
+crate::common::group_by::shared_sort_terms_suite!(sqlite, SQLiteTable, SQLiteSchema);
 crate::common::comment::shared_comment_suite!(sqlite, SQLiteTable, SQLiteSchema);
 crate::common::wrappers::shared_wrapper_type_suite!(sqlite, SQLiteTable, SQLiteSchema);
 #[cfg(feature = "serde")]

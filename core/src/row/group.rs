@@ -1,0 +1,625 @@
+//! GROUP BY checks.
+//!
+//! A query that groups its rows, or that selects an aggregate, returns one
+//! row per group. Everything else it selects must then have one value per
+//! group. An expression does when:
+//!
+//! - it is an aggregate (`count(...)`, `max(...)`);
+//! - every column it reads is grouped, or belongs to a table grouped by its
+//!   primary key: `users.name`, `lower(users.name)`, a correlated subquery;
+//! - it reads no column of the query: a constant, raw SQL, a subquery;
+//! - the same expression is in the GROUP BY list.
+//!
+//! [`IntoGroupBy`] describes a GROUP BY list as a [`GroupedBy`] type, and
+//! [`MarkerAggValidFor`] checks a selection against it.
+
+use core::marker::PhantomData;
+
+use super::{Scoped, SelectAs, SelectCols, SelectExpr, SelectStar, SelectTableFields, TableFields};
+use crate::expr::{
+    AggregateKind, AliasedExpr, AllAgg, AllScalar, ColumnBinOp, ColumnNeg, ExprSources,
+    HasAggStatus, MixedAgg, NonNull, Null, Nullability, SQLExpr, Scalar,
+};
+use crate::scope::{
+    AliasKey, AnyColumn, At, Coalesce, False, FoundIn, ScopeContains, ScopeEntry, ScopeHere,
+    ScopeThere, SourceColumns, Src, TableKey, True,
+};
+use crate::types::DataType;
+use crate::{Concat, Cons, Nil, SQL, SQLParam, ToSQL};
+
+// =============================================================================
+// GROUP BY lists
+// =============================================================================
+
+/// What a query is grouped by.
+///
+/// - `Tables`: tables grouped by their primary key. Every other column of
+///   such a table depends on the key (SQL:1999 functional dependency), so all
+///   of its columns may be selected.
+/// - `Columns`: the other grouped columns.
+/// - `Exprs`: grouped expressions, such as `lower(users.name)`.
+///
+/// Grouping by the bare primary key also lets the database read groups in key
+/// order instead of sorting the whole result, which helps
+/// `GROUP BY ... ORDER BY pk LIMIT n`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GroupedBy<Tables = Nil, Columns = Nil, Exprs = Nil>(
+    PhantomData<(Tables, Columns, Exprs)>,
+);
+
+/// Something that can be passed to `.group_by()`: a column, an expression,
+/// raw SQL, or a tuple of them.
+///
+/// The table macros implement this for each column.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be used in GROUP BY",
+    label = "expected a column, a scalar expression, or a tuple of them"
+)]
+pub trait IntoGroupBy<'a, V: SQLParam + 'a>: ToSQL<'a, V> + ExprSources {
+    /// What `Self` groups by, as a [`GroupedBy`].
+    type Grouped;
+}
+
+impl<'a, V, T> IntoGroupBy<'a, V> for &T
+where
+    V: SQLParam + 'a,
+    T: IntoGroupBy<'a, V>,
+{
+    type Grouped = T::Grouped;
+}
+
+impl<'a, V, T, N, S> IntoGroupBy<'a, V> for SQLExpr<'a, V, T, N, Scalar, S>
+where
+    V: SQLParam + 'a,
+    T: DataType,
+    N: Nullability,
+{
+    type Grouped = GroupedBy<Nil, Nil, Cons<Self, Nil>>;
+}
+
+impl<'a, V, Lhs, Rhs, Op, D, T, N> IntoGroupBy<'a, V> for ColumnBinOp<Lhs, Rhs, Op, D, T, N>
+where
+    V: SQLParam + 'a,
+    Self: ToSQL<'a, V> + ExprSources,
+{
+    type Grouped = GroupedBy<Nil, Nil, Cons<Self, Nil>>;
+}
+
+impl<'a, V, C, D, T, N> IntoGroupBy<'a, V> for ColumnNeg<C, D, T, N>
+where
+    V: SQLParam + 'a,
+    Self: ToSQL<'a, V> + ExprSources,
+{
+    type Grouped = GroupedBy<Nil, Nil, Cons<Self, Nil>>;
+}
+
+/// Raw SQL can group by anything, so it makes no typed column selectable.
+impl<'a, V: SQLParam + 'a> IntoGroupBy<'a, V> for SQL<'a, V> {
+    type Grouped = GroupedBy;
+}
+
+/// Joins two [`GroupedBy`]s.
+#[doc(hidden)]
+pub trait AndGroupedBy<Rest> {
+    type Grouped;
+}
+
+impl<T1, C1, E1, T2, C2, E2> AndGroupedBy<GroupedBy<T2, C2, E2>> for GroupedBy<T1, C1, E1>
+where
+    T1: Concat<T2>,
+    C1: Concat<C2>,
+    E1: Concat<E2>,
+{
+    type Grouped = GroupedBy<T1::Output, C1::Output, E1::Output>;
+}
+
+/// Joins a `Cons` list of [`GroupedBy`]s into one.
+///
+/// The tuple impls below go through this list instead of recursing into
+/// shorter tuples, which takes the compiler too long for wide tuples.
+#[doc(hidden)]
+pub trait JoinGroupedBy {
+    type Grouped;
+}
+
+impl JoinGroupedBy for Nil {
+    type Grouped = GroupedBy;
+}
+
+impl<Head, Tail> JoinGroupedBy for Cons<Head, Tail>
+where
+    Tail: JoinGroupedBy,
+    Head: AndGroupedBy<Tail::Grouped>,
+{
+    type Grouped = Head::Grouped;
+}
+
+macro_rules! impl_into_group_by_tuple {
+    ($($T:ident),+; $($idx:tt),+) => {
+        impl<'a, V, $($T),+> IntoGroupBy<'a, V> for ($($T,)+)
+        where
+            V: SQLParam + 'a,
+            $($T: IntoGroupBy<'a, V>,)+
+            impl_into_group_by_tuple!(@list $($T),+): JoinGroupedBy,
+        {
+            type Grouped =
+                <impl_into_group_by_tuple!(@list $($T),+) as JoinGroupedBy>::Grouped;
+        }
+    };
+    (@list) => { Nil };
+    (@list $T:ident $(, $rest:ident)*) => {
+        Cons<<$T as IntoGroupBy<'a, V>>::Grouped, impl_into_group_by_tuple!(@list $($rest),*)>
+    };
+}
+
+with_col_sizes!(impl_into_group_by_tuple);
+
+/// What an expression is matched as when looking for it in a GROUP BY list.
+///
+/// An aliased expression (`AliasedExpr<E>`) matches as `E`; any other
+/// expression matches as itself.
+pub trait GroupByIdentity {
+    /// The type looked up in the GROUP BY list.
+    type Identity;
+}
+
+impl<E: GroupByIdentity> GroupByIdentity for AliasedExpr<E> {
+    type Identity = E::Identity;
+}
+
+impl<V: SQLParam, T, N, A, S> GroupByIdentity for SQLExpr<'_, V, T, N, A, S>
+where
+    T: DataType,
+    N: Nullability,
+    A: AggregateKind,
+{
+    type Identity = Self;
+}
+
+impl<Lhs, Rhs, Op, D, T, N> GroupByIdentity for ColumnBinOp<Lhs, Rhs, Op, D, T, N> {
+    type Identity = Self;
+}
+
+impl<C, D, T, N> GroupByIdentity for ColumnNeg<C, D, T, N> {
+    type Identity = Self;
+}
+
+// =============================================================================
+// Reading only grouped columns
+// =============================================================================
+
+/// The column `Column` is in the grouped columns `Self`, as `Witness` proves.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Column}` is selected but is not in GROUP BY",
+    label = "this column must appear in .group_by(...) or be wrapped in an aggregate function",
+    note = "when using GROUP BY, every non-aggregate column in SELECT must be listed in GROUP BY, \
+            unless its table is grouped by its primary key (`.group_by(table.pk)`)"
+)]
+pub trait GroupedColumn<Column, Witness> {}
+
+impl<Head, Tail> GroupedColumn<Head, ScopeHere> for Cons<Head, Tail> {}
+
+impl<Head, Tail, Column, Witness> GroupedColumn<Column, ScopeThere<Witness>> for Cons<Head, Tail> where
+    Tail: GroupedColumn<Column, Witness>
+{
+}
+
+/// Every column in the sources tree `Self` has one value per group: it is in
+/// `Columns`, or its table is in `Tables` or `Inner`.
+///
+/// `Inner` holds the sources of the subqueries around `Self`.
+#[doc(hidden)]
+pub trait GroupedSources<Inner, Tables, Columns, Proof> {}
+
+impl<Inner, Tables, Columns> GroupedSources<Inner, Tables, Columns, ()> for () {}
+impl<Inner, Tables, Columns> GroupedSources<Inner, Tables, Columns, ()> for NonNull {}
+impl<Inner, Tables, Columns> GroupedSources<Inner, Tables, Columns, ()> for Null {}
+
+impl<Inner, Tables, Columns, A, B, ProofA, ProofB>
+    GroupedSources<Inner, Tables, Columns, (ProofA, ProofB)> for (A, B)
+where
+    A: GroupedSources<Inner, Tables, Columns, ProofA>,
+    B: GroupedSources<Inner, Tables, Columns, ProofB>,
+{
+}
+
+impl<Inner, Tables, Columns, A, B, ProofA, ProofB>
+    GroupedSources<Inner, Tables, Columns, (ProofA, ProofB)> for Coalesce<A, B>
+where
+    A: GroupedSources<Inner, Tables, Columns, ProofA>,
+    B: GroupedSources<Inner, Tables, Columns, ProofB>,
+{
+}
+
+impl<Inner, Tables, Columns, Scope, S, Proof> GroupedSources<Inner, Tables, Columns, Proof>
+    for At<Scope, S>
+where
+    Scope: Concat<Inner>,
+    S: GroupedSources<Scope::Output, Tables, Columns, Proof>,
+{
+}
+
+impl<Inner, Tables, Columns, T, Column, Proof> GroupedSources<Inner, Tables, Columns, Proof>
+    for Src<T, Column>
+where
+    T: ScopeEntry,
+    T::Key: GroupedKey<Inner, Tables, Columns, Column, Proof>,
+{
+}
+
+/// The column isn't known, so it isn't checked: databases also accept an
+/// aggregate in `ORDER BY`, which reads ungrouped columns.
+impl<Inner, Tables, Columns, T> GroupedSources<Inner, Tables, Columns, ()> for AnyColumn<T> {}
+
+/// `Column`, read from the source with key `Self`, has one value per group.
+#[doc(hidden)]
+pub trait GroupedKey<Inner, Tables, Columns, Column, Proof> {}
+
+impl<Inner, Tables, Columns, Column, Name, T, Proof>
+    GroupedKey<Inner, Tables, Columns, Column, Proof> for TableKey<Name, T>
+where
+    Inner: Concat<Tables>,
+    Self: FoundIn<Inner::Output>,
+    <Self as FoundIn<Inner::Output>>::Out: FoundOrGrouped<Columns, Column, Proof>,
+{
+}
+
+/// Proof that an aliased source belongs to a subquery.
+#[doc(hidden)]
+pub struct InSubquery<Witness>(PhantomData<Witness>);
+
+/// Proof that a column of an aliased source is grouped.
+#[doc(hidden)]
+pub struct InGroupBy<Witness>(PhantomData<Witness>);
+
+impl<Inner, Tables, Columns, Column, Tag, Witness>
+    GroupedKey<Inner, Tables, Columns, Column, InSubquery<Witness>> for AliasKey<Tag>
+where
+    Inner: ScopeContains<Self, Witness>,
+{
+}
+
+impl<Inner, Tables, Columns, Column, Tag, Witness>
+    GroupedKey<Inner, Tables, Columns, Column, InGroupBy<Witness>> for AliasKey<Tag>
+where
+    Columns: GroupedColumn<Column, Witness>,
+{
+}
+
+/// [`True`] accepts any column of the source; [`False`] needs `Column` to be
+/// grouped.
+#[doc(hidden)]
+pub trait FoundOrGrouped<Columns, Column, Proof> {}
+
+impl<Columns, Column> FoundOrGrouped<Columns, Column, ()> for True {}
+
+impl<Columns, Column, Witness> FoundOrGrouped<Columns, Column, Witness> for False where
+    Columns: GroupedColumn<Column, Witness>
+{
+}
+
+/// Whether the sources tree `Self` reads only the sources in `Known`:
+/// `Out` is [`True`] or [`False`].
+///
+/// Aliased sources count as not known, because Rust cannot tell that two
+/// alias types differ.
+#[doc(hidden)]
+pub trait ReadsOnly<Known> {
+    type Out;
+}
+
+impl<Known> ReadsOnly<Known> for () {
+    type Out = True;
+}
+
+impl<Known> ReadsOnly<Known> for NonNull {
+    type Out = True;
+}
+
+impl<Known> ReadsOnly<Known> for Null {
+    type Out = True;
+}
+
+impl<Known, T, Column> ReadsOnly<Known> for Src<T, Column>
+where
+    T: ScopeEntry,
+    T::Key: FoundIn<Known>,
+{
+    type Out = <T::Key as FoundIn<Known>>::Out;
+}
+
+impl<Known, T> ReadsOnly<Known> for AnyColumn<T>
+where
+    T: ScopeEntry,
+    T::Key: FoundIn<Known>,
+{
+    type Out = <T::Key as FoundIn<Known>>::Out;
+}
+
+impl<Known, A, B> ReadsOnly<Known> for (A, B)
+where
+    A: ReadsOnly<Known>,
+    A::Out: AndReadsOnly<B, Known>,
+{
+    type Out = <A::Out as AndReadsOnly<B, Known>>::Out;
+}
+
+impl<Known, A, B> ReadsOnly<Known> for Coalesce<A, B>
+where
+    (A, B): ReadsOnly<Known>,
+{
+    type Out = <(A, B) as ReadsOnly<Known>>::Out;
+}
+
+impl<Known, Scope, S> ReadsOnly<Known> for At<Scope, S>
+where
+    Scope: Concat<Known>,
+    S: ReadsOnly<Scope::Output>,
+{
+    type Out = S::Out;
+}
+
+/// Looks at `B` only when `Self` is [`True`].
+#[doc(hidden)]
+pub trait AndReadsOnly<B, Known> {
+    type Out;
+}
+
+impl<B: ReadsOnly<Known>, Known> AndReadsOnly<B, Known> for True {
+    type Out = B::Out;
+}
+
+impl<B, Known> AndReadsOnly<B, Known> for False {
+    type Out = Self;
+}
+
+// =============================================================================
+// One selected expression
+// =============================================================================
+
+/// GROUP BY proof: the expression is an aggregate.
+pub struct AggSkip;
+
+/// GROUP BY proof: the expression is not an aggregate, and has one value per
+/// group as `Proof` shows.
+pub struct ScalarCheck<Proof>(PhantomData<Proof>);
+
+/// The selected expression `Self` has one value per group of `Grouped`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is selected next to an aggregate but is not grouped",
+    label = "this query mixes aggregated and ungrouped columns",
+    note = "add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`"
+)]
+pub trait SingleColGroupCheck<Grouped, Proof> {}
+
+impl<E, Grouped> SingleColGroupCheck<Grouped, AggSkip> for E where E: HasAggStatus<Status = AllAgg> {}
+
+impl<E, Tables, Columns, Exprs, Proof>
+    SingleColGroupCheck<GroupedBy<Tables, Columns, Exprs>, ScalarCheck<Proof>> for E
+where
+    E: HasAggStatus<Status = AllScalar> + ExprSources,
+    Exprs: GroupedExprs<E, Tables, Columns, Proof>,
+{
+}
+
+/// The scalar expression `E` has one value per group when `Self` are the
+/// grouped expressions.
+///
+/// Without grouped expressions, `E` may read any grouped column. With them,
+/// an expression that reads columns must itself be in the GROUP BY list:
+/// `(name, lower(name))` grouped by both would otherwise be valid for two
+/// reasons, and the compiler accepts only one proof.
+#[doc(hidden)]
+pub trait GroupedExprs<E, Tables, Columns, Proof> {}
+
+impl<E, Tables, Columns, Proof> GroupedExprs<E, Tables, Columns, Proof> for Nil
+where
+    E: ExprSources,
+    E::Sources: GroupedSources<Self, Tables, Columns, Proof>,
+{
+}
+
+impl<E, Tables, Columns, Head, Tail, Proof> GroupedExprs<E, Tables, Columns, Proof>
+    for Cons<Head, Tail>
+where
+    E: ExprSources,
+    E::Sources: ReadsOnly<Tables>,
+    Columns: Concat<Self>,
+    <E::Sources as ReadsOnly<Tables>>::Out: KnownOrListed<E, Columns::Output, Proof>,
+{
+}
+
+/// [`True`] accepts the expression `E`; [`False`] needs it in `List`.
+#[doc(hidden)]
+pub trait KnownOrListed<E, List, Proof> {}
+
+impl<E, List> KnownOrListed<E, List, ()> for True {}
+
+impl<E, List, Witness> KnownOrListed<E, List, Witness> for False
+where
+    E: GroupByIdentity,
+    List: GroupedColumn<E::Identity, Witness>,
+{
+}
+
+/// Every expression of the selected tuple `Self` has one value per group of
+/// `Grouped`.
+///
+/// `Proof` is a witness type the compiler infers.
+#[diagnostic::on_unimplemented(
+    message = "non-aggregate column in SELECT is not in GROUP BY",
+    label = "this column must appear in .group_by(...) or be wrapped in an aggregate function",
+    note = "when using GROUP BY, every non-aggregate column in SELECT must be listed in GROUP BY, \
+            unless its table is grouped by its primary key (`.group_by(table.pk)`)"
+)]
+pub trait ScalarColumnsIn<Grouped, Proof> {}
+
+macro_rules! impl_scalar_columns_in {
+    ($T:ident; $idx:tt) => {
+        impl<$T, Grouped, Proof> ScalarColumnsIn<Grouped, (Proof,)> for ($T,) where
+            $T: SingleColGroupCheck<Grouped, Proof>
+        {
+        }
+    };
+    ($T:ident, $($rest:ident),+; $idx:tt, $($rest_idx:tt),+) => {
+        impl<$T, $($rest,)+ Grouped, HeadProof, TailProof>
+            ScalarColumnsIn<Grouped, (HeadProof, TailProof)> for ($T, $($rest,)+)
+        where
+            $T: SingleColGroupCheck<Grouped, HeadProof>,
+            ($($rest,)+): ScalarColumnsIn<Grouped, TailProof>,
+        {
+        }
+    };
+}
+
+with_col_sizes!(impl_scalar_columns_in);
+
+// =============================================================================
+// Whole sources: SELECT * and FromRow selectors
+// =============================================================================
+
+/// The columns `Selected` of the source `Self` have one value per group.
+#[doc(hidden)]
+pub trait SourceGrouped<Selected, Tables, Columns, Proof> {}
+
+impl<Source, Selected, Tables, Columns, Proof> SourceGrouped<Selected, Tables, Columns, Proof>
+    for Source
+where
+    Source: ScopeEntry,
+    Source::Key: FoundIn<Tables>,
+    <Source::Key as FoundIn<Tables>>::Out: FoundOrAllGrouped<Selected, Columns, Proof>,
+{
+}
+
+/// [`True`] accepts any columns; [`False`] needs all of `Selected` to be
+/// grouped.
+#[doc(hidden)]
+pub trait FoundOrAllGrouped<Selected, Columns, Proof> {}
+
+impl<Selected, Columns> FoundOrAllGrouped<Selected, Columns, ()> for True {}
+
+impl<Columns> FoundOrAllGrouped<Nil, Columns, ()> for False {}
+
+impl<Head, Tail, Columns, HeadProof, TailProof>
+    FoundOrAllGrouped<Cons<Head, Tail>, Columns, (HeadProof, TailProof)> for False
+where
+    Columns: GroupedColumn<Head, HeadProof>,
+    Self: FoundOrAllGrouped<Tail, Columns, TailProof>,
+{
+}
+
+/// `SELECT *` over the scope `Self` has one value per group in every column.
+#[doc(hidden)]
+pub trait StarGrouped<Tables, Columns, Proof> {}
+
+impl<Tables, Columns> StarGrouped<Tables, Columns, ()> for Nil {}
+
+impl<Source, Rest, Tables, Columns, Proof, RestProof>
+    StarGrouped<Tables, Columns, (Proof, RestProof)> for Cons<Source, Rest>
+where
+    Source: SourceColumns + SourceGrouped<Source::Columns, Tables, Columns, Proof>,
+    Rest: StarGrouped<Tables, Columns, RestProof>,
+{
+}
+
+/// Every column a `FromRow` selector reads (its [`SelectTableFields`] list
+/// `Self`) has one value per group.
+#[doc(hidden)]
+pub trait TableFieldsGrouped<Tables, Columns, Proof> {}
+
+impl<Tables, Columns> TableFieldsGrouped<Tables, Columns, ()> for Nil {}
+
+impl<Source, Fields, Selected, Tail, Tables, Columns, Proof, TailProof>
+    TableFieldsGrouped<Tables, Columns, (Proof, TailProof)>
+    for Cons<TableFields<Source, Fields, Selected>, Tail>
+where
+    Source: SourceGrouped<Selected, Tables, Columns, Proof>,
+    Tail: TableFieldsGrouped<Tables, Columns, TailProof>,
+{
+}
+
+// =============================================================================
+// MarkerAggValidFor — the bound on terminal methods
+// =============================================================================
+
+/// The selection is valid for the query's GROUP BY.
+///
+/// `.all()`, `.get()` and `.rows()` require this bound.
+///
+/// - `Grouped = ()` (no GROUP BY): an explicit SELECT list with an aggregate
+///   collapses to one row, so its other expressions must be aggregates too, or
+///   read no column of the query (constants, raw SQL, uncorrelated
+///   subqueries). Every other selection is accepted.
+/// - `Grouped = GroupedBy<...>`: every selected value must have one value per
+///   group (see [`SingleColGroupCheck`]). `SELECT *` and `FromRow` selectors
+///   are checked column by column.
+///
+/// Raw SQL selections are not checked, and neither is a `FromRow` struct whose
+/// fields name no table column.
+#[diagnostic::on_unimplemented(
+    message = "non-aggregate column in SELECT is not in GROUP BY",
+    label = "add this column to .group_by(...) or wrap it in an aggregate function"
+)]
+pub trait MarkerAggValidFor<Grouped, Proof = ()> {}
+
+// A statement without a SELECT list, such as DELETE, has nothing to group.
+impl MarkerAggValidFor<()> for () {}
+
+impl<Scope, Used> MarkerAggValidFor<()> for Scoped<SelectStar, Scope, Used> {}
+
+impl<R, Scope, Used> MarkerAggValidFor<()> for Scoped<SelectAs<R>, Scope, Used> {}
+
+impl<Scope, Used, Cols, Proof> MarkerAggValidFor<(), Proof>
+    for Scoped<SelectCols<Cols>, Scope, Used>
+where
+    Cols: HasAggStatus,
+    Cols::Status: UngroupedList<Cols, Proof>,
+{
+}
+
+impl<Grouped, Scope, Used> MarkerAggValidFor<Grouped> for Scoped<SelectExpr, Scope, Used> {}
+
+impl<Tables, Columns, Exprs, Scope, Used, Proof>
+    MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof> for Scoped<SelectStar, Scope, Used>
+where
+    Scope: StarGrouped<Tables, Columns, Proof>,
+{
+}
+
+impl<Tables, Columns, Exprs, R, Scope, Used, Proof>
+    MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof> for Scoped<SelectAs<R>, Scope, Used>
+where
+    R: SelectTableFields,
+    R::TableFields: TableFieldsGrouped<Tables, Columns, Proof>,
+{
+}
+
+impl<Tables, Columns, Exprs, Cols, Scope, Used, Proof>
+    MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>
+    for Scoped<SelectCols<Cols>, Scope, Used>
+where
+    Cols: ScalarColumnsIn<GroupedBy<Tables, Columns, Exprs>, Proof>,
+{
+}
+
+/// A SELECT list `Cols` whose combined aggregate status is `Self` is valid
+/// without GROUP BY.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "aggregates and plain columns are selected together without GROUP BY",
+    label = "this query mixes aggregated and ungrouped columns",
+    note = "add the plain columns to `.group_by(...)`, or wrap them in an aggregate such as \
+            `max(...)`"
+)]
+pub trait UngroupedList<Cols, Proof> {}
+
+impl<Cols> UngroupedList<Cols, ()> for AllScalar {}
+
+impl<Cols> UngroupedList<Cols, ()> for AllAgg {}
+
+// One group, by nothing.
+impl<Cols, Proof> UngroupedList<Cols, Proof> for MixedAgg where
+    Cols: ScalarColumnsIn<GroupedBy, Proof>
+{
+}

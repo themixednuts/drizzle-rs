@@ -678,13 +678,17 @@ where
 {
     /// Adds a GROUP BY clause. Pass one expression or a tuple.
     ///
-    /// Every selected column that is not inside an aggregate must appear in
-    /// the GROUP BY list; this is checked when the query is executed. One
-    /// exception: grouping by a table's single-column primary key determines
-    /// the whole row, so any column of that table may be selected. Prefer
-    /// `.group_by(table.pk)` over listing every selected column; it also
-    /// lets `SQLite` read groups in key order instead of sorting them in a
-    /// temporary B-tree.
+    /// A grouped query returns one row per group, so everything it selects must
+    /// have one value per group. That holds for an aggregate, a constant, a
+    /// grouped expression, and any expression whose columns are all grouped.
+    /// Grouping by a table's single-column primary key determines the whole
+    /// row, so it covers every column of that table. Prefer `.group_by(table.pk)` over
+    /// listing every selected column: it also lets `SQLite` read groups in key
+    /// order instead of sorting them in a temporary B-tree.
+    ///
+    /// The query is checked when it is prepared or run. Two cases must list
+    /// their columns: an aliased table grouped by its key, and an expression
+    /// over grouped columns when `GROUP BY` also has a computed expression.
     ///
     /// # Examples
     ///
@@ -739,7 +743,7 @@ where
         T,
         <M as drizzle_core::HasScope>::With<Gr::Sources>,
         R,
-        Gr::Columns,
+        Gr::Grouped,
     >
     where
         M: drizzle_core::HasScope,
