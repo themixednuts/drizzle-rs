@@ -1,0 +1,41 @@
+error[E0277]: a window function cannot be used here
+  --> tests/ui/postgres_builder/fail/lock_window.rs:29:58
+   |
+29 |     let _ = qb.select(rank().over(window())).from(users).for_update();
+   |                                                          ^^^^^^^^^^ this query cannot have a window function
+   |
+   = help: the trait `NoWindows` is not implemented for `Windowed<((), ())>`
+   = note: HAVING, another window function and, on PostgreSQL, a query that locks rows cannot use a window function; put it in a derived table
+   = help: the following other types implement trait `NoWindows`:
+             ()
+             (A, B)
+             Aggregated<S>
+             AnyColumn<T>
+             At<Scope, S>
+             Coalesce<A, B>
+             Src<T, Column>
+             drizzle::core::expr::NonNull
+             drizzle::core::expr::Null
+   = note: required for `(Windowed<((), ())>, ())` to implement `NoWindows`
+   = note: required for `()` to implement `drizzle_core::builder::select::LockableRows<PostgresDialect, Scoped<SelectCols<(SQLExpr<'_, drizzle::postgres::prelude::PostgresValue<'_>, Int8, drizzle::core::expr::NonNull, Scalar, Windowed<((), ())>>,)>, Cons<Users, Nil>>>`
+note: required by a bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::for_update`
+  --> core/src/builder/select.rs
+   |
+   |           impl<$($g)*, S, State, T, M, R, G> $B<$($g)*, S, State, T, M, R, G>
+...
+   |                   $B $mode [$($g)*] $V; for_update, [FOR, UPDATE],
+...
+   |               G: $crate::builder::LockableRows<<$V as $crate::SQLParam>::DialectMarker, M>,
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::for_update`
+   |
+  ::: postgres/src/builder/select.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (SelectBuilder query ['a] 'a PostgresValue<'a>; PostgresSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     alias;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::select_lock` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

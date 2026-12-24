@@ -1,39 +1,51 @@
-error[E0277]: the trait bound `Scoped<SelectStar, Cons<Posts, Cons<Users, Nil>>>: drizzle_core::DerivedSelection<'_, drizzle::sqlite::prelude::SQLiteValue<'_>, drizzle::sqlite::prelude::SQLiteSchemaType, Posts>` is not satisfied
+error[E0277]: this selection cannot become a derived table or a CTE
   --> tests/ui/derived_tables/fail/alias_joined_select_star.rs:27:33
    |
-27 |     require_derived_selection::<JoinedSelectStar>();
-   |                                 ^^^^^^^^^^^^^^^^ unsatisfied trait bound
+27 |     require_derived_selection::<JoinedSelectStar, _>();
+   |                                 ^^^^^^^^^^^^^^^^ its columns do not have distinct names and types
    |
-   = help: the trait `drizzle_core::DerivedSelection<'_, drizzle::sqlite::prelude::SQLiteValue<'_>, drizzle::sqlite::prelude::SQLiteSchemaType, Posts>` is not implemented for `Scoped<SelectStar, Cons<Posts, Cons<Users, Nil>>>`
-help: the following other types implement trait `drizzle_core::DerivedSelection<'a, V, Schema, Table>`
+   = help: the trait `drizzle_core::DerivedSelection<'_, drizzle::sqlite::prelude::SQLiteValue<'_>, drizzle::sqlite::prelude::SQLiteSchemaType, Posts, _>` is not implemented for `Scoped<SelectStar, Cons<Posts, Cons<Users, Nil>>>`
+   = note: select a column or a tuple of columns; `select(())` works for a query of one table
+   = note: name computed expressions with `.named::<Tag>()`
+help: the following other types implement trait `drizzle_core::DerivedSelection<'a, V, Schema, Table, Proof>`
   --> core/src/derived.rs
    |
-   | / impl<'a, V, Schema, Table, Used> DerivedSelection<'a, V, Schema, Table>
+   | / impl<'a, V, Schema, Table, Used> DerivedSelection<'a, V, Schema, Table, ()>
    | |     for Scoped<SelectStar, Cons<Table, Nil>, Used>
    | | where
    | |     V: SQLParam + 'a,
    | |     Schema: SQLSchemaType,
    | |     Table: SQLTable<'a, Schema, V>,
-   | |___________________________________^ `Scoped<SelectStar, Cons<Table, Nil>, Used>` implements `drizzle_core::DerivedSelection<'_, V, Schema, Table>`
+   | |___________________________________^ `Scoped<SelectStar, Cons<Table, Nil>, Used>` implements `drizzle_core::DerivedSelection<'_, V, Schema, Table, ()>`
 ...
    | / impl<'a, V, Schema, Name, Projection, Query, Used>
-   | |     DerivedSelection<'a, V, Schema, Derived<'a, V, Name, Projection, Query>>
+   | |     DerivedSelection<'a, V, Schema, Derived<'a, V, Name, Projection, Query>, ()>
    | |     for Scoped<SelectStar, Cons<Derived<'a, V, Name, Projection, Query>, Nil>, Used>
+   | | where
+   | |     V: SQLParam,
+   | |________________^ `Scoped<SelectStar, Cons<Derived<'_, V, Name, Projection, Query>, Nil>, Used>` implements `drizzle_core::DerivedSelection<'_, V, Schema, Derived<'_, V, Name, Projection, Query>, ()>`
+...
+   | / impl<'a, V, Schema, Name, Projection, Query, Used>
+   | |     DerivedSelection<'a, V, Schema, &CTEView<'a, V, Name, Projection, Query>, ()>
+   | |     for Scoped<SelectStar, Cons<&CTEView<'a, V, Name, Projection, Query>, Nil>, Used>
    | | where
    | |     V: SQLParam,
    | |     Name: Tag,
    | |     Projection: DerivedProjection<Name>,
-   | |________________________________________^ `Scoped<SelectStar, Cons<Derived<'_, V, Name, Projection, Query>, Nil>, Used>` implements `drizzle_core::DerivedSelection<'_, V, Schema, Derived<'_, V, Name, Projection, Query>>`
+   | |________________________________________^ `Scoped<SelectStar, Cons<&CTEView<'_, V, Name, Projection, Query>, Nil>, Used>` implements `drizzle_core::DerivedSelection<'_, V, Schema, &CTEView<'_, V, Name, Projection, Query>, ()>`
 ...
-   | / impl<'a, V, Schema, Table, Columns, Scope, Used> DerivedSelection<'a, V, Schema, Table>
-   | |     for Scoped<SelectCols<Columns>, Scope, Used>
+   | / impl<'a, V, Schema, Table, Columns, Scope, Used, Proof>
+   | |     DerivedSelection<'a, V, Schema, Table, Proof> for Scoped<SelectCols<Columns>, Scope, Used>
    | | where
    | |     V: SQLParam,
-   | |________________^ `Scoped<SelectCols<Columns>, Scope, Used>` implements `drizzle_core::DerivedSelection<'_, V, Schema, Table>`
+...  |
+   | |     Columns::Expressions: OutputsIn<Scope::Output, Proof>,
+   | |     <Columns::Expressions as OutputsIn<Scope::Output, Proof>>::Outputs: ListToTuple,
+   | |____________________________________________________________________________________^ `Scoped<SelectCols<Columns>, Scope, Used>` implements `drizzle_core::DerivedSelection<'_, V, Schema, Table, Proof>`
 note: required by a bound in `require_derived_selection`
   --> tests/ui/derived_tables/fail/alias_joined_select_star.rs:22:16
    |
-20 | fn require_derived_selection<'a, Selection>()
+20 | fn require_derived_selection<'a, Selection, Proof>()
 21 | where
-22 |     Selection: DerivedSelection<'a, SQLiteValue<'a>, SQLiteSchemaType, Posts>,
-   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `require_derived_selection`
+22 |     Selection: DerivedSelection<'a, SQLiteValue<'a>, SQLiteSchemaType, Posts, Proof>,
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `require_derived_selection`

@@ -1,4 +1,4 @@
-use drizzle::core::expr::{case, count, gt, window, SQLExpr, Scalar};
+use drizzle::core::expr::{Agg, SQLExpr, case, count, gt};
 use drizzle::postgres::prelude::*;
 
 fn main() {
@@ -7,5 +7,5 @@ fn main() {
         .when(gt(count(()), 5i64), 1)
         .r#else(0);
 
-    let _: SQLExpr<'_, PostgresValue, _, _, Scalar, _> = expr.over(window());
+    let _: SQLExpr<'_, PostgresValue, _, _, Agg, _> = expr;
 }

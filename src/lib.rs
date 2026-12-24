@@ -360,18 +360,7 @@ extern crate alloc;
 #[macro_use]
 mod builder;
 
-#[macro_use]
-mod macros;
-
-#[macro_use]
 mod transaction;
-
-#[doc(hidden)]
-pub(crate) use drizzle_builder_join_impl;
-#[doc(hidden)]
-pub(crate) use drizzle_builder_lateral_join_impl;
-#[doc(hidden)]
-pub(crate) use drizzle_pg_builder_join_using_impl;
 
 /// Result type for drizzle operations.
 #[doc(inline)]
@@ -450,9 +439,10 @@ pub mod core {
     #[doc(inline)]
     pub use drizzle_core::{
         ColumnDialect, ColumnFlags, ColumnRef, ConstraintRef, Derived, DerivedField,
-        EnumVariantRef, ForeignKeyRef, OrderBy, Param, ParamBind, ParamSet, Placeholder,
-        PrimaryKeyRef, SQL, SQLChunk, SQLEnumVariants, TableDialect, TableRef, TableSqlRef, Token,
-        TypedPlaceholder, asc, desc, enum_default_literal,
+        EnumVariantRef, ForeignKeyRef, OrderBy, OrderExpr, OrderTerm, Ordered, OutputAlias, Param,
+        ParamBind, ParamSet, Placeholder, PrimaryKeyRef, SQL, SQLChunk, SQLEnumVariants,
+        TableDialect, TableRef, TableSqlRef, Tag, Token, TypedPlaceholder, asc, desc,
+        enum_default_literal, output_alias,
     };
 
     /// Conversion trait for SQL generation.
@@ -462,6 +452,10 @@ pub mod core {
     /// Core traits (`SQLTable`, `SQLColumn`, `SQLSchema`, `SQLModel`, etc.).
     #[doc(inline)]
     pub use drizzle_core::traits::*;
+
+    /// `USING` and `NATURAL` joins.
+    #[doc(inline)]
+    pub use drizzle_core::{Natural, Using, natural, using};
 
     /// Relation metadata types and traits.
     #[doc(inline)]
@@ -504,7 +498,7 @@ pub mod core {
 
     #[doc(inline)]
     pub use drizzle_core::{
-        AliasKey, ScopeContains, ScopeEntry, SelectTableFields, Src, TableFields,
+        AliasKey, FieldOfColumn, ScopeContains, ScopeEntry, SelectTableFields, Src, TableFields,
     };
 
     /// Bind parameter type mapping trait.
@@ -573,8 +567,8 @@ pub mod sqlite {
     };
     #[doc(inline)]
     pub use drizzle_sqlite::{
-        SQLiteTransactionType, TransactionConfig, attrs, builder, common, connection, expr,
-        helpers, pragma, row, traits, types, values,
+        SQLiteTransactionType, TransactionConfig, attrs, builder, common, connection, expr, pragma,
+        row, traits, types, values,
     };
 
     /// Blocking SQLite driver over a [`rusqlite::Connection`](::rusqlite::Connection).
@@ -652,7 +646,7 @@ pub mod sqlite {
         pub use crate::core::{Joinable, Relation, SchemaHasTable};
         pub use crate::core::{
             OrderBy, Param, ParamBind, ParamSet, Placeholder, SQL, SQLChunk, Token,
-            TypedPlaceholder, asc, desc,
+            TypedPlaceholder, asc, desc, natural, output_alias, using,
         };
         pub use drizzle_core::tag;
         pub use drizzle_core::traits::*;
@@ -685,7 +679,7 @@ pub mod postgres {
     #[doc(inline)]
     pub use drizzle_postgres::{
         AccessMode, IsolationLevel, SnapshotId, TransactionConfig, attrs, builder, common, expr,
-        helpers, setting, traits, transaction, types, values,
+        setting, traits, transaction, types, values,
     };
 
     #[cfg(any(
@@ -778,7 +772,7 @@ pub mod postgres {
         pub use crate::core::{Joinable, Relation, SchemaHasTable};
         pub use crate::core::{
             OrderBy, Param, ParamBind, ParamSet, Placeholder, SQL, SQLChunk, Token,
-            TypedPlaceholder, asc, desc,
+            TypedPlaceholder, asc, desc, natural, output_alias, using,
         };
         pub use drizzle_core::tag;
         pub use drizzle_core::traits::*;
@@ -842,7 +836,7 @@ pub mod mysql {
     pub use drizzle_mysql::{
         AccessMode, IndexKeyPart, IndexOrder, IsolationLevel, MySQLDialect, MySQLMutationResult,
         ParamBind, TransactionConfig, ViewAlgorithm, ViewCheckOption, ViewSqlSecurity, attrs,
-        builder, common, driver, helpers, index, traits, transaction, types, values, variable,
+        builder, common, driver, index, index_hint, traits, transaction, types, values, variable,
     };
 
     /// Blocking adapter backed by the `mysql` crate.
@@ -882,11 +876,11 @@ pub mod mysql {
         pub use crate::core::{Joinable, Relation, SchemaHasTable};
         pub use crate::core::{
             OrderBy, Param, ParamBind, ParamSet, Placeholder, SQL, SQLChunk, Token,
-            TypedPlaceholder,
+            TypedPlaceholder, asc, desc, natural, output_alias, using,
         };
         pub use drizzle_core::tag;
         pub use drizzle_core::traits::*;
-        pub use drizzle_mysql::helpers::{MySQLIndexHintExt, asc, desc, output_alias};
+        pub use drizzle_mysql::index_hint::MySQLIndexHintExt;
         // MySQL macros
         pub use drizzle_macros::{
             MySQLEnum, MySQLFromRow, MySQLIndex, MySQLSchema, MySQLTable, MySQLView,

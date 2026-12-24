@@ -16,7 +16,21 @@ help: the return type of this call is `UserAlias<UTag>` due to the type of the a
    |                                                               |
    |                                                               this argument influences the return type of `from`
 note: method defined here
-  --> src/builder/sqlite/common.rs
+  --> core/src/builder/select.rs
    |
-   |     pub fn from<T>(
-   |            ^^^^
+   |           impl<$($g)*, S, M, G> $B<$($g)*, S, $crate::builder::SelectInitial, (), M, (), G> {
+...
+   |               pub fn from<T>(
+   |                      ^^^^
+   |
+  ::: src/builder/sqlite/common.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (Attached attached ['db, 'q, Runner] 'q SQLiteValue<'q>; SQLiteSchemaType)
+   | |     start;
+   | |     start_insert;
+...  |
+   | |     returning;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::builder_method` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

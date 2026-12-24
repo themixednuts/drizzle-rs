@@ -1,0 +1,42 @@
+error[E0277]: an aggregate or a window function cannot be used here
+  --> tests/ui/sqlite_builder/fail/aggregate_in_aggregate.rs:29:57
+   |
+29 |     let _ = qb.select(sum(count(users.id))).from(users).prepare();
+   |                                                         ^^^^^^^ reads more than one row
+   |
+   = help: the trait `RowSources` is not implemented for `Aggregated<Coalesce<Src<Users, users::Id>, drizzle::core::expr::NonNull>>`
+   = note: WHERE, ON, GROUP BY, FILTER, RETURNING and an aggregate's argument look at one row at a time
+   = note: filter groups with `.having(...)`; for a window function, filter a derived table
+   = help: the following other types implement trait `RowSources`:
+             ()
+             (A, B)
+             AnyColumn<T>
+             At<Scope, S>
+             Coalesce<A, B>
+             Src<T, Column>
+             drizzle::core::expr::NonNull
+             drizzle::core::expr::Null
+   = note: required for `Aggregated<Aggregated<Coalesce<Src<Users, users::Id>, drizzle::core::expr::NonNull>>>` to implement `SourcesIn<Cons<Users, Nil>, (ScopeFound, ())>`
+   = note: required for `Cons<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::Null, Agg, Aggregated<Aggregated<Coalesce<Src<Users, users::Id>, drizzle::core::expr::NonNull>>>>, Nil>` to implement `drizzle::core::ProjectionIn<Cons<Users, Nil>, ((ScopeFound, ()), ())>`
+   = note: required for `Scoped<SelectCols<(SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::Null, Agg, Aggregated<Aggregated<Coalesce<Src<Users, users::Id>, drizzle::core::expr::NonNull>>>>,)>, Cons<Users, Nil>>` to implement `MarkerScopeValidFor<((), ((ScopeFound, ()), ()))>`
+note: required by a bound in `QueryBuilder::<'a, S, State, T, M, R, G>::prepare`
+  --> core/src/builder/change.rs
+   |
+   |           impl<$($g)*, S, State, T, M, R, G> $B<$($g)*, S, State, T, M, R, G>
+...
+   |               pub fn prepare<ScopeProof, AggProof>(
+...
+   |                   M: $crate::MarkerScopeValidFor<ScopeProof>
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `QueryBuilder::<'a, S, State, T, M, R, G>::prepare`
+   |
+  ::: sqlite/src/builder/mod.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (QueryBuilder query ['a] 'a SQLiteValue<'a>; SQLiteSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     prepare;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::change_method` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

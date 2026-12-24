@@ -6,6 +6,8 @@ error[E0277]: non-aggregate column in SELECT is not in GROUP BY
    |
    = help: the trait `MarkerAggValidFor<Cons<Email, Nil>, (ScalarCheck<ScopeHere>,)>` is not implemented for `Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>`
    = help: the following other types implement trait `MarkerAggValidFor<Grouped, Proof>`:
+             `Scoped<M, Scope, Used>` implements `MarkerAggValidFor<drizzle_core::row::CompoundGroups<Left, Other, OtherGrouped>, (LeftProof, OtherProof)>`
+             `Scoped<M, Scope, Used>` implements `MarkerAggValidFor<drizzle_core::row::DistinctRows, (Proof,)>`
              `Scoped<SelectAs<R>, Scope, Used>` implements `MarkerAggValidFor<()>`
              `Scoped<SelectAs<R>, Scope, Used>` implements `MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>`
              `Scoped<SelectCols<Cols>, Scope, Used>` implements `MarkerAggValidFor<(), Proof>`

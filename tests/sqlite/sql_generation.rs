@@ -200,11 +200,11 @@ fn test_with_subquery_parenthesized_in_comparison(db: &mut TestDb<SimpleSchema>)
         .select(subquery_simple.id)
         .from(subquery_simple)
         .r#where(gt(subquery_simple.id, 10))
-        .into_cte::<FilteredIdsTag>();
+        .into_cte(FilteredIdsTag);
 
     let with_subquery = builder
         .with(&filtered_ids)
-        .select(filtered_ids.id)
+        .select(filtered_ids.fields())
         .from(&filtered_ids);
 
     let sql = db
@@ -215,7 +215,7 @@ fn test_with_subquery_parenthesized_in_comparison(db: &mut TestDb<SimpleSchema>)
         .sql();
 
     assert!(
-        sql.contains(r#""simple"."id" >(WITH "filtered_ids" AS"#),
+        sql.contains(r#""simple"."id" > (WITH "filtered_ids" AS"#),
         "sql: {sql}"
     );
 }
@@ -237,11 +237,11 @@ fn test_with_subquery_parenthesized_in_set_and_funcs(db: &mut TestDb<SimpleSchem
         .select(subquery_simple.id)
         .from(subquery_simple)
         .r#where(gt(subquery_simple.id, 10))
-        .into_cte::<FilteredIdsTag>();
+        .into_cte(FilteredIdsTag);
 
     let with_subquery = builder
         .with(&filtered_ids)
-        .select(filtered_ids.id)
+        .select(filtered_ids.fields())
         .from(&filtered_ids);
     let in_sql = db
         .select(simple.id)
@@ -256,11 +256,11 @@ fn test_with_subquery_parenthesized_in_set_and_funcs(db: &mut TestDb<SimpleSchem
 
     let with_subquery = builder
         .with(&filtered_ids)
-        .select(filtered_ids.id)
+        .select(filtered_ids.fields())
         .from(&filtered_ids);
     let func_sql = db.select(avg(with_subquery)).from(simple).to_sql().sql();
     assert!(
-        func_sql.contains(r#"AVG ((WITH "filtered_ids" AS"#),
+        func_sql.contains(r#"AVG((WITH "filtered_ids" AS"#),
         "sql: {func_sql}"
     );
 }

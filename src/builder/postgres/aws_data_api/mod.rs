@@ -156,7 +156,7 @@ impl<Schema> Drizzle<Schema> {
         &self.schema
     }
 
-    postgres_builder_constructors!();
+    common::postgres_start_methods!(&'db Self);
 
     crate::builder::run::statement_methods! {
         async PostgresValue, for<'r> &'r Row;

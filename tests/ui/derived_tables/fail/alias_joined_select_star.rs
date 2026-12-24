@@ -17,12 +17,12 @@ struct Posts {
 
 type JoinedSelectStar = Scoped<SelectStar, Cons<Posts, Cons<Users, Nil>>>;
 
-fn require_derived_selection<'a, Selection>()
+fn require_derived_selection<'a, Selection, Proof>()
 where
-    Selection: DerivedSelection<'a, SQLiteValue<'a>, SQLiteSchemaType, Posts>,
+    Selection: DerivedSelection<'a, SQLiteValue<'a>, SQLiteSchemaType, Posts, Proof>,
 {
 }
 
 fn main() {
-    require_derived_selection::<JoinedSelectStar>();
+    require_derived_selection::<JoinedSelectStar, _>();
 }

@@ -52,34 +52,6 @@ note: required by a bound in `ilike`
    |     E::SQLType: Compatible<P::SQLType> + Textual,
    |                 ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `ilike`
 
-error[E0277]: SQL type `Int4` is not compatible with `drizzle::postgres::types::Text`
-  --> tests/ui/pg_operators/fail/text_ops_require_text.rs:14:31
-   |
-14 |     let _ = ilike(account.id, "1%");
-   |             -----             ^^^^ these SQL types cannot be compared or coerced
-   |             |
-   |             required by a bound introduced by this call
-   |
-   = help: the trait `Compatible<drizzle::postgres::types::Text>` is not implemented for `Int4`
-   = note: compatible types include: integers with integers/floats, text with text/varchar, and any type with itself
-   = help: `Int4` implements trait `Compatible<Rhs>`:
-             Compatible<Float4>
-             Compatible<Float8>
-             Compatible<Int2>
-             Compatible<Int8>
-             Compatible<drizzle::core::types::Placeholder>
-             Compatible<drizzle::postgres::types::Any>
-             Compatible<drizzle::postgres::types::Numeric>
-             Compatible
-   = note: required for `&str` to implement `ComparisonOperand<'_, drizzle::postgres::prelude::PostgresValue<'_>, Id>`
-note: required by a bound in `ilike`
-  --> postgres/src/expr/ilike.rs
-   |
-   | pub fn ilike<'a, E, P>(expr: E, pattern: P) -> IlikeExpr<'a, E, P>
-...
-   |     P: ComparisonOperand<'a, PostgresValue<'a>, E>,
-   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `ilike`
-
 error[E0277]: SQL type `drizzle::postgres::types::Text` is not compatible with `Int4`
   --> tests/ui/pg_operators/fail/text_ops_require_text.rs:15:19
    |
@@ -135,36 +107,6 @@ note: required by a bound in `ilike`
 ...
    |     P::SQLType: Textual,
    |                 ^^^^^^^ required by this bound in `ilike`
-
-error[E0277]: SQL type `drizzle::postgres::types::Text` is not compatible with `Int4`
-  --> tests/ui/pg_operators/fail/text_ops_require_text.rs:15:33
-   |
-15 |     let _ = ilike(account.name, 5i32);
-   |             -----               ^^^^ these SQL types cannot be compared or coerced
-   |             |
-   |             required by a bound introduced by this call
-   |
-   = help: the trait `Compatible<Int4>` is not implemented for `drizzle::postgres::types::Text`
-   = note: compatible types include: integers with integers/floats, text with text/varchar, and any type with itself
-   = help: `drizzle::postgres::types::Text` implements trait `Compatible<Rhs>`:
-             Compatible<drizzle::core::types::Placeholder>
-             Compatible<drizzle::postgres::types::Any>
-             Compatible<drizzle::postgres::types::Char>
-             Compatible<drizzle::postgres::types::Date>
-             Compatible<drizzle::postgres::types::Enum>
-             Compatible<drizzle::postgres::types::Time>
-             Compatible<drizzle::postgres::types::Timestamp>
-             Compatible<drizzle::postgres::types::Timestamptz>
-             Compatible<drizzle::postgres::types::Varchar>
-             Compatible
-   = note: required for `i32` to implement `ComparisonOperand<'_, drizzle::postgres::prelude::PostgresValue<'_>, Name>`
-note: required by a bound in `ilike`
-  --> postgres/src/expr/ilike.rs
-   |
-   | pub fn ilike<'a, E, P>(expr: E, pattern: P) -> IlikeExpr<'a, E, P>
-...
-   |     P: ComparisonOperand<'a, PostgresValue<'a>, E>,
-   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `ilike`
 
 error[E0277]: `Int4` is not a text SQL type
   --> tests/ui/pg_operators/fail/text_ops_require_text.rs:16:25

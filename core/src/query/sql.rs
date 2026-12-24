@@ -1436,7 +1436,7 @@ mod tests {
         .sql();
 
         assert!(
-            sql.contains("ROW_NUMBER() OVER (ORDER BY `t1`.`id` DESC ) AS `__drizzle_order`"),
+            sql.contains("ROW_NUMBER() OVER (ORDER BY `t1`.`id` DESC) AS `__drizzle_order`"),
             "{sql}"
         );
         assert!(
@@ -1488,7 +1488,7 @@ mod tests {
         .sql();
 
         assert!(
-            sql.contains("ROW_NUMBER() OVER (ORDER BY `t1`.`id` DESC ) AS `__drizzle_order_2`"),
+            sql.contains("ROW_NUMBER() OVER (ORDER BY `t1`.`id` DESC) AS `__drizzle_order_2`"),
             "{sql}"
         );
         assert!(

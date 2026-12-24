@@ -1,0 +1,49 @@
+# mod drizzle {
+#     pub mod core { pub use drizzle_core::*; }
+#     pub mod error { pub use drizzle_core::error::*; }
+#     pub mod types { pub use drizzle_types::*; }
+#     pub mod migrations { pub use drizzle_migrations::*; }
+#     pub use drizzle_types::Dialect;
+#     pub use drizzle_types as ddl;
+#     pub mod mysql {
+#         pub use drizzle_mysql::{*, values::MySQLValue};
+#         pub mod prelude {
+#             pub use drizzle_macros::{MySQLIndex, MySQLSchema, MySQLTable};
+#             pub use drizzle_mysql::{*, attrs::*, common::*, index_hint::MySQLIndexHintExt, traits::*, values::*};
+#             pub use drizzle_core::*;
+#         }
+#     }
+# }
+# use drizzle::mysql::prelude::*;
+# use drizzle::mysql::builder::QueryBuilder;
+# #[MySQLTable(NAME = "users")]
+# struct Users {
+#     #[column(PRIMARY, AUTO_INCREMENT)]
+#     id: u64,
+#     #[column(VARCHAR(255))]
+#     name: String,
+#     #[column(DEFAULT = true)]
+#     active: bool,
+# }
+# #[MySQLTable(NAME = "posts")]
+# struct Posts {
+#     #[column(PRIMARY, AUTO_INCREMENT)]
+#     id: u64,
+#     #[column(REFERENCES = Users::id)]
+#     user_id: u64,
+#     #[column(VARCHAR(255))]
+#     title: String,
+# }
+# #[MySQLIndex]
+# struct UsersNameIdx(Users::name);
+# #[MySQLIndex]
+# struct PostsUserIdIdx(Posts::user_id);
+# #[derive(MySQLSchema)]
+# struct Schema {
+#     users: Users,
+#     posts: Posts,
+#     users_name_idx: UsersNameIdx,
+#     posts_user_id_idx: PostsUserIdIdx,
+# }
+# let db = QueryBuilder::new::<Schema>();
+# let Schema { users, posts, .. } = Schema::new();

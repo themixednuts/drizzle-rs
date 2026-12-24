@@ -36,7 +36,7 @@ impl DialectSupports<feature::Sequence> for PostgresDialect {}
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let next_id = nextval::<Value, _>("users_id_seq");
-/// assert_eq!(next_id.sql(), "NEXTVAL ($1)");
+/// assert_eq!(next_id.sql(), "NEXTVAL($1)");
 /// ```
 pub fn nextval<'a, V, E>(
     sequence: E,
@@ -79,7 +79,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let current_id = currval::<Value, _>("users_id_seq");
-/// assert_eq!(current_id.sql(), "CURRVAL ($1)");
+/// assert_eq!(current_id.sql(), "CURRVAL($1)");
 /// ```
 pub fn currval<'a, V, E>(
     sequence: E,
@@ -121,7 +121,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let reset = setval::<Value, _, _>("users_id_seq", 100);
-/// assert_eq!(reset.sql(), "SETVAL ($1, $2)");
+/// assert_eq!(reset.sql(), "SETVAL($1, $2)");
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn setval<'a, V, E, N>(

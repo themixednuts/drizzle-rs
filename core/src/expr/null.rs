@@ -46,7 +46,7 @@ type FallbackSources<'a, V, A, B> = Coalesce<
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// // `email` is nullable; the result is not.
 /// let email = coalesce(users.email, "unknown");
-/// assert_eq!(email.sql(), r#"COALESCE ("users"."email", ?)"#);
+/// assert_eq!(email.sql(), r#"COALESCE("users"."email", ?)"#);
 /// ```
 ///
 /// # Type safety
@@ -118,7 +118,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let email = coalesce_many(users.email, ["unknown", "n/a"]);
-/// assert_eq!(email.sql(), r#"COALESCE ("users"."email", ?, ?)"#);
+/// assert_eq!(email.sql(), r#"COALESCE("users"."email", ?, ?)"#);
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn coalesce_many<'a, V, E, I>(
@@ -175,7 +175,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// // Treat empty names as missing.
 /// let name = nullif(users.name, "");
-/// assert_eq!(name.sql(), r#"NULLIF ("users"."name", ?)"#);
+/// assert_eq!(name.sql(), r#"NULLIF("users"."name", ?)"#);
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn nullif<'a, V, E1, E2>(
@@ -230,7 +230,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let email = ifnull(users.email, "unknown");
-/// assert_eq!(email.sql(), r#"IFNULL ("users"."email", ?)"#);
+/// assert_eq!(email.sql(), r#"IFNULL("users"."email", ?)"#);
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn ifnull<'a, V, E, D>(
@@ -320,7 +320,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let n = greatest(users.age, 18);
-/// assert_eq!(n.sql(), r#"GREATEST ("users"."age", $1)"#);
+/// assert_eq!(n.sql(), r#"GREATEST("users"."age", $1)"#);
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn greatest<'a, V, L, R>(
@@ -376,7 +376,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let n = least(users.age, 18);
-/// assert_eq!(n.sql(), r#"LEAST ("users"."age", $1)"#);
+/// assert_eq!(n.sql(), r#"LEAST("users"."age", $1)"#);
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn least<'a, V, L, R>(

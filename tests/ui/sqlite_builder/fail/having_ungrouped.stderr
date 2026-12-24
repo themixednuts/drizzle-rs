@@ -1,0 +1,47 @@
+error[E0277]: `posts::Title` is read outside of an aggregate but is not in GROUP BY
+  --> tests/ui/sqlite_builder/fail/having_ungrouped.rs:32:17
+   |
+32 |         .having((gt(count(posts.id), 1), eq(posts.title, "a")));
+   |          ------ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this column must appear in .group_by(...) or be wrapped in an aggregate function
+   |          |
+   |          required by a bound introduced by this call
+   |
+   = help: the trait `drizzle_core::row::group::GroupedColumn<posts::Title, _>` is not implemented for `Nil`
+   = note: with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read outside of an aggregate must be in GROUP BY, unless its table is grouped by its primary key (`.group_by(table.pk)`); that needs a key of one column and a table without an alias
+help: `Cons<Head, Tail>` implements trait `drizzle_core::row::group::GroupedColumn<Column, Witness>`
+  --> core/src/row/group.rs
+   |
+   |   impl<Head, Tail> GroupedColumn<Head, ScopeHere> for Cons<Head, Tail> {}
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle_core::row::group::GroupedColumn<Head, ScopeHere>`
+   |
+   | / impl<Head, Tail, Column, Witness> GroupedColumn<Column, ScopeThere<Witness>> for Cons<Head, Tail> where
+   | |     Tail: GroupedColumn<Column, Witness>
+   | |________________________________________^ `drizzle_core::row::group::GroupedColumn<Column, ScopeThere<Witness>>`
+   = note: required for `Cons<UserId, Nil>` to implement `drizzle_core::row::group::GroupedColumn<posts::Title, ScopeThere<_>>`
+   = note: required for `False` to implement `drizzle_core::row::group::FoundOrGrouped<Cons<UserId, Nil>, posts::Title, ScopeThere<_>>`
+   = note: required for `TableKey<Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H0, Cons<drizzle::core::scope::name::H6, Cons<drizzle::core::scope::name::HF, Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H3, Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H4, Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H3, Nil>>>>>>>>>>, Posts>` to implement `drizzle_core::row::group::GroupedKey<Nil, Nil, Cons<UserId, Nil>, posts::Title, ScopeThere<_>>`
+   = note: required for `Src<Posts, posts::Title>` to implement `drizzle_core::row::group::GroupedSources<Nil, Nil, Cons<UserId, Nil>, ScopeThere<_>>`
+   = note: 3 redundant requirements hidden
+   = note: required for `(((drizzle::core::expr::NonNull, Aggregated<Coalesce<Src<Posts, posts::Id>, drizzle::core::expr::NonNull>>), (_, _)), ((drizzle::core::expr::NonNull, Src<Posts, posts::Title>), (drizzle::core::expr::NonNull, ())))` to implement `drizzle_core::row::group::GroupedSources<Nil, Nil, Cons<UserId, Nil>, ((((), ()), (_, _)), (((), ScopeThere<_>), ((), ())))>`
+   = note: required for `Scoped<SelectCols<(UserId,)>, Cons<Posts, Nil>, ((), At<Cons<Posts, Nil>, Src<Posts, UserId>>)>` to implement `drizzle_core::row::group::ClauseGrouped<GroupedBy<Nil, Cons<UserId, Nil>>, (((drizzle::core::expr::NonNull, Aggregated<Coalesce<Src<Posts, posts::Id>, drizzle::core::expr::NonNull>>), (_, _)), ((drizzle::core::expr::NonNull, Src<Posts, posts::Title>), (drizzle::core::expr::NonNull, ()))), ((((), ()), (_, _)), (((), ScopeThere<_>), ((), ())))>`
+note: required by a bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::having`
+  --> core/src/builder/select.rs
+   |
+   |           impl<$($g)*, S, State, T, M, R, G> $B<$($g)*, S, State, T, M, R, G>
+...
+   |               pub fn having<E, GroupProof>(
+...
+   |                   M: $crate::HasScope + $crate::row::ClauseGrouped<G, E::Sources, GroupProof>,
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::having`
+   |
+  ::: sqlite/src/builder/select.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (SelectBuilder query ['a] 'a SQLiteValue<'a>; SQLiteSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     alias;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::builder_method` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

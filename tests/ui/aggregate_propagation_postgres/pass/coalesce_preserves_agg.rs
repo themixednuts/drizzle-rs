@@ -1,4 +1,4 @@
-use drizzle::core::expr::{coalesce, sum, window, SQLExpr, Scalar};
+use drizzle::core::expr::{Agg, SQLExpr, coalesce, sum};
 use drizzle::postgres::prelude::*;
 
 #[PostgresTable]
@@ -12,6 +12,5 @@ fn main() {
     let item = Item::default();
 
     // coalesce(sum(price), 0) preserves Agg
-    let _: SQLExpr<'_, PostgresValue, _, _, Scalar, _> =
-        coalesce(sum(item.price), 0).over(window());
+    let _: SQLExpr<'_, PostgresValue, _, _, Agg, _> = coalesce(sum(item.price), 0);
 }

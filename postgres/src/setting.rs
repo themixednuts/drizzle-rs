@@ -786,9 +786,9 @@ mod tests {
         let sql = APPLICATION_NAME
             .set("x'); DROP TABLE t; --".into())
             .to_sql();
-        assert_eq!(sql.sql(), "SELECT set_config ($1, $2, false)");
+        assert_eq!(sql.sql(), "SELECT set_config($1, $2, false)");
         let sql = STATEMENT_TIMEOUT.set_local(Duration::from_secs(1)).to_sql();
-        assert_eq!(sql.sql(), "SELECT set_config ($1, $2, true)");
+        assert_eq!(sql.sql(), "SELECT set_config($1, $2, true)");
     }
 
     #[test]

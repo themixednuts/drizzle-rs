@@ -17,22 +17,24 @@ error[E0277]: `&str` cannot be used as a LIMIT/OFFSET argument
              isize
              u16
            and $N others
-note: required by a bound in `drizzle::builder::sqlite::common::DrizzleBuilder::<'d, Runner, Schema, drizzle::sqlite::builder::QueryBuilder<'a, Schema, SelectFromSet, T, M, R, G>, SelectFromSet>::limit`
-  --> src/builder/sqlite/common.rs
+note: required by a bound in `drizzle::builder::sqlite::common::DrizzleBuilder::<'db, Runner, S, drizzle::sqlite::builder::QueryBuilder<'q, S, State, T, M, R, G>, State>::limit`
+  --> core/src/builder/select.rs
    |
-   |               impl<'d, 'a, Runner, Schema, T, M, R, G>
+   |           impl<$($g)*, S, State, T, M, R, G> $B<$($g)*, S, State, T, M, R, G>
 ...
-   |           pub fn limit<P>(
+   |               pub fn limit<P>(
 ...
-   |               P: drizzle_core::PaginationArg<'a, SQLiteValue<'a>>,
-   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `DrizzleBuilder::<'d, Runner, Schema, QueryBuilder<'a, Schema, SelectFromSet, T, M, R, G>, SelectFromSet>::limit`
-...
-   | / impl_select_methods! {
-   | |     SelectFromSet  => [r#where, group_by, order_by, limit, offset, join],
-   | |     SelectJoinSet  => [r#where, group_by, order_by, join],
-   | |     SelectWhereSet => [group_by, order_by, limit],
+   |                   P: $crate::PaginationArg<$a, $V>,
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `DrizzleBuilder::<'db, Runner, S, QueryBuilder<'q, S, State, T, M, R, G>, State>::limit`
+   |
+  ::: src/builder/sqlite/common.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (Attached attached ['db, 'q, Runner] 'q SQLiteValue<'q>; SQLiteSchemaType)
+   | |     start;
+   | |     start_insert;
 ...  |
-   | |     SelectSetOpSet => [set_order_by, limit, offset],
+   | |     returning;
    | | }
    | |_- in this macro invocation
-   = note: this error originates in the macro `impl_select_methods` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the macro `$crate::builder_method` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

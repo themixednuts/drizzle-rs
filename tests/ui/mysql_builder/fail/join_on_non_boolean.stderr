@@ -1,40 +1,50 @@
-error[E0277]: the trait bound `(Posts, UserId): JoinArg<'_, Users, _>` is not satisfied
+error[E0277]: `(Posts, UserId)` does not say how to join
   --> tests/ui/mysql_builder/fail/join_on_non_boolean.rs:28:21
    |
 28 |         .inner_join((posts, posts.user_id));
-   |          ---------- ^^^^^^^^^^^^^^^^^^^^^^ the trait `JoinArg<'_, Users, _>` is not implemented for `(Posts, UserId)`
+   |          ---------- ^^^^^^^^^^^^^^^^^^^^^^ not a join argument
    |          |
    |          required by a bound introduced by this call
    |
-help: the trait `JoinArg<'_, T, JoinExplicit>` is conditionally implemented for `(U, C)`
+   = help: the trait `drizzle_core::join::JoinArg<'_, drizzle::mysql::MySQLValue<'_>, Users, _>` is not implemented for `(Posts, UserId)`
+   = note: pass a table with one foreign key to the last joined table, `(source, condition)`, `(source, using(column))`, or `natural(source)`
+   = note: the condition must be a boolean expression, such as `eq(users.id, posts.author_id)`
+help: the following other types implement trait `drizzle_core::join::JoinArg<'a, V, FromTable, Via>`
   --> core/src/join.rs
    |
-   | /         impl<'a, U, C, T> JoinArg<'a, T, $crate::JoinExplicit> for (U, C)
-   | |         where
-   | |             U: $JoinSourceTrait,
-   | |             C: $ConditionTrait + $crate::expr::ExprSources,
-   | |________________---------------____________________________^
-   |                  |
-   |                  unsatisfied requirement introduced here: `UserId: drizzle::mysql::helpers::JoinCondition<'_>`
-   |
-  ::: mysql/src/helpers.rs
-   |
-   | / drizzle_core::impl_join_arg_trait!(
-   | |     table_trait: MySQLTable<'a>,
-   | |     table_info_trait: SQLTableInfo,
-   | |     condition_trait: JoinCondition<'a>,
-   | |     join_source_trait: JoinSource<'a>,
-   | |     value_type: MySQLValue<'a>,
-   | | );
-   | |_- in this macro invocation
+   | / impl<'a, V, Source, Condition, From> JoinArg<'a, V, From, crate::JoinExplicit>
+   | |     for (Source, Condition)
+   | | where
+   | |     V: SQLParam + 'a,
+   | |     Source: JoinSource<'a, V>,
+   | |     Condition: Expr<'a, V, SQLType: BooleanLike>,
+   | |_________________________________________________^ `(Source, Condition)` implements `drizzle_core::join::JoinArg<'_, V, From, JoinExplicit>`
+...
+   | / impl<'a, V, Source, Columns, From> JoinArg<'a, V, From, JoinUsing> for (Source, Using<Columns>)
+   | | where
+   | |     V: SQLParam + 'a,
+   | |     Source: JoinSource<'a, V>,
+   | |     Source::JoinedTable: SourceColumns,
+   | |     Columns: crate::IntoSelectTarget<Marker: UsingColumns<<Source::JoinedTable as SourceColumns>::Owner>>,
+   | |__________________________________________________________________________________________________________^ `(Source, Using<Columns>)` implements `drizzle_core::join::JoinArg<'_, V, From, drizzle_core::join::JoinUsing>`
 note: required by a bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::inner_join`
-  --> mysql/src/builder/select.rs
+  --> core/src/builder/select.rs
    |
-   |         pub fn $name<J: helpers::JoinArg<'a, T, Via>, Via>(
-   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::inner_join`
+   |           impl<$($g)*, S, State, T, M, R, G> $B<$($g)*, S, State, T, M, R, G>
 ...
-   | impl<'a, S, State, T, M, R, G> SelectBuilder<'a, S, State, T, M, R, G>
+   |                   $B $mode [$($g)*] $a $V; inner_join, $crate::Join::new().inner(), InnerJoin,
 ...
-   |     join_on_method!(inner_join, drizzle_core::Join::new().inner(), InnerJoin);
-   |     ------------------------------------------------------------------------- in this macro invocation
-   = note: this error originates in the macro `drizzle_core::impl_join_arg_trait` which comes from the expansion of the macro `join_on_method` (in Nightly builds, run with -Z macro-backtrace for more info)
+   |               J: $crate::JoinArg<$a, $V, T, Via>,
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::inner_join`
+   |
+  ::: mysql/src/builder/select.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (SelectBuilder query ['a] 'a MySQLValue<'a>; MySQLSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     alias;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::select_join` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -44,7 +44,6 @@ pub mod builder;
 pub mod common;
 pub mod connection;
 pub mod expr;
-pub mod helpers;
 pub mod pragma;
 pub mod row;
 pub mod traits;

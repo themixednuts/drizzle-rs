@@ -1,5 +1,8 @@
-error[E0271]: type mismatch resolving `<Scalar as AggregateKind>::Or<Scalar> == Agg`
-  --> tests/ui/aggregate_propagation/fail/condition_tuple_of_scalars_cannot_over.rs:15:23
+error[E0599]: the method `over` exists for struct `SQLExpr<'_, drizzle::sqlite::prelude::SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, _, (((drizzle::core::expr::NonNull, Src<Item, Price>), (_, _)), ((drizzle::core::expr::NonNull, Src<Item, Price>), (_, _)))>`, but its trait bounds were not satisfied
+  --> tests/ui/aggregate_propagation/fail/condition_tuple_of_scalars_cannot_over.rs:16:25
    |
-15 |     let conjunction = all::<SQLiteValue, _>((gt(item.price, 5), lt(item.price, 100)));
-   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Agg`, found `Scalar`
+16 |     let _ = conjunction.over(window());
+   |                         ^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `(((drizzle::core::expr::NonNull, Src<Item, Price>), (_, _)), ((drizzle::core::expr::NonNull, Src<Item, Price>), (_, _))): AggregateCall`

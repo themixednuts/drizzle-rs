@@ -106,7 +106,7 @@ fn select_uses_the_shared_public_grammar() {
 
     assert_eq!(
         query.to_sql().sql(),
-        "SELECT DISTINCT `users`.`id`, CONCAT(`users`.`name`, ?) AS `label` FROM `users` INNER JOIN `posts` ON `posts`.`user_id` = `users`.`id` WHERE `users`.`active` = ? GROUP BY `users`.`id`, `users`.`name` HAVING COUNT(`users`.`id`)> ? ORDER BY `users`.`id` DESC LIMIT ? OFFSET ?"
+        "SELECT DISTINCT `users`.`id`, CONCAT(`users`.`name`, ?) AS `label` FROM `users` INNER JOIN `posts` ON `posts`.`user_id` = `users`.`id` WHERE `users`.`active` = ? GROUP BY `users`.`id`, `users`.`name` HAVING COUNT(`users`.`id`) > ? ORDER BY `users`.`id` DESC LIMIT ? OFFSET ?"
     );
 }
 
@@ -142,7 +142,7 @@ fn standalone_offset_is_valid_mysql() {
 }
 
 #[test]
-fn set_operations_parenthesize_operands_and_unqualify_global_order() {
+fn a_set_operand_with_its_own_limit_is_parenthesized() {
     let Schema { users, .. } = Schema::new();
     let left = builder()
         .select(users.name)
@@ -154,7 +154,7 @@ fn set_operations_parenthesize_operands_and_unqualify_global_order() {
 
     assert_eq!(
         query.to_sql().sql(),
-        "(SELECT `users`.`name` FROM `users` ORDER BY `users`.`name` ASC LIMIT ?) UNION ALL (SELECT `users`.`name` FROM `users`) ORDER BY `name` DESC LIMIT ?"
+        "(SELECT `users`.`name` FROM `users` ORDER BY `users`.`name` ASC LIMIT ?) UNION ALL SELECT `users`.`name` FROM `users` ORDER BY `name` DESC LIMIT ?"
     );
 }
 
@@ -167,7 +167,7 @@ fn set_operations_match_rows_across_tables_and_order_by_output_alias() {
         .union(builder().select(posts.user_id).from(posts));
     assert_eq!(
         ids.to_sql().sql(),
-        "(SELECT `users`.`id` FROM `users`) UNION (SELECT `posts`.`user_id` FROM `posts`)"
+        "SELECT `users`.`id` FROM `users` UNION SELECT `posts`.`user_id` FROM `posts`"
     );
 
     let labels = builder()
@@ -177,7 +177,7 @@ fn set_operations_match_rows_across_tables_and_order_by_output_alias() {
         .order_by(desc(output_alias("label")));
     assert_eq!(
         labels.to_sql().sql(),
-        "(SELECT `users`.`name` AS `label` FROM `users`) UNION (SELECT `posts`.`title` AS `label` FROM `posts`) ORDER BY `label` DESC"
+        "SELECT `users`.`name` AS `label` FROM `users` UNION SELECT `posts`.`title` AS `label` FROM `posts` ORDER BY `label` DESC"
     );
 }
 
@@ -185,7 +185,7 @@ fn set_operations_match_rows_across_tables_and_order_by_output_alias() {
 fn mysql_8031_set_operation_surface_is_complete() {
     let Schema { users, .. } = Schema::new();
     let query = || builder().select(users.id).from(users);
-    let operand = "(SELECT `users`.`id` FROM `users`)";
+    let operand = "SELECT `users`.`id` FROM `users`";
 
     assert_eq!(
         query().union(query()).to_sql().sql(),
@@ -251,11 +251,13 @@ fn joins_render_only_mysql_supported_kinds() {
         .contains(" INNER JOIN `posts` ON ")
     );
     assert!(
-        sql(builder()
+        builder()
             .select(users.id)
             .from(users)
-            .cross_join((posts, condition())))
-        .contains(" INNER JOIN `posts` ON ")
+            .cross_join(posts)
+            .to_sql()
+            .sql()
+            .ends_with(" CROSS JOIN `posts`")
     );
     assert!(
         builder()
@@ -422,8 +424,9 @@ fn ctes_prefix_select_update_and_delete() {
         .select((users.id, users.name, users.active))
         .from(users)
         .r#where(eq(users.active, true))
-        .into_cte::<ActiveUsers>();
-    let query = builder().with(&cte).select((cte.id, cte.name)).from(&cte);
+        .into_cte(ActiveUsers);
+    let (id, name, _) = cte.fields();
+    let query = builder().with(&cte).select((id, name)).from(&cte);
 
     assert_eq!(
         query.to_sql().sql(),
@@ -437,8 +440,8 @@ fn ctes_prefix_select_update_and_delete() {
     let second = builder()
         .select((users.id, users.name, users.active))
         .from(users)
-        .into_cte::<AllUsers>();
-    let multiple = builder().with(&cte).with(&second).select(cte.id).from(&cte);
+        .into_cte(AllUsers);
+    let multiple = builder().with(&cte).with(&second).select(id).from(&cte);
     assert_eq!(
         multiple.to_sql().sql(),
         "WITH `active_users` AS (SELECT `users`.`id`, `users`.`name`, `users`.`active` FROM `users` WHERE `users`.`active` = ?), `all_users` AS (SELECT `users`.`id`, `users`.`name`, `users`.`active` FROM `users`) SELECT `active_users`.`id` FROM `active_users`"
@@ -466,12 +469,7 @@ fn ctes_prefix_select_update_and_delete() {
     let insert = builder()
         .insert(users)
         .columns((users.id, users.name, users.active))
-        .select_raw(
-            builder()
-                .with(&cte)
-                .select((cte.id, cte.name, cte.active))
-                .from(&cte),
-        );
+        .select_raw(builder().with(&cte).select(cte.fields()).from(&cte));
     assert_eq!(
         insert.to_sql().sql(),
         "INSERT INTO `users` (`id`, `name`, `active`) WITH `active_users` AS (SELECT `users`.`id`, `users`.`name`, `users`.`active` FROM `users` WHERE `users`.`active` = ?) SELECT `active_users`.`id`, `active_users`.`name`, `active_users`.`active` FROM `active_users`"
@@ -670,7 +668,7 @@ fn select_index_hints_are_tied_to_their_generated_table_metadata() {
         .union(builder().select(users.id).from(users));
     assert_eq!(
         hinted_union.to_sql().sql(),
-        "(SELECT `users`.`id` FROM `users` USE INDEX (`users_name_idx`)) UNION (SELECT `users`.`id` FROM `users`)"
+        "SELECT `users`.`id` FROM `users` USE INDEX (`users_name_idx`) UNION SELECT `users`.`id` FROM `users`"
     );
 
     let hinted_insert = builder().insert(users).select(

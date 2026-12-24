@@ -32,6 +32,18 @@ fn mysql_builder_ui() {
     must_fail("tests/ui/insert_select/mysql/fail/*.rs");
 }
 
+#[cfg(all(feature = "sqlite", not(feature = "query")))]
+#[test]
+fn sqlite_builder_ui() {
+    must_fail("tests/ui/sqlite_builder/fail/*.rs");
+}
+
+#[cfg(all(feature = "postgres", not(feature = "query")))]
+#[test]
+fn postgres_builder_ui() {
+    must_fail("tests/ui/postgres_builder/fail/*.rs");
+}
+
 #[cfg(feature = "mysql")]
 #[test]
 fn update_assignments_mysql_ui() {

@@ -455,7 +455,7 @@ fn count_runs_and_nests_as_a_subquery(db: &mut TestDb<SimpleSchema>) {
         .r#where(lt(simple.id, db.count(simple)));
     assert_eq!(
         below_total.to_sql().sql(),
-        r#"SELECT "simple"."name" FROM "simple" WHERE "simple"."id" <(SELECT COUNT(*) FROM "simple")"#
+        r#"SELECT "simple"."name" FROM "simple" WHERE "simple"."id" < (SELECT COUNT(*) FROM "simple")"#
     );
     let names: Vec<String> = below_total.all();
     assert_eq!(names, ["alpha", "beta"]);

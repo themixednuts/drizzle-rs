@@ -44,7 +44,7 @@ where
     let mut chunk = Vec::new();
     let mut params = 0;
     for row in rows {
-        let row_params = row.values().params().count();
+        let row_params = row.columns().len();
         if !chunk.is_empty() && params + row_params > MAX_BIND_PARAMS {
             chunks.push(core::mem::take(&mut chunk));
             params = 0;

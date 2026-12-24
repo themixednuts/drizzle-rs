@@ -8,15 +8,25 @@ error[E0277]: `()` is not a list of `Users` indexes
    |
    = help: the trait `SQLIndex<'_, drizzle::mysql::prelude::MySQLSchemaType, drizzle::mysql::MySQLValue<'_>>` is not implemented for `()`
    = note: pass one generated index of `Users`, or a tuple of them
-   = help: the following other types implement trait `drizzle::mysql::helpers::IndexHintList<'a, Table>`:
+   = help: the following other types implement trait `drizzle::mysql::index_hint::IndexHintList<'a, Table>`:
              (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 8
-   = note: required for `()` to implement `drizzle::mysql::helpers::IndexHintList<'_, Users>`
+   = note: required for `()` to implement `drizzle::mysql::index_hint::IndexHintList<'_, Users>`
 note: required by a bound in `select::<impl QueryBuilder<'a, S, SelectFromSet, T, M, R, G>>::use_index`
   --> mysql/src/builder/select.rs
    |
-   | impl<'a, S, T, M, R, G> SelectBuilder<'a, S, SelectFromSet, T, M, R, G>
+   |           impl<'a, S, T, M, R, G> SelectBuilder<'a, S, SelectFromSet, T, M, R, G>
 ...
-   |     pub fn use_index<Indexes>(
+   |                       Indexes: IndexHintList<'a, T>,
+   |                                ^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, SelectFromSet, T, M, R, G>>::use_index`
 ...
-   |         Indexes: helpers::IndexHintList<'a, T>,
-   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, SelectFromSet, T, M, R, G>>::use_index`
+   | / index_hint_methods! {
+   | |     /// Adds `USE INDEX (..)` to the FROM table: `MySQL` only considers these
+   | |     /// indexes.
+   | |     ///
+...  |
+   | |     use_index UseIndex;
+...  |
+   | |     ignore_index IgnoreIndex;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `index_hint_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

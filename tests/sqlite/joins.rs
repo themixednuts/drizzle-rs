@@ -430,7 +430,7 @@ fn natural_join_matches_columns_by_name(db: &mut TestDb<NaturalSchema>) {
     let query = db
         .select((natural_left.left_value, natural_right.right_value))
         .from(natural_left)
-        .natural_join(natural_right);
+        .join(natural(natural_right));
     assert_eq!(
         query.to_sql().sql(),
         r#"SELECT "natural_left"."left_value", "natural_right"."right_value" FROM "natural_left" NATURAL JOIN "natural_right""#
@@ -442,7 +442,7 @@ fn natural_join_matches_columns_by_name(db: &mut TestDb<NaturalSchema>) {
     let left_rows: Vec<String> = db
         .select(natural_left.left_value)
         .from(natural_left)
-        .natural_left_join(natural_right)
+        .left_join(natural(natural_right))
         .order_by([asc(natural_left.left_value)])
         .all();
     assert_eq!(left_rows, ["a", "b"]);

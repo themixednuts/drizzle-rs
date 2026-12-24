@@ -23,9 +23,9 @@ use drizzle_sqlite::{
 /// methods as the connection's builder; run it with `.execute()`, `.all()`,
 /// `.get()`, or `.rows()`.
 pub type TransactionBuilder<'tx, 'conn, Schema, Builder, State> =
-    crate::transaction::sqlite::typestate::TransactionBuilder<
+    crate::builder::sqlite::common::DrizzleBuilder<
         'tx,
-        Transaction<'conn, Schema>,
+        &'tx Transaction<'conn, Schema>,
         Schema,
         Builder,
         State,
@@ -33,8 +33,6 @@ pub type TransactionBuilder<'tx, 'conn, Schema, Builder, State> =
 
 use crate::builder::sqlite::turso::{prepared, run};
 use drizzle_core::prepared::prepare_render;
-
-crate::drizzle_tx_prepare_impl!('conn);
 
 /// An open turso transaction, passed to the closure given to `transaction`.
 ///
@@ -149,7 +147,9 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
         .await
     }
 
-    sqlite_transaction_constructors!('conn);
+    crate::builder::attached::start_methods! {
+        (sqlite, drizzle_sqlite, SQLiteValue, SQLiteSchemaType); &'db Self; [&'db self] self
+    }
 
     crate::builder::run::statement_methods! {
         async SQLiteValue, for<'r> &'r Row;
@@ -228,8 +228,7 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
     }
 }
 
-#[cfg(feature = "query")]
-impl<Schema> common::RelationalPreparedDriver for &Transaction<'_, Schema> {
+impl<Schema> crate::builder::prepared::Prepares for &Transaction<'_, Schema> {
     type PreparedDriver = ::turso::Connection;
 }
 

@@ -229,12 +229,11 @@ impl<'connection, Schema> Transaction<'connection, Schema> {
         common::DrizzleQueryBuilder::new(self)
     }
 
-    mysql_builder_constructors!(&'db Transaction<'connection, Schema>, [&'db self], self);
+    common::mysql_start_methods!(&'db Self; [&'db self] self);
 }
 
-#[cfg(feature = "query")]
-impl<Schema> common::RelationalPreparedDriver for &Transaction<'_, Schema> {
-    type PreparedDriver = crate::builder::mysql::mysql_async::RelationalPrepared;
+impl<Schema> crate::builder::prepared::Prepares for &Transaction<'_, Schema> {
+    type PreparedDriver = crate::builder::mysql::driver_common::TokioPreparedAdapter;
 }
 
 /// A query attached to an async MySQL transaction.

@@ -46,6 +46,8 @@
 //! | [`Coalesce<A, B>`] | both, NULL-absorbing | `A` and `B` are NULL |
 //! | [`NonNull`] / [`Null`] | an operand's declared nullability | `Null` |
 //! | [`At<Scope, S>`] | sources of another query or an earlier clause | never |
+//! | [`Aggregated<S>`] | what an aggregate reads | `S` is NULL |
+//! | [`Windowed<S>`] | what a window function reads | `S` is NULL |
 //!
 //! Operators whose result is never NULL (`IS NULL`, `COUNT`, `EXISTS`) wrap
 //! their operands in [`ScopeOnly`], so the operands are still scope-checked
@@ -100,7 +102,7 @@
 
 use core::marker::PhantomData;
 
-use crate::expr::{NonNull, Null, Nullability};
+use crate::expr::{Agg, AggregateKind, NonNull, Null, Nullability, Scalar};
 use crate::{Cons, Nil};
 
 // Bound-free `Clone`/`Copy`/`Default`/`Debug` for type-level markers, so user
@@ -133,7 +135,10 @@ marker_impls!(
     TableKey<Name, Table>,
     Scoped<Marker, Scope, Used>,
     Src<T, Column>,
+    AnyColumn<T>,
     Coalesce<A, B>,
+    Aggregated<S>,
+    Windowed<S>,
     At<Scope, S>,
     Lateral<Kind>,
 );
@@ -187,18 +192,24 @@ pub trait SourceColumns {
     /// The columns as a `Cons` list. Empty for raw SQL, whose columns are not
     /// known.
     type Columns;
+    /// The type the columns are [`ColumnOf`](crate::traits::ColumnOf): the
+    /// table itself, unless the source is a named query.
+    type Owner;
 }
 
 impl<T: SourceColumns + ?Sized> SourceColumns for &T {
     type Columns = T::Columns;
+    type Owner = T::Owner;
 }
 
 impl<V: crate::SQLParam> SourceColumns for crate::SQL<'_, V> {
     type Columns = Nil;
+    type Owner = Self;
 }
 
 impl<T: SourceColumns> SourceColumns for OuterJoined<T> {
     type Columns = T::Columns;
+    type Owner = T::Owner;
 }
 
 /// The column declared by the field whose name hashes to `FIELD`.
@@ -473,6 +484,21 @@ where
     type Nullable = Rest::Nullable;
 }
 
+/// Ends a scope that is itself inside a query not yet known: a derived table
+/// or CTE is named before the query that reads it is written.
+///
+/// A table or view that is not in the inner scope belongs to that outer
+/// query, whose joins may make it NULL.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OuterQuery;
+
+impl crate::TypeSet for OuterQuery {}
+
+impl<Table> FindTable<Table> for OuterQuery {
+    type Nullable = Null;
+}
+
 /// Whether a list of sources contains the source with key `Self`: `Out` is
 /// [`True`] or [`False`].
 ///
@@ -570,8 +596,9 @@ pub struct Src<T, Column = ()>(PhantomData<(T, Column)>);
 /// Sources-tree leaf: the expression reads some column of the source `T` (a
 /// [`ScopeEntry`]), without recording which one.
 ///
-/// `ORDER BY` terms use it, so that terms over different columns of a table
-/// have one type and fit in an array or an `if`/`else`.
+/// [`erased`](crate::OrderExpr::erased) `ORDER BY` terms use it, so that terms
+/// over different columns of a table have one type and fit in an array or an
+/// `if`/`else`. GROUP BY checks accept it.
 pub struct AnyColumn<T>(PhantomData<T>);
 
 /// Sources-tree node that is NULL only when both sides are NULL, as in
@@ -581,6 +608,140 @@ pub struct Coalesce<A, B>(PhantomData<(A, B)>);
 /// Sources that are scope-checked but never make the result NULL (used by
 /// `IS NULL`, `COUNT`, `EXISTS`).
 pub type ScopeOnly<S> = Coalesce<S, NonNull>;
+
+/// Sources-tree node for what an aggregate reads: `S`, one value for each row
+/// of a group rather than one for the group. They need not be grouped.
+pub struct Aggregated<S>(PhantomData<S>);
+
+/// Sources-tree node for what a window function reads (`sum(x) OVER (...)`).
+pub struct Windowed<S>(PhantomData<S>);
+
+/// Defines a trait of the sources trees that hold no [`Aggregated`] or no
+/// [`Windowed`] node. `$allowed` is the node that may stay. A subquery ([`At`])
+/// has its own rows, so it may hold anything.
+macro_rules! sources_without {
+    ($(#[$meta:meta])* $name:ident $(, $allowed:ident)?) => {
+        $(#[$meta])*
+        pub trait $name {}
+
+        impl $name for () {}
+        impl $name for NonNull {}
+        impl $name for Null {}
+        impl<T, Column> $name for Src<T, Column> {}
+        impl<T> $name for AnyColumn<T> {}
+        impl<A: $name, B: $name> $name for (A, B) {}
+        impl<A: $name, B: $name> $name for Coalesce<A, B> {}
+        impl<Scope, S> $name for At<Scope, S> {}
+        $(impl<S: $name> $name for $allowed<S> {})?
+    };
+}
+
+sources_without! {
+    /// The sources of a condition or value that one row decides, as in WHERE,
+    /// ON and an aggregate's argument.
+    #[diagnostic::on_unimplemented(
+        message = "an aggregate or a window function cannot be used here",
+        label = "reads more than one row",
+        note = "WHERE, ON, GROUP BY, FILTER, RETURNING and an aggregate's argument look at one row \
+                at a time",
+        note = "filter groups with `.having(...)`; for a window function, filter a derived table"
+    )]
+    RowSources
+}
+
+sources_without! {
+    /// The sources of an expression without aggregates.
+    #[diagnostic::on_unimplemented(
+        message = "an aggregate cannot order a query that returns plain rows",
+        label = "this query has no GROUP BY and selects no aggregate",
+        note = "add `.group_by(...)`; the relational query API cannot group"
+    )]
+    NoAggregates, Windowed
+}
+
+sources_without! {
+    /// The sources of an expression without window functions.
+    #[diagnostic::on_unimplemented(
+        message = "a window function cannot be used here",
+        label = "this query cannot have a window function",
+        note = "HAVING, another window function and, on PostgreSQL, a query that locks rows cannot \
+                use a window function; put it in a derived table"
+    )]
+    NoWindows, Aggregated
+}
+
+/// Whether a window function that reads the sources tree `Self` also groups
+/// the rows of its query, because an aggregate is among what it reads:
+/// `rank() OVER (ORDER BY count(*))`.
+#[doc(hidden)]
+pub trait WindowRows {
+    /// [`Agg`] if it does, [`Scalar`] if not.
+    type Aggregate: AggregateKind;
+}
+
+impl WindowRows for () {
+    type Aggregate = Scalar;
+}
+
+impl WindowRows for NonNull {
+    type Aggregate = Scalar;
+}
+
+impl WindowRows for Null {
+    type Aggregate = Scalar;
+}
+
+impl<T, Column> WindowRows for Src<T, Column> {
+    type Aggregate = Scalar;
+}
+
+impl<T> WindowRows for AnyColumn<T> {
+    type Aggregate = Scalar;
+}
+
+impl<S> WindowRows for Aggregated<S> {
+    type Aggregate = Agg;
+}
+
+impl<S: WindowRows> WindowRows for Windowed<S> {
+    type Aggregate = S::Aggregate;
+}
+
+impl<A: WindowRows, B: WindowRows> WindowRows for (A, B) {
+    type Aggregate = <A::Aggregate as AggregateKind>::Or<B::Aggregate>;
+}
+
+impl<A: WindowRows, B: WindowRows> WindowRows for Coalesce<A, B> {
+    type Aggregate = <A::Aggregate as AggregateKind>::Or<B::Aggregate>;
+}
+
+/// A subquery groups its own rows.
+impl<Scope, S> WindowRows for At<Scope, S> {
+    type Aggregate = Scalar;
+}
+
+/// The sources tree of one aggregate call, such as `sum(x)`.
+///
+/// `OVER` and `FILTER` belong to the call, so an expression around it, such as
+/// `coalesce(sum(x), 0)`, has neither.
+#[diagnostic::on_unimplemented(
+    message = "`.over(...)` and `.filter(...)` need an aggregate call, not an expression around one",
+    label = "not a single aggregate call",
+    note = "call them on the aggregate itself: `coalesce(sum(x).over(window()), 0)`"
+)]
+pub trait AggregateCall {
+    /// What the aggregate's arguments read.
+    type Arguments;
+}
+
+impl<S> AggregateCall for Aggregated<S> {
+    type Arguments = S;
+}
+
+/// Raw SQL typed as an aggregate.
+impl AggregateCall for () {
+    type Arguments = ();
+}
 
 /// Every source in the sources tree `Self` is in `Scope`.
 ///
@@ -637,6 +798,20 @@ where
     type Nullable = <A::Nullable as Nullability>::And<B::Nullable>;
 }
 
+impl<Scope, S, Proof> SourcesIn<Scope, Proof> for Aggregated<S>
+where
+    S: SourcesIn<Scope, Proof> + RowSources,
+{
+    type Nullable = S::Nullable;
+}
+
+impl<Scope, S, Proof> SourcesIn<Scope, Proof> for Windowed<S>
+where
+    S: SourcesIn<Scope, Proof> + NoWindows,
+{
+    type Nullable = S::Nullable;
+}
+
 /// Sources `S` read by a clause written against `Scope`.
 ///
 /// They resolve against `Scope` first and then against the enclosing scope.
@@ -654,42 +829,52 @@ where
     type Nullable = NonNull;
 }
 
-/// Turns every [`Src`] leaf of a sources tree into [`AnyColumn`].
+/// Reduces a sources tree to a list of the tables it reads: every [`Src`]
+/// leaf becomes [`AnyColumn`], and nullability, aggregates and window
+/// functions are dropped.
 pub trait WithoutColumns {
-    /// The tree that records only the sources.
-    type Tree;
+    /// The tables of `Self`, followed by the list `Rest`.
+    type Tables<Rest>;
 }
 
 impl WithoutColumns for () {
-    type Tree = ();
+    type Tables<Rest> = Rest;
 }
 
 impl WithoutColumns for NonNull {
-    type Tree = Self;
+    type Tables<Rest> = Rest;
 }
 
 impl WithoutColumns for Null {
-    type Tree = Self;
+    type Tables<Rest> = Rest;
 }
 
 impl<T, Column> WithoutColumns for Src<T, Column> {
-    type Tree = AnyColumn<T>;
+    type Tables<Rest> = (AnyColumn<T>, Rest);
 }
 
 impl<T> WithoutColumns for AnyColumn<T> {
-    type Tree = Self;
+    type Tables<Rest> = (Self, Rest);
 }
 
 impl<A: WithoutColumns, B: WithoutColumns> WithoutColumns for (A, B) {
-    type Tree = (A::Tree, B::Tree);
+    type Tables<Rest> = A::Tables<B::Tables<Rest>>;
 }
 
 impl<A: WithoutColumns, B: WithoutColumns> WithoutColumns for Coalesce<A, B> {
-    type Tree = Coalesce<A::Tree, B::Tree>;
+    type Tables<Rest> = A::Tables<B::Tables<Rest>>;
+}
+
+impl<S: WithoutColumns> WithoutColumns for Aggregated<S> {
+    type Tables<Rest> = S::Tables<Rest>;
+}
+
+impl<S: WithoutColumns> WithoutColumns for Windowed<S> {
+    type Tables<Rest> = S::Tables<Rest>;
 }
 
 impl<Scope, S: WithoutColumns> WithoutColumns for At<Scope, S> {
-    type Tree = At<Scope, S::Tree>;
+    type Tables<Rest> = (At<Scope, S::Tables<()>>, Rest);
 }
 
 /// Sources a SELECT reads when it is used as a subquery expression.
@@ -769,6 +954,12 @@ pub type Arg<N, S> = (N, S);
 /// Used for column lists (GROUP BY keys, INSERT target columns), where the
 /// elements are compared by type rather than by scope key. `Witness` is a
 /// proof type the compiler infers ([`ScopeHere`] / [`ScopeThere`]).
+#[diagnostic::on_unimplemented(
+    message = "the column `{T}` is missing from the query's column list",
+    label = "needs `{T}` in the column list",
+    note = "after a set operation, ORDER BY takes only columns the first query selects",
+    note = "an INSERT ... SELECT must fill every column that has no default"
+)]
 pub trait ListContains<T, Witness> {}
 
 impl<Head, Tail> ListContains<Head, ScopeHere> for Cons<Head, Tail> {}

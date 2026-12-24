@@ -7,7 +7,8 @@ error[E0599]: the method `limit` exists for struct `QueryBuilder<'_, Schema, Del
   ::: core/src/builder/states.rs
    |
    | pub struct DeleteInitial;
-   | ------------------------ doesn't satisfy `_: SelectClause<Limit>`
+   | ------------------------ doesn't satisfy `_: ClauseAllowed<Limit>` or `_: SelectState`
    |
    = note: the following trait bounds were not satisfied:
-           `DeleteInitial: drizzle::mysql::builder::select::SelectClause<drizzle_core::builder::clause::Limit>`
+           `DeleteInitial: drizzle::mysql::builder::select::SelectState`
+           `DeleteInitial: drizzle_core::builder::ClauseAllowed<drizzle_core::builder::clause::Limit>`

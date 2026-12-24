@@ -1,6 +1,5 @@
 mod chunk;
 mod comment;
-mod cte;
 mod tokens;
 
 use crate::prelude::*;
@@ -11,7 +10,7 @@ use crate::{
 };
 pub use chunk::*;
 pub use comment::{comment, comment_tags};
-use core::fmt::{Display, Write};
+use core::fmt::Display;
 use smallvec::SmallVec;
 pub use tokens::*;
 
@@ -133,7 +132,7 @@ impl<'a, V: SQLParam> SQL<'a, V> {
             if index > 0 {
                 sql.push_mut(Token::COMMA);
             }
-            sql.append_mut(Self::ident(column.name));
+            sql.push_mut(SQLChunk::ident_static(column.name));
         }
         sql
     }
@@ -270,8 +269,7 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     /// # }
     ///
     /// let sql = SQL::<Value>::func("LOWER", SQL::ident("email"));
-    /// // SQLite and PostgreSQL put a space before `(`; MySQL does not.
-    /// assert_eq!(sql.sql(), r#"LOWER ("email")"#);
+    /// assert_eq!(sql.sql(), r#"LOWER("email")"#);
     /// ```
     #[inline]
     pub fn func(name: &'static str, args: Self) -> Self {
@@ -333,6 +331,32 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     #[inline]
     pub fn push_mut(&mut self, chunk: impl Into<SQLChunk<'a, V>>) {
         self.chunks.push(chunk.into());
+    }
+
+    /// Appends the default of the column at `index` in `table`, for a row
+    /// that gives it no value.
+    ///
+    /// SQLite has no `DEFAULT` keyword inside `VALUES`, so there it is the
+    /// default the column declares, or `NULL`. A rowid column takes `NULL`
+    /// whatever it declares, which gives it the next id.
+    #[doc(hidden)]
+    pub fn push_default(&mut self, table: &TableRef, index: usize) {
+        let column = &table.columns[index];
+        match column.dialect {
+            ColumnDialect::SQLite { .. } if table.is_rowid(column) => self.push_mut(Token::NULL),
+            ColumnDialect::SQLite {
+                default: Some(default),
+                ..
+            } => {
+                self.push_mut(Token::LPAREN);
+                self.push_mut(SQLChunk::raw_static(default));
+                self.push_mut(Token::RPAREN);
+            }
+            ColumnDialect::SQLite { default: None, .. } => self.push_mut(Token::NULL),
+            ColumnDialect::PostgreSQL { .. } | ColumnDialect::MySQL { .. } => {
+                self.push_mut(Token::DEFAULT);
+            }
+        }
     }
 
     /// Reserves room for `additional` more chunks.
@@ -417,13 +441,15 @@ impl<'a, V: SQLParam> SQL<'a, V> {
         }
     }
 
-    /// Returns `true` if the fragment starts with a `SELECT` or `WITH` token.
+    /// Returns `true` if the fragment starts with a `SELECT` or `WITH` token,
+    /// after any comments.
     #[inline]
     pub fn is_subquery(&self) -> bool {
-        matches!(
-            self.chunks.first(),
-            Some(SQLChunk::Token(Token::SELECT | Token::WITH))
-        )
+        let first = self
+            .chunks
+            .iter()
+            .find(|chunk| !matches!(chunk, SQLChunk::Raw(text) if text.starts_with("/*")));
+        matches!(first, Some(SQLChunk::Token(Token::SELECT | Token::WITH)))
     }
 
     /// Appends an alias: `self AS "name"`.
@@ -546,28 +572,14 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     /// [`SQLParam::write_literal`]).
     #[must_use]
     pub fn inline_sql(&self) -> Option<String> {
-        let (sql_cap, _) = self.render_capacity_estimate();
-        let mut buf = String::with_capacity(sql_cap);
-        for (i, chunk) in self.chunks.iter().enumerate() {
-            match chunk {
-                SQLChunk::Param(param) => {
-                    let value = param.value.as_ref()?;
-                    if !value.as_ref().write_literal(&mut buf) {
-                        return None;
-                    }
-                }
-                _ => chunk.write(&mut buf),
-            }
-
-            if self.ends_select_head(i) {
-                self.write_select_columns(&mut buf, i);
-            }
-
-            if self.needs_space(i) {
-                buf.push(' ');
-            }
-        }
-        Some(buf)
+        let mut buf = String::with_capacity(self.render_capacity_estimate().0);
+        let complete = self.render(&mut buf, |buf, param| {
+            param
+                .value
+                .as_ref()
+                .is_some_and(|value| value.as_ref().write_literal(buf))
+        });
+        complete.then_some(buf)
     }
 
     /// Renders the SQL text and collects the bound values in one pass.
@@ -609,51 +621,22 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     /// such as the AWS Data API on PostgreSQL, which needs `:1, :2, ...`
     /// instead of `$1, $2, ...`.
     pub fn build_with(&self, style: crate::dialect::ParamStyle) -> (String, SmallVec<[&V; 8]>) {
-        use crate::dialect::Dialect;
-
         #[cfg(feature = "profiling")]
         crate::drizzle_profile_scope!("sql_render", "build");
-        #[cfg(feature = "profiling")]
-        crate::drizzle_profile_scope!("sql_render", "build.estimate");
         let (sql_cap, param_cap) = self.render_capacity_estimate();
         let mut buf = String::with_capacity(sql_cap);
         let mut params: SmallVec<[&V; 8]> = SmallVec::with_capacity(param_cap);
-        let mut param_index = 1usize;
+        let mut placeholders = Placeholders::new(style);
         let mut sqlite_names = SQLiteNamedParams::default();
 
-        #[cfg(feature = "profiling")]
-        crate::drizzle_profile_scope!("sql_render", "build.render");
-        for (i, chunk) in self.chunks.iter().enumerate() {
-            match chunk {
-                SQLChunk::Param(param) => {
-                    let mut repeated_name = false;
-                    if let Some(name) = param.placeholder.name
-                        && V::DIALECT == Dialect::SQLite
-                    {
-                        let _ = buf.write_char(':');
-                        let _ = buf.write_str(name);
-                        repeated_name = sqlite_names.is_repeat(name);
-                    } else {
-                        style.write(param_index, &mut buf);
-                    }
-                    param_index += 1;
-                    // SQLite gives every distinct `:name` one parameter
-                    // slot, so a repeated name binds its value only once.
-                    if !repeated_name && let Some(value) = &param.value {
-                        params.push(value.as_ref());
-                    }
-                }
-                _ => chunk.write(&mut buf),
+        self.render(&mut buf, |buf, param| {
+            placeholders.write(param, buf);
+            let repeated = sqlite_names.is_repeat(param);
+            if !repeated && let Some(value) = &param.value {
+                params.push(value.as_ref());
             }
-
-            if self.ends_select_head(i) {
-                self.write_select_columns(&mut buf, i);
-            }
-
-            if self.needs_space(i) {
-                let _ = buf.write_char(' ');
-            }
-        }
+            true
+        });
 
         (buf, params)
     }
@@ -672,52 +655,45 @@ impl<'a, V: SQLParam> SQL<'a, V> {
         buf: &mut impl core::fmt::Write,
         style: crate::dialect::ParamStyle,
     ) {
-        use crate::dialect::Dialect;
-
         #[cfg(feature = "profiling")]
         crate::drizzle_profile_scope!("sql_render", "write_to");
-        let mut param_index = 1usize;
-        for (i, chunk) in self.chunks.iter().enumerate() {
+        let mut placeholders = Placeholders::new(style);
+        self.render(buf, |buf, param| {
+            placeholders.write(param, buf);
+            true
+        });
+    }
+
+    /// Writes the SQL text to `buf`, with `write_param` writing each
+    /// parameter. Every rendering of a statement goes through here.
+    ///
+    /// Stops and returns `false` when `write_param` does.
+    pub(crate) fn render<'s, W: core::fmt::Write>(
+        &'s self,
+        buf: &mut W,
+        mut write_param: impl FnMut(&mut W, &'s Param<'a, V>) -> bool,
+    ) -> bool {
+        for (index, chunk) in self.chunks.iter().enumerate() {
             match chunk {
                 SQLChunk::Param(param) => {
-                    if let Some(name) = param.placeholder.name
-                        && V::DIALECT == Dialect::SQLite
-                    {
-                        let _ = buf.write_char(':');
-                        let _ = buf.write_str(name);
-                    } else {
-                        style.write(param_index, buf);
+                    if !write_param(buf, param) {
+                        return false;
                     }
-                    param_index += 1;
                 }
                 _ => chunk.write(buf),
             }
 
-            if self.ends_select_head(i) {
-                self.write_select_columns(buf, i);
+            let Some(next) = self.chunks.get(index + 1) else {
+                break;
+            };
+            if matches!(next, SQLChunk::Token(Token::FROM)) && self.ends_select_head(index) {
+                self.write_select_columns(buf, index);
             }
-
-            if self.needs_space(i) {
+            if chunk_needs_space(chunk, next) {
                 let _ = buf.write_char(' ');
             }
         }
-    }
-
-    /// Writes the chunk at `index` to `buf`, expanding an empty `SELECT`
-    /// projection that ends at this chunk.
-    ///
-    /// Does not write the space that may follow the chunk.
-    #[inline]
-    pub fn write_chunk_to(
-        &self,
-        buf: &mut impl core::fmt::Write,
-        chunk: &SQLChunk<'a, V>,
-        index: usize,
-    ) {
-        chunk.write(buf);
-        if self.ends_select_head(index) {
-            self.write_select_columns(buf, index);
-        }
+        true
     }
 
     /// Whether the chunk at `index` ends a `SELECT` head with no projection,
@@ -725,13 +701,9 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     ///
     /// The head is `SELECT`, `SELECT DISTINCT`, or `PostgreSQL`'s
     /// `SELECT DISTINCT ON (...)`.
+    ///
+    /// Only meaningful when the next chunk is `FROM`.
     fn ends_select_head(&self, index: usize) -> bool {
-        if !matches!(
-            self.chunks.get(index + 1),
-            Some(SQLChunk::Token(Token::FROM))
-        ) {
-            return false;
-        }
         let token_at = |position: Option<usize>| match position.and_then(|p| self.chunks.get(p)) {
             Some(SQLChunk::Token(token)) => Some(*token),
             _ => None,
@@ -768,14 +740,20 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     }
 
     /// Write the projection of a `SELECT` head that ends at `head_end` and
-    /// has no explicit column list: every column of the tables in the
-    /// following `FROM` clause, or `*` for any other source.
+    /// has no explicit column list: every column of each table, CTE and
+    /// derived table in the following `FROM` clause, or `*` when it starts
+    /// with anything else.
     #[inline]
     pub(crate) fn write_select_columns(&self, buf: &mut impl core::fmt::Write, head_end: usize) {
-        let chunks = self.chunks.get(head_end + 1..head_end + 3);
-        match chunks {
-            Some([SQLChunk::Token(Token::FROM), SQLChunk::Table(_)]) => {
-                let _ = buf.write_char(' ');
+        if !matches!(
+            self.chunks.get(head_end + 1),
+            Some(SQLChunk::Token(Token::FROM))
+        ) {
+            return;
+        }
+        let _ = buf.write_char(' ');
+        match self.chunks.get(self.first_source_name(head_end + 2)) {
+            Some(SQLChunk::Table(_)) => {
                 let mut first = true;
                 let mut depth = 0usize;
 
@@ -815,12 +793,26 @@ impl<'a, V: SQLParam> SQL<'a, V> {
                     }
                 }
             }
-            Some([SQLChunk::Token(Token::FROM), _]) => {
-                let _ = buf.write_char(' ');
+            _ => {
                 let _ = buf.write_str(Token::STAR.as_str());
             }
-            _ => {}
         }
+    }
+
+    /// The index of the chunk that names the first source of a `FROM` clause:
+    /// `start`, or what follows `(...) AS` when a parenthesis opens there.
+    fn first_source_name(&self, start: usize) -> usize {
+        let mut depth = 0usize;
+        for (index, chunk) in self.chunks.iter().enumerate().skip(start) {
+            match chunk {
+                SQLChunk::Token(Token::LPAREN) => depth += 1,
+                SQLChunk::Token(Token::RPAREN) => depth = depth.saturating_sub(1),
+                SQLChunk::Token(Token::AS) if depth == 0 => return index + 1,
+                _ if depth == 0 => return index,
+                _ => {}
+            }
+        }
+        self.chunks.len()
     }
 
     #[inline]
@@ -859,17 +851,6 @@ impl<'a, V: SQLParam> SQL<'a, V> {
             let _ = buf.write_char('.');
             chunk::write_dialect_quoted_ident(V::DIALECT, buf, col_name);
         }
-    }
-
-    /// Whether a space goes between the chunk at `index` and the next one.
-    #[inline]
-    fn needs_space(&self, index: usize) -> bool {
-        let Some(next) = self.chunks.get(index + 1) else {
-            return false;
-        };
-
-        let current = &self.chunks[index];
-        chunk_needs_space(current, next)
     }
 
     #[inline]
@@ -954,50 +935,55 @@ impl<'a, V: SQLParam> SQL<'a, V> {
             .map(|p| (p.name, p.value.into()))
             .collect();
 
-        if binds.len() <= 4 {
-            let bound_chunks: SmallVec<[SQLChunk<'a, V>; 8]> = self
-                .chunks
-                .into_iter()
-                .map(|chunk| match chunk {
-                    SQLChunk::Param(mut param) => {
-                        if let Some(name) = param.placeholder.name
-                            && let Some((_, value)) =
-                                binds.iter().find(|(param_name, _)| *param_name == name)
-                        {
-                            param.value = Some(Cow::Owned(value.clone()));
-                        }
-                        SQLChunk::Param(param)
-                    }
-                    other => other,
-                })
-                .collect();
-
-            return SQL {
-                chunks: bound_chunks,
-            };
+        let mut sql = self;
+        for chunk in &mut sql.chunks {
+            if let SQLChunk::Param(param) = chunk
+                && let Some(name) = param.placeholder.name
+                && let Some((_, value)) = binds.iter().find(|(bound, _)| *bound == name)
+            {
+                param.value = Some(Cow::Owned(value.clone()));
+            }
         }
-
-        let param_map: HashMap<&str, V> = binds.into_iter().collect();
-        let bound_chunks: SmallVec<[SQLChunk<'a, V>; 8]> = self
-            .chunks
-            .into_iter()
-            .map(|chunk| match chunk {
-                SQLChunk::Param(mut param) => {
-                    if let Some(name) = param.placeholder.name
-                        && let Some(value) = param_map.get(name)
-                    {
-                        param.value = Some(Cow::Owned(value.clone()));
-                    }
-                    SQLChunk::Param(param)
-                }
-                other => other,
-            })
-            .collect();
-
-        SQL {
-            chunks: bound_chunks,
-        }
+        sql
     }
+}
+
+/// Writes the placeholders of one statement.
+pub(crate) struct Placeholders {
+    style: crate::dialect::ParamStyle,
+    /// The 1-based position of the next parameter.
+    index: usize,
+}
+
+impl Placeholders {
+    pub(crate) const fn new(style: crate::dialect::ParamStyle) -> Self {
+        Self { style, index: 1 }
+    }
+
+    /// Writes the placeholder of `param`: `:name` for a named parameter on
+    /// SQLite, else the next one of the statement's style.
+    pub(crate) fn write<V: SQLParam>(
+        &mut self,
+        param: &Param<'_, V>,
+        buf: &mut impl core::fmt::Write,
+    ) {
+        if let Some(name) = sqlite_name(param) {
+            let _ = buf.write_char(':');
+            let _ = buf.write_str(name);
+        } else {
+            self.style.write(self.index, buf);
+        }
+        self.index += 1;
+    }
+}
+
+/// The name `param` renders as on SQLite. Other dialects have no named
+/// parameters.
+fn sqlite_name<V: SQLParam>(param: &Param<'_, V>) -> Option<&'static str> {
+    param
+        .placeholder
+        .name
+        .filter(|name| matches!(V::DIALECT, crate::Dialect::SQLite) && !name.is_empty())
 }
 
 /// Tracks the `:name` parameters already bound for one `SQLite` statement.
@@ -1007,69 +993,58 @@ impl<'a, V: SQLParam> SQL<'a, V> {
 /// list for the statement therefore holds one entry per distinct name, at the
 /// position of the name's first occurrence.
 #[derive(Default)]
-pub(crate) struct SQLiteNamedParams<'n> {
-    seen: SmallVec<[&'n str; 4]>,
+pub(crate) struct SQLiteNamedParams {
+    seen: SmallVec<[&'static str; 4]>,
 }
 
-impl<'n> SQLiteNamedParams<'n> {
-    /// Records `name` and reports whether an earlier occurrence already took
-    /// its slot.
-    pub(crate) fn is_repeat(&mut self, name: &'n str) -> bool {
-        if name.is_empty() {
+impl SQLiteNamedParams {
+    /// Records the name of `param`, if it has one, and reports whether an
+    /// earlier occurrence already took its slot. Always `false` outside
+    /// SQLite.
+    pub(crate) fn is_repeat<V: SQLParam>(&mut self, param: &Param<'_, V>) -> bool {
+        let Some(name) = sqlite_name(param) else {
             return false;
-        }
-        if self.seen.contains(&name) {
-            true
-        } else {
+        };
+        let repeated = self.seen.contains(&name);
+        if !repeated {
             self.seen.push(name);
-            false
         }
+        repeated
     }
 }
 
 /// Whether a space goes between two adjacent chunks when rendering.
-/// Shared by `SQL::write_to()` and `prepare_render()`.
 #[inline]
 pub(crate) fn chunk_needs_space<V: SQLParam>(
     current: &SQLChunk<'_, V>,
     next: &SQLChunk<'_, V>,
 ) -> bool {
-    // No space if current raw text ends with space
-    if let SQLChunk::Raw(text) = current
-        && text.ends_with(' ')
-    {
-        return false;
-    }
-
-    // No space if next raw text starts with space
-    if let SQLChunk::Raw(text) = next
-        && text.starts_with(' ')
-    {
-        return false;
-    }
-
     match (current, next) {
         // No space before closing/separator punctuation
         // or after opening punctuation
         (_, SQLChunk::Token(Token::RPAREN | Token::COMMA | Token::SEMI | Token::DOT))
         | (SQLChunk::Token(Token::LPAREN | Token::DOT), _) => false,
-        // Space after comma
-        (SQLChunk::Token(Token::COMMA), _) => true,
-        // Space after closing paren if next is word-like (e.g., ") FROM")
-        (SQLChunk::Token(Token::RPAREN), next) => next.is_word_like(),
-        // MySQL requires built-in function names to touch the opening
-        // parenthesis unless the session enables IGNORE_SPACE. SQL::func uses
-        // a raw static function name followed by LPAREN.
-        (SQLChunk::Raw(_), SQLChunk::Token(Token::LPAREN))
-            if V::DIALECT == crate::Dialect::MySQL =>
+        // Raw text may bring its own spaces or punctuation.
+        (SQLChunk::Raw(text), _) if text.ends_with([' ', '\n', '(', '[']) => false,
+        (_, SQLChunk::Raw(text))
+            if text.starts_with([' ', '\n', ',', ')', ']', ';']) || text.starts_with("::") =>
         {
             false
         }
+        // A function name touches its `(`: MySQL reads a built-in function
+        // with a space there as a stored function.
+        (SQLChunk::Raw(text), SQLChunk::Token(Token::LPAREN))
+            if text.ends_with(|c: char| c.is_alphanumeric() || c == '_') =>
+        {
+            false
+        }
+        // Space after a comma and around operators
+        (SQLChunk::Token(Token::COMMA), _) => true,
+        (SQLChunk::Token(token), _) | (_, SQLChunk::Token(token)) if token.is_operator() => true,
+        // Space after closing paren if next is word-like (e.g., ") FROM")
+        (SQLChunk::Token(Token::RPAREN), next) => next.is_word_like(),
         // Space before opening paren if preceded by word-like (e.g., "AS (")
         (current, SQLChunk::Token(Token::LPAREN)) => current.is_word_like(),
-        // Space around comparison/arithmetic operators
-        (SQLChunk::Token(t), _) if t.is_operator() => true,
-        (_, SQLChunk::Token(t)) if t.is_operator() => true,
         // Space between all word-like chunks
         _ => current.is_word_like() && next.is_word_like(),
     }
@@ -1192,7 +1167,7 @@ mod tests {
         drop(raw);
         drop(identifier);
 
-        assert_eq!(owned.sql(), "COALESCE( `display_name`, ?, ?)");
+        assert_eq!(owned.sql(), "COALESCE(`display_name`, ?, ?)");
         assert_eq!(owned.params().count(), 1);
         assert_eq!(
             owned

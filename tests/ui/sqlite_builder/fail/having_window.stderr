@@ -1,0 +1,44 @@
+error[E0277]: a window function cannot be used here
+  --> tests/ui/sqlite_builder/fail/having_window.rs:32:17
+   |
+32 |         .having(gt(rank().over(window()), 1));
+   |          ------ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this query cannot have a window function
+   |          |
+   |          required by a bound introduced by this call
+   |
+   = help: the trait `NoWindows` is not implemented for `Windowed<((), ())>`
+   = note: HAVING, another window function and, on PostgreSQL, a query that locks rows cannot use a window function; put it in a derived table
+   = help: the following other types implement trait `NoWindows`:
+             ()
+             (A, B)
+             Aggregated<S>
+             AnyColumn<T>
+             At<Scope, S>
+             Coalesce<A, B>
+             Src<T, Column>
+             drizzle::core::expr::NonNull
+             drizzle::core::expr::Null
+   = note: required for `(drizzle::core::expr::NonNull, Windowed<((), ())>)` to implement `NoWindows`
+   = note: 1 redundant requirement hidden
+   = note: required for `((drizzle::core::expr::NonNull, Windowed<((), ())>), (_, _))` to implement `NoWindows`
+note: required by a bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::having`
+  --> core/src/builder/select.rs
+   |
+   |           impl<$($g)*, S, State, T, M, R, G> $B<$($g)*, S, State, T, M, R, G>
+...
+   |               pub fn having<E, GroupProof>(
+...
+   |                   E::Sources: $crate::scope::NoWindows,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::having`
+   |
+  ::: sqlite/src/builder/select.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (SelectBuilder query ['a] 'a SQLiteValue<'a>; SQLiteSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     alias;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::builder_method` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -9,7 +9,7 @@ error[E0283]: type annotations needed
              where Joined: Joinable<From>, From: ?Sized;
            - impl<Joined, From> JoinKey<From, JoinReverse> for Joined
              where From: Joinable<Joined>, From: ?Sized;
-   = note: required for `Employees` to implement `JoinArg<'_, Employees, _>`
+   = note: required for `Employees` to implement `drizzle_core::join::JoinArg<'_, SQLiteValue<'_>, Employees, _>`
 help: consider specifying the generic arguments
    |
 21 |     let _ = qb.select(employees.id).from(employees).join::<Employees, Via>(employees);

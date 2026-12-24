@@ -105,21 +105,6 @@ fn select_models(models: &Models) -> TokenStream {
     };
     let select_std_impls = std_impls(select, &types);
     let partial_std_impls = std_impls(partial_select, &partial_types.iter().collect::<Vec<_>>());
-    let sql = core_paths::sql();
-    let to_sql = core_paths::to_sql();
-    let read_impls = [select, partial_select].map(|model| {
-        let sql_model = valueless_model_impl(models, &quote!(#model));
-        quote! {
-            #sql_model
-
-            impl<'a> #to_sql<'a, #value<'a>> for #model {
-                fn to_sql(&self) -> #sql<'a, #value<'a>> {
-                    #sql::empty()
-                }
-            }
-        }
-    });
-
     quote! {
         #vis struct #select {
             #(pub #names: #types,)*
@@ -139,36 +124,8 @@ fn select_models(models: &Models) -> TokenStream {
         }
         #partial_std_impls
 
-        #(#read_impls)*
-
         impl<'a> #sql_partial<'a, #value<'a>> for #select {
             type Partial = #partial_select;
-        }
-    }
-}
-
-/// Implements `SQLModel` for a model that has every column of the table and no
-/// insertable values.
-fn valueless_model_impl(models: &Models, model: &TokenStream) -> TokenStream {
-    let Models {
-        struct_ident,
-        value,
-        ..
-    } = models;
-    let cow = std_paths::cow();
-    let sql = core_paths::sql();
-    let sql_model = core_paths::sql_model();
-    let drizzle_table = core_paths::drizzle_table();
-    let column_ref = core_paths::column_ref();
-    quote! {
-        impl<'a> #sql_model<'a, #value<'a>> for #model {
-            fn columns(&self) -> #cow<'static, [#column_ref]> {
-                #cow::Borrowed(<#struct_ident as #drizzle_table>::TABLE_REF.columns)
-            }
-
-            fn values(&self) -> #sql<'a, #value<'a>> {
-                #sql::empty()
-            }
         }
     }
 }
@@ -187,18 +144,16 @@ fn insert_model(models: &Models) -> TokenStream {
         fields,
         ..
     } = models;
-    let cow = std_paths::cow();
     let phantom_data = std_paths::phantom_data();
     let sql = core_paths::sql();
     let sql_model = core_paths::sql_model();
-    let to_sql = core_paths::to_sql();
     let token = core_paths::token();
     let drizzle_table = core_paths::drizzle_table();
     let column_ref = core_paths::column_ref();
 
     let names: Vec<_> = fields.iter().map(|field| field.ident).collect();
     let types = fields.iter().map(|field| &field.insert_type);
-    let indices = 0..fields.len();
+    let indices: Vec<_> = (0..fields.len()).collect();
     let nothing_set: Vec<_> = names
         .iter()
         .map(|name| not_set_marker(struct_ident, name))
@@ -268,35 +223,27 @@ fn insert_model(models: &Models) -> TokenStream {
 
         #(#setters)*
 
-        impl<'a, T> #to_sql<'a, #value<'a>> for #insert<'a, T> {
-            fn to_sql(&self) -> #sql<'a, #value<'a>> {
-                #sql_model::values(self)
-            }
-        }
-
         impl<'a, T> #sql_model<'a, #value<'a>> for #insert<'a, T> {
-            fn columns(&self) -> #cow<'static, [#column_ref]> {
-                let all_columns = <#struct_ident as #drizzle_table>::TABLE_REF.columns;
-                let mut columns = ::std::vec::Vec::new();
-                #(
-                    match &self.#names {
-                        #insert_value::Omit => {}
-                        _ => columns.push(all_columns[#indices]),
-                    }
-                )*
-                #cow::Owned(columns)
+            const COLUMNS: &'static [#column_ref] = <#struct_ident as #drizzle_table>::TABLE_REF.columns;
+
+            fn mark_columns(&self, set: &mut [bool]) {
+                #(set[#indices] |= !::core::matches!(self.#names, #insert_value::Omit);)*
             }
 
-            fn values(&self) -> #sql<'a, #value<'a>> {
-                let mut values = ::std::vec::Vec::new();
+            fn write_values(self, set: &[bool], sql: &mut #sql<'a, #value<'a>>) {
+                let mut first = true;
                 #(
-                    match &self.#names {
-                        #insert_value::Omit => {}
-                        #insert_value::Null => values.push(#sql::param(#value::Null)),
-                        #insert_value::Value(wrapper) => values.push(wrapper.value.clone()),
+                    if set[#indices] {
+                        if !::core::mem::take(&mut first) {
+                            sql.push_mut(#token::COMMA);
+                        }
+                        match self.#names {
+                            #insert_value::Omit => sql.push_default(&<#struct_ident as #drizzle_table>::TABLE_REF, #indices),
+                            #insert_value::Null => sql.append_mut(#sql::param(#value::Null)),
+                            #insert_value::Value(wrapper) => sql.append_mut(wrapper.value),
+                        }
                     }
                 )*
-                #sql::join(values, #token::COMMA)
             }
         }
     }
@@ -349,13 +296,23 @@ fn insert_setter(models: &Models, index: usize, field: &ModelField) -> TokenStre
     let phantom_data = std_paths::phantom_data();
     let method = format_ident!("with_{}", field.ident);
     let name = field.ident;
-    let (generics, argument) = if field.from_json.is_some() {
-        (TokenStream::new(), insert_argument(field))
+    let insert_type = &field.insert_type;
+    let (generics, argument, value) = if field.from_json.is_some() || field.required {
+        (
+            TokenStream::new(),
+            insert_argument(field),
+            insert_expression(field, &format_ident!("value")),
+        )
     } else {
-        let insert_type = &field.insert_type;
-        (quote!(<V: ::core::convert::Into<#insert_type>>), quote!(V))
+        // A column that `new()` does not take may be left out, so its setter
+        // accepts an `Option` too.
+        let insert_arg = core_paths::insert_arg();
+        (
+            quote!(<V: #insert_arg<#insert_type, Via>, Via>),
+            quote!(V),
+            quote!(#insert_arg::into_insert_value(value)),
+        )
     };
-    let value = insert_expression(field, &format_ident!("value"));
 
     // One type parameter per column; this one's state becomes `Set`.
     let states: Vec<_> = fields
@@ -418,7 +375,6 @@ fn update_model(models: &Models) -> TokenStream {
         .iter()
         .filter(|field| field.writable)
         .map(|field| update_setter(models, field));
-    let sql_model = valueless_model_impl(models, &quote!(#update<'a, #non_empty>));
 
     quote! {
         // `S` is `Empty` until a field is set.
@@ -456,9 +412,6 @@ fn update_model(models: &Models) -> TokenStream {
                 #sql::assignments_sql(assignments)
             }
         }
-
-        // The assignments come from `ToSQL`.
-        #sql_model
     }
 }
 

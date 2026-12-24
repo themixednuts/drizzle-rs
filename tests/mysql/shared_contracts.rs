@@ -2,6 +2,7 @@
 
 use drizzle::mysql::prelude::*;
 
+crate::common::clauses::shared_clause_suite!(mysql, MySQLTable, MySQLSchema, MySQLInsertValue);
 crate::common::crud_join::shared_crud_join_suite!(mysql, MySQLTable, MySQLSchema);
 crate::common::crud_join::shared_bag_set_operation_suite!(mysql, MySQLTable, MySQLSchema);
 crate::common::conditions::shared_condition_suite!(mysql, MySQLTable, MySQLSchema, MySQLFromRow);

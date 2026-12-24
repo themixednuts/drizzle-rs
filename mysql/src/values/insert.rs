@@ -4,7 +4,7 @@ use super::MySQLValue;
 use crate::prelude::*;
 use core::marker::PhantomData;
 use drizzle_core::{
-    SQL, SQLChunk, SQLParam, ToSQL, TypedPlaceholder, param::Param, placeholder::Placeholder,
+    SQL, SQLChunk, SQLParam, TypedPlaceholder, param::Param, placeholder::Placeholder,
 };
 
 /// A typed SQL fragment stored in an insert or update field.
@@ -91,16 +91,5 @@ where
 {
     fn from(value: TypedPlaceholder<M, N>) -> Self {
         Placeholder::from(value).into()
-    }
-}
-
-impl<'a, T> From<Option<T>> for MySQLInsertValue<'a, MySQLValue<'a>, T>
-where
-    T: ToSQL<'a, MySQLValue<'a>>,
-{
-    fn from(value: Option<T>) -> Self {
-        value.map_or(Self::Omit, |value| {
-            Self::Value(ValueWrapper::<MySQLValue<'a>, T>::new(value.to_sql()))
-        })
     }
 }

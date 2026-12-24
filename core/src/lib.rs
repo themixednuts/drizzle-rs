@@ -122,6 +122,7 @@ pub mod helpers;
 pub mod join;
 #[cfg(feature = "serde")]
 pub mod json;
+pub mod order;
 pub mod pagination;
 pub mod param;
 pub mod placeholder;
@@ -158,9 +159,13 @@ pub use derived::{
 pub use dialect::{
     Dialect, DialectSupports, DialectTypes, MySQLDialect, PostgresDialect, SQLiteDialect, feature,
 };
-pub use join::{Join, JoinType, LateralArg, LateralSource};
+pub use join::{
+    Join, JoinArg, JoinNatural, JoinSource, JoinType, JoinUsing, LateralArg, LateralSource,
+    Natural, Using, natural, using,
+};
 #[cfg(feature = "serde")]
 pub use json::Json;
+pub use order::{OrderBy, OrderExpr, OrderTerm, Ordered, OutputAlias, asc, desc, output_alias};
 pub use pagination::PaginationArg;
 pub use param::{Param, ParamBind, ParamSet};
 pub use placeholder::*;
@@ -172,8 +177,6 @@ pub use relation::{
 #[cfg(any(feature = "tokio-postgres", feature = "postgres-sync"))]
 #[doc(hidden)]
 pub use row::AnyNullProbe;
-#[doc(hidden)]
-pub use row::ProjectionIn;
 pub use row::{
     DecodeSelectedRef, ExprValueType, FromDrizzleRow, GroupByIdentity, GroupedBy, HasSelectModel,
     IntoGroupBy, IntoSelectTarget, JoinedStarRow, LeftLateralSelection, MarkerAggValidFor,
@@ -181,7 +184,8 @@ pub use row::{
     SQLTypeToRust, SelectAs, SelectAsFrom, SelectCols, SelectExpr, SelectStar, SelectTableFields,
     SelectedExpressionList, TableFields, WrapNullable,
 };
-pub use schema::{OrderBy, OrderTerm, Ordered, asc, desc};
+#[doc(hidden)]
+pub use row::{FieldOfColumn, ProjectionIn};
 // With both PostgreSQL drivers enabled, the row conversions take the shared
 // `postgres-types` items from `tokio_postgres`; `postgres` is still a needed
 // dependency for `postgres-sync`-only builds.

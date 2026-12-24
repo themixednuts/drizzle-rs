@@ -1,21 +1,22 @@
 use crate::prelude::*;
 use crate::{
+    dialect::ParamStyle,
     error::DrizzleError,
     param::{Param, ParamBind},
-    sql::{SQL, SQLChunk, SQLiteNamedParams},
+    sql::{Placeholders, SQL, SQLChunk, SQLiteNamedParams},
     traits::{BorrowedParam, SQLParam, ToSQL},
 };
 use compact_str::CompactString;
 use core::fmt;
+use core::ops::Range;
 use smallvec::SmallVec;
 
 /// A statement rendered once, whose placeholders are bound each time it
 /// runs.
 ///
 /// Create one with [`prepare_render`]; drivers wrap it in their own prepared
-/// statement types. The SQL is stored as text segments with one parameter
-/// between each pair: `[text, param, text, param, text]`. Parameters that
-/// already had a value when the statement was rendered keep it.
+/// statement types. Parameters that already had a value when the statement
+/// was rendered keep it.
 ///
 /// # Examples
 ///
@@ -52,12 +53,12 @@ use smallvec::SmallVec;
 /// ```
 #[derive(Debug, Clone)]
 pub struct PreparedStatement<'a, V: SQLParam> {
-    /// Rendered SQL text between the parameters; one more than `params`.
-    pub text_segments: Box<[CompactString]>,
     /// The parameters, in order.
     pub params: Box<[Param<'a, V>]>,
     /// The full SQL text, with the dialect's placeholders.
     pub sql: CompactString,
+    /// Where `sql` has the placeholder of each parameter.
+    placeholders: Box<[Range<usize>]>,
 }
 
 impl<V: SQLParam> core::fmt::Display for PreparedStatement<'_, V> {
@@ -161,10 +162,7 @@ fn bind_values<'b, V: BorrowedParam>(
     for param in params {
         // SQLite renders a named parameter as `:name` and gives each distinct
         // name one slot, so only its first occurrence binds a value.
-        if V::DIALECT == crate::dialect::Dialect::SQLite
-            && let Some(name) = param.placeholder.name
-            && sqlite_names.is_repeat(name)
-        {
+        if sqlite_names.is_repeat(param) {
             continue;
         }
 
@@ -246,7 +244,6 @@ impl<'a, V: SQLParam> PreparedStatement<'a, V> {
         V: BorrowedParam,
     {
         PreparedStatement {
-            text_segments: self.text_segments,
             params: self
                 .params
                 .into_vec()
@@ -254,6 +251,7 @@ impl<'a, V: SQLParam> PreparedStatement<'a, V> {
                 .map(Param::into_owned)
                 .collect(),
             sql: self.sql,
+            placeholders: self.placeholders,
         }
     }
 
@@ -264,104 +262,43 @@ impl<'a, V: SQLParam> PreparedStatement<'a, V> {
     }
 }
 
+/// The statement's SQL again, so it runs wherever other SQL does, such as
+/// inside a transaction.
 impl<'a, V: SQLParam> ToSQL<'a, V> for PreparedStatement<'a, V> {
     fn to_sql(&self) -> SQL<'a, V> {
-        // Calculate exact capacity needed: text_segments.len() + params.len()
-        let capacity = self.text_segments.len() + self.params.len();
-        let mut chunks = SmallVec::with_capacity(capacity);
-
-        // Interleave text segments and params: text[0], param[0], text[1], param[1], ..., text[n]
-        // Use iterators to avoid bounds checking and minimize allocations
-        let mut param_iter = self.params.iter();
-
-        for text_segment in &self.text_segments {
-            chunks.push(SQLChunk::Raw(Cow::Owned(text_segment.to_string())));
-
-            // Add corresponding param if available
-            if let Some(param) = param_iter.next() {
-                chunks.push(SQLChunk::Param(param.clone()));
-            }
+        let mut chunks = SmallVec::with_capacity(self.params.len() * 2 + 1);
+        let mut end = 0;
+        for (param, placeholder) in self.params.iter().zip(&self.placeholders) {
+            chunks.push(SQLChunk::Raw(
+                self.sql[end..placeholder.start].to_string().into(),
+            ));
+            chunks.push(SQLChunk::Param(param.clone()));
+            end = placeholder.end;
         }
-
+        chunks.push(SQLChunk::Raw(self.sql[end..].to_string().into()));
         SQL { chunks }
     }
 }
-/// Renders `sql` into a [`PreparedStatement`], splitting the text around its
-/// parameters.
-pub fn prepare_render<'a, V: SQLParam>(sql: &SQL<'a, V>) -> PreparedStatement<'a, V> {
-    use crate::dialect::{Dialect, write_placeholder};
-    use crate::sql::chunk_needs_space;
 
+/// Renders `sql` into a [`PreparedStatement`].
+pub fn prepare_render<'a, V: SQLParam>(sql: &SQL<'a, V>) -> PreparedStatement<'a, V> {
     #[cfg(feature = "profiling")]
     crate::drizzle_profile_scope!("prepared", "prepare_render");
-
-    if !sql
-        .chunks
-        .iter()
-        .any(|chunk| matches!(chunk, SQLChunk::Param(_)))
-    {
-        #[cfg(feature = "profiling")]
-        crate::drizzle_profile_scope!("prepared", "prepare_render.no_params");
-        let rendered_sql = CompactString::new(sql.sql());
-        return PreparedStatement {
-            text_segments: vec![rendered_sql.clone()].into_boxed_slice(),
-            params: Vec::new().into_boxed_slice(),
-            sql: rendered_sql,
-        };
-    }
-
-    #[cfg(feature = "profiling")]
-    crate::drizzle_profile_scope!("prepared", "prepare_render.scan");
-    let mut text_segments = Vec::new();
+    let mut text = String::with_capacity(sql.chunks.len().saturating_mul(12));
     let mut params = Vec::new();
-    let mut current_text = String::new();
-    let mut rendered_sql = String::with_capacity(sql.chunks.len().saturating_mul(8).max(64));
-    let mut param_index = 1usize;
-
-    for (i, chunk) in sql.chunks.iter().enumerate() {
-        let current_text_ends_with_space = if let SQLChunk::Param(param) = chunk {
-            text_segments.push(CompactString::new(&current_text));
-            rendered_sql.push_str(&current_text);
-            current_text.clear();
-            params.push(param.clone());
-
-            if let Some(name) = param.placeholder.name
-                && V::DIALECT == Dialect::SQLite
-            {
-                rendered_sql.push(':');
-                rendered_sql.push_str(name);
-            } else {
-                write_placeholder(V::DIALECT, param_index, &mut rendered_sql);
-            }
-            param_index += 1;
-            false
-        } else {
-            sql.write_chunk_to(&mut current_text, chunk, i);
-            matches!(chunk, SQLChunk::Raw(text) if text.ends_with(' '))
-        };
-
-        // Use the canonical spacing logic, with an extra check for trailing spaces
-        // already in the accumulated text buffer
-        if let Some(next) = sql.chunks.get(i + 1)
-            && !current_text_ends_with_space
-            && chunk_needs_space(chunk, next)
-        {
-            current_text.push(' ');
-        }
-    }
-
-    text_segments.push(CompactString::new(&current_text));
-    rendered_sql.push_str(&current_text);
-
-    #[cfg(feature = "profiling")]
-    crate::drizzle_profile_scope!("prepared", "prepare_render.finalize");
-    let text_segments = text_segments.into_boxed_slice();
-    let params = params.into_boxed_slice();
-    let rendered_sql = CompactString::new(rendered_sql);
+    let mut spans = Vec::new();
+    let mut placeholders = Placeholders::new(ParamStyle::for_dialect(V::DIALECT));
+    sql.render(&mut text, |text, param| {
+        let start = text.len();
+        placeholders.write(param, text);
+        spans.push(start..text.len());
+        params.push(param.clone());
+        true
+    });
 
     PreparedStatement {
-        text_segments,
-        params,
-        sql: rendered_sql,
+        params: params.into_boxed_slice(),
+        sql: CompactString::from(text),
+        placeholders: spans.into_boxed_slice(),
     }
 }

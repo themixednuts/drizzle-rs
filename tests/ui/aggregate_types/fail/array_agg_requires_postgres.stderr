@@ -16,7 +16,7 @@ error[E0277]: `PostgresAggregate` is not available for `SQLiteDialect`
 note: required by a bound in `array_agg`
  --> core/src/expr/agg.rs
   |
-  | pub fn array_agg<'a, V, E>(expr: E) -> SQLExpr<'a, V, Array<E::SQLType>, Null, Agg, E::Sources>
+  | pub fn array_agg<'a, V, E>(
 ...
   |     V::DialectMarker: DialectSupports<feature::PostgresAggregate>,
   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `array_agg`

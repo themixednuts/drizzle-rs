@@ -3,7 +3,9 @@ macro_rules! shared_group_by_suite {
     ($dialect:ident, $table:ident, $schema:ident, $from_row:ident) => {
         mod shared_group_by {
             use super::*;
-            use drizzle::core::expr::{alias, count, eq, lower, rank, raw_non_null, upper, window};
+            use drizzle::core::expr::{
+                alias, coalesce, count, eq, gt, lower, max, rank, raw_non_null, upper, window,
+            };
 
             #[$table(NAME = "shared_group_authors")]
             struct GroupAuthor {
@@ -250,6 +252,97 @@ macro_rules! shared_group_by_suite {
                     .all()
                 )?;
                 assert_eq!(rows, [("Ann".to_string(), 1), ("Bob".to_string(), 2)]);
+
+                // A window function of an aggregate runs over the groups.
+                let busiest: Vec<(i32, Option<i64>)> = result!(
+                    db.select((books.author_id, max(count(books.id)).over(window()),))
+                        .from(books)
+                        .group_by(books.author_id)
+                        .order_by(asc(books.author_id))
+                        .all()
+                )?;
+                assert_eq!(busiest, [(1, Some(2)), (2, Some(2))]);
+            }
+
+            #[drizzle::test($dialect)]
+            fn set_operations_sort_by_any_output(db: &mut TestDb<GroupSchema>) {
+                let GroupSchema { authors, books } = schema;
+                seed!(db, authors, books);
+
+                let qb = drizzle::$dialect::builder::QueryBuilder::new::<GroupSchema>();
+
+                // A selector names its outputs after its fields.
+                let bob = qb
+                    .select(AuthorName::Select)
+                    .from(authors)
+                    .r#where(eq(authors.id, 2));
+                let names: Vec<AuthorName> = result!(
+                    db.select(AuthorName::Select)
+                        .from(authors)
+                        .r#where(eq(authors.id, 1))
+                        .union(bob)
+                        .order_by(desc(authors.name))
+                        .all()
+                )?;
+                assert_eq!(names[0].label, "Bob");
+                assert_eq!(names.len(), 2);
+
+                // Any joined table of a star, not only the last one.
+                let by_bob = qb
+                    .select(())
+                    .from(authors)
+                    .join((books, eq(books.author_id, authors.id)))
+                    .r#where(eq(authors.id, 2));
+                let rows: Vec<(SelectGroupAuthor, SelectGroupBook)> = result!(
+                    db.select(())
+                        .from(authors)
+                        .join((books, eq(books.author_id, authors.id)))
+                        .r#where(eq(authors.id, 1))
+                        .union(by_bob)
+                        .order_by((desc(authors.city), asc(books.title)))
+                        .all()
+                )?;
+                assert_eq!(rows.len(), 3);
+            }
+
+            #[drizzle::test($dialect)]
+            fn clauses_mix_aggregates_and_grouped_columns(db: &mut TestDb<GroupSchema>) {
+                let GroupSchema { authors, books } = schema;
+                seed!(db, authors, books);
+
+                let rows: Vec<(i32, i64)> = result!(
+                    db.select((books.author_id, count(books.id)))
+                        .from(books)
+                        .group_by(books.author_id)
+                        .having((gt(count(books.id), 0_i64), gt(books.author_id, 0)))
+                        .order_by((desc(count(books.id)), asc(books.author_id)))
+                        .all()
+                )?;
+                assert_eq!(rows, [(1, 2), (2, 1)]);
+
+                // Without GROUP BY, an aggregate can still order the one row.
+                let rows: Vec<i64> = result!(
+                    db.select(count(books.id))
+                        .from(books)
+                        .order_by(desc(max(books.id)))
+                        .all()
+                )?;
+                assert_eq!(rows, [3]);
+
+                // An aggregate outside of the window function's call.
+                let rows: Vec<(i32, i64)> = result!(
+                    db.select((
+                        books.id,
+                        coalesce(
+                            count(books.id).over(window().partition_by([books.author_id])),
+                            0_i64
+                        ),
+                    ))
+                    .from(books)
+                    .order_by(asc(books.id))
+                    .all()
+                )?;
+                assert_eq!(rows.iter().map(|row| row.1).sum::<i64>(), 5);
             }
         }
     };
@@ -262,6 +355,7 @@ macro_rules! shared_sort_terms_suite {
     ($dialect:ident, $table:ident, $schema:ident) => {
         mod shared_sort_terms {
             use super::*;
+            use drizzle::core::expr::count;
 
             #[$table(NAME = "shared_sort_items")]
             struct SortItem {
@@ -292,20 +386,37 @@ macro_rules! shared_sort_terms_suite {
                 let ids: Vec<(i32,)> = result!(
                     db.select((items.id,))
                         .from(items)
-                        .order_by([desc(items.shelf), asc(items.name)])
+                        .order_by((desc(items.shelf), asc(items.name)))
                         .all()
                 )?;
                 assert_eq!(ids, [(2,), (3,), (1,)]);
 
                 for (by_name, first) in [(true, 3), (false, 2)] {
                     let order = if by_name {
-                        asc(items.name)
+                        asc(items.name).erased()
                     } else {
-                        desc(items.shelf)
+                        desc(items.shelf).erased()
                     };
                     let ids: Vec<(i32,)> =
                         result!(db.select((items.id,)).from(items).order_by(order).all())?;
                     assert_eq!(ids[0].0, first);
+                }
+
+                // An aggregate and a column.
+                for (by_count, first) in [(true, 1), (false, 2)] {
+                    let order = if by_count {
+                        desc(count(items.id)).erased()
+                    } else {
+                        desc(items.shelf).erased()
+                    };
+                    let shelves: Vec<(i32,)> = result!(
+                        db.select((items.shelf,))
+                            .from(items)
+                            .group_by(items.shelf)
+                            .order_by(order)
+                            .all()
+                    )?;
+                    assert_eq!(shelves[0].0, first);
                 }
             }
         }

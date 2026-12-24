@@ -74,6 +74,12 @@ impl PreparedDriver for TokioPreparedAdapter {
     type Cache = ();
 }
 
+#[cfg(feature = "query")]
+impl super::common::QueryRowFormat for BlockingPreparedAdapter {}
+
+#[cfg(feature = "query")]
+impl super::common::QueryRowFormat for TokioPreparedAdapter {}
+
 pub(crate) fn positional(values: impl IntoIterator<Item = Value>) -> Params {
     let values = values.into_iter().collect::<Vec<_>>();
     if values.is_empty() {

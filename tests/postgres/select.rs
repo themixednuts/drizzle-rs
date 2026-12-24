@@ -46,12 +46,12 @@ fn conditional_cross_join_renders_portable_inner_join() {
     let sql = drizzle::postgres::builder::QueryBuilder::new::<SimpleSchema>()
         .select(simple.id)
         .from(simple)
-        .cross_join((joined, eq(simple.id, joined.id)))
+        .cross_join(joined)
         .to_sql();
 
     assert_eq!(
         sql.sql(),
-        r#"SELECT "simple"."id" FROM "simple" INNER JOIN "simple" AS "joined_simple" ON "simple"."id" = "joined_simple"."id""#
+        r#"SELECT "simple"."id" FROM "simple" CROSS JOIN "simple" AS "joined_simple""#
     );
 }
 
@@ -83,7 +83,7 @@ fn select_with_cast_sql_generation(db: &mut TestDb<SimpleSchema>) {
 
     assert_eq!(
         stmt.to_sql().sql(),
-        r#"SELECT CAST ("simple"."id" AS INTEGER) AS "id_int" FROM "simple""#
+        r#"SELECT CAST("simple"."id" AS INTEGER) AS "id_int" FROM "simple""#
     );
 }
 
@@ -393,17 +393,17 @@ fn cte_after_join(db: &mut TestDb<SimpleSchema>) {
         let simple_alias = Simple::alias::<SimpleTag>();
         let builder = drizzle::postgres::builder::QueryBuilder::new::<SimpleSchema>();
         let join_cond = eq(simple.id, simple_alias.id);
-        let joined_simple: drizzle_postgres::builder::CTEView<'static, _, _> = builder
+        let joined_simple = builder
             .select((simple.id, simple.name))
             .from(simple)
             .join((simple_alias, join_cond))
-            .into_cte::<JoinedSimpleTag>();
-        let joined_alias = joined_simple.table;
+            .into_cte(JoinedSimpleTag);
+        let (id, name) = joined_simple.fields();
 
         db.with(&joined_simple)
-            .select((joined_alias.id, joined_alias.name))
+            .select((id, name))
             .from(&joined_simple)
-            .order_by([asc(joined_alias.id)])
+            .order_by([asc(id)])
             .all()
     };
 
@@ -431,19 +431,19 @@ fn cte_after_order_limit_offset(db: &mut TestDb<SimpleSchema>) {
         }
 
         let builder = drizzle::postgres::builder::QueryBuilder::new::<SimpleSchema>();
-        let paged_simple: drizzle_postgres::builder::CTEView<'static, _, _> = builder
+        let paged_simple = builder
             .select((simple.id, simple.name))
             .from(simple)
             .order_by([asc(simple.id)])
             .limit(2)
             .offset(1)
-            .into_cte::<PagedSimpleTag>();
-        let paged_alias = paged_simple.table;
+            .into_cte(PagedSimpleTag);
+        let (id, name) = paged_simple.fields();
 
         db.with(&paged_simple)
-            .select((paged_alias.id, paged_alias.name))
+            .select((id, name))
             .from(&paged_simple)
-            .order_by([asc(paged_alias.id)])
+            .order_by([asc(id)])
             .all()
     };
 

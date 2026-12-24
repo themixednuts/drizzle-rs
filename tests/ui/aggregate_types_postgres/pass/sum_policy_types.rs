@@ -20,5 +20,5 @@ where
 fn main() {
     let user = User::default();
     let _: Option<i64> = value_type(sum(user.age));
-    let _: Option<f64> = value_type(sum(user.score));
+    let _: Option<f32> = value_type(sum(user.score));
 }

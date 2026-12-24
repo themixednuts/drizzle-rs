@@ -11,5 +11,7 @@ error[E0308]: mismatched types
 note: method defined here
   --> mysql/src/builder/insert.rs
    |
+   | impl<'a, S, T: MySQLTable<'a>> InsertBuilder<'a, S, InsertValuesSet, T> {
+...
    |     pub fn on_duplicate_key_update(
    |            ^^^^^^^^^^^^^^^^^^^^^^^

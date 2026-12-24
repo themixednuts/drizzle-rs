@@ -20,12 +20,24 @@ help: the trait `AcceptsNullability<drizzle::core::expr::Null>` is not implement
    = note: required for `SelectCols<(imported_users::Id, imported_users::Name)>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, drizzle::mysql::MySQLValue<'_>, Users, (u64, std::option::Option<std::string::String>)>`
    = note: 1 redundant requirement hidden
    = note: required for `Scoped<SelectCols<(imported_users::Id, imported_users::Name)>, Cons<ImportedUsers, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, drizzle::mysql::MySQLValue<'_>, Users, (u64, std::option::Option<std::string::String>)>`
-note: required by a bound in `insert::<impl QueryBuilder<'a, Schema, State, Table>>::select`
-  --> mysql/src/builder/insert.rs
+note: required by a bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
+  --> core/src/builder/change.rs
    |
-   | impl<'a, Schema, State, Table> InsertBuilder<'a, Schema, State, Table>
+   |           impl<$($g)*, S, T> $B<$($g)*, S, $crate::builder::$state, T>
 ...
-   |     pub fn select<Q, R, ScopeProof, AggProof>(
+   |               pub fn select<Q, Row, ScopeProof, AggProof>(
 ...
-   |         Q::Marker: InsertSelectCompatible<'a, MySQLValue<'a>, Table, R>
-   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, Schema, State, Table>>::select`
+   |                   Q::Marker: $crate::InsertSelectCompatible<$a, $V, T, Row>
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
+   |
+  ::: mysql/src/builder/insert.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (InsertBuilder query ['a] 'a MySQLValue<'a>; MySQLSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     insert_columns_rows;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::insert_rows_methods` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

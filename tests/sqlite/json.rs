@@ -106,11 +106,8 @@ fn owned_insert_model_keeps_json_values(db: &mut TestDb<Schema>) {
             serde_json::json!({ "enabled": false }),
         )
     };
-    let borrowed = row();
-    let owned = row().into_owned();
-
-    let borrowed_values = borrowed.values();
-    let owned_values = owned.values();
+    let borrowed_values = row().values();
+    let owned_values = row().into_owned().values();
     assert!(
         borrowed_values.sql().contains("json"),
         "{}",

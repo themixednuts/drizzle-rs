@@ -114,7 +114,7 @@ fn test_cast_sql_generation(db: &mut TestDb<SimpleSchema>) {
 
     assert_eq!(
         stmt.to_sql().sql(),
-        r#"SELECT CAST ("simple"."id" AS INTEGER) AS "id_int" FROM "simple""#
+        r#"SELECT CAST("simple"."id" AS INTEGER) AS "id_int" FROM "simple""#
     );
 }
 
@@ -586,7 +586,7 @@ fn test_cte_integration_simple(db: &mut TestDb<SimpleSchema>) {
         .select((simple.id, simple.name))
         .from(simple)
         .r#where(gt(simple.id, 1))
-        .into_cte::<FilteredUsersTag>();
+        .into_cte(FilteredUsersTag);
 
     // Use the CTE with typed column access via Deref
     let result: Vec<CteSimpleRow> = db
@@ -619,12 +619,13 @@ fn test_cte_integration_with_aggregation(db: &mut TestDb<SimpleSchema>) {
     ];
     db.insert(simple).values(test_data).execute();
 
+    drizzle::sqlite::prelude::tag!(Count, "count");
+
     // Create a CTE with count using .into_cte()
-    // Note: For aggregations, select the computed column using sql!() or SELECT *
     let user_count = db
-        .select(count(simple.id).alias("count"))
+        .select(count(simple.id).named::<Count>())
         .from(simple)
-        .into_cte::<UserCountTag>();
+        .into_cte(UserCountTag);
 
     #[derive(SQLiteFromRow)]
     struct CountResult {
@@ -666,7 +667,8 @@ fn test_cte_complex_two_levels(db: &mut TestDb<SimpleSchema>) {
         .select((simple.id, simple.name))
         .from(simple)
         .r#where(gt(simple.id, 2))
-        .into_cte::<FilteredUsersTag>();
+        .into_cte(FilteredUsersTag);
+    let (id, name) = filtered_users.fields();
 
     #[derive(SQLiteFromRow)]
     struct StatsResult {
@@ -675,13 +677,9 @@ fn test_cte_complex_two_levels(db: &mut TestDb<SimpleSchema>) {
     }
 
     // Final query: Use the CTE with aggregation
-    // Note: For computed columns, we use sql!() since they're not table fields
     let result: Vec<StatsResult> = db
         .with(&filtered_users)
-        .select((
-            count(filtered_users.id).alias("count"),
-            min(filtered_users.name).alias("category"),
-        ))
+        .select((count(id).alias("count"), min(name).alias("category")))
         .from(&filtered_users)
         .all();
 
@@ -715,13 +713,14 @@ fn test_cte_after_join(db: &mut TestDb<SimpleSchema>) {
         .select((simple.id, simple.name))
         .from(simple)
         .join((simple_alias, eq(simple.id, simple_alias.id)))
-        .into_cte::<JoinedSimpleTag>();
+        .into_cte(JoinedSimpleTag);
+    let (id, name) = joined_simple.fields();
 
     let results: Vec<SelectSimple> = db
         .with(&joined_simple)
-        .select((joined_simple.id, joined_simple.name))
+        .select((id, name))
         .from(&joined_simple)
-        .order_by([asc(joined_simple.id)])
+        .order_by([asc(id)])
         .all();
 
     assert_eq!(results.len(), 3);
@@ -752,13 +751,14 @@ fn test_cte_after_order_limit_offset(db: &mut TestDb<SimpleSchema>) {
         .order_by([asc(simple.id)])
         .limit(2)
         .offset(1)
-        .into_cte::<PagedSimpleTag>();
+        .into_cte(PagedSimpleTag);
+    let (id, name) = paged_simple.fields();
 
     let results: Vec<SelectSimple> = db
         .with(&paged_simple)
-        .select((paged_simple.id, paged_simple.name))
+        .select((id, name))
         .from(&paged_simple)
-        .order_by([asc(paged_simple.id)])
+        .order_by([asc(id)])
         .all();
 
     assert_eq!(results.len(), 2);
@@ -1070,7 +1070,7 @@ fn test_string_substr(db: &mut TestDb<SimpleSchema>) {
         .from(simple);
     assert_eq!(
         tail.to_sql().sql(),
-        r#"SELECT SUBSTR ("simple"."name", ?) AS "result" FROM "simple""#
+        r#"SELECT SUBSTR("simple"."name", ?) AS "result" FROM "simple""#
     );
     let result: Vec<StringResult> = tail.all();
     assert_eq!(result[0].result, "World");

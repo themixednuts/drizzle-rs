@@ -1,19 +1,43 @@
-/// A SQL keyword, operator, or punctuation mark.
-///
-/// Each variant renders as fixed text (see [`Token::as_str`]). Most render
-/// as their own name; operators and punctuation render as symbols, for
-/// example `EQ` as `=`, `LPAREN` as `(`, and `CONCAT` as `||`.
-///
-/// # Examples
-///
-/// ```
-/// use drizzle_core::Token;
-///
-/// assert_eq!(Token::SELECT.as_str(), "SELECT");
-/// assert_eq!(Token::NE.as_str(), "<>");
-/// ```
-#[derive(Debug, Clone, Copy)]
-pub enum Token {
+/// Declares [`Token`]. A variant renders as its own name unless it gives its
+/// text.
+macro_rules! tokens {
+    ($(#[$meta:meta])* $($variant:ident $(= $text:literal)?,)+) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy)]
+        pub enum Token {
+            $($variant,)+
+        }
+
+        impl Token {
+            /// Returns the SQL text of this token.
+            #[inline]
+            #[must_use]
+            pub const fn as_str(&self) -> &'static str {
+                match self {
+                    $(Self::$variant => tokens!(@text $variant $($text)?),)+
+                }
+            }
+        }
+    };
+    (@text $variant:ident) => { stringify!($variant) };
+    (@text $variant:ident $text:literal) => { $text };
+}
+
+tokens! {
+    /// A SQL keyword, operator, or punctuation mark.
+    ///
+    /// Each variant renders as fixed text (see [`Token::as_str`]). Most render
+    /// as their own name; operators and punctuation render as symbols, for
+    /// example `EQ` as `=`, `LPAREN` as `(`, and `CONCAT` as `||`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use drizzle_core::Token;
+    ///
+    /// assert_eq!(Token::SELECT.as_str(), "SELECT");
+    /// assert_eq!(Token::NE.as_str(), "<>");
+    /// ```
     ABORT,
     ACTION,
     ADD,
@@ -27,13 +51,13 @@ pub enum Token {
     AS,
     ASC,
     ATTACH,
-    AUTOINCR,
+    AUTOINCR = "AUTOINCREMENT",
     BEFORE,
     BEGIN,
     BETWEEN,
-    BITAND,
-    BITNOT,
-    BITOR,
+    BITAND = "&",
+    BITNOT = "~",
+    BITOR = "|",
     BLOB,
     BY,
     CASCADE,
@@ -42,9 +66,9 @@ pub enum Token {
     CHECK,
     COLLATE,
     COLUMN,
-    COMMA,
+    COMMA = ",",
     COMMIT,
-    CONCAT,
+    CONCAT = "||",
     CONCURRENTLY,
     CONFLICT,
     CONSTRAINT,
@@ -61,14 +85,14 @@ pub enum Token {
     DETACH,
     DISTINCT,
     DO,
-    DOT,
+    DOT = ".",
     DROP,
     DUPLICATE,
     EACH,
     ELSE,
     END,
     EOF,
-    EQ,
+    EQ = "=",
     ESCAPE,
     EXCEPT,
     EXCLUDE,
@@ -84,11 +108,11 @@ pub enum Token {
     FOR,
     FOREIGN,
     FROM,
-    GE,
+    GE = ">=",
     GENERATED,
     GROUP,
     GROUPS,
-    GT,
+    GT = ">",
     HAVING,
     ID,
     IF,
@@ -105,22 +129,23 @@ pub enum Token {
     INTERSECT,
     INTO,
     IS,
-    ISNOT,
+    ISNOT = "IS NOT",
     ISNULL,
     JOIN,
     KEY,
     LAST,
-    LE,
+    LATERAL,
+    LE = "<=",
     LIKE,
     LIMIT,
     LOCKED,
-    LPAREN,
-    LSHIFT,
-    LT,
+    LPAREN = "(",
+    LSHIFT = "<<",
+    LT = "<",
     MATCH,
     MATERIALIZED,
-    MINUS,
-    NE,
+    MINUS = "-",
+    NE = "<>",
     NO,
     NOT,
     NOTHING,
@@ -137,7 +162,7 @@ pub enum Token {
     OVER,
     PARTITION,
     PLAN,
-    PLUS,
+    PLUS = "+",
     PRAGMA,
     PRECEDING,
     PRIMARY,
@@ -146,11 +171,11 @@ pub enum Token {
     RAISE,
     RANGE,
     RECURSIVE,
-    REFRESH,
     REFERENCES,
+    REFRESH,
     REINDEX,
     RELEASE,
-    REM,
+    REM = "%",
     RENAME,
     REPLACE,
     RESTRICT,
@@ -158,16 +183,16 @@ pub enum Token {
     ROLLBACK,
     ROW,
     ROWS,
-    RPAREN,
-    RSHIFT,
+    RPAREN = ")",
+    RSHIFT = ">>",
     SAVEPOINT,
     SELECT,
-    SEMI,
+    SEMI = ";",
     SET,
     SHARE,
     SKIP,
-    SLASH,
-    STAR,
+    SLASH = "/",
+    STAR = "*",
     STRING,
     TABLE,
     TEMP,
@@ -229,215 +254,6 @@ impl Token {
             self,
             Self::LPAREN | Self::RPAREN | Self::COMMA | Self::SEMI | Self::DOT
         )
-    }
-
-    /// Returns the SQL text of this token.
-    #[inline]
-    #[must_use]
-    pub const fn as_str(&self) -> &'static str {
-        match Self::as_str_a_to_f(*self) {
-            Some(s) => s,
-            None => match Self::as_str_g_to_p(*self) {
-                Some(s) => s,
-                None => Self::as_str_q_to_z(*self),
-            },
-        }
-    }
-
-    const fn as_str_a_to_f(self) -> Option<&'static str> {
-        Some(match self {
-            Self::ABORT => "ABORT",
-            Self::ACTION => "ACTION",
-            Self::ADD => "ADD",
-            Self::AFTER => "AFTER",
-            Self::ALL => "ALL",
-            Self::ALTER => "ALTER",
-            Self::ALWAYS => "ALWAYS",
-            Self::ANALYZE => "ANALYZE",
-            Self::AND => "AND",
-            Self::ANY => "ANY",
-            Self::AS => "AS",
-            Self::ASC => "ASC",
-            Self::ATTACH => "ATTACH",
-            Self::AUTOINCR => "AUTOINCREMENT",
-            Self::BEFORE => "BEFORE",
-            Self::BEGIN => "BEGIN",
-            Self::BETWEEN => "BETWEEN",
-            Self::BITAND => "&",
-            Self::BITNOT => "~",
-            Self::BITOR => "|",
-            Self::BLOB => "BLOB",
-            Self::BY => "BY",
-            Self::CASCADE => "CASCADE",
-            Self::CASE => "CASE",
-            Self::CAST => "CAST",
-            Self::CHECK => "CHECK",
-            Self::COLLATE => "COLLATE",
-            Self::COLUMN => "COLUMN",
-            Self::COMMA => ",",
-            Self::COMMIT => "COMMIT",
-            Self::CONCAT => "||",
-            Self::CONCURRENTLY => "CONCURRENTLY",
-            Self::CONFLICT => "CONFLICT",
-            Self::CONSTRAINT => "CONSTRAINT",
-            Self::CREATE => "CREATE",
-            Self::CTIME => "CTIME",
-            Self::CURRENT => "CURRENT",
-            Self::DATA => "DATA",
-            Self::DATABASE => "DATABASE",
-            Self::DEFAULT => "DEFAULT",
-            Self::DEFERRABLE => "DEFERRABLE",
-            Self::DEFERRED => "DEFERRED",
-            Self::DELETE => "DELETE",
-            Self::DESC => "DESC",
-            Self::DETACH => "DETACH",
-            Self::DISTINCT => "DISTINCT",
-            Self::DO => "DO",
-            Self::DOT => ".",
-            Self::DROP => "DROP",
-            Self::DUPLICATE => "DUPLICATE",
-            Self::EACH => "EACH",
-            Self::ELSE => "ELSE",
-            Self::END => "END",
-            Self::EOF => "EOF",
-            Self::EQ => "=",
-            Self::ESCAPE => "ESCAPE",
-            Self::EXCEPT => "EXCEPT",
-            Self::EXCLUDE => "EXCLUDE",
-            Self::EXCLUDED => "EXCLUDED",
-            Self::EXCLUSIVE => "EXCLUSIVE",
-            Self::EXISTS => "EXISTS",
-            Self::EXPLAIN => "EXPLAIN",
-            Self::FAIL => "FAIL",
-            Self::FILTER => "FILTER",
-            Self::FIRST => "FIRST",
-            Self::FLOAT => "FLOAT",
-            Self::FOLLOWING => "FOLLOWING",
-            Self::FOR => "FOR",
-            Self::FOREIGN => "FOREIGN",
-            Self::FROM => "FROM",
-            _ => return None,
-        })
-    }
-
-    const fn as_str_g_to_p(self) -> Option<&'static str> {
-        Some(match self {
-            Self::GE => ">=",
-            Self::GENERATED => "GENERATED",
-            Self::GROUP => "GROUP",
-            Self::GROUPS => "GROUPS",
-            Self::GT => ">",
-            Self::HAVING => "HAVING",
-            Self::ID => "ID",
-            Self::IF => "IF",
-            Self::IGNORE => "IGNORE",
-            Self::ILLEGAL => "ILLEGAL",
-            Self::IMMEDIATE => "IMMEDIATE",
-            Self::IN => "IN",
-            Self::INDEX => "INDEX",
-            Self::INDEXED => "INDEXED",
-            Self::INITIALLY => "INITIALLY",
-            Self::INSERT => "INSERT",
-            Self::INSTEAD => "INSTEAD",
-            Self::INTEGER => "INTEGER",
-            Self::INTERSECT => "INTERSECT",
-            Self::INTO => "INTO",
-            Self::IS => "IS",
-            Self::ISNOT => "IS NOT",
-            Self::ISNULL => "ISNULL",
-            Self::JOIN => "JOIN",
-            Self::KEY => "KEY",
-            Self::LAST => "LAST",
-            Self::LE => "<=",
-            Self::LIKE => "LIKE",
-            Self::LIMIT => "LIMIT",
-            Self::LOCKED => "LOCKED",
-            Self::LPAREN => "(",
-            Self::LSHIFT => "<<",
-            Self::LT => "<",
-            Self::MATCH => "MATCH",
-            Self::MATERIALIZED => "MATERIALIZED",
-            Self::MINUS => "-",
-            Self::NE => "<>",
-            Self::NO => "NO",
-            Self::NOT => "NOT",
-            Self::NOTHING => "NOTHING",
-            Self::NOTNULL => "NOTNULL",
-            Self::NOWAIT => "NOWAIT",
-            Self::NULL => "NULL",
-            Self::NULLS => "NULLS",
-            Self::OF => "OF",
-            Self::OFFSET => "OFFSET",
-            Self::ON => "ON",
-            Self::OR => "OR",
-            Self::ORDER => "ORDER",
-            Self::OTHERS => "OTHERS",
-            Self::OVER => "OVER",
-            Self::PARTITION => "PARTITION",
-            Self::PLAN => "PLAN",
-            Self::PLUS => "+",
-            Self::PRAGMA => "PRAGMA",
-            Self::PRECEDING => "PRECEDING",
-            Self::PRIMARY => "PRIMARY",
-            Self::PTR => "PTR",
-            _ => return None,
-        })
-    }
-
-    const fn as_str_q_to_z(self) -> &'static str {
-        match self {
-            Self::QUERY => "QUERY",
-            Self::RAISE => "RAISE",
-            Self::RANGE => "RANGE",
-            Self::RECURSIVE => "RECURSIVE",
-            Self::REFRESH => "REFRESH",
-            Self::REFERENCES => "REFERENCES",
-            Self::REINDEX => "REINDEX",
-            Self::RELEASE => "RELEASE",
-            Self::REM => "%",
-            Self::RENAME => "RENAME",
-            Self::REPLACE => "REPLACE",
-            Self::RESTRICT => "RESTRICT",
-            Self::RETURNING => "RETURNING",
-            Self::ROLLBACK => "ROLLBACK",
-            Self::ROW => "ROW",
-            Self::ROWS => "ROWS",
-            Self::RPAREN => ")",
-            Self::RSHIFT => ">>",
-            Self::SAVEPOINT => "SAVEPOINT",
-            Self::SELECT => "SELECT",
-            Self::SEMI => ";",
-            Self::SET => "SET",
-            Self::SHARE => "SHARE",
-            Self::SKIP => "SKIP",
-            Self::SLASH => "/",
-            Self::STAR => "*",
-            Self::STRING => "STRING",
-            Self::TABLE => "TABLE",
-            Self::TEMP => "TEMP",
-            Self::THEN => "THEN",
-            Self::TIES => "TIES",
-            Self::TO => "TO",
-            Self::TRANSACTION => "TRANSACTION",
-            Self::TRIGGER => "TRIGGER",
-            Self::UNBOUNDED => "UNBOUNDED",
-            Self::UNION => "UNION",
-            Self::UNIQUE => "UNIQUE",
-            Self::UPDATE => "UPDATE",
-            Self::USING => "USING",
-            Self::VACUUM => "VACUUM",
-            Self::VALUES => "VALUES",
-            Self::VARIABLE => "VARIABLE",
-            Self::VIEW => "VIEW",
-            Self::VIRTUAL => "VIRTUAL",
-            Self::WHEN => "WHEN",
-            Self::WHERE => "WHERE",
-            Self::WINDOW => "WINDOW",
-            Self::WITH => "WITH",
-            Self::WITHOUT => "WITHOUT",
-            // All earlier ranges are covered by as_str_a_to_f / as_str_g_to_p.
-            _ => unreachable!(),
-        }
     }
 }
 

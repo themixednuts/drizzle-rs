@@ -128,8 +128,6 @@ use drizzle_sqlite::{
     values::SQLiteValue,
 };
 
-crate::drizzle_prepare_impl!();
-
 use crate::builder::sqlite::common;
 use crate::builder::sqlite::rows::LibsqlRows as Rows;
 use crate::transaction::sqlite::libsql::Transaction;
@@ -142,7 +140,7 @@ pub type Drizzle<Schema = ()> = common::Drizzle<Connection, Schema>;
 /// A query attached to a [`Drizzle`] handle, ready to run with `.execute()`,
 /// `.all()`, `.get()`, or `.rows()`.
 pub type DrizzleBuilder<'a, Schema, Builder, State> =
-    common::DrizzleBuilder<'a, common::Drizzle<Connection, Schema>, Schema, Builder, State>;
+    common::DrizzleBuilder<'a, &'a common::Drizzle<Connection, Schema>, Schema, Builder, State>;
 
 impl<Schema> common::Drizzle<Connection, Schema> {
     crate::builder::run::statement_methods! {

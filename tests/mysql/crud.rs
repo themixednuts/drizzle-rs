@@ -348,6 +348,41 @@ fn non_positive_pagination_is_sent_to_the_database(db: &mut TestDb<TestSchema>) 
     assert!(rows.is_err(), "LIMIT must not be negative");
 }
 
+/// MySQL locks every row a query reads, so DISTINCT, aggregates and GROUP BY
+/// can be locked, unlike on PostgreSQL.
+#[drizzle::test]
+fn distinct_aggregate_and_grouped_reads_can_lock(db: &mut TestDb<TestSchema>) {
+    let TestSchema { users, .. } = schema;
+    db.insert(users)
+        .values([
+            InsertUser::new("Alice", true, Role::Admin, vec![], 0, 0.0),
+            InsertUser::new("Bob", true, Role::Member, vec![], 0, 0.0),
+        ])
+        .execute();
+
+    let active: Vec<bool> = db
+        .select_distinct(users.active)
+        .from(users)
+        .for_update()
+        .all();
+    assert_eq!(active, [true]);
+
+    let total: Vec<i64> = db
+        .select(drizzle::core::expr::count(users.id))
+        .from(users)
+        .for_share()
+        .all();
+    assert_eq!(total, [2]);
+
+    let grouped: Vec<(bool, i64)> = db
+        .select((users.active, drizzle::core::expr::count(users.id)))
+        .from(users)
+        .group_by(users.active)
+        .for_update()
+        .all();
+    assert_eq!(grouped, [(true, 2)]);
+}
+
 /// A scalar subquery selected as a column is parenthesized and decodes as an
 /// `Option`, like drizzle-orm's `| null`; a correlated one is evaluated per
 /// row.

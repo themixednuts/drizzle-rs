@@ -1,0 +1,18 @@
+error[E0599]: the method `having` exists for struct `QueryBuilder<'_, Schema, SelectHavingSet, Users, Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>, (((), At<Cons<Users, Nil>, Src<Users, users::Id>>), At<Cons<Users, Nil>, ((drizzle::core::expr::NonNull, Aggregated<Coalesce<Src<Users, users::Id>, drizzle::core::expr::NonNull>>), (_, _))>)>, (i32,), GroupedBy<Cons<Users, Nil>>>`, but its trait bounds were not satisfied
+  --> tests/ui/sqlite_builder/fail/duplicate_having.rs:34:10
+   |
+29 |     let _ = qb
+30 |         .select(users.id)
+31 |         .from(users)
+32 |         .group_by(users.id)
+33 |         .having(gt(count(users.id), 0))
+34 |         .having(gt(count(users.id), 1));
+   |          ^^^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+  ::: core/src/builder/states.rs
+   |
+   | pub struct SelectHavingSet;
+   | -------------------------- doesn't satisfy `_: ClauseAllowed<Having>`
+   |
+   = note: the following trait bounds were not satisfied:
+           `SelectHavingSet: drizzle_core::builder::ClauseAllowed<drizzle_core::builder::clause::Having>`

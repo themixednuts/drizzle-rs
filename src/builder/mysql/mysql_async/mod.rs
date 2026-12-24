@@ -70,7 +70,7 @@ use mysql_async::{Conn, Pool, Row, Value, prelude::Queryable};
 use crate::{
     builder::mysql::{
         common,
-        driver_common::{QueryOutput, positional, render},
+        driver_common::{QueryOutput, TokioPreparedAdapter, positional, render},
         introspect,
         run::awaited as run,
     },
@@ -506,7 +506,7 @@ impl<Schema> Drizzle<Conn, Schema> {
         common::DrizzleQueryBuilder::new(self)
     }
 
-    mysql_builder_constructors!(&'db mut Drizzle<Conn, Schema>, [&'db mut self], self);
+    common::mysql_start_methods!(&'db mut Self; [&'db mut self] self);
 }
 
 impl<Schema> Drizzle<Pool, Schema> {
@@ -611,24 +611,15 @@ impl<Schema> Drizzle<Pool, Schema> {
         self.connection.disconnect().await.map_err(driver_error)
     }
 
-    mysql_builder_constructors!(&'db Drizzle<Pool, Schema>, [&'db self], self);
+    common::mysql_start_methods!(&'db Self; [&'db self] self);
 }
 
-#[cfg(feature = "query")]
-#[doc(hidden)]
-pub struct RelationalPrepared;
-
-#[cfg(feature = "query")]
-impl common::QueryRowFormat for RelationalPrepared {}
-
-#[cfg(feature = "query")]
-impl<Schema> common::RelationalPreparedDriver for &mut Drizzle<Conn, Schema> {
-    type PreparedDriver = RelationalPrepared;
+impl<Schema> crate::builder::prepared::Prepares for &mut Drizzle<Conn, Schema> {
+    type PreparedDriver = TokioPreparedAdapter;
 }
 
-#[cfg(feature = "query")]
-impl<Schema> common::RelationalPreparedDriver for &Drizzle<Pool, Schema> {
-    type PreparedDriver = RelationalPrepared;
+impl<Schema> crate::builder::prepared::Prepares for &Drizzle<Pool, Schema> {
+    type PreparedDriver = TokioPreparedAdapter;
 }
 
 impl<Schema> run::Runner for &mut Drizzle<Conn, Schema> {
@@ -707,11 +698,11 @@ use crate::builder::relational::{DecodeRow, Loaded};
 #[cfg(feature = "query")]
 crate::builder::relational::relational_finders! {
     #[allow(private_bounds)]
-    async impl[Runner, Schema] MySQLValue<'q>, Runner, for<'r> &'r MySQLRow<'r, Row>, where[Runner: run::Runner + common::RelationalPreparedDriver]
+    async impl[Runner, Schema] MySQLValue<'q>, Runner, for<'r> &'r MySQLRow<'r, Row>, where[Runner: run::Runner + crate::builder::prepared::Prepares<PreparedDriver = TokioPreparedAdapter>]
 }
 
 #[cfg(feature = "query")]
-impl<T, Rels, Cols> common::DrizzlePreparedQuery<'_, RelationalPrepared, T, Rels, Cols> {
+impl<T, Rels, Cols> common::DrizzlePreparedQuery<'_, TokioPreparedAdapter, T, Rels, Cols> {
     /// Runs the prepared relational query with `params` bound and returns
     /// every root row with its loaded relations.
     ///
@@ -962,26 +953,4 @@ crate::builder::run::query_methods! {
     /// Rows after the first are ignored; add `.limit(1)` to a query that could
     /// match many.
     get;
-}
-
-#[allow(private_bounds)]
-impl<'db, 'q, Runner, Schema, State, Table, Marker, DecodedRow, Grouped>
-    DrizzleBuilder<
-        'db,
-        Runner,
-        Schema,
-        QueryBuilder<'q, Schema, State, Table, Marker, DecodedRow, Grouped>,
-        State,
-    >
-where
-    Runner: run::Runner,
-{
-    /// Detaches a reusable prepared query from this runner.
-    #[must_use]
-    pub fn prepare(self) -> prepared::PreparedStatement<'q, Marker, DecodedRow, Grouped>
-    where
-        State: builder::ExecutableState,
-    {
-        prepared::PreparedStatement::new(drizzle_core::prepared::prepare_render(&self.builder.sql))
-    }
 }

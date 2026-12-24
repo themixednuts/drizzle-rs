@@ -542,11 +542,11 @@ mod tests {
         let sum = || apply::<SqliteParam>(term("b"), Token::PLUS, term("c"));
         assert_eq!(
             apply(term("a"), Token::STAR, sum()).sql(),
-            r#""a" *("b" + "c")"#
+            r#""a" * ("b" + "c")"#
         );
         assert_eq!(
             apply(sum(), Token::STAR, term("a")).sql(),
-            r#"("b" + "c")* "a""#
+            r#"("b" + "c") * "a""#
         );
     }
 
@@ -566,7 +566,7 @@ mod tests {
         let difference = apply::<MySqlParam>(term("b"), Token::MINUS, term("c"));
         assert_eq!(
             apply(term("a"), Token::MINUS, difference).sql(),
-            "`a` -(`b` - `c`)"
+            "`a` - (`b` - `c`)"
         );
     }
 
@@ -585,7 +585,7 @@ mod tests {
         let sqlite_sum = apply::<SqliteParam>(term("b"), Token::PLUS, term("c"));
         assert_eq!(
             apply(term("a"), Token::CONCAT, sqlite_sum).sql(),
-            r#""a" ||("b" + "c")"#
+            r#""a" || ("b" + "c")"#
         );
 
         let postgres_sum = apply::<PostgresParam>(term("b"), Token::PLUS, term("c"));
@@ -605,7 +605,7 @@ mod tests {
             .push(Token::RPAREN);
         assert_eq!(
             apply(term("a"), Token::STAR, call).sql(),
-            r#""a" * ABS ("b" - "c")"#
+            r#""a" * ABS("b" - "c")"#
         );
 
         let signed = SQL::<SqliteParam>::raw("-").append(term("b"));
@@ -622,7 +622,7 @@ mod tests {
             .append(term("c"));
         assert_eq!(
             apply(term("a"), Token::PLUS, comparison).sql(),
-            r#""a" +("b" = "c")"#
+            r#""a" + ("b" = "c")"#
         );
     }
 

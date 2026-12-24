@@ -1,0 +1,46 @@
+error[E0277]: `users::Id` is selected next to an aggregate but is not grouped
+  --> tests/ui/sqlite_builder/fail/window_of_aggregate_ungrouped.rs:32:10
+   |
+32 |         .prepare();
+   |          ^^^^^^^ this query mixes aggregated and ungrouped columns
+   |
+help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy, _>` is not implemented for `users::Id`
+  --> tests/ui/sqlite_builder/fail/window_of_aggregate_ungrouped.rs:4:1
+   |
+ 4 | #[SQLiteTable]
+   | ^^^^^^^^^^^^^^
+   = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
+   = help: the following other types implement trait `drizzle_core::row::group::MarkerAggValidFor<Grouped, Proof>`:
+             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::CompoundGroups<Left, Other, OtherGrouped>, (LeftProof, OtherProof)>`
+             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::DistinctRows, (Proof,)>`
+             `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<()>`
+             `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>`
+             `Scoped<SelectCols<Cols>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<(), Proof>`
+             `Scoped<SelectCols<Cols>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>`
+             `Scoped<SelectExpr, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<Grouped>`
+             `Scoped<SelectStar, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<()>`
+             `Scoped<SelectStar, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>`
+   = note: required for `(users::Id, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::Null, Agg, Windowed<(Aggregated<Coalesce<Src<Users, users::Id>, drizzle::core::expr::NonNull>>, ())>>)` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy, (_, (drizzle_core::row::group::AggSkip<((), ())>,))>`
+   = note: required for `MixedAgg` to implement `drizzle_core::row::group::UngroupedList<(users::Id, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::Null, Agg, Windowed<(Aggregated<Coalesce<Src<Users, users::Id>, drizzle::core::expr::NonNull>>, ())>>), (_, (drizzle_core::row::group::AggSkip<((), ())>,))>`
+   = note: required for `Scoped<SelectCols<(users::Id, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::Null, Agg, Windowed<(Aggregated<Coalesce<Src<Users, users::Id>, drizzle::core::expr::NonNull>>, ())>>)>, Cons<Users, Nil>>` to implement `drizzle_core::row::group::MarkerAggValidFor<(), (_, (drizzle_core::row::group::AggSkip<((), ())>,))>`
+note: required by a bound in `QueryBuilder::<'a, S, State, T, M, R, G>::prepare`
+  --> core/src/builder/change.rs
+   |
+   |           impl<$($g)*, S, State, T, M, R, G> $B<$($g)*, S, State, T, M, R, G>
+...
+   |               pub fn prepare<ScopeProof, AggProof>(
+...
+   |                       + $crate::MarkerAggValidFor<G, AggProof>,
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `QueryBuilder::<'a, S, State, T, M, R, G>::prepare`
+   |
+  ::: sqlite/src/builder/mod.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (QueryBuilder query ['a] 'a SQLiteValue<'a>; SQLiteSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     prepare;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the attribute macro `SQLiteTable` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)
