@@ -1,33 +1,18 @@
-//! Toasty ORM benchmark targets (PostgreSQL and Turso).
-//!
-//! One binary, two backends, selected by the first CLI argument (or
-//! `BENCH_TARGET_ID`), mirroring `bench/targets/rust-pg-orms`:
-//!
-//! * `toasty-pg` - connects to the shared PostgreSQL database (seeded by the
-//!   benchmark runner) with toasty's `postgresql` driver.
-//! * `toasty-turso` - creates a file-backed temp database, seeds it with the
-//!   same drizzle-seed generator/seed/counts as the built-in Turso targets,
-//!   then serves it with toasty's `turso` driver.
-//!
-//! Both backends honour `BENCH_WORKERS` (tokio worker threads, default 1),
-//! `BENCH_POOL_SIZE` (connection pool, default 8) and `BENCH_SEED`, open every
-//! pooled connection before printing `LISTENING`, and set `TCP_NODELAY` on
-//! accepted sockets.
+//! Toasty ORM benchmark targets, `toasty-pg` and `toasty-turso`, selected by
+//! the first CLI argument (or `BENCH_TARGET_ID`).
 
 mod common;
 mod pg;
-mod seed_sqlite;
-mod turso_backend;
+mod turso;
 
 use axum::serve::ListenerExt;
 use axum::{Json, Router};
-use common::{DynError, configured_seed, configured_workers, fail};
+use common::{DynError, env_count, fail};
 use std::io::Write as _;
-use sysinfo::System;
 
 fn main() -> Result<(), DynError> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(configured_workers(1))
+        .worker_threads(env_count("BENCH_WORKERS", 1))
         .enable_all()
         .build()?;
     runtime.block_on(serve())
@@ -37,28 +22,21 @@ async fn serve() -> Result<(), DynError> {
     let target = std::env::args()
         .nth(1)
         .unwrap_or_else(|| std::env::var("BENCH_TARGET_ID").unwrap_or_default());
-    let seed = configured_seed(42);
+    let seed = std::env::var("BENCH_SEED")
+        .ok()
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(42);
 
     match target.as_str() {
         "toasty-pg" => pg::serve(seed).await,
-        "toasty-turso" => turso_backend::serve(seed).await,
+        "toasty-turso" => turso::serve(seed).await,
         other => Err(fail(format!("unsupported toasty target: {other}"))),
     }
 }
 
-/// Per-core CPU usage, in the same shape every other target reports.
-pub async fn stats() -> Json<Vec<f64>> {
-    let mut sys = System::new_all();
-    sys.refresh_cpu_usage();
-    let mut out: Vec<f64> = sys
-        .cpus()
-        .iter()
-        .map(|cpu| f64::from(cpu.cpu_usage()))
-        .collect();
-    if out.is_empty() {
-        out.push(0.0);
-    }
-    Json(out)
+/// Part of the HTTP contract, but the runner samples CPU itself.
+pub async fn stats() -> Json<[f64; 1]> {
+    Json([0.0])
 }
 
 /// Bind an ephemeral port, disable Nagle on accepted sockets, announce
