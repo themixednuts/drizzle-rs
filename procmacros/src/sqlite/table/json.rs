@@ -33,31 +33,6 @@ pub fn validate_json_fields(ctx: &MacroContext) -> Result<()> {
     }
 }
 
-/// Reads a JSON field from a driver row at `idx` through `Json<Payload>`'s
-/// `FromSQLiteValue` codec, the same path for every SQLite driver.
-///
-/// `row` must implement `DrizzleRowByIndex` and `idx` must be a `usize`
-/// expression. The expression propagates decode errors with `?`.
-#[cfg(any(feature = "rusqlite", feature = "libsql", feature = "turso"))]
-pub fn row_decode(idx: &TokenStream, info: &FieldInfo, is_optional: bool) -> TokenStream {
-    let base_type = info.base_type;
-    if is_optional {
-        quote! {{
-            use drizzle::sqlite::traits::DrizzleRowByIndex;
-            DrizzleRowByIndex::get_column::<
-                ::std::option::Option<drizzle::core::Json<#base_type>>
-            >(row, #idx)?
-            .map(drizzle::core::Json::into_inner)
-        }}
-    } else {
-        quote! {{
-            use drizzle::sqlite::traits::DrizzleRowByIndex;
-            DrizzleRowByIndex::get_column::<drizzle::core::Json<#base_type>>(row, #idx)?
-                .into_inner()
-        }}
-    }
-}
-
 /// The Rust value type a JSON column binds and decodes through:
 /// `Json<Payload>`, or `Option<Json<Payload>>` for a nullable column.
 pub fn column_value_type(info: &FieldInfo) -> TokenStream {

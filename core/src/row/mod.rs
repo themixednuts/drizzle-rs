@@ -55,11 +55,12 @@ mod postgres;
 pub use postgres::AnyNullProbe;
 #[cfg(feature = "rusqlite")]
 mod rusqlite;
-// Shared blanket impls for SQLite-flavored drivers whose cells are tagged
-// unions (rusqlite, libsql, turso). The driver-specific files above just
-// impl `SqliteValueRow` for their row type; everything else lives here.
-#[cfg(any(feature = "rusqlite", feature = "libsql", feature = "turso"))]
-pub(crate) mod sqlite_value;
+// Shared impls for SQLite rows. The driver files above only implement
+// `SQLiteValueRow` for their row type; `drizzle-sqlite` does so for its
+// `SQLiteRow`.
+mod sqlite_value;
+#[doc(hidden)]
+pub use sqlite_value::{SQLiteCell, SQLiteValueRow};
 #[cfg(feature = "turso")]
 mod turso;
 
@@ -346,23 +347,12 @@ where
 {
 }
 
-trait SqliteDecodeRow {}
-
-#[cfg(feature = "rusqlite")]
-impl SqliteDecodeRow for ::rusqlite::Row<'_> {}
-
-#[cfg(feature = "libsql")]
-impl SqliteDecodeRow for ::libsql::Row {}
-
-#[cfg(feature = "turso")]
-impl SqliteDecodeRow for ::turso::Row {}
-
 macro_rules! impl_sqlite_integer_decode_compat {
     ($expected:ty => $($actual:ty),+ $(,)?) => {
         $(
             impl<Row> ColumnTypeCompatible<Row, $expected, $actual> for ()
             where
-                Row: SqliteDecodeRow,
+                Row: SQLiteValueRow,
             {
             }
         )+

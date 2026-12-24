@@ -419,6 +419,10 @@ pub mod sqlite {
         quote!(drizzle::sqlite::traits::DrizzleRowByIndex)
     }
 
+    pub fn drizzle_row_by_name() -> TokenStream {
+        quote!(drizzle::sqlite::traits::DrizzleRowByName)
+    }
+
     pub fn expr() -> TokenStream {
         quote!(drizzle::sqlite::expr)
     }

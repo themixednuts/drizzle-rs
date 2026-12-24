@@ -574,7 +574,7 @@ pub mod sqlite {
     #[doc(inline)]
     pub use drizzle_sqlite::{
         SQLiteTransactionType, TransactionConfig, attrs, builder, common, connection, expr,
-        helpers, pragma, traits, types, values,
+        helpers, pragma, row, traits, types, values,
     };
 
     /// Blocking SQLite driver over a [`rusqlite::Connection`](::rusqlite::Connection).

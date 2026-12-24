@@ -402,8 +402,9 @@ where
 
 /// A driver row whose columns can be read by position.
 ///
-/// Implemented for `rusqlite::Row`, `libsql::Row` and `turso::Row` when the
-/// matching feature is enabled.
+/// Implemented for [`SQLiteRow`](crate::row::SQLiteRow), and for
+/// `rusqlite::Row`, `libsql::Row` and `turso::Row` when the matching feature
+/// is enabled.
 pub trait DrizzleRowByIndex {
     /// Reads and decodes the column at `idx` (0-based).
     ///
@@ -416,8 +417,8 @@ pub trait DrizzleRowByIndex {
 
 /// A driver row whose columns can also be read by name.
 ///
-/// Implemented for `rusqlite::Row` and `libsql::Row` when the matching
-/// feature is enabled.
+/// Implemented for [`SQLiteRow`](crate::row::SQLiteRow), and for
+/// `rusqlite::Row` and `libsql::Row` when the matching feature is enabled.
 pub trait DrizzleRowByName: DrizzleRowByIndex {
     /// Reads and decodes the column called `name`.
     ///

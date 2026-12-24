@@ -1,31 +1,31 @@
 //! Shared `FromDrizzleRow` machinery for SQLite-flavored driver rows.
 //!
-//! `rusqlite::Row`, `libsql::Row` and `turso::Row` each fetch a cell as a
-//! tagged union of integer, real, text, blob or null. Each driver
-//! implements [`SqliteValueRow`] to turn its cell into a [`SqliteCell`];
+//! `rusqlite::Row`, `libsql::Row`, `turso::Row` and `drizzle-sqlite`'s
+//! `SQLiteRow` each fetch a cell as a tagged union of integer, real, text,
+//! blob or null. Each implements [`SQLiteValueRow`] to turn its cell into a [`SQLiteCell`];
 //! the leaf [`FromDrizzleRow`] impls for every Rust target type (`i64`,
 //! `f64`, `String`, `Vec<u8>`, `bool`, `uuid::Uuid`, chrono and serde
 //! types, `Option<T>`) are blanket impls here, keyed on
-//! `R: SqliteValueRow`.
+//! `R: SQLiteValueRow`.
 //!
 //! ## NULL probes
 //!
 //! `Option<T>::from_row_at` only needs to know whether a cell is NULL — it
 //! shouldn't pay the cost of materialising a large `Text`/`Blob` value into
-//! an owned [`SqliteCell`] just to throw it away. The trait therefore
-//! exposes a dedicated [`SqliteValueRow::is_null_at`] method with a
+//! an owned [`SQLiteCell`] just to throw it away. The trait therefore
+//! exposes a dedicated [`SQLiteValueRow::is_null_at`] method with a
 //! `cell_at`-based default impl. Drivers that can probe NULL without
 //! allocating (e.g. `rusqlite::Row::get_ref`) override it.
 
 use crate::conv::{checked_float_to_int, parse_bool_text, parse_number_text};
 use crate::error::DrizzleError;
-use crate::prelude::format;
+use crate::prelude::{String, ToString, Vec, format};
 use crate::row::FromDrizzleRow;
 
 /// SQLite-flavored cell value. The union of the four storage classes plus NULL,
 /// matching what `libsql::Value` and `turso::Value` already expose.
 #[derive(Debug, Clone)]
-pub enum SqliteCell {
+pub enum SQLiteCell {
     Null,
     Integer(i64),
     Real(f64),
@@ -33,7 +33,7 @@ pub enum SqliteCell {
     Blob(Vec<u8>),
 }
 
-impl SqliteCell {
+impl SQLiteCell {
     #[inline]
     pub fn is_null(&self) -> bool {
         matches!(self, Self::Null)
@@ -42,13 +42,13 @@ impl SqliteCell {
 
 /// Implemented by SQLite-flavored row types whose cells live in a tagged
 /// union (`rusqlite::ValueRef`, `libsql::Value`, `turso::Value`). Drivers
-/// normalize one cell into a [`SqliteCell`]; the shared blanket impls below
+/// normalize one cell into a [`SQLiteCell`]; the shared blanket impls below
 /// take care of every target type.
-pub trait SqliteValueRow {
-    /// Fetch the column at `offset` and normalize it into a [`SqliteCell`].
+pub trait SQLiteValueRow {
+    /// Fetch the column at `offset` and normalize it into a [`SQLiteCell`].
     /// Errors should reflect driver-side I/O / range failures — `Ok(Null)`
     /// is the standard "NULL was here" outcome, not an error.
-    fn cell_at(&self, offset: usize) -> Result<SqliteCell, DrizzleError>;
+    fn cell_at(&self, offset: usize) -> Result<SQLiteCell, DrizzleError>;
 
     /// Return `true` if the column at `offset` is NULL.
     ///
@@ -86,7 +86,7 @@ fn i64_to_f64(i: i64) -> f64 {
 /// `from_integer`, TEXT holding an integer, or an integral REAL in range
 /// (SQLite's NUMERIC affinity and columns declared TEXT or REAL store either).
 fn integer_from_cell<T>(
-    cell: SqliteCell,
+    cell: SQLiteCell,
     type_name: &str,
     from_integer: impl FnOnce(i64) -> Result<T, DrizzleError>,
 ) -> Result<T, DrizzleError>
@@ -96,13 +96,13 @@ where
     <T as TryFrom<i128>>::Error: core::fmt::Display,
 {
     match cell {
-        SqliteCell::Integer(i) => from_integer(i),
-        SqliteCell::Text(s) => parse_number_text(&s, type_name),
-        SqliteCell::Real(r) => checked_float_to_int(r, type_name),
-        SqliteCell::Null => Err(DrizzleError::ConversionError(
+        SQLiteCell::Integer(i) => from_integer(i),
+        SQLiteCell::Text(s) => parse_number_text(&s, type_name),
+        SQLiteCell::Real(r) => checked_float_to_int(r, type_name),
+        SQLiteCell::Null => Err(DrizzleError::ConversionError(
             "unexpected NULL for integer".into(),
         )),
-        SqliteCell::Blob(_) => Err(DrizzleError::ConversionError(
+        SQLiteCell::Blob(_) => Err(DrizzleError::ConversionError(
             format!("cannot convert BLOB to {type_name}").into(),
         )),
     }
@@ -110,7 +110,7 @@ where
 
 macro_rules! sqlite_value_int_impl {
     ($($ty:ty),*) => { $(
-        impl<R: SqliteValueRow> FromDrizzleRow<R> for $ty {
+        impl<R: SQLiteValueRow> FromDrizzleRow<R> for $ty {
             const COLUMN_COUNT: usize = 1;
             fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
                 integer_from_cell(row.cell_at(offset)?, stringify!($ty), |i| {
@@ -139,7 +139,7 @@ where
 
 macro_rules! sqlite_value_unsigned64_impl {
     ($($ty:ty),*) => { $(
-        impl<R: SqliteValueRow> FromDrizzleRow<R> for $ty {
+        impl<R: SQLiteValueRow> FromDrizzleRow<R> for $ty {
             const COLUMN_COUNT: usize = 1;
             fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
                 integer_from_cell(row.cell_at(offset)?, stringify!($ty), unsigned_from_stored_bits)
@@ -150,7 +150,7 @@ macro_rules! sqlite_value_unsigned64_impl {
 
 sqlite_value_unsigned64_impl!(u64, usize);
 
-impl<R: SqliteValueRow> FromDrizzleRow<R> for i64 {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for i64 {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         integer_from_cell(row.cell_at(offset)?, "i64", Ok)
@@ -161,18 +161,18 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for i64 {
 // Float types
 // =============================================================================
 
-impl<R: SqliteValueRow> FromDrizzleRow<R> for f64 {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for f64 {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         match row.cell_at(offset)? {
-            SqliteCell::Real(r) => Ok(r),
+            SQLiteCell::Real(r) => Ok(r),
             // SQLite's NUMERIC affinity allows an integer to come back from a
             // column declared REAL; preserve the existing libsql behavior of
             // accepting that and round-tripping via the exact `i64_to_f64`
             // helper. (turso used a decimal-string parse for the same idea —
             // this is the more correct path.)
-            SqliteCell::Integer(i) => Ok(i64_to_f64(i)),
-            SqliteCell::Null => Err(DrizzleError::ConversionError(
+            SQLiteCell::Integer(i) => Ok(i64_to_f64(i)),
+            SQLiteCell::Null => Err(DrizzleError::ConversionError(
                 "unexpected NULL for float".into(),
             )),
             _ => Err(DrizzleError::ConversionError("expected real value".into())),
@@ -180,7 +180,7 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for f64 {
     }
 }
 
-impl<R: SqliteValueRow> FromDrizzleRow<R> for f32 {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for f32 {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         let v = f64::from_row_at(row, offset)?;
@@ -204,30 +204,30 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for f32 {
 // Bool, String, Vec<u8>
 // =============================================================================
 
-impl<R: SqliteValueRow> FromDrizzleRow<R> for bool {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for bool {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         // As `drizzle-sqlite`'s `FromSQLiteValue` decodes a bool.
         match row.cell_at(offset)? {
-            SqliteCell::Integer(i) => Ok(i != 0),
-            SqliteCell::Real(r) => Ok(r != 0.0),
-            SqliteCell::Text(s) => parse_bool_text(&s),
-            SqliteCell::Null => Err(DrizzleError::ConversionError(
+            SQLiteCell::Integer(i) => Ok(i != 0),
+            SQLiteCell::Real(r) => Ok(r != 0.0),
+            SQLiteCell::Text(s) => parse_bool_text(&s),
+            SQLiteCell::Null => Err(DrizzleError::ConversionError(
                 "unexpected NULL for bool".into(),
             )),
-            SqliteCell::Blob(_) => Err(DrizzleError::ConversionError(
+            SQLiteCell::Blob(_) => Err(DrizzleError::ConversionError(
                 "cannot convert BLOB to bool".into(),
             )),
         }
     }
 }
 
-impl<R: SqliteValueRow> FromDrizzleRow<R> for String {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for String {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         match row.cell_at(offset)? {
-            SqliteCell::Text(s) => Ok(s),
-            SqliteCell::Null => Err(DrizzleError::ConversionError(
+            SQLiteCell::Text(s) => Ok(s),
+            SQLiteCell::Null => Err(DrizzleError::ConversionError(
                 "unexpected NULL for string".into(),
             )),
             _ => Err(DrizzleError::ConversionError("expected text value".into())),
@@ -235,12 +235,12 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for String {
     }
 }
 
-impl<R: SqliteValueRow> FromDrizzleRow<R> for Vec<u8> {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for Vec<u8> {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         match row.cell_at(offset)? {
-            SqliteCell::Blob(b) => Ok(b),
-            SqliteCell::Null => Err(DrizzleError::ConversionError(
+            SQLiteCell::Blob(b) => Ok(b),
+            SQLiteCell::Null => Err(DrizzleError::ConversionError(
                 "unexpected NULL for blob".into(),
             )),
             _ => Err(DrizzleError::ConversionError("expected blob value".into())),
@@ -255,7 +255,7 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for Vec<u8> {
 /// A multi-column `T` (a select model in a LEFT JOIN) is absent only when
 /// every one of its columns is NULL: a matched row may hold NULL in any
 /// nullable column, the first included.
-impl<R: SqliteValueRow, T> FromDrizzleRow<R> for Option<T>
+impl<R: SQLiteValueRow, T> FromDrizzleRow<R> for Option<T>
 where
     T: FromDrizzleRow<R>,
 {
@@ -275,12 +275,12 @@ where
 // =============================================================================
 
 #[cfg(feature = "uuid")]
-impl<R: SqliteValueRow> FromDrizzleRow<R> for uuid::Uuid {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for uuid::Uuid {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         match row.cell_at(offset)? {
-            SqliteCell::Text(s) => Self::parse_str(&s).map_err(Into::into),
-            SqliteCell::Blob(b) => Self::from_slice(&b)
+            SQLiteCell::Text(s) => Self::parse_str(&s).map_err(Into::into),
+            SQLiteCell::Blob(b) => Self::from_slice(&b)
                 .map_err(|e| DrizzleError::ConversionError(e.to_string().into())),
             _ => Err(DrizzleError::ConversionError(
                 "expected TEXT or BLOB for UUID".into(),
@@ -290,7 +290,7 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for uuid::Uuid {
 }
 
 #[cfg(feature = "chrono")]
-impl<R: SqliteValueRow> FromDrizzleRow<R> for chrono::NaiveDate {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for chrono::NaiveDate {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         let s = String::from_row_at(row, offset)?;
@@ -300,7 +300,7 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for chrono::NaiveDate {
 }
 
 #[cfg(feature = "chrono")]
-impl<R: SqliteValueRow> FromDrizzleRow<R> for chrono::NaiveTime {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for chrono::NaiveTime {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         let s = String::from_row_at(row, offset)?;
@@ -310,7 +310,7 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for chrono::NaiveTime {
 }
 
 #[cfg(feature = "chrono")]
-impl<R: SqliteValueRow> FromDrizzleRow<R> for chrono::NaiveDateTime {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for chrono::NaiveDateTime {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         let s = String::from_row_at(row, offset)?;
@@ -319,7 +319,7 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for chrono::NaiveDateTime {
 }
 
 #[cfg(feature = "chrono")]
-impl<R: SqliteValueRow> FromDrizzleRow<R> for chrono::DateTime<chrono::Utc> {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for chrono::DateTime<chrono::Utc> {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         let s = String::from_row_at(row, offset)?;
@@ -415,7 +415,7 @@ fn time_parse_error(error: time::error::Parse) -> DrizzleError {
 }
 
 #[cfg(feature = "time")]
-impl<R: SqliteValueRow> FromDrizzleRow<R> for time::Date {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for time::Date {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         let s = String::from_row_at(row, offset)?;
@@ -425,7 +425,7 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for time::Date {
 }
 
 #[cfg(feature = "time")]
-impl<R: SqliteValueRow> FromDrizzleRow<R> for time::Time {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for time::Time {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         let s = String::from_row_at(row, offset)?;
@@ -434,7 +434,7 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for time::Time {
 }
 
 #[cfg(feature = "time")]
-impl<R: SqliteValueRow> FromDrizzleRow<R> for time::PrimitiveDateTime {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for time::PrimitiveDateTime {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         let s = String::from_row_at(row, offset)?;
@@ -443,7 +443,7 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for time::PrimitiveDateTime {
 }
 
 #[cfg(feature = "time")]
-impl<R: SqliteValueRow> FromDrizzleRow<R> for time::OffsetDateTime {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for time::OffsetDateTime {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         let s = String::from_row_at(row, offset)?;
@@ -459,7 +459,7 @@ fn parse_jiff<T: core::str::FromStr<Err = jiff::Error>>(text: &str) -> Result<T,
 }
 
 #[cfg(feature = "jiff")]
-impl<R: SqliteValueRow> FromDrizzleRow<R> for jiff::civil::Date {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for jiff::civil::Date {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         parse_jiff(&String::from_row_at(row, offset)?)
@@ -467,7 +467,7 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for jiff::civil::Date {
 }
 
 #[cfg(feature = "jiff")]
-impl<R: SqliteValueRow> FromDrizzleRow<R> for jiff::civil::Time {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for jiff::civil::Time {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         parse_jiff(&String::from_row_at(row, offset)?)
@@ -475,7 +475,7 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for jiff::civil::Time {
 }
 
 #[cfg(feature = "jiff")]
-impl<R: SqliteValueRow> FromDrizzleRow<R> for jiff::civil::DateTime {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for jiff::civil::DateTime {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         parse_jiff(&String::from_row_at(row, offset)?)
@@ -483,7 +483,7 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for jiff::civil::DateTime {
 }
 
 #[cfg(feature = "jiff")]
-impl<R: SqliteValueRow> FromDrizzleRow<R> for jiff::Timestamp {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for jiff::Timestamp {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         let s = String::from_row_at(row, offset)?;
@@ -501,14 +501,14 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for jiff::Timestamp {
 /// A JSON column read on its own (`select(t.meta)`) decodes through
 /// [`Json`](crate::json::Json), so the payload type needs no impls.
 #[cfg(feature = "serde")]
-impl<R: SqliteValueRow, T: serde::de::DeserializeOwned> FromDrizzleRow<R> for crate::json::Json<T> {
+impl<R: SQLiteValueRow, T: serde::de::DeserializeOwned> FromDrizzleRow<R> for crate::json::Json<T> {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         match row.cell_at(offset)? {
-            SqliteCell::Text(text) => Self::from_json_str(&text),
-            SqliteCell::Blob(bytes) => Self::from_json_slice(&bytes),
-            SqliteCell::Integer(value) => Self::from_json_value(serde_json::Value::from(value)),
-            SqliteCell::Real(value) => Self::from_json_value(
+            SQLiteCell::Text(text) => Self::from_json_str(&text),
+            SQLiteCell::Blob(bytes) => Self::from_json_slice(&bytes),
+            SQLiteCell::Integer(value) => Self::from_json_value(serde_json::Value::from(value)),
+            SQLiteCell::Real(value) => Self::from_json_value(
                 serde_json::Number::from_f64(value)
                     .map(serde_json::Value::Number)
                     .ok_or_else(|| {
@@ -517,7 +517,7 @@ impl<R: SqliteValueRow, T: serde::de::DeserializeOwned> FromDrizzleRow<R> for cr
                         )
                     })?,
             ),
-            SqliteCell::Null => Err(DrizzleError::ConversionError(
+            SQLiteCell::Null => Err(DrizzleError::ConversionError(
                 "unexpected NULL for a JSON column".into(),
             )),
         }
@@ -525,7 +525,7 @@ impl<R: SqliteValueRow, T: serde::de::DeserializeOwned> FromDrizzleRow<R> for cr
 }
 
 #[cfg(feature = "serde")]
-impl<R: SqliteValueRow> FromDrizzleRow<R> for serde_json::Value {
+impl<R: SQLiteValueRow> FromDrizzleRow<R> for serde_json::Value {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         let s = String::from_row_at(row, offset)?;
@@ -535,15 +535,15 @@ impl<R: SqliteValueRow> FromDrizzleRow<R> for serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{SqliteCell, SqliteValueRow};
+    use super::{SQLiteCell, SQLiteValueRow};
     use crate::error::DrizzleError;
     use crate::row::FromDrizzleRow;
 
     struct IntegerCell(i64);
 
-    impl SqliteValueRow for IntegerCell {
-        fn cell_at(&self, _offset: usize) -> Result<SqliteCell, DrizzleError> {
-            Ok(SqliteCell::Integer(self.0))
+    impl SQLiteValueRow for IntegerCell {
+        fn cell_at(&self, _offset: usize) -> Result<SQLiteCell, DrizzleError> {
+            Ok(SQLiteCell::Integer(self.0))
         }
     }
 
@@ -559,20 +559,20 @@ mod tests {
         assert!(u32::from_row_at(&IntegerCell(-1), 0).is_err());
     }
 
-    struct Cell(SqliteCell);
+    struct Cell(SQLiteCell);
 
-    impl SqliteValueRow for Cell {
-        fn cell_at(&self, _offset: usize) -> Result<SqliteCell, DrizzleError> {
+    impl SQLiteValueRow for Cell {
+        fn cell_at(&self, _offset: usize) -> Result<SQLiteCell, DrizzleError> {
             Ok(self.0.clone())
         }
     }
 
     fn text(value: &str) -> Cell {
-        Cell(SqliteCell::Text(value.into()))
+        Cell(SQLiteCell::Text(value.into()))
     }
 
     fn real(value: f64) -> Cell {
-        Cell(SqliteCell::Real(value))
+        Cell(SQLiteCell::Real(value))
     }
 
     // Integer TEXT and integral REAL in range decode, as `FromSQLiteValue`
@@ -593,7 +593,7 @@ mod tests {
         assert!(i32::from_row_at(&text("3000000000"), 0).is_err());
         assert!(u8::from_row_at(&real(256.0), 0).is_err());
         assert!(u64::from_row_at(&text("-1"), 0).is_err());
-        assert!(i64::from_row_at(&Cell(SqliteCell::Blob(vec![1])), 0).is_err());
+        assert!(i64::from_row_at(&Cell(SQLiteCell::Blob(vec![1])), 0).is_err());
     }
 
     #[test]

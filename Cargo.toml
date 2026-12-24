@@ -237,11 +237,12 @@ d1 = [
   "dep:uuid",
   "uuid/js",
   "drizzle-sqlite?/d1",
+  "drizzle-macros/d1",
 ]
 # Cloudflare Durable Objects SQL storage (sync, WASM-only) — enable when
 # targeting wasm32-unknown-unknown inside a Durable Object. Wraps
 # `worker::SqlStorage` obtained from `state.storage().sql()`. Unlike D1, this
-# driver supports transactions (via BEGIN/COMMIT SQL) and savepoints.
+# driver supports transactions (via `transactionSync`) and savepoints.
 durable = [
   "std",
   "sqlite",
@@ -252,6 +253,7 @@ durable = [
   "dep:uuid",
   "uuid/js",
   "drizzle-sqlite?/durable",
+  "drizzle-macros/durable",
 ]
 serde = [
   "dep:serde_json",

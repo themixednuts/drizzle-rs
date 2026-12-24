@@ -3,22 +3,11 @@ pub mod attributes;
 pub mod column_definitions;
 pub mod context;
 mod ddl;
-#[cfg(any(feature = "rusqlite", feature = "libsql", feature = "turso"))]
-mod drivers;
-mod errors;
+pub mod drivers;
 mod json;
 pub mod models;
 pub mod traits;
 mod validation;
-
-#[cfg(feature = "rusqlite")]
-pub mod rusqlite;
-
-#[cfg(feature = "turso")]
-pub mod turso;
-
-#[cfg(feature = "libsql")]
-pub mod libsql;
 
 use super::field::{FieldInfo, generate_table_meta_json};
 use crate::common::{
@@ -142,23 +131,7 @@ pub fn table_attr_macro(input: &DeriveInput, attrs: &TableAttributes) -> Result<
         generate_model_definitions(&ctx, &column_zst_idents, &required_fields_pattern);
     let alias_definitions = generate_aliased_table(&ctx)?;
 
-    #[cfg(feature = "rusqlite")]
-    let rusqlite_impls = rusqlite::generate_rusqlite_impls(&ctx)?;
-
-    #[cfg(not(feature = "rusqlite"))]
-    let rusqlite_impls = quote!();
-
-    #[cfg(feature = "turso")]
-    let turso_impls = turso::generate_turso_impls(&ctx)?;
-
-    #[cfg(not(feature = "turso"))]
-    let turso_impls = quote!();
-
-    #[cfg(feature = "libsql")]
-    let libsql_impls = libsql::generate_libsql_impls(&ctx)?;
-
-    #[cfg(not(feature = "libsql"))]
-    let libsql_impls = quote!();
+    let row_impls = drivers::generate_row_impls(&ctx)?;
 
     // Generate query API code (relation ZSTs, accessors, JSON decoders)
     #[cfg(feature = "query")]
@@ -216,9 +189,7 @@ pub fn table_attr_macro(input: &DeriveInput, attrs: &TableAttributes) -> Result<
         #table_impls
         #model_definitions
         #alias_definitions
-        #rusqlite_impls
-        #turso_impls
-        #libsql_impls
+        #row_impls
         #query_api_impls
     };
 

@@ -219,6 +219,21 @@ macro_rules! shared_group_by_suite {
             }
 
             #[drizzle::test($dialect)]
+            fn from_row_struct_reads_selected_columns_in_order(db: &mut TestDb<GroupSchema>) {
+                let GroupSchema { authors, books } = schema;
+                seed!(db, authors, books);
+
+                // `label` is not a column name in this result.
+                let names: Vec<AuthorName> = result!(
+                    db.select((authors.id, authors.name))
+                        .from(authors)
+                        .order_by(asc(authors.id))
+                        .all()
+                )?;
+                assert_eq!((names[1].id, names[1].label.as_str()), (2, "Bob"));
+            }
+
+            #[drizzle::test($dialect)]
             fn window_ordered_by_an_aggregate(db: &mut TestDb<GroupSchema>) {
                 let GroupSchema { authors, books } = schema;
                 seed!(db, authors, books);

@@ -3,7 +3,7 @@
 //!
 //! Both rows decode cells through `postgres_types::FromSql`. A blanket impl
 //! keyed on [`PostgresValueRow`] (as SQLite does with
-//! [`SqliteValueRow`](super::sqlite_value::SqliteValueRow)) would overlap
+//! [`SQLiteValueRow`](super::sqlite_value::SQLiteValueRow)) would overlap
 //! under coherence rules, so instead:
 //!
 //! * [`PostgresValueRow`] adapts each row type's `try_get` and maps its

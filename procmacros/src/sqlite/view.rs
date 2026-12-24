@@ -12,14 +12,8 @@ use crate::sqlite::field::FieldInfo;
 use crate::sqlite::generators::{
     SQLTableConfig, generate_sql_schema, generate_sql_table, generate_sqlite_table, generate_to_sql,
 };
-#[cfg(feature = "libsql")]
-use crate::sqlite::table::libsql;
-#[cfg(feature = "rusqlite")]
-use crate::sqlite::table::rusqlite;
-#[cfg(feature = "turso")]
-use crate::sqlite::table::turso;
 use crate::sqlite::table::{
-    alias, attributes::TableAttributes, column_definitions, context::MacroContext, models,
+    alias, attributes::TableAttributes, column_definitions, context::MacroContext, drivers, models,
 };
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -220,23 +214,7 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
         ctx.struct_ident,
         &crate::common::constraints::DialectTypes::sqlite(),
     )?;
-    #[cfg(feature = "rusqlite")]
-    let rusqlite_impls = rusqlite::generate_rusqlite_impls(&ctx)?;
-
-    #[cfg(not(feature = "rusqlite"))]
-    let rusqlite_impls = quote!();
-
-    #[cfg(feature = "turso")]
-    let turso_impls = turso::generate_turso_impls(&ctx)?;
-
-    #[cfg(not(feature = "turso"))]
-    let turso_impls = quote!();
-
-    #[cfg(feature = "libsql")]
-    let libsql_impls = libsql::generate_libsql_impls(&ctx)?;
-
-    #[cfg(not(feature = "libsql"))]
-    let libsql_impls = quote!();
+    let row_impls = drivers::generate_row_impls(&ctx)?;
     let view_marker_const = generate_view_marker_const(struct_ident, &attrs.marker_exprs);
 
     let view_name_lit = syn::LitStr::new(&view_name, proc_macro2::Span::call_site());
@@ -515,9 +493,7 @@ pub fn view_attr_macro(input: &DeriveInput, attrs: &ViewAttributes) -> Result<To
         #foreign_key_impls
         #model_definitions
         #alias_definitions
-        #rusqlite_impls
-        #turso_impls
-        #libsql_impls
+        #row_impls
 
         #sql_schema_impl
         #sql_table_impl

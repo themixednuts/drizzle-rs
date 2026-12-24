@@ -11,6 +11,8 @@ pub mod constraints;
 mod context;
 mod default;
 mod diagnostics;
+#[cfg_attr(not(any(feature = "sqlite", feature = "postgres")), allow(dead_code))]
+pub mod driver_row;
 pub mod enum_utils;
 #[cfg_attr(
     not(all(feature = "sqlite", feature = "postgres", feature = "mysql")),

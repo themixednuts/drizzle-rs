@@ -71,6 +71,8 @@ smallvec = ["drizzle/smallvec-types"]
 rusqlite = ["sqlite", "drizzle/rusqlite"]
 libsql = ["sqlite", "drizzle/libsql"]
 turso = ["sqlite", "drizzle/turso"]
+d1 = ["sqlite", "drizzle/d1"]
+durable = ["sqlite", "drizzle/durable"]
 # PostgreSQL drivers
 postgres-sync = ["postgres", "drizzle/postgres-sync"]
 tokio-postgres = ["postgres", "drizzle/tokio-postgres"]
