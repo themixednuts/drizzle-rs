@@ -126,12 +126,10 @@ pub trait ClausesWithoutWindows {}
 
 impl ClausesWithoutWindows for () {}
 
-impl<Clauses, Scope, S> ClausesWithoutWindows for (Clauses, At<Scope, S>)
-where
-    Clauses: ClausesWithoutWindows,
-    S: NoWindows,
-{
-}
+impl<Scope, S: NoWindows> ClausesWithoutWindows for At<Scope, S> {}
+
+// A clause after the others, or a joined derived table's own clauses.
+impl<A: ClausesWithoutWindows, B: ClausesWithoutWindows> ClausesWithoutWindows for (A, B) {}
 
 /// The row count of a selection that gives a row for each row it reads: not
 /// one of only aggregates.

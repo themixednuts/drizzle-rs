@@ -327,3 +327,45 @@ fn for_update_execution(db: &mut TestDb<SimpleSchema>) {
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].name, "test_lock");
 }
+
+#[drizzle::test]
+fn for_update_of_joined_tables(db: &mut TestDb<SimpleSchema>) {
+    let SimpleSchema { simple } = schema;
+
+    struct Other;
+    impl drizzle::core::Tag for Other {
+        const NAME: &'static str = "other";
+    }
+    let other = Simple::alias::<Other>();
+
+    db.insert(simple)
+        .values([InsertSimple::new("joined_lock")])
+        .execute();
+
+    let stmt = db
+        .select((simple.name, other.name))
+        .from(simple)
+        .join((other, eq(other.id, simple.id)))
+        .for_update();
+    let rows: Vec<(String, String)> = stmt.all();
+    assert_eq!(
+        rows,
+        [("joined_lock".to_string(), "joined_lock".to_string())]
+    );
+
+    // PostgreSQL cannot lock the side of an outer join that may be missing.
+    let stmt = db
+        .select((simple.name, other.name))
+        .from(simple)
+        .left_join((other, gt(other.id, simple.id)))
+        .for_update()
+        .of(simple)
+        .skip_locked();
+    assert!(
+        stmt.to_sql()
+            .sql()
+            .ends_with(r#"FOR UPDATE OF "simple" SKIP LOCKED"#)
+    );
+    let rows: Vec<(String, Option<String>)> = stmt.all();
+    assert_eq!(rows, [("joined_lock".to_string(), None)]);
+}
