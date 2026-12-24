@@ -1773,11 +1773,12 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
     /// # Compile-time checks
     ///
     /// The same scope and grouping checks as [`all`](Self::all).
-    pub async fn rows<Proof>(self) -> drizzle_core::error::Result<Rows<Rw>>
+    pub async fn rows<R, Proof>(self) -> drizzle_core::error::Result<Rows<R>>
     where
+        Mk: drizzle_core::row::InferRow<Rw, Proof, Row = R>,
         State: builder::ExecutableState,
         for<'r> Mk:
-            drizzle_core::row::DecodeQuery<&'r ::tokio_postgres::Row, Rw, Rw, Grouped, Proof>,
+            drizzle_core::row::DecodeQuery<&'r ::tokio_postgres::Row, Rw, R, Grouped, Proof>,
     {
         let (sql_str, params) = {
             #[cfg(feature = "profiling")]
@@ -1794,7 +1795,7 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
             .with_query(|| QueryContext::new(&sql_str, &params))?;
 
         Ok(Rows::new(rows, |row| {
-            <Mk as drizzle_core::row::DecodeSelectedRef<&Row, Rw>>::decode(row)
+            <Mk as drizzle_core::row::DecodeSelectedRef<&Row, R>>::decode(row)
         }))
     }
 

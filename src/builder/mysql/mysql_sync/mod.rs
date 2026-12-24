@@ -811,12 +811,13 @@ where
     /// # Errors
     ///
     /// Returns an error if execution or row decoding fails.
-    pub fn rows<Proof>(self) -> Result<Rows<Rw>>
+    pub fn rows<R, Proof>(self) -> Result<Rows<R>>
     where
+        Mk: drizzle_core::row::InferRow<Rw, Proof, Row = R>,
         State: builder::ExecutableState,
-        for<'row> Mk: DecodeQuery<&'row MySQLRow<'row, Row>, Rw, Rw, Grouped, Proof>,
+        for<'row> Mk: DecodeQuery<&'row MySQLRow<'row, Row>, Rw, R, Grouped, Proof>,
     {
-        Ok(self.runner.query_rendered(self.builder)?.rows::<Mk, Rw>())
+        Ok(self.runner.query_rendered(self.builder)?.rows::<Mk, R>())
     }
 
     /// Executes this query and decodes its first row.

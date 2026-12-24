@@ -13,9 +13,9 @@ help: the trait `drizzle_core::row::FieldsAcceptNullability<drizzle::core::expr:
    | |     Tail: FieldsAcceptNullability<crate::expr::Null>
    | |____________________________________________________^
    = help: for that trait implementation, expected `std::option::Option<_>`, found `std::string::String`
-   = note: required for `Cons<TableFields<Posts, Cons<std::string::String, Nil>>, Nil>` to implement `drizzle_core::row::TableFieldsIn<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (ScopeFound, ())>`
+   = note: required for `Cons<TableFields<Posts, Cons<std::string::String, Nil>, Cons<posts::Title, Nil>>, Nil>` to implement `drizzle_core::row::TableFieldsIn<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (ScopeFound, ())>`
    = note: 1 redundant requirement hidden
-   = note: required for `Cons<TableFields<Users, Cons<std::string::String, Nil>>, Cons<TableFields<Posts, Cons<std::string::String, Nil>>, Nil>>` to implement `drizzle_core::row::TableFieldsIn<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (ScopeFound, (ScopeFound, ()))>`
+   = note: required for `Cons<TableFields<Users, Cons<std::string::String, Nil>, Cons<Name, Nil>>, Cons<TableFields<Posts, Cons<std::string::String, Nil>, Cons<posts::Title, Nil>>, Nil>>` to implement `drizzle_core::row::TableFieldsIn<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (ScopeFound, (ScopeFound, ()))>`
    = note: required for `Scoped<SelectAs<UserPost>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ()>)>` to implement `MarkerScopeValidFor<((((), ()), ()), (ScopeFound, (ScopeFound, ())))>`
    = note: required for `Scoped<SelectAs<UserPost>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ()>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row, UserPost, UserPost, (), (((((), ()), ()), (ScopeFound, (ScopeFound, ()))), ())>`
 note: required by a bound in `drizzle::builder::postgres::postgres_sync::<impl drizzle::builder::postgres::common::DrizzleBuilder<'_, &Drizzle<S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`

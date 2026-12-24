@@ -154,6 +154,11 @@ pub fn generate_column_definitions(ctx: &MacroContext) -> Result<(TokenStream, V
         } else {
             quote! { #rust_type }
         };
+        let decoded_or_null = if field_info.is_nullable {
+            decoded_value_type.clone()
+        } else {
+            quote! { ::core::option::Option<#decoded_value_type> }
+        };
 
         let name = field_info.column_name.clone();
         let col_type = field_info.sql_type_expr();
@@ -425,6 +430,7 @@ pub fn generate_column_definitions(ctx: &MacroContext) -> Result<(TokenStream, V
             }
             impl #expr_value_type for #zst_ident {
                 type ValueType = #decoded_value_type;
+                type OrNull = #decoded_or_null;
             }
             impl #into_select_target for #zst_ident {
                 type Marker = #select_cols<(#zst_ident,)>;

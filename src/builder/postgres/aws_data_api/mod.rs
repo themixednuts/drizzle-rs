@@ -746,10 +746,11 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
     ///
     /// Returns an error when the Data API request fails. Decoding errors
     /// surface per row.
-    pub async fn rows<Proof>(self) -> drizzle_core::error::Result<Rows<Rw>>
+    pub async fn rows<R, Proof>(self) -> drizzle_core::error::Result<Rows<R>>
     where
+        Mk: drizzle_core::row::InferRow<Rw, Proof, Row = R>,
         State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r Row, Rw, Rw, Grouped, Proof>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r Row, Rw, R, Grouped, Proof>,
     {
         let (sql_str, params) = {
             #[cfg(feature = "profiling")]
@@ -766,7 +767,7 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
             .await
             .with_query(|| QueryContext::new(&sql_str, &params))?;
         Ok(Rows::new(decode_rows(out), |row| {
-            <Mk as drizzle_core::row::DecodeSelectedRef<&Row, Rw>>::decode(row)
+            <Mk as drizzle_core::row::DecodeSelectedRef<&Row, R>>::decode(row)
         }))
     }
 

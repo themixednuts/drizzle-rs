@@ -1516,10 +1516,11 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
     /// # Compile-time checks
     ///
     /// The same scope and grouping checks as [`all`](Self::all).
-    pub async fn rows<Proof>(self) -> drizzle_core::error::Result<Rows<Rw>>
+    pub async fn rows<R, Proof>(self) -> drizzle_core::error::Result<Rows<R>>
     where
+        Mk: drizzle_core::row::InferRow<Rw, Proof, Row = R>,
         State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::turso::Row, Rw, Rw, Grouped, Proof>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::turso::Row, Rw, R, Grouped, Proof>,
     {
         let (sql_str, params) = self.builder.sql.build();
         drizzle_core::drizzle_trace_query!(&sql_str, params.len());
@@ -1534,7 +1535,7 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
             .map_err(drizzle_core::error::DrizzleError::from)
             .with_query(|| QueryContext::new(&sql_str, &params))?;
         Ok(Rows::new(rows, sql_str, params.len(), |row| {
-            <Mk as drizzle_core::row::DecodeSelectedRef<&::turso::Row, Rw>>::decode(row)
+            <Mk as drizzle_core::row::DecodeSelectedRef<&::turso::Row, R>>::decode(row)
         }))
     }
 

@@ -173,8 +173,6 @@ pub use relation::{
 #[doc(hidden)]
 pub use row::AnyNullProbe;
 #[doc(hidden)]
-pub use row::MaybeNull;
-#[doc(hidden)]
 pub use row::ProjectionIn;
 pub use row::{
     DecodeSelectedRef, ExprValueType, FromDrizzleRow, GroupByIdentity, GroupedBy, HasSelectModel,

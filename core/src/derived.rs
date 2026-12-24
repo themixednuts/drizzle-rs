@@ -331,6 +331,7 @@ where
     Output: ProjectionOutput + ExprValueType,
 {
     type ValueType = Output::ValueType;
+    type OrNull = Output::OrNull;
 }
 
 impl<Name, Output> IntoSelectTarget for DerivedField<Name, Output>
@@ -515,10 +516,12 @@ mod tests {
 
     impl ExprValueType for First {
         type ValueType = i32;
+        type OrNull = Option<i32>;
     }
 
     impl ExprValueType for Second {
         type ValueType = i32;
+        type OrNull = Option<i32>;
     }
 
     #[test]

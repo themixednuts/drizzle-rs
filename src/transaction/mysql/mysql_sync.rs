@@ -437,16 +437,16 @@ impl<'db, 'connection, 'q, Schema, State, Table, Marker, DecodedRow, Grouped>
     /// # Errors
     ///
     /// Returns an error if execution or row decoding fails.
-    pub fn rows<Proof>(self) -> Result<Rows<DecodedRow>>
+    pub fn rows<R, Proof>(self) -> Result<Rows<R>>
     where
+        Marker: drizzle_core::row::InferRow<DecodedRow, Proof, Row = R>,
         State: builder::ExecutableState,
-        for<'row> Marker:
-            DecodeQuery<&'row MySQLRow<'row, Row>, DecodedRow, DecodedRow, Grouped, Proof>,
+        for<'row> Marker: DecodeQuery<&'row MySQLRow<'row, Row>, DecodedRow, R, Grouped, Proof>,
     {
         Ok(self
             .runner
             .query_rendered(self.builder)?
-            .rows::<Marker, DecodedRow>())
+            .rows::<Marker, R>())
     }
 
     /// Executes this query and decodes its first row.

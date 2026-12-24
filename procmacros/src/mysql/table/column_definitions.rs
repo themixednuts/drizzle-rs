@@ -157,6 +157,11 @@ pub fn generate_column_definitions(
         // that is what they bind and decode through, and it lets a JSON
         // column be selected on its own without any impl on the payload.
         let decoded_value_type = info.decoded_value_type();
+        let decoded_or_null = if info.is_nullable {
+            decoded_value_type.clone()
+        } else {
+            quote! { ::core::option::Option<#decoded_value_type> }
+        };
 
         let sql_def = info.sql_definition_expr();
 
@@ -417,6 +422,7 @@ pub fn generate_column_definitions(
             #column_not_null_impl
             impl #expr_value_type for #zst_ident {
                 type ValueType = #decoded_value_type;
+                type OrNull = #decoded_or_null;
             }
             impl #into_select_target for #zst_ident {
                 type Marker = #select_cols<(#zst_ident,)>;

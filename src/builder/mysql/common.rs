@@ -147,6 +147,7 @@ where
     Builder: drizzle_core::ExprValueType,
 {
     type ValueType = Builder::ValueType;
+    type OrNull = Builder::OrNull;
 }
 
 impl<'db, 'q, Runner, Schema>

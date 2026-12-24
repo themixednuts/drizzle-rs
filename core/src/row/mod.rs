@@ -78,7 +78,8 @@ use crate::{Cons, Nil};
 pub struct SelectStar;
 
 /// Select marker for explicit columns: the row type is a tuple of the
-/// columns' value types and does not change with joins.
+/// columns' value types, each an `Option` when an outer join can make it
+/// NULL ([`InferRow`]).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SelectCols<Cols>(PhantomData<Cols>);
 
@@ -201,20 +202,10 @@ where
 
 use crate::scope::SourcesIn;
 
-/// Marks a decoded column that can be NULL although its declared value type
-/// is not an `Option`: a column from the nullable side of an outer join, or a
-/// comparison whose operand can be NULL.
-///
-/// `MaybeNull<T>` only matches `Option<T>` in a decode target (and
-/// `MaybeNull<Option<T>>` matches `Option<T>`), never a bare `T`.
-#[doc(hidden)]
-#[derive(Debug, Clone, Copy, Default)]
-pub struct MaybeNull<T>(PhantomData<T>);
-
 /// Checks an explicit SELECT list against the query scope.
 ///
-/// Each expression's sources must be in `Scope`. The resulting column list
-/// widens a column to [`MaybeNull`] when an outer join can make it NULL.
+/// Each expression's sources must be in `Scope`. A column decodes as an
+/// `Option` when an outer join, or a nullable operand, can make it NULL.
 #[doc(hidden)]
 pub trait ProjectionIn<Scope, Proof> {
     /// The Rust type each column decodes into.
@@ -233,8 +224,9 @@ where
     Tail: ProjectionIn<Scope, TailProof>,
 {
     type Columns = Cons<
-        <<Head::Sources as SourcesIn<Scope, HeadProof>>::Nullable as crate::expr::Nullability>::Decoded<
+        <<Head::Sources as SourcesIn<Scope, HeadProof>>::Nullable as crate::expr::Nullability>::Pick<
             Head::ValueType,
+            Head::OrNull,
         >,
         Tail::Columns,
     >;
@@ -327,30 +319,20 @@ impl<T> SameType<T> for T {}
 #[diagnostic::on_unimplemented(
     message = "selected column decodes as `{Expected}`, but the decode target uses `{Actual}`",
     label = "the decode target does not match the selected columns",
-    note = "a selected `MaybeNull<T>` can be NULL (an outer join or a nullable operand) \
-            and must be decoded as `Option<T>`"
+    note = "a column that an outer join or a nullable operand can make NULL \
+            decodes as an `Option`"
 )]
 trait ColumnTypeCompatible<Row: ?Sized, Expected, Actual> {}
 
 impl<Row: ?Sized, T> ColumnTypeCompatible<Row, T, T> for () {}
 
-// A column from the nullable side of an outer join decodes only into `Option`.
-// The accepted inner types live on a separate trait so a decode error lists
-// one candidate here instead of every widened variant.
-impl<Row: ?Sized, Expected, Actual> ColumnTypeCompatible<Row, MaybeNull<Expected>, Option<Actual>>
-    for ()
-where
-    (): MaybeNullCompatible<Row, Expected, Actual>,
-{
-}
+/// No column decodes into this. With a second rule for every column type, the
+/// compiler compares a mismatched column here and prints the message above;
+/// with one rule it assumes that rule and reports two unequal column lists.
+struct NotDecoded<T>(PhantomData<T>);
 
-/// Inner-type rule for [`MaybeNull`] columns: `Expected` is the column's
-/// own decoded type, `Actual` the type inside the target's `Option`.
-trait MaybeNullCompatible<Row: ?Sized, Expected, Actual> {}
-
-impl<Row: ?Sized, T> MaybeNullCompatible<Row, T, T> for () {}
-
-impl<Row: ?Sized, T> MaybeNullCompatible<Row, Option<T>, T> for () {}
+#[diagnostic::do_not_recommend]
+impl<Row: ?Sized, T> ColumnTypeCompatible<Row, T, NotDecoded<T>> for () {}
 
 trait TypeListCompatible<Row: ?Sized, ActualList> {}
 
@@ -389,28 +371,6 @@ macro_rules! impl_sqlite_integer_decode_compat {
 
 impl_sqlite_integer_decode_compat!(
     i64 => i8, i16, i32, isize, u8, u16, u32, u64, usize, bool
-);
-
-macro_rules! impl_sqlite_join_nullable_integer_decode_compat {
-    ($($actual:ty),+ $(,)?) => {
-        $(
-            impl<Row> MaybeNullCompatible<Row, i64, $actual> for ()
-            where
-                Row: SqliteDecodeRow,
-            {
-            }
-
-            impl<Row> MaybeNullCompatible<Row, Option<i64>, $actual> for ()
-            where
-                Row: SqliteDecodeRow,
-            {
-            }
-        )+
-    };
-}
-
-impl_sqlite_join_nullable_integer_decode_compat!(
-    i8, i16, i32, isize, u8, u16, u32, u64, usize, bool
 );
 
 impl_sqlite_integer_decode_compat!(
@@ -1437,10 +1397,14 @@ impl<T> WrapNullable<T> for crate::expr::Null {
 pub trait ExprValueType {
     /// The decoded Rust type.
     type ValueType;
+    /// The decoded Rust type when an outer join can make the value NULL:
+    /// `Option<ValueType>`, or `ValueType` when that is already an `Option`.
+    type OrNull;
 }
 
 impl<T: ExprValueType + ?Sized> ExprValueType for &T {
     type ValueType = T::ValueType;
+    type OrNull = T::OrNull;
 }
 
 impl<V: crate::SQLParam, T, N, A, S> ExprValueType for crate::expr::SQLExpr<'_, V, T, N, A, S>
@@ -1450,12 +1414,14 @@ where
     A: crate::expr::AggregateKind,
 {
     type ValueType = <N as WrapNullable<<T as SQLTypeToRust<V::DialectMarker>>::RustType>>::Output;
+    type OrNull = Option<<T as SQLTypeToRust<V::DialectMarker>>::RustType>;
 }
 
 /// Raw SQL has no known type (`()`). Give it one with `raw_non_null` or
 /// `raw_nullable` to decode it.
 impl<V: crate::SQLParam> ExprValueType for crate::sql::SQL<'_, V> {
     type ValueType = ();
+    type OrNull = ();
 }
 
 // =============================================================================
@@ -1535,6 +1501,80 @@ where
 )]
 pub trait SelectAsFrom<Table> {}
 
+// =============================================================================
+// InferRow — the row type of `.rows()`
+// =============================================================================
+
+/// The row type `.rows()` decodes for a query with select marker `Self`.
+///
+/// `Inferred` is the row type found at `.from(...)`, which grows with each
+/// join of a `SELECT *` ([`ResolveRow`]). Explicit columns are resolved here,
+/// against the whole query: a column of a source on the nullable side of an
+/// outer join decodes as an `Option`.
+///
+/// `Proof` is the same witness as in [`DecodeQuery`].
+pub trait InferRow<Inferred, Proof> {
+    /// The row type.
+    type Row;
+}
+
+// A marker without a scope: the `RETURNING` of one table.
+impl<Cols, Inferred, Proof> InferRow<Inferred, Proof> for SelectCols<Cols> {
+    type Row = Inferred;
+}
+
+impl<Inferred, Proof> InferRow<Inferred, Proof> for SelectStar {
+    type Row = Inferred;
+}
+
+impl<R, Inferred, Proof> InferRow<Inferred, Proof> for SelectAs<R> {
+    type Row = Inferred;
+}
+
+impl<Scope, Used, Inferred, Proof> InferRow<Inferred, Proof> for Scoped<SelectStar, Scope, Used> {
+    type Row = Inferred;
+}
+
+impl<R, Scope, Used, Inferred, Proof> InferRow<Inferred, Proof>
+    for Scoped<SelectAs<R>, Scope, Used>
+{
+    type Row = Inferred;
+}
+
+impl<Cols, Scope, Used, Inferred, UsedProof, ColsProof, AggProof>
+    InferRow<Inferred, ((UsedProof, ColsProof), AggProof)> for Scoped<SelectCols<Cols>, Scope, Used>
+where
+    Cols: SelectedExpressionList,
+    Cols::Expressions: ProjectionIn<Scope, ColsProof>,
+    <Cols::Expressions as ProjectionIn<Scope, ColsProof>>::Columns: ListToTuple,
+{
+    type Row =
+        <<Cols::Expressions as ProjectionIn<Scope, ColsProof>>::Columns as ListToTuple>::Tuple;
+}
+
+/// The `Cons` list `Self` as a tuple.
+#[doc(hidden)]
+pub trait ListToTuple {
+    type Tuple;
+}
+
+macro_rules! selected_expressions_cons {
+    () => {
+        crate::Nil
+    };
+    ($head:ident $(, $tail:ident)*) => {
+        crate::Cons<$head, selected_expressions_cons!($($tail),*)>
+    };
+}
+
+macro_rules! impl_list_to_tuple {
+    ($($T:ident),+; $($idx:tt),+) => {
+        impl<$($T),+> ListToTuple for selected_expressions_cons!($($T),+) {
+            type Tuple = ($($T,)+);
+        }
+    };
+}
+
 // -- SelectCols: column value types → row tuple --
 
 macro_rules! impl_resolve_row_cols {
@@ -1556,15 +1596,6 @@ macro_rules! selected_columns_cons {
     };
 }
 
-macro_rules! selected_expressions_cons {
-    () => {
-        crate::Nil
-    };
-    ($head:ident $(, $tail:ident)*) => {
-        crate::Cons<$head, selected_expressions_cons!($($tail),*)>
-    };
-}
-
 macro_rules! impl_selected_column_list_tuple {
     ($($T:ident),+; $($idx:tt),+) => {
         impl<$($T: ExprValueType),+> SelectedColumnList for ($($T,)+) {
@@ -1583,6 +1614,7 @@ macro_rules! impl_selected_expression_list_tuple {
 
 with_col_sizes!(impl_selected_column_list_tuple);
 with_col_sizes!(impl_selected_expression_list_tuple);
+with_col_sizes!(impl_list_to_tuple);
 
 // =============================================================================
 // JoinRow — how joins transform the row type

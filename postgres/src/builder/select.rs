@@ -1849,6 +1849,7 @@ where
             drizzle_core::dialect::PostgresDialect,
         >>::RustType,
     >;
+    type OrNull = Self::ValueType;
 }
 
 impl<S, State: drizzle_core::ClauseAllowed<drizzle_core::clause::Source>, T, M, R, G>

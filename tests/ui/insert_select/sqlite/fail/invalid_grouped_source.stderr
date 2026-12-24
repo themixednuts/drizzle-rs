@@ -6,24 +6,22 @@ error[E0277]: `sources::Id` is selected next to an aggregate but is not grouped
    |                                     |
    |                                     required by a bound introduced by this call
    |
-help: the trait `drizzle_core::row::SingleColGroupCheck<Cons<sources::Name, Nil>, _>` is not implemented for `sources::Id`
+help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<Nil, Cons<sources::Name, Nil>>, _>` is not implemented for `sources::Id`
   --> tests/ui/insert_select/sqlite/fail/invalid_grouped_source.rs:3:1
    |
  3 | #[SQLiteTable]
    | ^^^^^^^^^^^^^^
    = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
-   = help: the following other types implement trait `drizzle_core::row::MarkerAggValidFor<Grouped, Proof>`:
-             `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::MarkerAggValidFor<()>`
-             `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::MarkerAggValidFor<Cons<Head, Tail>>`
-             `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::MarkerAggValidFor<PkGroup<T>>`
-             `Scoped<SelectCols<Cols>, Scope, Used>` implements `drizzle_core::row::MarkerAggValidFor<(), Proof>`
-             `Scoped<SelectCols<Cols>, Scope, Used>` implements `drizzle_core::row::MarkerAggValidFor<Cons<Head, Tail>, Proof>`
-             `Scoped<SelectCols<Cols>, Scope, Used>` implements `drizzle_core::row::MarkerAggValidFor<PkGroup<T>, Proof>`
-             `Scoped<SelectExpr, Scope, Used>` implements `drizzle_core::row::MarkerAggValidFor<()>`
-             `Scoped<SelectExpr, Scope, Used>` implements `drizzle_core::row::MarkerAggValidFor<Cons<Head, Tail>>`
-           and $N others
-   = note: required for `(sources::Id, sources::Name)` to implement `drizzle_core::row::ScalarColumnsIn<Cons<sources::Name, Nil>, (_, drizzle_core::row::ScalarCheck<ScopeHere>)>`
-   = note: required for `Scoped<SelectCols<(sources::Id, sources::Name)>, Cons<Sources, Nil>, ((), At<Cons<Sources, Nil>, Src<Sources>>)>` to implement `drizzle_core::row::MarkerAggValidFor<Cons<sources::Name, Nil>, (_, drizzle_core::row::ScalarCheck<ScopeHere>)>`
+   = help: the following other types implement trait `drizzle_core::row::group::MarkerAggValidFor<Grouped, Proof>`:
+             `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<()>`
+             `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>`
+             `Scoped<SelectCols<Cols>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<(), Proof>`
+             `Scoped<SelectCols<Cols>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>`
+             `Scoped<SelectExpr, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<Grouped>`
+             `Scoped<SelectStar, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<()>`
+             `Scoped<SelectStar, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>`
+   = note: required for `(sources::Id, sources::Name)` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<Nil, Cons<sources::Name, Nil>>, (_, (drizzle_core::row::group::ScalarCheck<ScopeHere>,))>`
+   = note: required for `Scoped<SelectCols<(sources::Id, sources::Name)>, Cons<Sources, Nil>, ((), At<Cons<Sources, Nil>, Src<Sources, sources::Name>>)>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Nil, Cons<sources::Name, Nil>>, (_, (drizzle_core::row::group::ScalarCheck<ScopeHere>,))>`
 note: required by a bound in `insert::<impl QueryBuilder<'a, Schema, InsertInitial, Table>>::select`
   --> sqlite/src/builder/insert.rs
    |

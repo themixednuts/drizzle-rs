@@ -918,6 +918,7 @@ where
     T: drizzle_core::ExprValueType,
 {
     type ValueType = T::ValueType;
+    type OrNull = T::OrNull;
 }
 
 impl<'d, 'a, Runner, Schema>

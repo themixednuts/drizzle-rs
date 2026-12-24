@@ -182,6 +182,7 @@ fn generate_untagged(
             }
             impl drizzle::core::ExprValueType for #aliased_field_type {
                 type ValueType = <#original_field_type as drizzle::core::ExprValueType>::ValueType;
+                type OrNull = <#original_field_type as drizzle::core::ExprValueType>::OrNull;
             }
             // Columns of an aliased source read that alias.
             impl drizzle::core::expr::ExprSources for #aliased_field_type {

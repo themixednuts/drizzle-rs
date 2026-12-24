@@ -266,10 +266,11 @@
 //!   or `.rows()`.
 //! - **NULL.** A column that can be `NULL` (an `Option<T>` field, or any column
 //!   of a table brought in by `LEFT`, `RIGHT`, or `FULL JOIN`) must be decoded
-//!   into `Option<T>`.
-//! - **Grouping.** With `GROUP BY`, each column in a selected tuple must be
-//!   grouped (or belong to a table grouped by its primary key) or sit inside
-//!   an aggregate such as `count`.
+//!   into `Option<T>`, and `.rows()` decodes it so by itself.
+//! - **Grouping.** With `GROUP BY`, each selected column must be grouped (or
+//!   belong to a table grouped by its primary key) or sit inside an aggregate
+//!   such as `count`. This covers `SELECT *`, custom row types and columns
+//!   inside an expression.
 //!
 //! Reading `posts` without joining it is rejected:
 //!
@@ -494,9 +495,7 @@ pub mod core {
     #[doc(hidden)]
     pub use drizzle_core::AnyNullProbe;
     #[doc(hidden)]
-    pub use drizzle_core::{
-        InsertColumn, InsertSelectAllColumns, InsertSelectTable, MaybeNull, ProjectionIn,
-    };
+    pub use drizzle_core::{InsertColumn, InsertSelectAllColumns, InsertSelectTable, ProjectionIn};
 
     /// Type-level query scope: which sources a query reads, and how outer
     /// joins make them nullable.

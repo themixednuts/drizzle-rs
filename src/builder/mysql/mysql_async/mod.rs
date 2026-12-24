@@ -1177,17 +1177,17 @@ where
     /// # Errors
     ///
     /// Returns an error if connection checkout, execution, or decoding fails.
-    pub async fn rows<Proof>(self) -> Result<Rows<DecodedRow>>
+    pub async fn rows<R, Proof>(self) -> Result<Rows<R>>
     where
+        Marker: drizzle_core::row::InferRow<DecodedRow, Proof, Row = R>,
         State: builder::ExecutableState,
-        for<'row> Marker:
-            DecodeQuery<&'row MySQLRow<'row, Row>, DecodedRow, DecodedRow, Grouped, Proof>,
+        for<'row> Marker: DecodeQuery<&'row MySQLRow<'row, Row>, DecodedRow, R, Grouped, Proof>,
     {
         Ok(self
             .runner
             .query_rendered(self.builder)
             .await?
-            .rows::<Marker, DecodedRow>())
+            .rows::<Marker, R>())
     }
 
     /// Executes this query and decodes its first row.

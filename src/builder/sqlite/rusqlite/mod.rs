@@ -1443,10 +1443,11 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
     /// # Compile-time checks
     ///
     /// The same scope and grouping checks as [`all`](Self::all).
-    pub fn rows<Proof>(self) -> drizzle_core::error::Result<Rows<Rw>>
+    pub fn rows<R, Proof>(self) -> drizzle_core::error::Result<Rows<R>>
     where
+        Mk: drizzle_core::row::InferRow<Rw, Proof, Row = R>,
         State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::rusqlite::Row<'r>, Rw, Rw, Grouped, Proof>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::rusqlite::Row<'r>, Rw, R, Grouped, Proof>,
     {
         #[cfg(feature = "profiling")]
         drizzle_core::drizzle_profile_scope!("sqlite.rusqlite", "builder.rows");
@@ -1460,7 +1461,7 @@ impl<S, Schema, State, Table, Mk, Rw, Grouped>
             .with_query(|| QueryContext::new(&sql_str, &params))?;
         let mut rows = stmt
             .query_and_then(params_from_iter(params.iter().copied()), |row| {
-                <Mk as drizzle_core::row::DecodeSelectedRef<&::rusqlite::Row<'_>, Rw>>::decode(row)
+                <Mk as drizzle_core::row::DecodeSelectedRef<&::rusqlite::Row<'_>, R>>::decode(row)
             })
             .with_query(|| QueryContext::new(&sql_str, &params))?;
 
