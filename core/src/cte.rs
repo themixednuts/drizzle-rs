@@ -154,6 +154,6 @@ where
     Projection: DerivedProjection<Name>,
 {
     fn to_sql(&self) -> SQL<'a, V> {
-        SQL::ident(Name::NAME)
+        SQL::table(crate::TableRef::sql(Name::NAME, &[]))
     }
 }

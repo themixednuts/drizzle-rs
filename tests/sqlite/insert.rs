@@ -767,6 +767,15 @@ fn multi_row_insert_of_default_rows_inserts_every_row(db: &mut TestDb<DefaultRow
         .sql();
     assert!(single.ends_with("DEFAULT VALUES"), "{single}");
 
+    // An upsert clause cannot follow `DEFAULT VALUES`.
+    db.insert(default_rows)
+        .values([InsertDefaultRows::new()])
+        .on_conflict_do_nothing()
+        .execute();
+    let labels: Vec<String> = db.select(default_rows.label).from(default_rows).all();
+    assert_eq!(labels, ["x"]);
+    db.delete(default_rows).r#where(true).execute();
+
     // `DEFAULT VALUES` inserts one row, so several all-default rows used to
     // insert only one of them.
     let ids: Vec<i32> = db

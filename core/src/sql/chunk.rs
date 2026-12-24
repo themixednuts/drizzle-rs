@@ -240,6 +240,24 @@ impl TableRef {
     }
 }
 
+impl TableRef {
+    /// Whether `column`, one of this table's, is another name for SQLite's
+    /// rowid: the only column of the primary key, declared `INTEGER`.
+    #[must_use]
+    pub(crate) fn is_rowid(&self, column: &ColumnRef) -> bool {
+        matches!(
+            self.dialect,
+            TableDialect::SQLite {
+                without_rowid: false,
+                ..
+            }
+        ) && column.sql_type.eq_ignore_ascii_case("INTEGER")
+            && self
+                .primary_key
+                .is_some_and(|key| *key.columns == [column.name])
+    }
+}
+
 /// The parts of a [`TableRef`] that SQL rendering needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TableSqlRef {

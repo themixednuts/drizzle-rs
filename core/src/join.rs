@@ -141,30 +141,29 @@ impl Join {
 
 impl<'a, V: SQLParam + 'a> ToSQL<'a, V> for Join {
     fn to_sql(&self) -> SQL<'a, V> {
-        // Use pre-computed static strings to avoid Vec allocation
-        let join_str = match (self.natural, self.join_type, self.outer) {
+        let kind = match (self.natural, self.join_type, self.outer) {
             // NATURAL variants
-            (true, JoinType::Join, _) => "NATURAL JOIN",
-            (true, JoinType::Inner, _) => "NATURAL INNER JOIN",
-            (true, JoinType::Left, false) => "NATURAL LEFT JOIN",
-            (true, JoinType::Left, true) => "NATURAL LEFT OUTER JOIN",
-            (true, JoinType::Right, false) => "NATURAL RIGHT JOIN",
-            (true, JoinType::Right, true) => "NATURAL RIGHT OUTER JOIN",
-            (true, JoinType::Full, false) => "NATURAL FULL JOIN",
-            (true, JoinType::Full, true) => "NATURAL FULL OUTER JOIN",
-            (true, JoinType::Cross, _) => "NATURAL CROSS JOIN",
+            (true, JoinType::Join, _) => "NATURAL",
+            (true, JoinType::Inner, _) => "NATURAL INNER",
+            (true, JoinType::Left, false) => "NATURAL LEFT",
+            (true, JoinType::Left, true) => "NATURAL LEFT OUTER",
+            (true, JoinType::Right, false) => "NATURAL RIGHT",
+            (true, JoinType::Right, true) => "NATURAL RIGHT OUTER",
+            (true, JoinType::Full, false) => "NATURAL FULL",
+            (true, JoinType::Full, true) => "NATURAL FULL OUTER",
+            (true, JoinType::Cross, _) => "NATURAL CROSS",
             // Non-NATURAL variants
-            (false, JoinType::Join, _) => "JOIN",
-            (false, JoinType::Inner, _) => "INNER JOIN",
-            (false, JoinType::Left, false) => "LEFT JOIN",
-            (false, JoinType::Left, true) => "LEFT OUTER JOIN",
-            (false, JoinType::Right, false) => "RIGHT JOIN",
-            (false, JoinType::Right, true) => "RIGHT OUTER JOIN",
-            (false, JoinType::Full, false) => "FULL JOIN",
-            (false, JoinType::Full, true) => "FULL OUTER JOIN",
-            (false, JoinType::Cross, _) => "CROSS JOIN",
+            (false, JoinType::Join, _) => return SQL::token(Token::JOIN),
+            (false, JoinType::Inner, _) => "INNER",
+            (false, JoinType::Left, false) => "LEFT",
+            (false, JoinType::Left, true) => "LEFT OUTER",
+            (false, JoinType::Right, false) => "RIGHT",
+            (false, JoinType::Right, true) => "RIGHT OUTER",
+            (false, JoinType::Full, false) => "FULL",
+            (false, JoinType::Full, true) => "FULL OUTER",
+            (false, JoinType::Cross, _) => "CROSS",
         };
-        SQL::raw(join_str)
+        SQL::raw(kind).push(Token::JOIN)
     }
 }
 

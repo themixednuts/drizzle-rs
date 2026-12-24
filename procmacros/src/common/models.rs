@@ -238,7 +238,7 @@ fn insert_model(models: &Models) -> TokenStream {
                             sql.push_mut(#token::COMMA);
                         }
                         match self.#names {
-                            #insert_value::Omit => sql.push_default(&Self::COLUMNS[#indices]),
+                            #insert_value::Omit => sql.push_default(&<#struct_ident as #drizzle_table>::TABLE_REF, #indices),
                             #insert_value::Null => sql.append_mut(#sql::param(#value::Null)),
                             #insert_value::Value(wrapper) => sql.append_mut(wrapper.value),
                         }

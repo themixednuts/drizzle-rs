@@ -183,7 +183,23 @@ impl<'a, S, T> InsertBuilder<'a, S, InsertValuesSet, T> {
 /// recommends. Inserts from VALUES, and `SELECT`s that already end in a
 /// `WHERE`, `GROUP BY`, `HAVING`, `WINDOW`, `ORDER BY` or `LIMIT`, are
 /// returned unchanged.
-fn before_upsert<'a>(sql: SQL<'a, SQLiteValue<'a>>) -> SQL<'a, SQLiteValue<'a>> {
+///
+/// `DEFAULT VALUES` cannot be followed by an upsert clause at all. A `NULL`
+/// rowid inserts the same row.
+fn before_upsert<'a>(mut sql: SQL<'a, SQLiteValue<'a>>) -> SQL<'a, SQLiteValue<'a>> {
+    if let [
+        ..,
+        SQLChunk::Token(Token::DEFAULT),
+        SQLChunk::Token(Token::VALUES),
+    ] = sql.chunks.as_slice()
+    {
+        sql.chunks.truncate(sql.chunks.len() - 2);
+        return sql
+            .append(SQL::raw("rowid").parens())
+            .push(Token::VALUES)
+            .append(SQL::from(Token::NULL).parens());
+    }
+
     let mut depth = 0usize;
     let mut ends_in_from = false;
     for chunk in &sql.chunks {

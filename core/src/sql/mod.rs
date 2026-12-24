@@ -333,14 +333,17 @@ impl<'a, V: SQLParam> SQL<'a, V> {
         self.chunks.push(chunk.into());
     }
 
-    /// Appends the default of `column`, for a row that gives it no value.
+    /// Appends the default of the column at `index` in `table`, for a row
+    /// that gives it no value.
     ///
     /// SQLite has no `DEFAULT` keyword inside `VALUES`, so there it is the
-    /// default the column declares, or `NULL`, which also gives an integer
-    /// primary key its next id.
+    /// default the column declares, or `NULL`. A rowid column takes `NULL`
+    /// whatever it declares, which gives it the next id.
     #[doc(hidden)]
-    pub fn push_default(&mut self, column: &ColumnRef) {
+    pub fn push_default(&mut self, table: &TableRef, index: usize) {
+        let column = &table.columns[index];
         match column.dialect {
+            ColumnDialect::SQLite { .. } if table.is_rowid(column) => self.push_mut(Token::NULL),
             ColumnDialect::SQLite {
                 default: Some(default),
                 ..
@@ -438,13 +441,15 @@ impl<'a, V: SQLParam> SQL<'a, V> {
         }
     }
 
-    /// Returns `true` if the fragment starts with a `SELECT` or `WITH` token.
+    /// Returns `true` if the fragment starts with a `SELECT` or `WITH` token,
+    /// after any comments.
     #[inline]
     pub fn is_subquery(&self) -> bool {
-        matches!(
-            self.chunks.first(),
-            Some(SQLChunk::Token(Token::SELECT | Token::WITH))
-        )
+        let first = self
+            .chunks
+            .iter()
+            .find(|chunk| !matches!(chunk, SQLChunk::Raw(text) if text.starts_with("/*")));
+        matches!(first, Some(SQLChunk::Token(Token::SELECT | Token::WITH)))
     }
 
     /// Appends an alias: `self AS "name"`.
@@ -735,14 +740,20 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     }
 
     /// Write the projection of a `SELECT` head that ends at `head_end` and
-    /// has no explicit column list: every column of the tables in the
-    /// following `FROM` clause, or `*` for any other source.
+    /// has no explicit column list: every column of each table, CTE and
+    /// derived table in the following `FROM` clause, or `*` when it starts
+    /// with anything else.
     #[inline]
     pub(crate) fn write_select_columns(&self, buf: &mut impl core::fmt::Write, head_end: usize) {
-        let chunks = self.chunks.get(head_end + 1..head_end + 3);
-        match chunks {
-            Some([SQLChunk::Token(Token::FROM), SQLChunk::Table(_)]) => {
-                let _ = buf.write_char(' ');
+        if !matches!(
+            self.chunks.get(head_end + 1),
+            Some(SQLChunk::Token(Token::FROM))
+        ) {
+            return;
+        }
+        let _ = buf.write_char(' ');
+        match self.chunks.get(self.first_source_name(head_end + 2)) {
+            Some(SQLChunk::Table(_)) => {
                 let mut first = true;
                 let mut depth = 0usize;
 
@@ -782,12 +793,26 @@ impl<'a, V: SQLParam> SQL<'a, V> {
                     }
                 }
             }
-            Some([SQLChunk::Token(Token::FROM), _]) => {
-                let _ = buf.write_char(' ');
+            _ => {
                 let _ = buf.write_str(Token::STAR.as_str());
             }
-            _ => {}
         }
+    }
+
+    /// The index of the chunk that names the first source of a `FROM` clause:
+    /// `start`, or what follows `(...) AS` when a parenthesis opens there.
+    fn first_source_name(&self, start: usize) -> usize {
+        let mut depth = 0usize;
+        for (index, chunk) in self.chunks.iter().enumerate().skip(start) {
+            match chunk {
+                SQLChunk::Token(Token::LPAREN) => depth += 1,
+                SQLChunk::Token(Token::RPAREN) => depth = depth.saturating_sub(1),
+                SQLChunk::Token(Token::AS) if depth == 0 => return index + 1,
+                _ if depth == 0 => return index,
+                _ => {}
+            }
+        }
+        self.chunks.len()
     }
 
     #[inline]
