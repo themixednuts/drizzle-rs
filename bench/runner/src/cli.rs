@@ -25,7 +25,9 @@ pub enum Cmd {
     /// Seed the PostgreSQL database an external target will use.
     SeedPostgres(SeedPostgres),
     /// Seed the SQLite database file an external target will use.
-    SeedSqlite(SeedSqlite),
+    SeedSqlite(SeedFile),
+    /// Seed the turso database file an external target will use.
+    SeedTurso(SeedFile),
     /// Validate a completed run (and optionally its inputs) against the schemas.
     Validate(Validate),
     /// Append a completed run to the run index.
@@ -174,7 +176,7 @@ pub struct SeedPostgres {
 }
 
 #[derive(Debug, Clone, Args)]
-pub struct SeedSqlite {
+pub struct SeedFile {
     /// Database file to create and seed. Parent directories must exist.
     #[arg(long)]
     pub db: PathBuf,

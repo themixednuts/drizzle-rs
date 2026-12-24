@@ -1,17 +1,11 @@
 mod external;
 pub(crate) use external::{resolve_arg_token, resolve_cmd_token};
-// libsql has a history of crashing the benchmark process on Windows and macOS,
-// so it is off by default and its CI family is Linux-only; a default build
-// never links it.
-#[cfg(feature = "libsql")]
-mod libsql;
 mod pg;
 mod pool;
 mod spacetime_pg;
 mod sqlite;
-mod turso;
 
-use crate::cli::{Load, SeedPostgres, SeedSqlite, Serve, Suite};
+use crate::cli::{Load, SeedFile, SeedPostgres, Serve, Suite};
 use crate::clock::now_rfc3339;
 use crate::code::{Code, Fail};
 use crate::jsonio;
@@ -120,27 +114,29 @@ async fn await_healthy(port: u16, timeout: Duration) -> Result<(), Fail> {
 
 async fn serve_builtin_target(target: &str, seed: u64) -> Result<ServerHandle, Fail> {
     match target {
-        "drizzle-rs-sqlite" => sqlite::serve_select(seed).await,
-        "drizzle-rs-sqlite-query" => sqlite::serve_query(seed).await,
+        "drizzle-rs-sqlite" => sqlite::rusqlite_driver::serve_select(seed).await,
+        "drizzle-rs-sqlite-query" => sqlite::rusqlite_driver::serve_query(seed).await,
         "rusqlite-sqlite" | "rusqlite-sqlite-prepared" => {
-            sqlite::serve_raw_rusqlite_prepared(seed).await
+            sqlite::rusqlite_driver::serve_raw_rusqlite_prepared(seed).await
         }
-        "rusqlite-sqlite-unprepared" => sqlite::serve_raw_rusqlite_unprepared(seed).await,
+        "rusqlite-sqlite-unprepared" => {
+            sqlite::rusqlite_driver::serve_raw_rusqlite_unprepared(seed).await
+        }
         "drizzle-rs-pg-sync" => pg::sync_driver::serve(seed).await,
         "drizzle-rs-pg" => pg::tokio_driver::serve_select(seed).await,
         "drizzle-rs-pg-query" => pg::tokio_driver::serve_query(seed).await,
         "tokio-postgres-unprepared" => pg::tokio_driver::serve_unprepared(seed).await,
         "tokio-postgres-prepared" => pg::tokio_driver::serve_prepared(seed).await,
         "spacetime-pgwire-rs" => spacetime_pg::serve(seed).await,
-        "drizzle-rs-turso" => turso::serve(seed).await,
-        "turso-sqlite-prepared" => turso::serve_raw_prepared(seed).await,
-        "turso-sqlite-unprepared" => turso::serve_raw_unprepared(seed).await,
+        "drizzle-rs-turso" => sqlite::turso_driver::serve(seed).await,
+        "turso-sqlite-prepared" => sqlite::turso_driver::serve_raw_prepared(seed).await,
+        "turso-sqlite-unprepared" => sqlite::turso_driver::serve_raw_unprepared(seed).await,
         #[cfg(feature = "libsql")]
-        "drizzle-rs-libsql" => libsql::serve(seed).await,
+        "drizzle-rs-libsql" => sqlite::libsql_driver::serve(seed).await,
         #[cfg(feature = "libsql")]
-        "libsql-sqlite-prepared" => libsql::serve_raw_prepared(seed).await,
+        "libsql-sqlite-prepared" => sqlite::libsql_driver::serve_raw_prepared(seed).await,
         #[cfg(feature = "libsql")]
-        "libsql-sqlite-unprepared" => libsql::serve_raw_unprepared(seed).await,
+        "libsql-sqlite-unprepared" => sqlite::libsql_driver::serve_raw_unprepared(seed).await,
         // Naming the libsql ids in the default build turns "this runner was
         // built without --features libsql" into a clear message instead of the
         // generic "unsupported target".
@@ -242,12 +238,18 @@ fn seed_or_default(explicit: Option<u64>) -> u64 {
 /// The TypeScript SQLite targets cannot run drizzle-seed themselves, so they
 /// shell out here before announcing `LISTENING`. The rows are therefore the
 /// same ones the built-in rusqlite targets serve.
-pub(crate) async fn seed_sqlite(args: SeedSqlite) -> Result<Code, Fail> {
+pub(crate) async fn seed_sqlite(args: SeedFile) -> Result<Code, Fail> {
     let seed = seed_or_default(args.seed);
     let db = args.db;
-    tokio::task::spawn_blocking(move || sqlite::create_and_seed(&db, seed))
+    tokio::task::spawn_blocking(move || sqlite::rusqlite_driver::create_and_seed(&db, seed))
         .await
         .map_err(|err| Fail::new(Code::RunFail, format!("sqlite seed panicked: {err}")))??;
+    Ok(Code::Success)
+}
+
+/// Build and seed a turso database file for the toasty target.
+pub(crate) async fn seed_turso(args: SeedFile) -> Result<Code, Fail> {
+    sqlite::turso_driver::create_and_seed(&args.db, seed_or_default(args.seed)).await?;
     Ok(Code::Success)
 }
 

@@ -41,6 +41,7 @@ pub async fn exec(cli: Cli) -> Result<Code, Fail> {
         Cmd::Parity(args) => crate::parity::run(args).await,
         Cmd::SeedPostgres(args) => crate::load::seed_postgres(args).await,
         Cmd::SeedSqlite(args) => crate::load::seed_sqlite(args).await,
+        Cmd::SeedTurso(args) => crate::load::seed_turso(args).await,
         Cmd::Validate(args) => validate(args),
         Cmd::Publish(args) => crate::publish::run(args),
     }
@@ -357,7 +358,14 @@ fn load_input(args: &Run) -> Result<RunInput, Fail> {
         ));
     }
 
-    let targets = jsonio::read::<Vec<Target>>(&args.targets, Code::InvalidInput)?;
+    let mut targets = jsonio::read::<Vec<Target>>(&args.targets, Code::InvalidInput)?;
+    for target in &mut targets {
+        // The built-in targets measure this checkout, whose version moves with
+        // every release.
+        if target.orm.ver == "workspace" {
+            target.orm.ver = env!("CARGO_PKG_VERSION").to_string();
+        }
+    }
     if targets.is_empty() {
         return Err(Fail::new(
             Code::InvalidInput,
