@@ -20,7 +20,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! drizzle = { version = "0.2", features = ["rusqlite"] }
+//! drizzle = { version = "0.6", features = ["rusqlite"] }
 //! rusqlite = { version = "0.39", features = ["bundled"] }
 //! ```
 //!

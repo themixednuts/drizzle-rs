@@ -21,7 +21,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! drizzle = { version = "0.2", features = ["hyperdrive", "uuid"] }
+//! drizzle = { version = "0.6", features = ["hyperdrive", "uuid"] }
 //! worker = "0.8"
 //! ```
 //!
