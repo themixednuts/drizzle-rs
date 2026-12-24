@@ -7,12 +7,12 @@
 #![cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
 
 use drizzle::core::expr::{
-    age, and, array_agg, bool_and, bool_or, clock_timestamp, count, currval, date_bin, date_trunc,
-    eq, every, extract, greatest, gt, initcap, is_not_null, least, left, localtime, localtimestamp,
-    lpad, make_date, make_timestamp, nextval, now, pi, regexp_match, regexp_match_flags,
-    regexp_replace, regexp_replace_flags, repeat, reverse, right, rpad, setval, split_part,
-    starts_with, stddev_pop, stddev_samp, string_agg, to_char, to_date, to_number, to_timestamp,
-    translate, var_pop, var_samp, variance, window,
+    age, and, array_agg, avg, avg_distinct, bool_and, bool_or, clock_timestamp, count, currval,
+    date_bin, date_trunc, eq, every, extract, greatest, gt, initcap, is_not_null, least, left,
+    localtime, localtimestamp, lpad, make_date, make_timestamp, nextval, now, pi, regexp_match,
+    regexp_match_flags, regexp_replace, regexp_replace_flags, repeat, reverse, right, rpad, setval,
+    split_part, starts_with, stddev_pop, stddev_samp, string_agg, to_char, to_date, to_number,
+    to_timestamp, translate, var_pop, var_samp, variance, window,
 };
 use drizzle::postgres::expr::{
     ilike, not_ilike, regex_match, regex_match_ci, regex_not_match, regex_not_match_ci,
@@ -587,4 +587,37 @@ fn sequence_functions(db: &mut TestDb<ExpressionSchema>) {
         .get()
         .expect("a row");
     assert_eq!(next_id, 102);
+}
+
+/// PostgreSQL averages integers, and sums `bigint`, as `numeric`.
+#[drizzle::test]
+fn integer_averages_and_bigint_sums(db: &mut TestDb<ExpressionSchema>) {
+    let ExpressionSchema { rows } = schema;
+    db.insert(rows)
+        .values([
+            InsertExpressionRow::new("alice", true),
+            InsertExpressionRow::new("bob", true),
+            InsertExpressionRow::new("carol", false),
+        ])
+        .execute();
+
+    let averages: (Option<f64>, Option<f64>, Option<f64>) = db
+        .select((
+            avg(rows.id),
+            avg_distinct(rows.id),
+            avg(count(rows.id)).over(window()),
+        ))
+        .from(rows)
+        .get();
+    assert_eq!(averages, (Some(2.0), Some(2.0), Some(3.0)));
+
+    #[cfg(feature = "rust-decimal")]
+    {
+        let total: Vec<Option<rust_decimal::Decimal>> = db
+            .select(drizzle::core::expr::sum(count(rows.id)).over(window()))
+            .from(rows)
+            .group_by(rows.active)
+            .all();
+        assert_eq!(total, [Some(3.into()); 2]);
+    }
 }

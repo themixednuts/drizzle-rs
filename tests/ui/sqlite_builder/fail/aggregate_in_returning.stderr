@@ -1,0 +1,41 @@
+error[E0277]: an aggregate or a window function cannot be used here
+  --> tests/ui/sqlite_builder/fail/aggregate_in_returning.rs:29:54
+   |
+29 |     let _ = qb.delete(users).r#where(true).returning(count(users.id));
+   |                                            --------- ^^^^^^^^^^^^^^^ reads more than one row
+   |                                            |
+   |                                            required by a bound introduced by this call
+   |
+   = help: the trait `RowSources` is not implemented for `Aggregated<Coalesce<Src<Users, users::Id>, drizzle::core::expr::NonNull>>`
+   = note: WHERE, ON, GROUP BY, FILTER, RETURNING and an aggregate's argument look at one row at a time
+   = note: filter groups with `.having(...)`; for a window function, filter a derived table
+   = help: the following other types implement trait `RowSources`:
+             ()
+             (A, B)
+             AnyColumn<T>
+             At<Scope, S>
+             Coalesce<A, B>
+             Src<T, Column>
+             drizzle::core::expr::NonNull
+             drizzle::core::expr::Null
+note: required by a bound in `insert::<impl QueryBuilder<'a, S, State, T, M>>::returning`
+  --> core/src/builder/change.rs
+   |
+   |           impl<$($g)*, S, State, T, M> $B<$($g)*, S, State, T, M>
+...
+   |               pub fn returning<Columns, ScopeProof>(
+...
+   |                   Columns::Sources: $crate::scope::RowSources + $crate::scope::SourcesIn<$crate::Cons<T, M>, ScopeProof>,
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, S, State, T, M>>::returning`
+   |
+  ::: sqlite/src/builder/insert.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (InsertBuilder query ['a] 'a SQLiteValue<'a>; SQLiteSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     returning;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::change_method` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

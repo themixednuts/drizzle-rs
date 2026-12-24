@@ -1,0 +1,32 @@
+error[E0277]: an aggregate or a window function cannot be used here
+  --> tests/ui/query_api_sqlite/fail/aggregate_in_where.rs:15:18
+   |
+15 |         .r#where(gt(count(user.id), 1));
+   |          ------- ^^^^^^^^^^^^^^^^^^^^^ reads more than one row
+   |          |
+   |          required by a bound introduced by this call
+   |
+   = help: the trait `RowSources` is not implemented for `Aggregated<Coalesce<Src<User, Id>, drizzle::core::expr::NonNull>>`
+   = note: WHERE, ON, GROUP BY, FILTER, RETURNING and an aggregate's argument look at one row at a time
+   = note: filter groups with `.having(...)`; for a window function, filter a derived table
+   = help: the following other types implement trait `RowSources`:
+             ()
+             (A, B)
+             AnyColumn<T>
+             At<Scope, S>
+             Coalesce<A, B>
+             Src<T, Column>
+             drizzle::core::expr::NonNull
+             drizzle::core::expr::Null
+   = note: required for `(drizzle::core::expr::NonNull, Aggregated<Coalesce<Src<User, Id>, drizzle::core::expr::NonNull>>)` to implement `RowSources`
+   = note: 1 redundant requirement hidden
+   = note: required for `((drizzle::core::expr::NonNull, Aggregated<Coalesce<Src<User, Id>, drizzle::core::expr::NonNull>>), (_, _))` to implement `RowSources`
+note: required by a bound in `drizzle::core::query::QueryBuilder::<'a, V, T, Rels, Cols, Clauses<NoWhere, Ord, Lim>>::r#where`
+  --> core/src/query/builder.rs
+   |
+   | impl<'a, V: SQLParam, T, Rels, Cols, Ord, Lim>
+...
+   |     pub fn r#where<E, ScopeProof>(
+...
+   |         E::Sources: crate::scope::RowSources
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `QueryBuilder::<'a, V, T, Rels, Cols, Clauses<NoWhere, Ord, Lim>>::r#where`

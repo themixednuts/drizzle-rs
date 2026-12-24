@@ -209,7 +209,8 @@ impl<C, D, T, N> GroupByIdentity for ColumnNeg<C, D, T, N> {
     label = "this column must appear in .group_by(...) or be wrapped in an aggregate function",
     note = "with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read \
             outside of an aggregate must be in GROUP BY, unless its table is grouped by its \
-            primary key (`.group_by(table.pk)`)"
+            primary key (`.group_by(table.pk)`); that needs a key of one column and a table \
+            without an alias"
 )]
 pub trait GroupedColumn<Column, Witness> {}
 
@@ -277,6 +278,12 @@ impl<Inner, Tables, Columns, T> GroupedSources<Inner, Tables, Columns, ()> for A
 
 /// `Column`, read from the source with key `Self`, has one value per group.
 #[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Column}` is read outside of an aggregate but is not in GROUP BY",
+    label = "this column must appear in .group_by(...) or be wrapped in an aggregate function",
+    note = "every column of an aliased table must be grouped by itself, even when the table is \
+            grouped by its primary key"
+)]
 pub trait GroupedKey<Inner, Tables, Columns, Column, Proof> {}
 
 impl<Inner, Tables, Columns, Column, Name, T, Proof>

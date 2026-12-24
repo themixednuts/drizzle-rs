@@ -112,7 +112,8 @@ impl<'a, V: SQLParam, R: RelationDef, Nested, Cols, Ord, Lim>
     where
         R::Card: crate::relation::Filtered,
         E: crate::expr::Expr<'a, V>,
-        E::Sources: crate::scope::SourcesIn<crate::Cons<R::Target, crate::Nil>, ScopeProof>,
+        E::Sources: crate::scope::RowSources
+            + crate::scope::SourcesIn<crate::Cons<R::Target, crate::Nil>, ScopeProof>,
         E::SQLType: crate::types::BooleanLike,
         V: 'a,
     {
@@ -142,7 +143,8 @@ impl<'a, V: SQLParam, R: RelationDef, Nested, Cols, W, Lim>
     ) -> RelationHandle<'a, V, R, Nested, Cols, Clauses<W, HasOrderBy, Lim>>
     where
         E: crate::traits::ToSQL<'a, V> + crate::expr::ExprSources,
-        E::Sources: crate::scope::SourcesIn<crate::Cons<R::Target, crate::Nil>, ScopeProof>,
+        E::Sources: crate::scope::NoAggregates
+            + crate::scope::SourcesIn<crate::Cons<R::Target, crate::Nil>, ScopeProof>,
         V: 'a,
     {
         RelationHandle {

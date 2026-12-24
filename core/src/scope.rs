@@ -102,7 +102,7 @@
 
 use core::marker::PhantomData;
 
-use crate::expr::{NonNull, Null, Nullability};
+use crate::expr::{Agg, AggregateKind, NonNull, Null, Nullability, Scalar};
 use crate::{Cons, Nil};
 
 // Bound-free `Clone`/`Copy`/`Default`/`Debug` for type-level markers, so user
@@ -598,7 +598,7 @@ pub struct Src<T, Column = ()>(PhantomData<(T, Column)>);
 ///
 /// [`erased`](crate::OrderExpr::erased) `ORDER BY` terms use it, so that terms
 /// over different columns of a table have one type and fit in an array or an
-/// `if`/`else`.
+/// `if`/`else`. GROUP BY checks accept it.
 pub struct AnyColumn<T>(PhantomData<T>);
 
 /// Sources-tree node that is NULL only when both sides are NULL, as in
@@ -642,7 +642,8 @@ sources_without! {
     #[diagnostic::on_unimplemented(
         message = "an aggregate or a window function cannot be used here",
         label = "reads more than one row",
-        note = "WHERE, ON, FILTER and an aggregate's argument look at one row at a time",
+        note = "WHERE, ON, GROUP BY, FILTER, RETURNING and an aggregate's argument look at one row \
+                at a time",
         note = "filter groups with `.having(...)`; for a window function, filter a derived table"
     )]
     RowSources
@@ -653,7 +654,7 @@ sources_without! {
     #[diagnostic::on_unimplemented(
         message = "an aggregate cannot order a query that returns plain rows",
         label = "this query has no GROUP BY and selects no aggregate",
-        note = "add `.group_by(...)`"
+        note = "add `.group_by(...)`; the relational query API cannot group"
     )]
     NoAggregates, Windowed
 }
@@ -663,10 +664,60 @@ sources_without! {
     #[diagnostic::on_unimplemented(
         message = "a window function cannot be used here",
         label = "this query cannot have a window function",
-        note = "HAVING and, on PostgreSQL, a query that locks rows cannot use a window function; \
-                put it in a derived table"
+        note = "HAVING, another window function and, on PostgreSQL, a query that locks rows cannot \
+                use a window function; put it in a derived table"
     )]
     NoWindows, Aggregated
+}
+
+/// Whether a window function that reads the sources tree `Self` also groups
+/// the rows of its query, because an aggregate is among what it reads:
+/// `rank() OVER (ORDER BY count(*))`.
+#[doc(hidden)]
+pub trait WindowRows {
+    /// [`Agg`] if it does, [`Scalar`] if not.
+    type Aggregate: AggregateKind;
+}
+
+impl WindowRows for () {
+    type Aggregate = Scalar;
+}
+
+impl WindowRows for NonNull {
+    type Aggregate = Scalar;
+}
+
+impl WindowRows for Null {
+    type Aggregate = Scalar;
+}
+
+impl<T, Column> WindowRows for Src<T, Column> {
+    type Aggregate = Scalar;
+}
+
+impl<T> WindowRows for AnyColumn<T> {
+    type Aggregate = Scalar;
+}
+
+impl<S> WindowRows for Aggregated<S> {
+    type Aggregate = Agg;
+}
+
+impl<S: WindowRows> WindowRows for Windowed<S> {
+    type Aggregate = S::Aggregate;
+}
+
+impl<A: WindowRows, B: WindowRows> WindowRows for (A, B) {
+    type Aggregate = <A::Aggregate as AggregateKind>::Or<B::Aggregate>;
+}
+
+impl<A: WindowRows, B: WindowRows> WindowRows for Coalesce<A, B> {
+    type Aggregate = <A::Aggregate as AggregateKind>::Or<B::Aggregate>;
+}
+
+/// A subquery groups its own rows.
+impl<Scope, S> WindowRows for At<Scope, S> {
+    type Aggregate = Scalar;
 }
 
 /// The sources tree of one aggregate call, such as `sum(x)`.
@@ -756,7 +807,7 @@ where
 
 impl<Scope, S, Proof> SourcesIn<Scope, Proof> for Windowed<S>
 where
-    S: SourcesIn<Scope, Proof>,
+    S: SourcesIn<Scope, Proof> + NoWindows,
 {
     type Nullable = S::Nullable;
 }
@@ -778,50 +829,52 @@ where
     type Nullable = NonNull;
 }
 
-/// Turns every [`Src`] leaf of a sources tree into [`AnyColumn`].
+/// Reduces a sources tree to a list of the tables it reads: every [`Src`]
+/// leaf becomes [`AnyColumn`], and nullability, aggregates and window
+/// functions are dropped.
 pub trait WithoutColumns {
-    /// The tree that records only the sources.
-    type Tree;
+    /// The tables of `Self`, followed by the list `Rest`.
+    type Tables<Rest>;
 }
 
 impl WithoutColumns for () {
-    type Tree = ();
+    type Tables<Rest> = Rest;
 }
 
 impl WithoutColumns for NonNull {
-    type Tree = Self;
+    type Tables<Rest> = Rest;
 }
 
 impl WithoutColumns for Null {
-    type Tree = Self;
+    type Tables<Rest> = Rest;
 }
 
 impl<T, Column> WithoutColumns for Src<T, Column> {
-    type Tree = AnyColumn<T>;
+    type Tables<Rest> = (AnyColumn<T>, Rest);
 }
 
 impl<T> WithoutColumns for AnyColumn<T> {
-    type Tree = Self;
+    type Tables<Rest> = (Self, Rest);
 }
 
 impl<A: WithoutColumns, B: WithoutColumns> WithoutColumns for (A, B) {
-    type Tree = (A::Tree, B::Tree);
+    type Tables<Rest> = A::Tables<B::Tables<Rest>>;
 }
 
 impl<A: WithoutColumns, B: WithoutColumns> WithoutColumns for Coalesce<A, B> {
-    type Tree = Coalesce<A::Tree, B::Tree>;
+    type Tables<Rest> = A::Tables<B::Tables<Rest>>;
 }
 
 impl<S: WithoutColumns> WithoutColumns for Aggregated<S> {
-    type Tree = Aggregated<S::Tree>;
+    type Tables<Rest> = S::Tables<Rest>;
 }
 
 impl<S: WithoutColumns> WithoutColumns for Windowed<S> {
-    type Tree = Windowed<S::Tree>;
+    type Tables<Rest> = S::Tables<Rest>;
 }
 
 impl<Scope, S: WithoutColumns> WithoutColumns for At<Scope, S> {
-    type Tree = At<Scope, S::Tree>;
+    type Tables<Rest> = (At<Scope, S::Tables<()>>, Rest);
 }
 
 /// Sources a SELECT reads when it is used as a subquery expression.

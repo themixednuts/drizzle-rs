@@ -5,7 +5,7 @@ error[E0277]: a window function cannot be used here
    |                                                          ^^^^^^^^^^ this query cannot have a window function
    |
    = help: the trait `NoWindows` is not implemented for `Windowed<((), ())>`
-   = note: HAVING and, on PostgreSQL, a query that locks rows cannot use a window function; put it in a derived table
+   = note: HAVING, another window function and, on PostgreSQL, a query that locks rows cannot use a window function; put it in a derived table
    = help: the following other types implement trait `NoWindows`:
              ()
              (A, B)

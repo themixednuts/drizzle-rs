@@ -10,7 +10,7 @@ use drizzle_core::builder::{
     InsertIgnoreSet, InsertInitial, InsertValuesSet, IntoSelectQuery, SelectFromSet,
 };
 use drizzle_core::expr::ExprSources;
-use drizzle_core::scope::SourcesIn;
+use drizzle_core::scope::{RowSources, SourcesIn};
 use drizzle_core::{Cons, Nil, PaginationArg, ToSQL};
 use drizzle_mysql::builder::{
     DeleteLimitSet, DeleteOrderSet, DeleteWhereSet, InsertOnDuplicateKeyUpdateSet, SelectBuilder,
@@ -138,7 +138,7 @@ macro_rules! ordered_change {
             ) -> Attached<'db, 'q, Runner, Schema, $Order, Table>
             where
                 O: ToSQL<'q, MySQLValue<'q>> + ExprSources,
-                O::Sources: SourcesIn<Cons<Table, Nil>, ScopeProof>,
+                O::Sources: RowSources + SourcesIn<Cons<Table, Nil>, ScopeProof>,
             {
                 self.map(|builder| builder.order_by(order))
             }

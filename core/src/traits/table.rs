@@ -146,8 +146,8 @@ pub(crate) fn columns_in<'c>(
 /// What a `with_*` setter of an insert model takes for a column that may be
 /// left out: a value for the column, or an `Option` of one.
 ///
-/// `None` leaves the column to its database default, as if the setter had not
-/// been called. `Via` is inferred ([`Given`] or [`Optional`]).
+/// `None` leaves the column to its database default. It also drops the value a
+/// `DEFAULT_FN` gave the model. `Via` is inferred ([`Given`] or [`Optional`]).
 ///
 /// `Field` is the model's field type, such as `SQLiteInsertValue`.
 #[diagnostic::on_unimplemented(

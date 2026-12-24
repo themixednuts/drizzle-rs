@@ -291,6 +291,34 @@ fn generate_tosql_impl(
             |tail, table| quote!((drizzle::core::Src<#table>, #tail)),
         );
 
+    // A column that two fields read keeps the name of the first.
+    let mut read = std::collections::HashSet::new();
+    let output_names = fields
+        .iter()
+        .filter_map(|field| {
+            let name = field.ident.as_ref()?;
+            let (table, column) = match parse_column_reference(field) {
+                Some(column) => (
+                    extract_table_from_column_ref(&column)?,
+                    column.path.segments.last()?.ident.clone(),
+                ),
+                None => (default_from?.path.clone(), name.clone()),
+            };
+            let key = field_key(&column);
+            if !read.insert((quote!(#table).to_string(), key.to_string())) {
+                return None;
+            }
+            let name = name.unraw().to_string();
+            Some(quote! {
+                impl drizzle::core::FieldOfColumn<
+                    <#table as drizzle::core::scope::NamedColumn<#key>>::Column
+                > for #struct_name {
+                    const FIELD: &'static str = #name;
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+
     let column_specs = fields
         .iter()
         .map(|field| {
@@ -356,6 +384,8 @@ fn generate_tosql_impl(
         impl drizzle::core::IntoSelectTarget for #selector_ident {
             type Marker = drizzle::core::SelectAs<#struct_name>;
         }
+
+        #(#output_names)*
     }
 }
 

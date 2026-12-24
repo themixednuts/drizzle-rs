@@ -177,8 +177,6 @@ pub use relation::{
 #[cfg(any(feature = "tokio-postgres", feature = "postgres-sync"))]
 #[doc(hidden)]
 pub use row::AnyNullProbe;
-#[doc(hidden)]
-pub use row::ProjectionIn;
 pub use row::{
     DecodeSelectedRef, ExprValueType, FromDrizzleRow, GroupByIdentity, GroupedBy, HasSelectModel,
     IntoGroupBy, IntoSelectTarget, JoinedStarRow, LeftLateralSelection, MarkerAggValidFor,
@@ -186,6 +184,8 @@ pub use row::{
     SQLTypeToRust, SelectAs, SelectAsFrom, SelectCols, SelectExpr, SelectStar, SelectTableFields,
     SelectedExpressionList, TableFields, WrapNullable,
 };
+#[doc(hidden)]
+pub use row::{FieldOfColumn, ProjectionIn};
 // With both PostgreSQL drivers enabled, the row conversions take the shared
 // `postgres-types` items from `tokio_postgres`; `postgres` is still a needed
 // dependency for `postgres-sync`-only builds.

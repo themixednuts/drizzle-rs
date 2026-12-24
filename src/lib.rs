@@ -498,7 +498,7 @@ pub mod core {
 
     #[doc(inline)]
     pub use drizzle_core::{
-        AliasKey, ScopeContains, ScopeEntry, SelectTableFields, Src, TableFields,
+        AliasKey, FieldOfColumn, ScopeContains, ScopeEntry, SelectTableFields, Src, TableFields,
     };
 
     /// Bind parameter type mapping trait.

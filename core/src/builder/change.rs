@@ -283,7 +283,7 @@ macro_rules! change_method {
             >
             where
                 Columns: $crate::ToSQL<$a, $V> + $crate::expr::ExprSources + $crate::IntoSelectTarget,
-                Columns::Sources: $crate::scope::SourcesIn<$crate::Cons<T, M>, ScopeProof>,
+                Columns::Sources: $crate::scope::RowSources + $crate::scope::SourcesIn<$crate::Cons<T, M>, ScopeProof>,
                 Columns::Marker: $crate::ResolveRow<T>,
             {
                 $crate::method_body!($mode $B, self.returning(columns), self.sql.append($crate::helpers::returning(columns)))

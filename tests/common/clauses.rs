@@ -4,6 +4,7 @@ macro_rules! shared_clause_suite {
         mod shared_clauses {
             use super::*;
             use drizzle::core::expr::{AliasExt as _, alias, and, count, eq, gt};
+            use drizzle::core::using;
 
             tag!(Totals, "clause_totals");
             tag!(Everyone, "clause_everyone");
@@ -47,9 +48,19 @@ macro_rules! shared_clause_suite {
                 let rows: Vec<(i32, String, i32)> = db
                     .select((users.user_id, users.name, users.team))
                     .from(users)
-                    .order_by(users.user_id)
+                    .order_by(users.name)
                     .all();
-                assert_eq!(rows, [(0, "Bob".to_string(), 8), (5, "Ada".to_string(), 7)]);
+                // SQLite gives an INTEGER primary key the next id, whatever
+                // default it declares.
+                let next = if stringify!($dialect) == "sqlite" {
+                    6
+                } else {
+                    0
+                };
+                assert_eq!(
+                    rows,
+                    [(5, "Ada".to_string(), 7), (next, "Bob".to_string(), 8)]
+                );
             }
 
             /// A CTE is a join source, and an outer join makes its columns
@@ -112,6 +123,64 @@ macro_rules! shared_clause_suite {
                     .all();
                 assert_eq!(rows.len(), 2);
                 assert_eq!(rows[0].name, "Bob");
+            }
+
+            /// `select(())` reads every column of joined CTEs and derived
+            /// tables, also when USING merges the shared column.
+            #[drizzle::test($dialect)]
+            fn a_star_includes_ctes_and_derived_tables(db: &mut TestDb<ClauseSchema>) {
+                let ClauseSchema { users, posts } = schema;
+                db.insert(users)
+                    .value(InsertClauseUser::new("Ada", 4).with_user_id(1))
+                    .execute();
+                db.insert(posts)
+                    .value(InsertClausePost::new(1, "one").with_post_id(9))
+                    .execute();
+                fn check((user, post): &(SelectClauseUser, SelectClausePost)) {
+                    assert_eq!((user.user_id, user.name.as_str(), user.team), (1, "Ada", 4));
+                    assert_eq!((post.post_id, post.user_id), (9, 1));
+                    assert_eq!(post.title, "one");
+                }
+
+                let everyone = db.select(()).from(users).into_cte(Everyone);
+                let rows: Vec<(SelectClausePost, SelectClauseUser)> = db
+                    .with(&everyone)
+                    .select(())
+                    .from(posts)
+                    .join((&everyone, eq(everyone.user_id, posts.user_id)))
+                    .all();
+                let [(post, user)] = <[_; 1]>::try_from(rows).expect("one row");
+                check(&(user, post));
+
+                let rows: Vec<(SelectClauseUser, SelectClausePost)> = db
+                    .with(&everyone)
+                    .select(())
+                    .from(&everyone)
+                    .join((posts, using(posts.user_id)))
+                    .all();
+                check(&rows[0]);
+
+                let derived = db.select(()).from(users).alias(Everyone);
+                let rows: Vec<(SelectClauseUser, SelectClausePost)> = db
+                    .select(())
+                    .from(derived)
+                    .join((posts, using(posts.user_id)))
+                    .all();
+                check(&rows[0]);
+            }
+
+            /// A comment before a subquery keeps the subquery's parentheses.
+            #[drizzle::test($dialect)]
+            fn a_commented_subquery_is_an_operand(db: &mut TestDb<ClauseSchema>) {
+                let ClauseSchema { users, posts } = schema;
+                db.insert(users)
+                    .value(InsertClauseUser::new("Ada", 4).with_user_id(1))
+                    .execute();
+                let qb = drizzle::$dialect::builder::QueryBuilder::new::<ClauseSchema>();
+                let written = qb.select(count(posts.post_id)).from(posts).comment("posts");
+                let rows: Vec<(i32, Option<i64>)> =
+                    db.select((users.user_id, written)).from(users).all();
+                assert_eq!(rows, [(1, Some(0))]);
             }
 
             /// UPDATE and DELETE follow WITH on a handle's builder too.

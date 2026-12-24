@@ -10,7 +10,7 @@ macro_rules! shared_subquery_suite {
             use super::*;
             use crate::common::helpers::sql_shape;
             use drizzle::core::expr::{
-                eq, exists, gt, in_subquery, lt, max, min, not_exists, not_in_subquery,
+                count, eq, exists, gt, in_subquery, lt, max, min, not_exists, not_in_subquery,
             };
 
             #[$table(NAME = "shared_subquery_rows")]
@@ -200,6 +200,100 @@ macro_rules! shared_subquery_suite {
                     .order_by(asc(rows.id))
                     .all();
                 assert_eq!(names(untagged), ["bob", "dana"]);
+            }
+
+            #[drizzle::test($dialect)]
+            fn updates_and_deletes_filter_on_subqueries(db: &mut TestDb<SharedSubquerySchema>) {
+                let SharedSubquerySchema { rows, tags } = schema;
+                db.insert(rows).values(row_seed()).execute();
+                db.insert(tags)
+                    .values([
+                        InsertSharedSubqueryTag::new(1, "vip").with_id(1),
+                        InsertSharedSubqueryTag::new(3, "late").with_id(2),
+                    ])
+                    .execute();
+                let qb = drizzle::$dialect::builder::QueryBuilder::new::<SharedSubquerySchema>();
+                let tagged = |label: &'static str| {
+                    qb.select(tags.row_id)
+                        .from(tags)
+                        .r#where(eq(tags.label, label))
+                };
+
+                db.update(rows)
+                    .set(UpdateSharedSubqueryRow::default().with_name("updated"))
+                    .r#where(in_subquery(rows.id, tagged("vip")))
+                    .execute();
+                // The subquery reads the updated row.
+                let has_tag = qb
+                    .select(tags.id)
+                    .from(tags)
+                    .r#where(eq(tags.row_id, rows.id));
+                db.update(rows)
+                    .set(UpdateSharedSubqueryRow::default().with_score(0))
+                    .r#where(not_exists(has_tag))
+                    .execute();
+                let left: Vec<(i32, String, i32)> = db
+                    .select((rows.id, rows.name, rows.score))
+                    .from(rows)
+                    .order_by(asc(rows.id))
+                    .all();
+                assert_eq!(
+                    left,
+                    [
+                        (1, "updated".into(), 10),
+                        (2, "bob".into(), 0),
+                        (3, "charlie".into(), 30),
+                        (4, "dana".into(), 0),
+                    ]
+                );
+
+                let untagged = qb
+                    .select(tags.id)
+                    .from(tags)
+                    .r#where(eq(tags.row_id, rows.id));
+                db.delete(rows).r#where(not_exists(untagged)).execute();
+                let max_id = qb.select(max(rows.id)).from(rows);
+                db.delete(tags).r#where(eq(tags.row_id, max_id)).execute();
+                let left: Vec<(i32,)> = db.select((tags.row_id,)).from(tags).all();
+                assert_eq!(left, [(1,)]);
+                let left: Vec<(i32,)> =
+                    db.select((rows.id,)).from(rows).order_by(asc(rows.id)).all();
+                assert_eq!(left, [(1,), (3,)]);
+            }
+
+            #[drizzle::test($dialect)]
+            fn a_subquery_can_sort(db: &mut TestDb<SharedSubquerySchema>) {
+                let SharedSubquerySchema { rows, tags } = schema;
+                db.insert(rows).values(row_seed()).execute();
+                db.insert(tags)
+                    .values([
+                        InsertSharedSubqueryTag::new(3, "a").with_id(1),
+                        InsertSharedSubqueryTag::new(3, "b").with_id(2),
+                        InsertSharedSubqueryTag::new(2, "c").with_id(3),
+                    ])
+                    .execute();
+                let qb = drizzle::$dialect::builder::QueryBuilder::new::<SharedSubquerySchema>();
+                let tag_count = || {
+                    qb.select(count(tags.id))
+                        .from(tags)
+                        .r#where(eq(tags.row_id, rows.id))
+                };
+
+                let ids: Vec<(i32,)> = db
+                    .select((rows.id,))
+                    .from(rows)
+                    .order_by((desc(tag_count()), asc(rows.id)))
+                    .all();
+                assert_eq!(ids, [(3,), (2,), (1,), (4,)]);
+                let ids: Vec<(i32,)> = db
+                    .select((rows.id,))
+                    .from(rows)
+                    .order_by((tag_count(), rows.id))
+                    .all();
+                assert_eq!(ids, [(1,), (4,), (2,), (3,)]);
+                let last: Vec<(i32,)> =
+                    db.select((rows.id,)).from(rows).order_by(tag_count()).all();
+                assert_eq!(last[3], (3,));
             }
 
             #[drizzle::test($dialect)]

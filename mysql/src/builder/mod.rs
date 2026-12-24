@@ -14,8 +14,8 @@ pub use drizzle_core::builder::{BuilderInit, CTEInit, ExecutableState};
 macro_rules! mutation_builder_methods {
     (
         $builder:ident,
-        order_by: [$($order:ty),* $(,)?] => $ordered:ty,
-        limit: [$($limit:ty),* $(,)?] => $limited:ty $(,)?
+        order_by: [$($order:ty),+ $(,)?] => $ordered:ty,
+        limit: [$($limit:ty),+ $(,)?] => $limited:ty $(,)?
     ) => {
         $(
             impl<'a, S, T> $builder<'a, S, $order, T> {
@@ -27,15 +27,16 @@ macro_rules! mutation_builder_methods {
                 where
                     O: drizzle_core::ToSQL<'a, crate::values::MySQLValue<'a>>
                         + drizzle_core::expr::ExprSources,
-                    O::Sources: drizzle_core::scope::SourcesIn<
-                        drizzle_core::Cons<T, drizzle_core::Nil>,
-                        ScopeProof,
-                    >,
+                    O::Sources: drizzle_core::scope::RowSources
+                        + drizzle_core::scope::SourcesIn<
+                            drizzle_core::Cons<T, drizzle_core::Nil>,
+                            ScopeProof,
+                        >,
                 {
                     $builder::from_sql(self.sql.append(drizzle_core::helpers::order_by(order.into_sql())))
                 }
             }
-        )*
+        )+
 
         $(
             impl<'a, S, T> $builder<'a, S, $limit, T> {
@@ -47,7 +48,7 @@ macro_rules! mutation_builder_methods {
                     $builder::from_sql(self.sql.append(drizzle_core::helpers::limit(limit)))
                 }
             }
-        )*
+        )+
     };
 }
 

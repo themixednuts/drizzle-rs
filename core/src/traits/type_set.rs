@@ -15,6 +15,8 @@ pub struct Cons<Head, Tail>(PhantomData<(Head, Tail)>);
 pub trait TypeSet {}
 
 impl TypeSet for Nil {}
+/// The sources an UPDATE or DELETE without FROM adds to its table: none.
+impl TypeSet for () {}
 impl<Head, Tail> TypeSet for Cons<Head, Tail> where Tail: TypeSet {}
 
 /// Appends the list `Rhs` to the list `Self`.

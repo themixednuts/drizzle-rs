@@ -18,6 +18,8 @@ help: the return type of this call is `UserAlias<UTag>` due to the type of the a
 note: method defined here
   --> core/src/builder/select.rs
    |
+   |           impl<$($g)*, S, M, G> $B<$($g)*, S, $crate::builder::SelectInitial, (), M, (), G> {
+...
    |               pub fn from<T>(
    |                      ^^^^
    |

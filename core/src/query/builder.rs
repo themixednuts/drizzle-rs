@@ -177,7 +177,8 @@ impl<'a, V: SQLParam, T, Rels, Cols, Ord, Lim>
     ) -> QueryBuilder<'a, V, T, Rels, Cols, Clauses<HasWhere, Ord, Lim>>
     where
         E: crate::expr::Expr<'a, V>,
-        E::Sources: crate::scope::SourcesIn<crate::Cons<T, crate::Nil>, ScopeProof>,
+        E::Sources: crate::scope::RowSources
+            + crate::scope::SourcesIn<crate::Cons<T, crate::Nil>, ScopeProof>,
         E::SQLType: crate::types::BooleanLike,
         V: 'a,
     {
@@ -208,7 +209,8 @@ impl<'a, V: SQLParam, T, Rels, Cols, W, Lim>
     ) -> QueryBuilder<'a, V, T, Rels, Cols, Clauses<W, HasOrderBy, Lim>>
     where
         E: crate::traits::ToSQL<'a, V> + crate::expr::ExprSources,
-        E::Sources: crate::scope::SourcesIn<crate::Cons<T, crate::Nil>, ScopeProof>,
+        E::Sources: crate::scope::NoAggregates
+            + crate::scope::SourcesIn<crate::Cons<T, crate::Nil>, ScopeProof>,
         V: 'a,
     {
         QueryBuilder {

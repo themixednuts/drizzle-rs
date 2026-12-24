@@ -5,7 +5,7 @@ error[E0277]: `users::Id` is read outside of an aggregate but is not in GROUP BY
    |                                                        ^^^ this column must appear in .group_by(...) or be wrapped in an aggregate function
    |
    = help: the trait `drizzle_core::row::group::GroupedColumn<users::Id, _>` is not implemented for `Nil`
-   = note: with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read outside of an aggregate must be in GROUP BY, unless its table is grouped by its primary key (`.group_by(table.pk)`)
+   = note: with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read outside of an aggregate must be in GROUP BY, unless its table is grouped by its primary key (`.group_by(table.pk)`); that needs a key of one column and a table without an alias
 help: `Cons<Head, Tail>` implements trait `drizzle_core::row::group::GroupedColumn<Column, Witness>`
   --> core/src/row/group.rs
    |
@@ -50,7 +50,7 @@ error[E0277]: `Email` is read outside of an aggregate but is not in GROUP BY
    |                                                        ^^^ this column must appear in .group_by(...) or be wrapped in an aggregate function
    |
    = help: the trait `drizzle_core::row::group::GroupedColumn<Email, _>` is not implemented for `Nil`
-   = note: with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read outside of an aggregate must be in GROUP BY, unless its table is grouped by its primary key (`.group_by(table.pk)`)
+   = note: with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read outside of an aggregate must be in GROUP BY, unless its table is grouped by its primary key (`.group_by(table.pk)`); that needs a key of one column and a table without an alias
 help: `Cons<Head, Tail>` implements trait `drizzle_core::row::group::GroupedColumn<Column, Witness>`
   --> core/src/row/group.rs
    |

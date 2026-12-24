@@ -17,5 +17,5 @@ help: `Cons<Head, Tail>` implements trait `ListContains<T, Witness>`
    | |     Tail: ListContains<T, Witness>
    | |__________________________________^ `ListContains<T, ScopeThere<Witness>>`
    = note: required for `Cons<Name, Nil>` to implement `ListContains<users::Id, ScopeThere<_>>`
-   = note: required for `users::Id` to implement `drizzle_core::order::OutputColumn<Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), ((), At<Cons<Posts, Nil>, (Src<Posts, posts::Title>, ())>))>, Users, drizzle_core::order::Selected<ScopeThere<_>>>`
-   = note: required for `users::Id` to implement `drizzle_core::order::OrderTerms<'_, SQLiteValue<'_>, drizzle_core::order::ByOutputs, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), ((), At<Cons<Posts, Nil>, (Src<Posts, posts::Title>, ())>))>, Users, drizzle_core::order::OutputTerm<drizzle_core::order::Selected<ScopeThere<_>>>>`
+   = note: required for `users::Id` to implement `drizzle_core::order::OutputColumn<Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), ((), At<Cons<Posts, Nil>, (Src<Posts, posts::Title>, ())>))>, drizzle_core::order::Selected<ScopeThere<_>>>`
+   = note: required for `users::Id` to implement `drizzle_core::order::OrderTerms<'_, SQLiteValue<'_>, drizzle_core::order::ByOutputs, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), ((), At<Cons<Posts, Nil>, (Src<Posts, posts::Title>, ())>))>, drizzle_core::order::OutputTerm<drizzle_core::order::Selected<ScopeThere<_>>>>`

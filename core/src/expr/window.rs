@@ -44,9 +44,9 @@ use crate::sql::{SQL, Token};
 use crate::traits::{SQLParam, ToSQL};
 use crate::types::{BooleanLike, Compatible, DataType};
 
-use super::{Agg, Expr, ExprSources, NonNull, Null, Nullability, SQLExpr, Scalar};
+use super::{Agg, Expr, ExprSources, NonNull, Null, Nullability, SQLExpr};
 use crate::dialect::DialectTypes;
-use crate::scope::{AggregateCall, Aggregated, RowSources, ScopeOnly, Windowed};
+use crate::scope::{AggregateCall, Aggregated, RowSources, ScopeOnly, WindowRows, Windowed};
 
 impl DialectSupports<feature::AggregateFilter> for crate::SQLiteDialect {}
 impl DialectSupports<feature::AggregateFilter> for crate::PostgresDialect {}
@@ -264,8 +264,10 @@ where
 {
     /// Turns this aggregate into a window function (`agg OVER (...)`).
     ///
-    /// The result keeps the SQL type and nullability but is scalar, so it can
-    /// be selected next to plain columns.
+    /// The result keeps the SQL type and nullability but has a value for each
+    /// row, so it can be selected next to plain columns. A window function
+    /// over an aggregate, such as `sum(count(x)).over(...)`, runs over the
+    /// groups of the query.
     ///
     /// # Examples
     ///
@@ -291,7 +293,17 @@ where
     pub fn over<W>(
         self,
         spec: WindowSpec<'a, V, W>,
-    ) -> SQLExpr<'a, V, T, N, Scalar, Windowed<(S::Arguments, W)>> {
+    ) -> SQLExpr<
+        'a,
+        V,
+        T,
+        N,
+        <(S::Arguments, W) as WindowRows>::Aggregate,
+        Windowed<(S::Arguments, W)>,
+    >
+    where
+        (S::Arguments, W): WindowRows,
+    {
         let sql = self
             .into_sql()
             .push(Token::OVER)
@@ -393,10 +405,14 @@ where
     }
 
     /// Adds the window clause, producing a scalar expression (`fn OVER (...)`).
+    #[allow(clippy::type_complexity)]
     pub fn over<W>(
         self,
         spec: WindowSpec<'a, V, W>,
-    ) -> SQLExpr<'a, V, T, N, Scalar, Windowed<(S, W)>> {
+    ) -> SQLExpr<'a, V, T, N, <(S, W) as WindowRows>::Aggregate, Windowed<(S, W)>>
+    where
+        (S, W): WindowRows,
+    {
         let sql = self
             .sql
             .push(Token::OVER)

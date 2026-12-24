@@ -16,6 +16,8 @@ help: the return type of this call is `drizzle::sqlite::pragma::Synchronous` due
 note: method defined here
  --> sqlite/src/pragma/setting.rs
   |
+  | impl<T: PragmaValue, Scope> Setting<T, Scope> {
+...
   |     pub fn set(self, value: T) -> SetSetting<T, Scope> {
   |            ^^^
 
@@ -37,6 +39,8 @@ help: the return type of this call is `{integer}` due to the type of the argumen
 note: method defined here
  --> sqlite/src/pragma/setting.rs
   |
+  | impl<T: PragmaValue, Scope> Setting<T, Scope> {
+...
   |     pub fn set(self, value: T) -> SetSetting<T, Scope> {
   |            ^^^
 

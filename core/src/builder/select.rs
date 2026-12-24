@@ -7,7 +7,7 @@
 //! so a rule is stated once.
 
 use crate::row::{DistinctRows, GroupedBy, SelectionRows, ZeroOrMore};
-use crate::scope::{AnyColumn, NoWindows, ScopeEntry, Scoped, SelectSources};
+use crate::scope::{AnyColumn, At, NoWindows, ScopeEntry, Scoped, SelectSources};
 use crate::traits::SQLParam;
 use crate::{MySQLDialect, PostgresDialect, SQL, SQLTableInfo, Token};
 
@@ -110,6 +110,26 @@ impl<M, Scope, Used> LockableRows<PostgresDialect, Scoped<M, Scope, Used>> for (
 where
     Scoped<M, Scope, Used>: SelectionRows<Rows: RowPerTableRow>,
     M: SelectSources<Sources: NoWindows>,
+    Used: ClausesWithoutWindows,
+{
+}
+
+/// The clauses recorded in `Self`, the `Used` of a [`Scoped`] marker, have no
+/// window function.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "a query that sorts by a window function cannot lock rows",
+    label = "PostgreSQL does not allow a locking clause here",
+    note = "lock the rows in a query of their own, or in a derived table"
+)]
+pub trait ClausesWithoutWindows {}
+
+impl ClausesWithoutWindows for () {}
+
+impl<Clauses, Scope, S> ClausesWithoutWindows for (Clauses, At<Scope, S>)
+where
+    Clauses: ClausesWithoutWindows,
+    S: NoWindows,
 {
 }
 
@@ -281,6 +301,7 @@ macro_rules! builder_method {
             where
                 M: $crate::HasScope,
                 Gr: $crate::IntoGroupBy<$a, $V>,
+                Gr::Sources: $crate::scope::RowSources,
             {
                 $crate::method_body!($mode $B, self.group_by(columns), self.sql.append($crate::helpers::group_by_expr(columns)))
             }
@@ -356,7 +377,7 @@ macro_rules! builder_method {
             >
             where
                 M: $crate::HasScope + $crate::row::ClauseGrouped<G, O::Sources, GroupProof>,
-                O: $crate::order::OrderTerms<$a, $V, State::By, M, T, Proof>,
+                O: $crate::order::OrderTerms<$a, $V, State::By, M, Proof>,
             {
                 $crate::method_body!($mode $B, self.order_by(order), self.sql.append($crate::helpers::order_by(order.into_order_sql())))
             }

@@ -122,9 +122,3 @@ impl<'a, S, T: MySQLTable<'a>> InsertBuilder<'a, S, InsertValuesSet, T> {
         InsertBuilder::from_sql(self.sql.append(update).append(values.into_sql()))
     }
 }
-
-mutation_builder_methods!(
-    InsertBuilder,
-    order_by: [] => InsertValuesSet,
-    limit: [] => InsertValuesSet,
-);

@@ -7,7 +7,7 @@ error[E0277]: an aggregate or a window function cannot be used here
    |          required by a bound introduced by this call
    |
    = help: the trait `RowSources` is not implemented for `Aggregated<Src<Posts, UserId>>`
-   = note: WHERE, ON, FILTER and an aggregate's argument look at one row at a time
+   = note: WHERE, ON, GROUP BY, FILTER, RETURNING and an aggregate's argument look at one row at a time
    = note: filter groups with `.having(...)`; for a window function, filter a derived table
    = help: the following other types implement trait `RowSources`:
              ()

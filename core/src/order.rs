@@ -3,10 +3,10 @@
 use crate::derived::ProjectionOutput;
 use crate::expr::ExprSources;
 use crate::prelude::Vec;
-use crate::row::{SelectCols, SelectStar, SelectedExpressionList};
-use crate::scope::{ListContains, Scoped, SourceColumns, WithoutColumns};
+use crate::row::{FieldOfColumn, SelectAs, SelectCols, SelectStar, SelectedExpressionList};
+use crate::scope::{ListContains, ScopeHere, ScopeThere, Scoped, SourceColumns, WithoutColumns};
 use crate::traits::{ColumnOf, SQLParam};
-use crate::{SQL, ToSQL, Token};
+use crate::{Cons, SQL, ToSQL, Token};
 use core::marker::PhantomData;
 
 /// Sort direction of an `ORDER BY` term.
@@ -44,11 +44,12 @@ pub struct OrderExpr<T> {
 }
 
 impl<T> OrderExpr<T> {
-    /// Forgets which column the term sorts by. The type still records the
-    /// tables it reads.
+    /// Forgets which column the term sorts by, and whether it aggregates. The
+    /// type still records the tables it reads.
     ///
     /// Erased terms over one table have the same type, so they fit in a `Vec`
-    /// or the branches of an `if`.
+    /// or the branches of an `if`: `desc(sum(users.age)).erased()` next to
+    /// `asc(users.name).erased()`. The GROUP BY checks skip them.
     ///
     /// # Examples
     ///
@@ -78,7 +79,7 @@ impl<T> OrderExpr<T> {
     /// );
     /// ```
     #[must_use]
-    pub fn erased<'a, V>(self) -> Ordered<'a, V, <T::Sources as WithoutColumns>::Tree>
+    pub fn erased<'a, V>(self) -> Ordered<'a, V, <T::Sources as WithoutColumns>::Tables<()>>
     where
         V: SQLParam + 'a,
         T: ToSQL<'a, V> + ExprSources<Sources: WithoutColumns>,
@@ -96,11 +97,17 @@ where
     T: ToSQL<'a, V>,
 {
     fn to_sql(&self) -> SQL<'a, V> {
-        self.value.to_sql().append(&self.direction)
+        self.value
+            .to_sql()
+            .parens_if_subquery()
+            .append(&self.direction)
     }
 
     fn into_sql(self) -> SQL<'a, V> {
-        self.value.into_sql().append(&self.direction)
+        self.value
+            .into_sql()
+            .parens_if_subquery()
+            .append(&self.direction)
     }
 }
 
@@ -295,7 +302,7 @@ pub struct ByRows;
 pub struct ByOutputs;
 
 /// The terms of an ORDER BY clause, for a query ordered `By` ([`ByRows`] or
-/// [`ByOutputs`]) that has the select marker `Marker` and last joined `Table`.
+/// [`ByOutputs`]) that has the select marker `Marker`.
 ///
 /// `Proof` is a witness type the compiler infers.
 #[doc(hidden)]
@@ -306,7 +313,7 @@ pub struct ByOutputs;
             `output_alias(\"name\")` for an output with an alias; use `asc(..)`, `desc(..)` or a \
             tuple of them; raw SQL is not checked"
 )]
-pub trait OrderTerms<'a, V: SQLParam, By, Marker, Table, Proof> {
+pub trait OrderTerms<'a, V: SQLParam, By, Marker, Proof> {
     /// The sources the terms read, which must be in the query's scope.
     type Sources;
 
@@ -314,7 +321,7 @@ pub trait OrderTerms<'a, V: SQLParam, By, Marker, Table, Proof> {
     fn into_order_sql(self) -> SQL<'a, V>;
 }
 
-impl<'a, V, Terms, Marker, Table> OrderTerms<'a, V, ByRows, Marker, Table, ()> for Terms
+impl<'a, V, Terms, Marker> OrderTerms<'a, V, ByRows, Marker, ()> for Terms
 where
     V: SQLParam,
     Terms: ToSQL<'a, V> + ExprSources,
@@ -322,7 +329,7 @@ where
     type Sources = Terms::Sources;
 
     fn into_order_sql(self) -> SQL<'a, V> {
-        self.into_sql()
+        self.into_sql().parens_if_subquery()
     }
 }
 
@@ -350,11 +357,11 @@ pub struct Unchecked<Direction>(PhantomData<Direction>);
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Each<Proofs>(PhantomData<Proofs>);
 
-impl<'a, V, Column, Marker, Table, Proof>
-    OrderTerms<'a, V, ByOutputs, Marker, Table, OutputTerm<Proof>> for Column
+impl<'a, V, Column, Marker, Proof> OrderTerms<'a, V, ByOutputs, Marker, OutputTerm<Proof>>
+    for Column
 where
     V: SQLParam,
-    Column: OutputColumn<Marker, Table, Proof>,
+    Column: OutputColumn<Marker, Proof>,
 {
     type Sources = ();
 
@@ -363,11 +370,11 @@ where
     }
 }
 
-impl<'a, V, Column, Marker, Table, Proof>
-    OrderTerms<'a, V, ByOutputs, Marker, Table, Directed<Proof>> for OrderExpr<Column>
+impl<'a, V, Column, Marker, Proof> OrderTerms<'a, V, ByOutputs, Marker, Directed<Proof>>
+    for OrderExpr<Column>
 where
     V: SQLParam + 'a,
-    Column: OutputColumn<Marker, Table, Proof>,
+    Column: OutputColumn<Marker, Proof>,
 {
     type Sources = ();
 
@@ -376,9 +383,7 @@ where
     }
 }
 
-impl<'a, V: SQLParam, Marker, Table> OrderTerms<'a, V, ByOutputs, Marker, Table, Unchecked<()>>
-    for SQL<'a, V>
-{
+impl<'a, V: SQLParam, Marker> OrderTerms<'a, V, ByOutputs, Marker, Unchecked<()>> for SQL<'a, V> {
     type Sources = ();
 
     fn into_order_sql(self) -> Self {
@@ -386,7 +391,7 @@ impl<'a, V: SQLParam, Marker, Table> OrderTerms<'a, V, ByOutputs, Marker, Table,
     }
 }
 
-impl<'a, V, Marker, Table> OrderTerms<'a, V, ByOutputs, Marker, Table, Unchecked<OrderBy>>
+impl<'a, V, Marker> OrderTerms<'a, V, ByOutputs, Marker, Unchecked<OrderBy>>
     for OrderExpr<SQL<'a, V>>
 where
     V: SQLParam + 'a,
@@ -398,11 +403,11 @@ where
     }
 }
 
-impl<'a, V, Term, Marker, Table, Proof, const N: usize>
-    OrderTerms<'a, V, ByOutputs, Marker, Table, Each<Proof>> for [Term; N]
+impl<'a, V, Term, Marker, Proof, const N: usize> OrderTerms<'a, V, ByOutputs, Marker, Each<Proof>>
+    for [Term; N]
 where
     V: SQLParam,
-    Term: OrderTerms<'a, V, ByOutputs, Marker, Table, Proof>,
+    Term: OrderTerms<'a, V, ByOutputs, Marker, Proof>,
 {
     type Sources = ();
 
@@ -411,11 +416,10 @@ where
     }
 }
 
-impl<'a, V, Term, Marker, Table, Proof> OrderTerms<'a, V, ByOutputs, Marker, Table, Each<Proof>>
-    for Vec<Term>
+impl<'a, V, Term, Marker, Proof> OrderTerms<'a, V, ByOutputs, Marker, Each<Proof>> for Vec<Term>
 where
     V: SQLParam,
-    Term: OrderTerms<'a, V, ByOutputs, Marker, Table, Proof>,
+    Term: OrderTerms<'a, V, ByOutputs, Marker, Proof>,
 {
     type Sources = ();
 
@@ -426,11 +430,11 @@ where
 
 macro_rules! impl_output_order_tuple {
     ($($term:ident $proof:ident $index:tt),+) => {
-        impl<'a, V, Marker, Table, $($term, $proof),+>
-            OrderTerms<'a, V, ByOutputs, Marker, Table, Each<($($proof,)+)>> for ($($term,)+)
+        impl<'a, V, Marker, $($term, $proof),+>
+            OrderTerms<'a, V, ByOutputs, Marker, Each<($($proof,)+)>> for ($($term,)+)
         where
             V: SQLParam,
-            $($term: OrderTerms<'a, V, ByOutputs, Marker, Table, $proof>,)+
+            $($term: OrderTerms<'a, V, ByOutputs, Marker, $proof>,)+
         {
             type Sources = ();
 
@@ -451,8 +455,7 @@ impl_output_order_tuple!(A PA 0, B PB 1, C PC 2, D PD 3, E PE 4, F PF 5, G PG 6)
 impl_output_order_tuple!(A PA 0, B PB 1, C PC 2, D PD 3, E PE 4, F PF 5, G PG 6, H PH 7);
 
 /// An output column of a compound query whose first SELECT has the select
-/// marker `Marker` and last joined `Table`: a column it selects, or an
-/// [`output_alias`].
+/// marker `Marker`: a column it selects, or an [`output_alias`].
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "this query does not select `{Self}`",
@@ -460,12 +463,12 @@ impl_output_order_tuple!(A PA 0, B PB 1, C PC 2, D PD 3, E PE 4, F PF 5, G PG 6,
     note = "after a set operation (UNION, INTERSECT, EXCEPT), only output columns can be used in \
             ORDER BY; for an output with an alias, use `output_alias(\"name\")`"
 )]
-pub trait OutputColumn<Marker, Table, Proof> {
+pub trait OutputColumn<Marker, Proof> {
     /// The output's name.
     fn name(&self) -> &'static str;
 }
 
-impl<Marker, Table> OutputColumn<Marker, Table, ()> for OutputAlias {
+impl<Marker> OutputColumn<Marker, ()> for OutputAlias {
     fn name(&self) -> &'static str {
         self.0
     }
@@ -476,8 +479,8 @@ impl<Marker, Table> OutputColumn<Marker, Table, ()> for OutputAlias {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Selected<Proof>(PhantomData<Proof>);
 
-impl<Column, Cols, Scope, Used, Table, Proof>
-    OutputColumn<Scoped<SelectCols<Cols>, Scope, Used>, Table, Selected<Proof>> for Column
+impl<Column, Cols, Scope, Used, Proof>
+    OutputColumn<Scoped<SelectCols<Cols>, Scope, Used>, Selected<Proof>> for Column
 where
     Column: ProjectionOutput,
     Cols: SelectedExpressionList,
@@ -488,13 +491,39 @@ where
     }
 }
 
-impl<Column, Scope, Used, Table> OutputColumn<Scoped<SelectStar, Scope, Used>, Table, Selected<()>>
+impl<Column, Scope, Used, Proof> OutputColumn<Scoped<SelectStar, Scope, Used>, Selected<Proof>>
     for Column
 where
-    Column: ProjectionOutput + ColumnOf<Table::Owner>,
-    Table: SourceColumns,
+    Column: ProjectionOutput,
+    Scope: HasColumn<Column, Proof>,
 {
     fn name(&self) -> &'static str {
         Column::output_name()
     }
+}
+
+/// A `FromRow` selector names each output after the field it fills.
+impl<Column, R, Scope, Used> OutputColumn<Scoped<SelectAs<R>, Scope, Used>, Selected<()>> for Column
+where
+    R: FieldOfColumn<Column>,
+{
+    fn name(&self) -> &'static str {
+        R::FIELD
+    }
+}
+
+/// A source in the scope `Self` has the column `Column`, as `Proof` shows.
+#[doc(hidden)]
+pub trait HasColumn<Column, Proof> {}
+
+impl<Source, Rest, Column> HasColumn<Column, ScopeHere> for Cons<Source, Rest>
+where
+    Source: SourceColumns,
+    Column: ColumnOf<Source::Owner>,
+{
+}
+
+impl<Source, Rest, Column, Proof> HasColumn<Column, ScopeThere<Proof>> for Cons<Source, Rest> where
+    Rest: HasColumn<Column, Proof>
+{
 }

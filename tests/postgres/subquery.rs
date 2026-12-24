@@ -62,7 +62,7 @@ fn test_with_subquery_parenthesization(db: &mut TestDb<SimpleSchema>) {
         .from(&filtered_ids);
     let func_sql = db.select(avg(with_subquery)).from(simple).to_sql().sql();
     assert!(
-        func_sql.contains(r#"AVG((WITH "filtered_ids" AS"#),
+        func_sql.contains(r#"AVG(CAST((WITH "filtered_ids" AS"#),
         "sql: {func_sql}"
     );
 }
