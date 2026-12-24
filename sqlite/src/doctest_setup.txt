@@ -1,0 +1,47 @@
+# mod drizzle {
+#     pub mod core { pub use drizzle_core::*; }
+#     pub mod error { pub use drizzle_core::error::*; }
+#     pub mod types { pub use drizzle_types::*; }
+#     pub mod migrations { pub use drizzle_migrations::*; }
+#     pub use drizzle_types::Dialect;
+#     pub use drizzle_types as ddl;
+#     pub mod sqlite {
+#         pub use drizzle_sqlite::*;
+#         #[cfg(feature = "rusqlite")]
+#         pub mod rusqlite { pub use ::rusqlite::{Error, Result, Row, types}; }
+#         #[cfg(feature = "libsql")]
+#         pub mod libsql { pub use ::libsql::{Row, Value}; }
+#         #[cfg(feature = "turso")]
+#         pub mod turso { pub use ::turso::{Error, IntoValue, Result, Row, Value}; }
+#         pub mod prelude {
+#             pub use drizzle_macros::{SQLiteTable, SQLiteSchema};
+#             pub use drizzle_sqlite::{*, attrs::*};
+#             pub use drizzle_core::*;
+#         }
+#     }
+# }
+# use drizzle::sqlite::prelude::*;
+# use drizzle::sqlite::builder::QueryBuilder;
+# #[SQLiteTable(name = "users")]
+# struct User {
+#     #[column(primary)]
+#     id: i32,
+#     name: String,
+#     #[column(unique)]
+#     email: Option<String>,
+# }
+# #[SQLiteTable(name = "posts")]
+# struct Post {
+#     #[column(primary)]
+#     id: i32,
+#     #[column(references = User::id)]
+#     author_id: i32,
+#     title: String,
+# }
+# #[derive(SQLiteSchema)]
+# struct Schema {
+#     user: User,
+#     post: Post,
+# }
+# let db = QueryBuilder::new::<Schema>();
+# let Schema { user, post } = Schema::new();

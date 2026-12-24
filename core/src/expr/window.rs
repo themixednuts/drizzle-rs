@@ -27,7 +27,7 @@
 //! let running_total = sum(users.score).over(window().order_by(asc(users.id)));
 //! assert_eq!(
 //!     running_total.sql(),
-//!     r#"SUM ("users"."score") OVER (ORDER BY "users"."id" ASC)"#
+//!     r#"SUM("users"."score") OVER (ORDER BY "users"."id" ASC)"#
 //! );
 //!
 //! let position = row_number().over(window().partition_by([users.name]).order_by(desc(users.age)));
@@ -118,7 +118,7 @@ impl FrameBound {
 /// let total = sum(users.score).over(spec);
 /// assert_eq!(
 ///     total.sql(),
-///     r#"SUM ("users"."score") OVER (PARTITION BY "users"."name" ORDER BY "users"."created_at" ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)"#
+///     r#"SUM("users"."score") OVER (PARTITION BY "users"."name" ORDER BY "users"."created_at" ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)"#
 /// );
 /// ```
 #[derive(Debug, Clone)]
@@ -283,7 +283,7 @@ where
     /// let per_name = sum(users.score).over(window().partition_by([users.name]));
     /// assert_eq!(
     ///     per_name.sql(),
-    ///     r#"SUM ("users"."score") OVER (PARTITION BY "users"."name")"#
+    ///     r#"SUM("users"."score") OVER (PARTITION BY "users"."name")"#
     /// );
     /// ```
     pub fn over<W>(self, spec: WindowSpec<'a, V, W>) -> SQLExpr<'a, V, T, N, Scalar, (S, W)> {
@@ -318,7 +318,7 @@ where
     /// let adults = count(users.id).filter(gt(users.age, 18));
     /// assert_eq!(
     ///     adults.sql(),
-    ///     r#"COUNT ("users"."id") FILTER (WHERE "users"."age" > ?)"#
+    ///     r#"COUNT("users"."id") FILTER (WHERE "users"."age" > ?)"#
     /// );
     /// ```
     #[allow(clippy::type_complexity)]
@@ -514,7 +514,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let n = ntile(4).over(window().order_by(asc(users.age)));
-/// assert_eq!(n.sql(), r#"NTILE (4) OVER (ORDER BY "users"."age" ASC)"#);
+/// assert_eq!(n.sql(), r#"NTILE(4) OVER (ORDER BY "users"."age" ASC)"#);
 /// ```
 #[must_use]
 pub fn ntile<'a, V>(
@@ -609,7 +609,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let n = lag(users.name).over(window().order_by(asc(users.age)));
-/// assert_eq!(n.sql(), r#"LAG ("users"."name") OVER (ORDER BY "users"."age" ASC)"#);
+/// assert_eq!(n.sql(), r#"LAG("users"."name") OVER (ORDER BY "users"."age" ASC)"#);
 /// ```
 pub fn lag<'a, V, E>(expr: E) -> WindowFnExpr<'a, V, E::SQLType, Null, E::Sources>
 where
@@ -640,7 +640,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let n = lag_with_default(users.name, 2, "none").over(window().order_by(asc(users.age)));
-/// assert_eq!(n.sql(), r#"LAG ("users"."name", 2, ?) OVER (ORDER BY "users"."age" ASC)"#);
+/// assert_eq!(n.sql(), r#"LAG("users"."name", 2, ?) OVER (ORDER BY "users"."age" ASC)"#);
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn lag_with_default<'a, V, E, D>(
@@ -691,7 +691,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let n = lead(users.name).over(window().order_by(asc(users.age)));
-/// assert_eq!(n.sql(), r#"LEAD ("users"."name") OVER (ORDER BY "users"."age" ASC)"#);
+/// assert_eq!(n.sql(), r#"LEAD("users"."name") OVER (ORDER BY "users"."age" ASC)"#);
 /// ```
 pub fn lead<'a, V, E>(expr: E) -> WindowFnExpr<'a, V, E::SQLType, Null, E::Sources>
 where
@@ -722,7 +722,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let n = lead_with_default(users.name, 1, "none").over(window().order_by(asc(users.age)));
-/// assert_eq!(n.sql(), r#"LEAD ("users"."name", 1, ?) OVER (ORDER BY "users"."age" ASC)"#);
+/// assert_eq!(n.sql(), r#"LEAD("users"."name", 1, ?) OVER (ORDER BY "users"."age" ASC)"#);
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn lead_with_default<'a, V, E, D>(
@@ -772,7 +772,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let n = first_value(users.name).over(window().order_by(asc(users.age)));
-/// assert_eq!(n.sql(), r#"FIRST_VALUE ("users"."name") OVER (ORDER BY "users"."age" ASC)"#);
+/// assert_eq!(n.sql(), r#"FIRST_VALUE("users"."name") OVER (ORDER BY "users"."age" ASC)"#);
 /// ```
 pub fn first_value<'a, V, E>(expr: E) -> WindowFnExpr<'a, V, E::SQLType, Null, E::Sources>
 where
@@ -804,7 +804,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let n = last_value(users.name).over(window().order_by(asc(users.age)));
-/// assert_eq!(n.sql(), r#"LAST_VALUE ("users"."name") OVER (ORDER BY "users"."age" ASC)"#);
+/// assert_eq!(n.sql(), r#"LAST_VALUE("users"."name") OVER (ORDER BY "users"."age" ASC)"#);
 /// ```
 pub fn last_value<'a, V, E>(expr: E) -> WindowFnExpr<'a, V, E::SQLType, Null, E::Sources>
 where
@@ -835,7 +835,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let n = nth_value(users.name, 2).over(window().order_by(asc(users.age)));
-/// assert_eq!(n.sql(), r#"NTH_VALUE ("users"."name", 2) OVER (ORDER BY "users"."age" ASC)"#);
+/// assert_eq!(n.sql(), r#"NTH_VALUE("users"."name", 2) OVER (ORDER BY "users"."age" ASC)"#);
 /// ```
 pub fn nth_value<'a, V, E>(expr: E, n: usize) -> WindowFnExpr<'a, V, E::SQLType, Null, E::Sources>
 where

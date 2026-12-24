@@ -119,7 +119,7 @@ mod tests {
     #[test]
     fn binds_json_text_through_the_json_function() {
         let sql = Json(Payload { name: "a".into() }).to_sql();
-        assert_eq!(sql.sql(), "json (?)");
+        assert_eq!(sql.sql(), "json(?)");
         let params: Vec<_> = sql.params().collect();
         assert_eq!(params, [&SQLiteValue::Text(r#"{"name":"a"}"#.into())]);
     }

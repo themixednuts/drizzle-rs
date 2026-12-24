@@ -198,7 +198,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _multi_sort: Vec<SelectUsers> = db
         .select(())
         .from(users)
-        .order_by([asc(users.name), desc(users.age)])
+        .order_by((asc(users.name), desc(users.age)))
         .all()?;
 
     // -------- Querying > Group By --------

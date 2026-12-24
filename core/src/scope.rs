@@ -187,18 +187,24 @@ pub trait SourceColumns {
     /// The columns as a `Cons` list. Empty for raw SQL, whose columns are not
     /// known.
     type Columns;
+    /// The type the columns are [`ColumnOf`](crate::traits::ColumnOf): the
+    /// table itself, unless the source is a named query.
+    type Owner;
 }
 
 impl<T: SourceColumns + ?Sized> SourceColumns for &T {
     type Columns = T::Columns;
+    type Owner = T::Owner;
 }
 
 impl<V: crate::SQLParam> SourceColumns for crate::SQL<'_, V> {
     type Columns = Nil;
+    type Owner = Self;
 }
 
 impl<T: SourceColumns> SourceColumns for OuterJoined<T> {
     type Columns = T::Columns;
+    type Owner = T::Owner;
 }
 
 /// The column declared by the field whose name hashes to `FIELD`.
@@ -471,6 +477,21 @@ where
     Rest: FindTable<Table>,
 {
     type Nullable = Rest::Nullable;
+}
+
+/// Ends a scope that is itself inside a query not yet known: a derived table
+/// or CTE is named before the query that reads it is written.
+///
+/// A table or view that is not in the inner scope belongs to that outer
+/// query, whose joins may make it NULL.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OuterQuery;
+
+impl crate::TypeSet for OuterQuery {}
+
+impl<Table> FindTable<Table> for OuterQuery {
+    type Nullable = Null;
 }
 
 /// Whether a list of sources contains the source with key `Self`: `Out` is
@@ -769,6 +790,12 @@ pub type Arg<N, S> = (N, S);
 /// Used for column lists (GROUP BY keys, INSERT target columns), where the
 /// elements are compared by type rather than by scope key. `Witness` is a
 /// proof type the compiler infers ([`ScopeHere`] / [`ScopeThere`]).
+#[diagnostic::on_unimplemented(
+    message = "the column `{T}` is missing from the query's column list",
+    label = "needs `{T}` in the column list",
+    note = "after a set operation, ORDER BY takes only columns the first query selects",
+    note = "an INSERT ... SELECT must fill every column that has no default"
+)]
 pub trait ListContains<T, Witness> {}
 
 impl<Head, Tail> ListContains<Head, ScopeHere> for Cons<Head, Tail> {}

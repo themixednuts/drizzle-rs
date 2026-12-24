@@ -4,7 +4,7 @@ use super::PostgresValue;
 use crate::prelude::*;
 use core::marker::PhantomData;
 use drizzle_core::{
-    ToSQL, TypedPlaceholder, param::Param, placeholder::Placeholder, sql::SQL, sql::SQLChunk,
+    TypedPlaceholder, param::Param, placeholder::Placeholder, sql::SQL, sql::SQLChunk,
     traits::SQLParam,
 };
 
@@ -125,18 +125,6 @@ impl<'a, M: drizzle_core::types::DataType, N: drizzle_core::expr::Nullability, T
 {
     fn from(typed: TypedPlaceholder<M, N>) -> Self {
         Placeholder::from(typed).into()
-    }
-}
-
-// Option conversion
-impl<'a, T> From<Option<T>> for PostgresInsertValue<'a, PostgresValue<'a>, T>
-where
-    T: ToSQL<'a, PostgresValue<'a>>,
-{
-    fn from(value: Option<T>) -> Self {
-        value.map_or(PostgresInsertValue::Omit, |v| {
-            PostgresInsertValue::Value(ValueWrapper::<PostgresValue<'a>, T>::new(v.to_sql()))
-        })
     }
 }
 

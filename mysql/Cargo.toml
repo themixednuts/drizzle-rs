@@ -30,6 +30,14 @@ compact_str = { workspace = true, optional = true }
 mysql_common = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
 
+[dev-dependencies]
+# Path-only, so Cargo omits it from the published manifest: only this crate's
+# tests expand the macros.
+drizzle-macros = { path = "../procmacros", features = ["mysql"] }
+drizzle-types = { workspace = true }
+drizzle-migrations = { workspace = true }
+const_format = { workspace = true }
+
 [features]
 default = ["std"]
 std = ["drizzle-core/std", "drizzle-types/std", "compact_str?/std"]

@@ -1,9 +1,13 @@
+mod change;
 pub mod conflict;
 pub mod insert_select;
+mod select;
 pub mod states;
 
+pub use change::*;
 pub use conflict::*;
 pub use insert_select::*;
+pub use select::*;
 pub use states::*;
 
 /// Builder states whose query is complete and can be executed.
@@ -31,21 +35,18 @@ pub trait ExecutableState {
 #[derive(Debug, Clone)]
 pub struct BuilderInit;
 
-impl ExecutableState for BuilderInit {
-    type Rows<R: crate::row::RowCount> = crate::row::ZeroOrMore;
-}
+/// The state of a query builder after `.with(...)`: the next call adds another
+/// common table expression or starts the statement that uses them.
+#[derive(Debug, Clone)]
+pub struct CTEInit;
 
 // =============================================================================
 // Capability marker traits for typestate method gating
 // =============================================================================
 // These allow a single generic impl block per method instead of duplicating
-// across every state that supports it.
-//
-// Used directly by the inner `SelectBuilder` impls in driver crates.
-// Wrapper builders (`DrizzleBuilder`, `TransactionBuilder`) use a declarative
-// macro to stamp out per-state impls instead, because Rust's inherent impl
-// overlap rules prevent trait-gated generics when other builder types
-// (insert/update/delete) define methods with the same name.
+// across every state that supports it. The impls also name the crate-local
+// `SelectState` (see `state_traits!`), so they do not overlap with
+// INSERT, UPDATE and DELETE methods of the same name.
 
 /// Clause markers for [`ClauseAllowed`].
 ///
@@ -62,27 +63,20 @@ pub mod clause {
     /// `.having()` (requires GROUP BY).
     #[derive(Debug, Clone, Copy, Default)]
     pub struct Having;
-    /// `.order_by()`.
-    #[derive(Debug, Clone, Copy, Default)]
-    pub struct OrderBy;
     /// `.limit()`.
     #[derive(Debug, Clone, Copy, Default)]
     pub struct Limit;
-    /// `.offset()`.
-    #[derive(Debug, Clone, Copy, Default)]
-    pub struct Offset;
     /// `.join()` and its variants.
     #[derive(Debug, Clone, Copy, Default)]
     pub struct Join;
-    /// Use as a CTE or with a locking clause: a single SELECT that is not a
-    /// `UNION`/`INTERSECT`/`EXCEPT`.
+    /// `.for_update()`, `.for_share()` and the other row locks.
     #[derive(Debug, Clone, Copy, Default)]
-    pub struct Simple;
+    pub struct Lock;
     /// Operand of `UNION`/`INTERSECT`/`EXCEPT`: a SELECT, possibly compound,
     /// without a locking clause.
     #[derive(Debug, Clone, Copy, Default)]
     pub struct Compound;
-    /// Row source for a derived table or `INSERT ... SELECT`: any completed
+    /// Row source for a derived table, a CTE or `INSERT ... SELECT`: any completed
     /// SELECT. Never an INSERT/UPDATE/DELETE, even with `RETURNING`.
     #[derive(Debug, Clone, Copy, Default)]
     pub struct Source;
@@ -103,10 +97,7 @@ pub mod clause {
 /// The same check stops a statement that is not a SELECT (a
 /// `DELETE ... RETURNING`, say) from being used as a subquery, set operand,
 /// derived table, or `INSERT ... SELECT` source. Dialect crates implement
-/// this for their states and may add their own clause markers for
-/// dialect-only clauses. A few methods whose names clash with INSERT /
-/// UPDATE / DELETE methods (`.r#where`, `.order_by`) use a dialect-local
-/// trait with the same error message instead.
+/// this for their own states.
 ///
 /// # Examples
 ///

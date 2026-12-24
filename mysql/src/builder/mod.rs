@@ -3,38 +3,20 @@
 //! Start with [`QueryBuilder::new`]. Each statement has its own builder
 //! alias with its clause order: [`SelectBuilder`], [`InsertBuilder`],
 //! [`UpdateBuilder`] and [`DeleteBuilder`].
-//!
-//! Examples in this module use the `drizzle` crate and its macros, which
-//! this crate cannot depend on, so they are shown but not compiled here.
-//! The workspace's `tests/mysql/builder.rs` compiles and checks the same
-//! kinds of query.
 
-use crate::{common::MySQLSchemaType, traits::MySQLTable, values::MySQLValue};
-use core::{fmt::Debug, marker::PhantomData};
-use drizzle_core::{SQL, ToSQL, Token};
+use crate::{common::MySQLSchemaType, values::MySQLValue};
+use core::marker::PhantomData;
+use drizzle_core::{SQL, SQLTable, ToSQL};
+use select::StartState;
 
-pub use drizzle_core::{BuilderInit, ExecutableState};
+pub use drizzle_core::builder::{BuilderInit, CTEInit, ExecutableState};
 
 macro_rules! mutation_builder_methods {
     (
         $builder:ident,
-        prepare: [$($prepare:ty),+ $(,)?],
-        order_by: [$($order:ty),+ $(,)?] => $ordered:ty,
-        limit: [$($limit:ty),+ $(,)?] => $limited:ty $(,)?
+        order_by: [$($order:ty),* $(,)?] => $ordered:ty,
+        limit: [$($limit:ty),* $(,)?] => $limited:ty $(,)?
     ) => {
-        $(
-            impl<'a, S, T, M, R> $builder<'a, S, $prepare, T, M, R> {
-                /// Renders this statement as a [`PreparedStatement`](drizzle_core::prepared::PreparedStatement)
-                /// whose placeholders are bound in `MySQL`'s positional order.
-                #[must_use]
-                pub fn prepare(
-                    &self,
-                ) -> drizzle_core::prepared::PreparedStatement<'a, crate::values::MySQLValue<'a>> {
-                    self.prepared_statement()
-                }
-            }
-        )+
-
         $(
             impl<'a, S, T> $builder<'a, S, $order, T> {
                 /// Adds ORDER BY, which sets the order rows are changed in.
@@ -50,10 +32,10 @@ macro_rules! mutation_builder_methods {
                         ScopeProof,
                     >,
                 {
-                    $builder::from_sql(self.sql.append(crate::helpers::order_by(order)))
+                    $builder::from_sql(self.sql.append(drizzle_core::helpers::order_by(order.into_sql())))
                 }
             }
-        )+
+        )*
 
         $(
             impl<'a, S, T> $builder<'a, S, $limit, T> {
@@ -62,21 +44,17 @@ macro_rules! mutation_builder_methods {
                 where
                     P: drizzle_core::PaginationArg<'a, crate::values::MySQLValue<'a>>,
                 {
-                    $builder::from_sql(self.sql.append(crate::helpers::limit(limit)))
+                    $builder::from_sql(self.sql.append(drizzle_core::helpers::limit(limit)))
                 }
             }
-        )+
+        )*
     };
 }
 
 pub mod cte;
-/// Typed MySQL `DELETE` statements.
 pub mod delete;
-/// Typed MySQL `INSERT` statements.
 pub mod insert;
-/// Typed MySQL `SELECT` statements.
 pub mod select;
-/// Typed MySQL `UPDATE` statements.
 pub mod update;
 
 pub use cte::{CTEDefinition, CTEView};
@@ -86,20 +64,14 @@ pub use insert::{
     InsertValuesSet,
 };
 pub use select::{
-    CompletedSelect, ForShare, ForUpdate, IntoSelectQuery, NoWait, SelectBuilder, SelectForSet,
-    SelectFromSet, SelectGroupSet, SelectHavingSet, SelectIndexHintSet, SelectInitial,
-    SelectJoinSet, SelectLimitSet, SelectOffsetSet, SelectOrderSet, SelectSetOpSet, SelectWhereSet,
-    SkipLocked, Wait,
+    IntoSelectQuery, SelectBuilder, SelectForSet, SelectFromSet, SelectGroupSet, SelectHavingSet,
+    SelectIndexHintSet, SelectInitial, SelectJoinSet, SelectLimitSet, SelectOffsetSet,
+    SelectOrderSet, SelectSetOpSet, SelectWhereSet,
 };
 pub use update::{
     UpdateBuilder, UpdateInitial, UpdateLimitSet, UpdateOrderSet, UpdateSetClauseSet,
     UpdateWhereSet,
 };
-
-/// Builder state after [`QueryBuilder::with`]: the next call starts the
-/// statement that uses the common table expressions.
-#[derive(Debug, Clone)]
-pub struct CTEInit;
 
 /// Type-safe SQL query builder for `MySQL`.
 ///
@@ -125,28 +97,10 @@ pub struct CTEInit;
 /// # Examples
 ///
 /// ```rust
-/// # let _ = r####"
+#[doc = include_str!("../doctest_setup.txt")]
 /// use drizzle::core::expr::eq;
-/// use drizzle::mysql::{builder::QueryBuilder, prelude::*};
 ///
-/// #[MySQLTable(NAME = "users")]
-/// struct Users {
-///     #[column(PRIMARY, AUTO_INCREMENT)]
-///     id: u64,
-///     #[column(VARCHAR(255))]
-///     name: String,
-///     #[column(DEFAULT = true)]
-///     active: bool,
-/// }
-///
-/// #[derive(MySQLSchema)]
-/// struct Schema {
-///     users: Users,
-/// }
-///
-/// let builder = QueryBuilder::new::<Schema>();
-/// let Schema { users } = Schema::new();
-/// let query = builder
+/// let query = db
 ///     .select(users.name)
 ///     .from(users)
 ///     .r#where(eq(users.active, true))
@@ -156,7 +110,6 @@ pub struct CTEInit;
 ///     query.to_sql().sql(),
 ///     "SELECT `users`.`name` FROM `users` WHERE `users`.`active` = ? ORDER BY `users`.`name` ASC LIMIT ?"
 /// );
-/// # "####;
 /// ```
 #[derive(Debug, Clone)]
 pub struct QueryBuilder<
@@ -170,12 +123,12 @@ pub struct QueryBuilder<
 > {
     /// The SQL built so far.
     pub sql: SQL<'a, MySQLValue<'a>>,
-    pub(crate) schema: PhantomData<Schema>,
-    pub(crate) state: PhantomData<State>,
-    pub(crate) table: PhantomData<Table>,
-    pub(crate) marker: PhantomData<Marker>,
-    pub(crate) row: PhantomData<Row>,
-    pub(crate) grouped: PhantomData<Grouped>,
+    schema: PhantomData<Schema>,
+    state: PhantomData<State>,
+    table: PhantomData<Table>,
+    marker: PhantomData<Marker>,
+    row: PhantomData<Row>,
+    grouped: PhantomData<Grouped>,
 }
 
 impl<'a, Schema, State, Table, Marker, Row, Grouped> ToSQL<'a, MySQLValue<'a>>
@@ -194,301 +147,8 @@ where
 
 impl<'a, Schema, State, Table, Marker, Row, Grouped>
     QueryBuilder<'a, Schema, State, Table, Marker, Row, Grouped>
-where
-    State: ExecutableState,
 {
-    /// Prepends a [sqlcommenter](https://google.github.io/sqlcommenter/)
-    /// comment (`/*...*/`) to the query.
-    ///
-    /// `/*` and `*/` inside `text` are broken up (`/ *`, `* /`) so the text
-    /// cannot end the comment early. An empty `text` leaves the query
-    /// unchanged.
-    #[must_use]
-    pub fn comment(mut self, text: impl AsRef<str>) -> Self {
-        let fragment = drizzle_core::sql::comment::<MySQLValue<'a>>(text);
-        if !fragment.chunks.is_empty() {
-            let existing = core::mem::replace(&mut self.sql, fragment);
-            self.sql.append_mut(existing);
-        }
-        self
-    }
-
-    /// Prepends a tag-style [sqlcommenter](https://google.github.io/sqlcommenter/)
-    /// comment to the query.
-    ///
-    /// Each `(key, value)` pair is URL-encoded and written as `key='value'`.
-    /// Pairs are sorted and joined with `,`. Pairs with an empty value are
-    /// skipped; if none remain, the query is unchanged.
-    #[must_use]
-    pub fn comment_tags<I, K, V>(mut self, pairs: I) -> Self
-    where
-        I: IntoIterator<Item = (K, V)>,
-        K: AsRef<str>,
-        V: AsRef<str>,
-    {
-        let fragment = drizzle_core::sql::comment_tags::<MySQLValue<'a>, _, _, _>(pairs);
-        if !fragment.chunks.is_empty() {
-            let existing = core::mem::replace(&mut self.sql, fragment);
-            self.sql.append_mut(existing);
-        }
-        self
-    }
-}
-
-impl<'a> QueryBuilder<'a> {
-    /// Creates a query builder for the schema `S`.
-    #[must_use]
-    pub const fn new<S>() -> QueryBuilder<'a, S, BuilderInit> {
-        QueryBuilder {
-            sql: SQL::empty(),
-            schema: PhantomData,
-            state: PhantomData,
-            table: PhantomData,
-            marker: PhantomData,
-            row: PhantomData,
-            grouped: PhantomData,
-        }
-    }
-}
-
-impl<'a, Schema> QueryBuilder<'a, Schema, BuilderInit> {
-    /// Starts a `SELECT` with the given columns.
-    ///
-    /// Pass one column or expression, a tuple of them, or `()` to select
-    /// every column of the FROM table (and of joined tables). Call
-    /// [`from`](select::SelectBuilder::from) next.
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// # let _ = r####"
-    /// # use drizzle::core::expr::eq;
-    /// # use drizzle::mysql::{builder::QueryBuilder, prelude::*};
-    /// #
-    /// # #[MySQLTable(NAME = "users")]
-    /// # struct Users {
-    /// #     #[column(PRIMARY, AUTO_INCREMENT)]
-    /// #     id: u64,
-    /// #     #[column(VARCHAR(255))]
-    /// #     name: String,
-    /// #     #[column(DEFAULT = true)]
-    /// #     active: bool,
-    /// # }
-    /// #
-    /// # #[derive(MySQLSchema)]
-    /// # struct Schema {
-    /// #     users: Users,
-    /// # }
-    /// #
-    /// # let builder = QueryBuilder::new::<Schema>();
-    /// # let Schema { users } = Schema::new();
-    /// let query = builder.select(()).from(users);
-    /// assert_eq!(
-    ///     query.to_sql().sql(),
-    ///     "SELECT `users`.`id`, `users`.`name`, `users`.`active` FROM `users`"
-    /// );
-    /// # "####;
-    /// ```
-    pub fn select<T>(
-        &self,
-        columns: T,
-    ) -> select::SelectBuilder<'a, Schema, select::SelectInitial, (), T::Marker>
-    where
-        T: ToSQL<'a, MySQLValue<'a>> + drizzle_core::IntoSelectTarget,
-    {
-        QueryBuilder::from_sql(crate::helpers::select(columns))
-    }
-
-    /// Starts a `SELECT DISTINCT`, which drops duplicate rows.
-    pub fn select_distinct<T>(
-        &self,
-        columns: T,
-    ) -> select::SelectBuilder<'a, Schema, select::SelectInitial, (), T::Marker>
-    where
-        T: ToSQL<'a, MySQLValue<'a>> + drizzle_core::IntoSelectTarget,
-    {
-        QueryBuilder::from_sql(crate::helpers::select_distinct(columns))
-    }
-
-    /// Starts an `INSERT` into `table`.
-    ///
-    /// Call [`values`](insert::InsertBuilder::values),
-    /// [`select`](insert::InsertBuilder::select),
-    /// [`columns`](insert::InsertBuilder::columns) or
-    /// [`ignore`](insert::InsertBuilder::ignore) next.
-    pub fn insert<Table>(
-        &self,
-        table: Table,
-    ) -> insert::InsertBuilder<'a, Schema, insert::InsertInitial, Table>
-    where
-        Table: MySQLTable<'a>,
-    {
-        QueryBuilder::from_sql(drizzle_core::helpers::insert::<
-            Table,
-            MySQLSchemaType,
-            MySQLValue<'a>,
-        >(&table))
-    }
-
-    /// Starts an `UPDATE` of `table`. Call
-    /// [`set`](update::UpdateBuilder::set) next.
-    pub fn update<Table>(
-        &self,
-        table: Table,
-    ) -> update::UpdateBuilder<'a, Schema, update::UpdateInitial, Table>
-    where
-        Table: MySQLTable<'a>,
-    {
-        QueryBuilder::from_sql(crate::helpers::update::<
-            Table,
-            MySQLSchemaType,
-            MySQLValue<'a>,
-        >(&table))
-    }
-
-    /// Starts a `DELETE` from `table`.
-    ///
-    /// Without `where`, the statement deletes every row.
-    pub fn delete<Table>(
-        &self,
-        table: Table,
-    ) -> delete::DeleteBuilder<'a, Schema, delete::DeleteInitial, Table>
-    where
-        Table: MySQLTable<'a>,
-    {
-        QueryBuilder::from_sql(crate::helpers::delete::<
-            Table,
-            MySQLSchemaType,
-            MySQLValue<'a>,
-        >(&table))
-    }
-
-    /// Starts a WITH clause with one common table expression.
-    ///
-    /// Build the CTE with [`into_cte`](select::SelectBuilder::into_cte). Add
-    /// more with another `.with(..)`, then start a SELECT, UPDATE or DELETE.
-    /// For `INSERT ... SELECT`, put the WITH on the inner SELECT instead.
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// # let _ = r####"
-    /// # use drizzle::core::expr::eq;
-    /// # use drizzle::mysql::{builder::QueryBuilder, prelude::*};
-    /// #
-    /// # #[MySQLTable(NAME = "users")]
-    /// # struct Users {
-    /// #     #[column(PRIMARY, AUTO_INCREMENT)]
-    /// #     id: u64,
-    /// #     #[column(VARCHAR(255))]
-    /// #     name: String,
-    /// #     #[column(DEFAULT = true)]
-    /// #     active: bool,
-    /// # }
-    /// #
-    /// # #[derive(MySQLSchema)]
-    /// # struct Schema {
-    /// #     users: Users,
-    /// # }
-    /// #
-    /// # let builder = QueryBuilder::new::<Schema>();
-    /// # let Schema { users } = Schema::new();
-    /// struct Active;
-    /// impl drizzle::core::Tag for Active {
-    ///     const NAME: &'static str = "active";
-    /// }
-    ///
-    /// let active = builder
-    ///     .select((users.id, users.name))
-    ///     .from(users)
-    ///     .r#where(eq(users.active, true))
-    ///     .into_cte::<Active>();
-    /// let query = builder.with(&active).select(active.name).from(&active);
-    /// // WITH `active` AS (SELECT ...) SELECT `active`.`name` FROM `active`
-    /// # "####;
-    /// ```
-    pub fn with<C>(&self, cte: &C) -> QueryBuilder<'a, Schema, CTEInit>
-    where
-        C: CTEDefinition<'a>,
-    {
-        QueryBuilder::from_sql(SQL::from(Token::WITH).append(cte.cte_definition()))
-    }
-}
-
-impl<'a, Schema> QueryBuilder<'a, Schema, CTEInit> {
-    /// Starts a `SELECT` after the WITH clause.
-    pub fn select<T>(
-        &self,
-        columns: T,
-    ) -> select::SelectBuilder<'a, Schema, select::SelectInitial, (), T::Marker>
-    where
-        T: ToSQL<'a, MySQLValue<'a>> + drizzle_core::IntoSelectTarget,
-    {
-        QueryBuilder::from_sql(self.sql.clone().append(crate::helpers::select(columns)))
-    }
-
-    /// Starts a `SELECT DISTINCT` after the WITH clause.
-    pub fn select_distinct<T>(
-        &self,
-        columns: T,
-    ) -> select::SelectBuilder<'a, Schema, select::SelectInitial, (), T::Marker>
-    where
-        T: ToSQL<'a, MySQLValue<'a>> + drizzle_core::IntoSelectTarget,
-    {
-        QueryBuilder::from_sql(
-            self.sql
-                .clone()
-                .append(crate::helpers::select_distinct(columns)),
-        )
-    }
-
-    /// Starts an `UPDATE` after the WITH clause.
-    pub fn update<Table>(
-        &self,
-        table: Table,
-    ) -> update::UpdateBuilder<'a, Schema, update::UpdateInitial, Table>
-    where
-        Table: MySQLTable<'a>,
-    {
-        QueryBuilder::from_sql(self.sql.clone().append(crate::helpers::update::<
-            Table,
-            MySQLSchemaType,
-            MySQLValue<'a>,
-        >(&table)))
-    }
-
-    /// Starts a `DELETE` after the WITH clause.
-    pub fn delete<Table>(
-        &self,
-        table: Table,
-    ) -> delete::DeleteBuilder<'a, Schema, delete::DeleteInitial, Table>
-    where
-        Table: MySQLTable<'a>,
-    {
-        QueryBuilder::from_sql(self.sql.clone().append(crate::helpers::delete::<
-            Table,
-            MySQLSchemaType,
-            MySQLValue<'a>,
-        >(&table)))
-    }
-
-    #[must_use]
-    /// Adds another common table expression to the WITH clause.
-    pub fn with<C>(&self, cte: &C) -> Self
-    where
-        C: CTEDefinition<'a>,
-    {
-        QueryBuilder::from_sql(
-            self.sql
-                .clone()
-                .push(Token::COMMA)
-                .append(cte.cte_definition()),
-        )
-    }
-}
-
-impl<'a, S, State, T, M, R, G> QueryBuilder<'a, S, State, T, M, R, G> {
-    pub(crate) fn from_sql(sql: SQL<'a, MySQLValue<'a>>) -> Self {
+    pub(crate) const fn from_sql(sql: SQL<'a, MySQLValue<'a>>) -> Self {
         Self {
             sql,
             schema: PhantomData,
@@ -499,10 +159,67 @@ impl<'a, S, State, T, M, R, G> QueryBuilder<'a, S, State, T, M, R, G> {
             grouped: PhantomData,
         }
     }
+}
 
-    pub(crate) fn prepared_statement(
-        &self,
-    ) -> drizzle_core::prepared::PreparedStatement<'a, MySQLValue<'a>> {
-        drizzle_core::prepared::prepare_render(&self.sql)
+impl<'a> QueryBuilder<'a> {
+    /// Creates a query builder for the schema `S`.
+    #[must_use]
+    pub const fn new<S>() -> QueryBuilder<'a, S, BuilderInit> {
+        QueryBuilder::from_sql(SQL::empty())
+    }
+}
+
+drizzle_core::builder_methods! {
+    (QueryBuilder query ['a] 'a MySQLValue<'a>; MySQLSchemaType)
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    #[doc = include_str!("../doctest_setup.txt")]
+    /// let query = db.select(()).from(users);
+    /// assert_eq!(
+    ///     query.to_sql().sql(),
+    ///     "SELECT `users`.`id`, `users`.`name`, `users`.`active` FROM `users`"
+    /// );
+    /// ```
+    start;
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    #[doc = include_str!("../doctest_setup.txt")]
+    /// let query = db.select(users.id).from(users).comment("list-users");
+    /// assert_eq!(query.to_sql().sql(), "/*list-users*/ SELECT `users`.`id` FROM `users`");
+    /// ```
+    comments;
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    #[doc = include_str!("../doctest_setup.txt")]
+    /// use drizzle::core::expr::eq;
+    ///
+    /// let prepared = db
+    ///     .select(users.id)
+    ///     .from(users)
+    ///     .r#where(eq(users.name, users.name.placeholder("name")))
+    ///     .prepare();
+    /// assert_eq!(prepared.sql(), "SELECT `users`.`id` FROM `users` WHERE `users`.`name` = ?");
+    /// ```
+    prepare;
+}
+
+// Not one of the `start` methods: `MySQL` has no INSERT after WITH. The WITH
+// goes on the SELECT the rows come from.
+impl<'a, Schema> QueryBuilder<'a, Schema, BuilderInit> {
+    /// Starts an `INSERT INTO table`. Continue with `values`, `select`,
+    /// `columns` or `ignore`.
+    pub fn insert<Table>(&self, table: Table) -> InsertBuilder<'a, Schema, InsertInitial, Table>
+    where
+        Table: SQLTable<'a, MySQLSchemaType, MySQLValue<'a>>,
+    {
+        QueryBuilder::from_sql(drizzle_core::helpers::insert::<_, MySQLSchemaType, _>(
+            &table,
+        ))
     }
 }

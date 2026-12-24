@@ -115,8 +115,6 @@ use drizzle_sqlite::{
     values::SQLiteValue,
 };
 
-crate::drizzle_prepare_impl!();
-
 use crate::builder::sqlite::common;
 use crate::builder::sqlite::js::js_error;
 use crate::builder::sqlite::rows::Rows;
@@ -131,7 +129,7 @@ pub type Drizzle<Schema = ()> = common::Drizzle<D1Database, Schema>;
 /// A query attached to a [`Drizzle`] handle, ready to run with `.execute()`,
 /// `.all()`, `.get()`, or `.rows()`.
 pub type DrizzleBuilder<'a, Schema, Builder, State> =
-    common::DrizzleBuilder<'a, common::Drizzle<D1Database, Schema>, Schema, Builder, State>;
+    common::DrizzleBuilder<'a, &'a common::Drizzle<D1Database, Schema>, Schema, Builder, State>;
 
 // A Worker reads integers as JavaScript numbers, exact only up to 2^53. The
 // base row therefore arrives as one JSON `"__base"` column, with BLOBs

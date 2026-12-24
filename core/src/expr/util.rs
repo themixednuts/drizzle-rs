@@ -100,7 +100,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let n = count(users.id).alias("user_count");
-/// assert_eq!(n.to_sql().sql(), r#"COUNT ("users"."id") AS "user_count""#);
+/// assert_eq!(n.to_sql().sql(), r#"COUNT("users"."id") AS "user_count""#);
 /// ```
 pub trait AliasExt: Sized {
     /// Renames this expression: `expr AS "name"`.
@@ -140,7 +140,7 @@ impl<T: crate::row::ExprValueType> AliasExt for T {}
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let label = alias(upper(users.name), "label");
-/// assert_eq!(label.to_sql().sql(), r#"UPPER ("users"."name") AS "label""#);
+/// assert_eq!(label.to_sql().sql(), r#"UPPER("users"."name") AS "label""#);
 /// ```
 pub const fn alias<E>(expr: E, name: &'static str) -> AliasedExpr<E> {
     AliasedExpr { expr, name }
@@ -261,7 +261,7 @@ impl DialectSupports<feature::Typeof> for SQLiteDialect {}
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(typeof_(users.age).sql(), r#"TYPEOF ("users"."age")"#);
+/// assert_eq!(typeof_(users.age).sql(), r#"TYPEOF("users"."age")"#);
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn typeof_<'a, V, E>(
@@ -608,11 +608,11 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// // Integer to SQLite REAL, using the type marker.
 /// let real = cast(users.age, Real::default());
-/// assert_eq!(real.sql(), r#"CAST ("users"."age" AS REAL)"#);
+/// assert_eq!(real.sql(), r#"CAST("users"."age" AS REAL)"#);
 ///
 /// // The same with an explicit type name.
 /// let real = cast::<_, _, Real>(users.age, "DOUBLE");
-/// assert_eq!(real.sql(), r#"CAST ("users"."age" AS DOUBLE)"#);
+/// assert_eq!(real.sql(), r#"CAST("users"."age" AS DOUBLE)"#);
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn cast<'a, V, E, Target>(

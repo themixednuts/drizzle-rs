@@ -1,11 +1,3 @@
-#[cfg(any(
-    feature = "rusqlite",
-    feature = "turso",
-    feature = "libsql",
-    feature = "durable"
-))]
-pub mod typestate;
-
 #[cfg(feature = "rusqlite")]
 pub mod rusqlite;
 

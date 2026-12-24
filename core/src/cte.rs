@@ -2,7 +2,11 @@
 
 use core::{marker::PhantomData, ops::Deref};
 
-use crate::{SQL, SQLParam, ToSQL, Token};
+use crate::derived::DerivedProjection;
+use crate::expr::NonNull;
+use crate::row::HasSelectModel;
+use crate::scope::{AliasKey, ScopeEntry, SourceColumns};
+use crate::{SQL, SQLParam, Tag, ToSQL, Token};
 
 /// Something that can be listed in a `WITH` clause.
 pub trait CTEDefinition<'a, V: SQLParam> {
@@ -10,116 +14,146 @@ pub trait CTEDefinition<'a, V: SQLParam> {
     fn cte_definition(&self) -> SQL<'a, V>;
 }
 
-/// A named common table expression (CTE) that can be read like a table.
+/// A named common table expression: a SELECT that other queries can read like
+/// a table.
 ///
-/// Created by a SELECT builder's `.into_cte::<Tag>()`. Pass it to `.with(...)`
-/// to define it, then select from it. Its typed columns are reached through
-/// `table` (or directly, through `Deref`). As a source it renders as its
-/// quoted name.
+/// Create one with a SELECT builder's `.into_cte(name)`, where `name` is a
+/// [`Tag`] value. Pass it to `.with(...)` to define it, then use a reference to
+/// it as a source; there it renders as its quoted name.
 ///
-/// # Examples
-///
-/// ```
-/// use drizzle_core::{SQL, ToSQL};
-/// use drizzle_core::cte::{CTEDefinition, CTEView};
-/// # use drizzle_core::{Dialect, SQLParam, SQLiteDialect};
-/// # use std::borrow::Cow;
-/// # #[derive(Debug, Clone, PartialEq)]
-/// # struct Value(i64);
-/// # impl SQLParam for Value {
-/// #     const DIALECT: Dialect = Dialect::SQLite;
-/// #     type DialectMarker = SQLiteDialect;
-/// # }
-/// # impl From<Value> for Cow<'_, Value> {
-/// #     fn from(value: Value) -> Self { Cow::Owned(value) }
-/// # }
-///
-/// let recent = CTEView::new((), "recent", SQL::<Value>::raw("SELECT 1"));
-/// assert_eq!(recent.cte_definition().sql(), r#""recent" AS (SELECT 1)"#);
-/// assert_eq!(recent.to_sql().sql(), r#""recent""#);
-/// ```
-#[derive(Clone, Debug)]
-pub struct CTEView<'a, V: SQLParam, Table, Query> {
-    /// The aliased table that gives typed access to the CTE's columns.
-    pub table: Table,
-    name: &'static str,
+/// It has the columns the SELECT returns as typed [`fields`](Self::fields),
+/// and derefs to them.
+pub struct CTEView<'a, V: SQLParam, Name: Tag, Projection: DerivedProjection<Name>, Query> {
+    fields: Projection::Fields,
     query: Query,
-    value: PhantomData<(&'a (), V)>,
+    marker: PhantomData<(&'a (), V, Name)>,
 }
 
-impl<'a, V, Table, Query> CTEView<'a, V, Table, Query>
+impl<'a, V, Name, Projection, Query> CTEView<'a, V, Name, Projection, Query>
 where
     V: SQLParam,
-    Query: ToSQL<'a, V>,
+    Name: Tag,
+    Projection: DerivedProjection<Name>,
 {
-    /// Creates a CTE named `name`, defined by `query`, with columns typed by
-    /// `table`.
-    pub const fn new(table: Table, name: &'static str, query: Query) -> Self {
+    /// Creates a CTE without checking its query.
+    ///
+    /// # Safety
+    ///
+    /// `query` must be a complete SELECT that returns exactly the columns
+    /// described by `Projection`, in the same order, and must already satisfy
+    /// the dialect builder's scope and aggregate rules.
+    #[doc(hidden)]
+    #[track_caller]
+    pub unsafe fn new_unchecked(query: Query) -> Self {
+        Projection::validate();
         Self {
-            table,
-            name,
+            fields: Projection::fields(),
             query,
-            value: PhantomData,
+            marker: PhantomData,
         }
-    }
-
-    /// Returns the CTE name.
-    pub const fn cte_name(&self) -> &'static str {
-        self.name
     }
 
     /// Returns the defining query.
     pub const fn query(&self) -> &Query {
         &self.query
     }
+
+    /// Returns the typed columns, each rendered as `"name"."column"`.
+    pub fn fields(&self) -> Projection::Fields {
+        Projection::fields()
+    }
 }
 
-impl<'a, V, Table, Query> CTEDefinition<'a, V> for CTEView<'a, V, Table, Query>
+impl<V, Name, Projection, Query: Clone> Clone for CTEView<'_, V, Name, Projection, Query>
 where
     V: SQLParam,
+    Name: Tag,
+    Projection: DerivedProjection<Name>,
+{
+    fn clone(&self) -> Self {
+        Self {
+            fields: Projection::fields(),
+            query: self.query.clone(),
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<'a, V, Name, Projection, Query> CTEDefinition<'a, V>
+    for CTEView<'a, V, Name, Projection, Query>
+where
+    V: SQLParam,
+    Name: Tag,
+    Projection: DerivedProjection<Name>,
     Query: ToSQL<'a, V>,
 {
     fn cte_definition(&self) -> SQL<'a, V> {
-        SQL::ident(self.name)
+        SQL::ident(Name::NAME)
             .push(Token::AS)
             .append(self.query.to_sql().parens())
     }
 }
 
-impl<'a, V, Table, Query> CTEDefinition<'a, V> for &CTEView<'a, V, Table, Query>
-where
-    V: SQLParam,
-    Query: ToSQL<'a, V>,
-{
+impl<'a, V: SQLParam, CTE: CTEDefinition<'a, V>> CTEDefinition<'a, V> for &CTE {
     fn cte_definition(&self) -> SQL<'a, V> {
         (*self).cte_definition()
     }
 }
 
-// A CTE is looked up in scope by the key of the aliased table it exposes.
-impl<V: SQLParam, Table: crate::scope::ScopeEntry, Query> crate::scope::ScopeEntry
-    for CTEView<'_, V, Table, Query>
+// A CTE is looked up in scope by its name, like an aliased table.
+impl<V, Name, Projection, Query> ScopeEntry for CTEView<'_, V, Name, Projection, Query>
+where
+    V: SQLParam,
+    Name: Tag,
+    Projection: DerivedProjection<Name>,
 {
-    type Key = Table::Key;
-    type Nullable = Table::Nullable;
-    // The CTE query is checked where it is defined.
+    type Key = AliasKey<Name>;
+    type Nullable = NonNull;
+    // The CTE's query is checked where it is defined.
     type Sources = ();
 }
 
-impl<V: SQLParam, Table, Query> Deref for CTEView<'_, V, Table, Query> {
-    type Target = Table;
+impl<V, Name, Projection, Query> SourceColumns for CTEView<'_, V, Name, Projection, Query>
+where
+    V: SQLParam,
+    Name: Tag,
+    Projection: DerivedProjection<Name>,
+{
+    type Columns = Projection::Columns;
+    type Owner = Projection::Owner;
+}
+
+impl<V, Name, Projection, Query> HasSelectModel for CTEView<'_, V, Name, Projection, Query>
+where
+    V: SQLParam,
+    Name: Tag,
+    Projection: DerivedProjection<Name>,
+{
+    type SelectModel = Projection::Row;
+
+    const COLUMN_COUNT: usize = Projection::COLUMN_COUNT;
+}
+
+impl<V, Name, Projection, Query> Deref for CTEView<'_, V, Name, Projection, Query>
+where
+    V: SQLParam,
+    Name: Tag,
+    Projection: DerivedProjection<Name>,
+{
+    type Target = Projection::Fields;
 
     fn deref(&self) -> &Self::Target {
-        &self.table
+        &self.fields
     }
 }
 
-impl<'a, V, Table, Query> ToSQL<'a, V> for CTEView<'a, V, Table, Query>
+impl<'a, V, Name, Projection, Query> ToSQL<'a, V> for CTEView<'a, V, Name, Projection, Query>
 where
     V: SQLParam,
-    Query: ToSQL<'a, V>,
+    Name: Tag,
+    Projection: DerivedProjection<Name>,
 {
     fn to_sql(&self) -> SQL<'a, V> {
-        SQL::ident(self.name)
+        SQL::ident(Name::NAME)
     }
 }

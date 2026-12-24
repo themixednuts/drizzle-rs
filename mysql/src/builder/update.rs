@@ -1,5 +1,7 @@
-use crate::{common::MySQLSchemaType, values::MySQLValue};
-use drizzle_core::SQLTable;
+//! `UPDATE` builder states and clause methods. See [`UpdateBuilder`].
+
+use crate::common::MySQLSchemaType;
+use crate::values::MySQLValue;
 
 pub use drizzle_core::builder::{UpdateInitial, UpdateSetClauseSet, UpdateWhereSet};
 
@@ -37,27 +39,10 @@ impl drizzle_core::ExecutableState for UpdateLimitSet {
 /// # Examples
 ///
 /// ```rust
-/// # let _ = r####"
-/// # use drizzle::core::expr::{alias, count, eq, gt};
-/// # use drizzle::mysql::{builder::QueryBuilder, prelude::*};
-/// # #[MySQLTable(NAME = "users")]
-/// # struct Users {
-/// #     #[column(PRIMARY, AUTO_INCREMENT)] id: u64,
-/// #     #[column(VARCHAR(255))] name: String,
-/// #     #[column(DEFAULT = true)] active: bool,
-/// # }
-/// # #[MySQLTable(NAME = "posts")]
-/// # struct Posts {
-/// #     #[column(PRIMARY, AUTO_INCREMENT)] id: u64,
-/// #     #[column(REFERENCES = Users::id)] user_id: u64,
-/// #     title: String,
-/// # }
-/// # #[MySQLIndex] struct UsersNameIdx(Users::name);
-/// # #[MySQLIndex] struct PostsUserIdIdx(Posts::user_id);
-/// # #[derive(MySQLSchema)] struct Schema { users: Users, posts: Posts }
-/// # let builder = QueryBuilder::new::<Schema>();
-/// # let Schema { users, posts } = Schema::new();
-/// let query = builder
+#[doc = include_str!("../doctest_setup.txt")]
+/// use drizzle::core::expr::eq;
+///
+/// let query = db
 ///     .update(users)
 ///     .set(UpdateUsers::default().with_name("Bob"))
 ///     .r#where(eq(users.active, true))
@@ -67,49 +52,18 @@ impl drizzle_core::ExecutableState for UpdateLimitSet {
 ///     query.to_sql().sql(),
 ///     "UPDATE `users` SET `name` = ? WHERE `users`.`active` = ? ORDER BY `users`.`id` DESC LIMIT ?"
 /// );
-/// # "####;
 /// ```
 pub type UpdateBuilder<'a, Schema, State, Table, Marker = (), Row = ()> =
     super::QueryBuilder<'a, Schema, State, Table, Marker, Row>;
 
-impl<'a, Schema, Table> UpdateBuilder<'a, Schema, UpdateInitial, Table>
-where
-    Table: SQLTable<'a, MySQLSchemaType, MySQLValue<'a>>,
-{
-    /// Sets the columns to change, using the table's generated update model.
-    ///
-    /// Start from `UpdateX::default()` and call a `with_*` setter for each
-    /// column to change. Columns you do not set are left as they are.
-    pub fn set(
-        self,
-        values: Table::Update,
-    ) -> UpdateBuilder<'a, Schema, UpdateSetClauseSet, Table> {
-        let sql = crate::helpers::set::<Table, MySQLSchemaType, MySQLValue<'a>>(&values);
-        drop(values);
-        UpdateBuilder::from_sql(self.sql.append(sql))
-    }
-}
-
-impl<'a, S, T> UpdateBuilder<'a, S, UpdateSetClauseSet, T> {
-    /// Adds a WHERE clause that picks the rows to update.
-    ///
-    /// The condition must be a boolean expression over the updated table's
-    /// columns.
-    pub fn r#where<E, ScopeProof>(self, condition: E) -> UpdateBuilder<'a, S, UpdateWhereSet, T>
-    where
-        E: drizzle_core::expr::ExprSources,
-        E::Sources:
-            drizzle_core::scope::SourcesIn<drizzle_core::Cons<T, drizzle_core::Nil>, ScopeProof>,
-        E: drizzle_core::expr::Expr<'a, MySQLValue<'a>>,
-        E::SQLType: drizzle_core::types::BooleanLike,
-    {
-        UpdateBuilder::from_sql(self.sql.append(crate::helpers::r#where(condition)))
-    }
+drizzle_core::builder_methods! {
+    (UpdateBuilder query ['a] 'a MySQLValue<'a>; MySQLSchemaType)
+    update_set;
+    update_where;
 }
 
 mutation_builder_methods!(
     UpdateBuilder,
-    prepare: [UpdateWhereSet, UpdateOrderSet, UpdateLimitSet],
     order_by: [UpdateWhereSet] => UpdateOrderSet,
     limit: [UpdateWhereSet, UpdateOrderSet] => UpdateLimitSet,
 );

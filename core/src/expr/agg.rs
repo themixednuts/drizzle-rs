@@ -314,7 +314,7 @@ impl AggregatePolicy<PostgresDialect> for PgNumeric {
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(count::<Value, _>(()).sql(), "COUNT(*)");
-/// assert_eq!(count(users.email).sql(), r#"COUNT ("users"."email")"#);
+/// assert_eq!(count(users.email).sql(), r#"COUNT("users"."email")"#);
 /// ```
 pub fn count<'a, V, A>(
     arg: A,
@@ -346,7 +346,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let names = count_distinct(users.name);
-/// assert_eq!(names.sql(), r#"COUNT (DISTINCT "users"."name")"#);
+/// assert_eq!(names.sql(), r#"COUNT(DISTINCT "users"."name")"#);
 /// ```
 pub fn count_distinct<'a, V, E>(
     expr: E,
@@ -385,7 +385,7 @@ where
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(sum(users.age).sql(), r#"SUM ("users"."age")"#);
+/// assert_eq!(sum(users.age).sql(), r#"SUM("users"."age")"#);
 /// ```
 ///
 /// # Type safety
@@ -436,7 +436,7 @@ where
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(sum_distinct(users.age).sql(), r#"SUM (DISTINCT "users"."age")"#);
+/// assert_eq!(sum_distinct(users.age).sql(), r#"SUM(DISTINCT "users"."age")"#);
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn sum_distinct<'a, V, E>(
@@ -480,7 +480,7 @@ where
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(avg(users.age).sql(), r#"AVG ("users"."age")"#);
+/// assert_eq!(avg(users.age).sql(), r#"AVG("users"."age")"#);
 /// ```
 ///
 /// # Type safety
@@ -531,7 +531,7 @@ where
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(avg_distinct(users.age).sql(), r#"AVG (DISTINCT "users"."age")"#);
+/// assert_eq!(avg_distinct(users.age).sql(), r#"AVG(DISTINCT "users"."age")"#);
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn avg_distinct<'a, V, E>(
@@ -571,7 +571,7 @@ where
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(min(users.age).sql(), r#"MIN ("users"."age")"#);
+/// assert_eq!(min(users.age).sql(), r#"MIN("users"."age")"#);
 /// ```
 pub fn min<'a, V, E>(expr: E) -> SQLExpr<'a, V, E::SQLType, Null, Agg, E::Sources>
 where
@@ -600,7 +600,7 @@ where
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(max(users.age).sql(), r#"MAX ("users"."age")"#);
+/// assert_eq!(max(users.age).sql(), r#"MAX("users"."age")"#);
 /// ```
 pub fn max<'a, V, E>(expr: E) -> SQLExpr<'a, V, E::SQLType, Null, Agg, E::Sources>
 where
@@ -638,7 +638,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     stddev_pop(users.age).sql(),
-///     r#"CAST (STDDEV_POP ("users"."age") AS DOUBLE PRECISION)"#
+///     r#"CAST(STDDEV_POP("users"."age") AS DOUBLE PRECISION)"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -684,7 +684,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     stddev_samp(users.age).sql(),
-///     r#"CAST (STDDEV_SAMP ("users"."age") AS DOUBLE PRECISION)"#
+///     r#"CAST(STDDEV_SAMP("users"."age") AS DOUBLE PRECISION)"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -730,7 +730,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     var_pop(users.age).sql(),
-///     r#"CAST (VAR_POP ("users"."age") AS DOUBLE PRECISION)"#
+///     r#"CAST(VAR_POP("users"."age") AS DOUBLE PRECISION)"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -776,7 +776,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     var_samp(users.age).sql(),
-///     r#"CAST (VAR_SAMP ("users"."age") AS DOUBLE PRECISION)"#
+///     r#"CAST(VAR_SAMP("users"."age") AS DOUBLE PRECISION)"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -818,7 +818,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     variance(users.age).sql(),
-///     r#"CAST (VARIANCE ("users"."age") AS DOUBLE PRECISION)"#
+///     r#"CAST(VARIANCE("users"."age") AS DOUBLE PRECISION)"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -865,7 +865,7 @@ where
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(bool_and(users.active).sql(), r#"BOOL_AND ("users"."active")"#);
+/// assert_eq!(bool_and(users.active).sql(), r#"BOOL_AND("users"."active")"#);
 /// ```
 pub fn bool_and<'a, V, E>(
     expr: E,
@@ -898,7 +898,7 @@ where
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(bool_or(users.active).sql(), r#"BOOL_OR ("users"."active")"#);
+/// assert_eq!(bool_or(users.active).sql(), r#"BOOL_OR("users"."active")"#);
 /// ```
 pub fn bool_or<'a, V, E>(
     expr: E,
@@ -930,7 +930,7 @@ where
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(json_agg(users.name).sql(), r#"JSON_AGG ("users"."name")"#);
+/// assert_eq!(json_agg(users.name).sql(), r#"JSON_AGG("users"."name")"#);
 /// ```
 pub fn json_agg<'a, V, E>(
     expr: E,
@@ -961,7 +961,7 @@ where
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(jsonb_agg(users.name).sql(), r#"JSONB_AGG ("users"."name")"#);
+/// assert_eq!(jsonb_agg(users.name).sql(), r#"JSONB_AGG("users"."name")"#);
 /// ```
 pub fn jsonb_agg<'a, V, E>(
     expr: E,
@@ -993,7 +993,7 @@ where
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(array_agg(users.id).sql(), r#"ARRAY_AGG ("users"."id")"#);
+/// assert_eq!(array_agg(users.id).sql(), r#"ARRAY_AGG("users"."id")"#);
 /// ```
 pub fn array_agg<'a, V, E>(expr: E) -> SQLExpr<'a, V, Array<E::SQLType>, Null, Agg, E::Sources>
 where
@@ -1028,7 +1028,7 @@ where
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(total(users.age).sql(), r#"TOTAL ("users"."age")"#);
+/// assert_eq!(total(users.age).sql(), r#"TOTAL("users"."age")"#);
 /// ```
 pub fn total<'a, V, E>(
     expr: E,
@@ -1065,7 +1065,7 @@ where
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(group_concat(users.name).sql(), r#"GROUP_CONCAT ("users"."name")"#);
+/// assert_eq!(group_concat(users.name).sql(), r#"GROUP_CONCAT("users"."name")"#);
 /// ```
 pub fn group_concat<'a, V, E>(
     expr: E,
@@ -1099,7 +1099,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let names = string_agg(users.name, ", ");
-/// assert_eq!(names.sql(), r#"STRING_AGG ("users"."name", $1)"#);
+/// assert_eq!(names.sql(), r#"STRING_AGG("users"."name", $1)"#);
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn string_agg<'a, V, E, D>(
@@ -1144,7 +1144,7 @@ where
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(every(users.active).sql(), r#"EVERY ("users"."active")"#);
+/// assert_eq!(every(users.active).sql(), r#"EVERY("users"."active")"#);
 /// ```
 pub fn every<'a, V, E>(
     expr: E,
@@ -1178,7 +1178,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let by_name = json_object_agg(users.name, users.age);
-/// assert_eq!(by_name.sql(), r#"JSON_OBJECT_AGG ("users"."name", "users"."age")"#);
+/// assert_eq!(by_name.sql(), r#"JSON_OBJECT_AGG("users"."name", "users"."age")"#);
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn json_object_agg<'a, V, K, Val>(
@@ -1219,7 +1219,7 @@ where
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// let by_name = jsonb_object_agg(users.name, users.age);
-/// assert_eq!(by_name.sql(), r#"JSONB_OBJECT_AGG ("users"."name", "users"."age")"#);
+/// assert_eq!(by_name.sql(), r#"JSONB_OBJECT_AGG("users"."name", "users"."age")"#);
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn jsonb_object_agg<'a, V, K, Val>(

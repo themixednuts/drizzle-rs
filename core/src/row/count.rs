@@ -3,10 +3,12 @@
 //! `.get()` returns the first row. Most queries can return none, so it
 //! returns `Option<R>`. A query whose type proves it returns exactly one row
 //! returns `R` instead: a SELECT of only aggregates (`count`, `sum`, `max`,
-//! ...) with no GROUP BY, HAVING, ORDER BY, LIMIT, OFFSET or set operation,
-//! which returns one row even when no row matches its WHERE.
+//! ...) with no GROUP BY, HAVING, LIMIT, OFFSET, set operation or locking
+//! clause, which returns one row even when no row matches its WHERE.
 
-use super::{GroupedBy, Scoped, SelectAs, SelectCols, SelectExpr, SelectStar};
+use super::{
+    CompoundGroups, DistinctRows, GroupedBy, Scoped, SelectAs, SelectCols, SelectExpr, SelectStar,
+};
 use crate::ExecutableState;
 use crate::error::DrizzleError;
 use crate::expr::{AllAgg, AllScalar, HasAggStatus, MixedAgg};
@@ -120,7 +122,15 @@ impl GroupingRows for () {
     type Rows<R: RowCount> = R;
 }
 
+impl GroupingRows for DistinctRows {
+    type Rows<R: RowCount> = R;
+}
+
 impl<Tables, Columns, Exprs> GroupingRows for GroupedBy<Tables, Columns, Exprs> {
+    type Rows<R: RowCount> = ZeroOrMore;
+}
+
+impl<Left, Marker, Grouped> GroupingRows for CompoundGroups<Left, Marker, Grouped> {
     type Rows<R: RowCount> = ZeroOrMore;
 }
 
@@ -173,8 +183,8 @@ mod tests {
     fn only_clauses_that_keep_every_row_keep_an_aggregate_s_one_row() {
         assert!(rows_of::<SelectFromSet>().ends_with("ExactlyOne"));
         assert!(rows_of::<SelectWhereSet>().ends_with("ExactlyOne"));
-        // ORDER BY is reachable after a set operation, which can remove the row.
+        // A set operation can remove the row.
         assert!(rows_of::<SelectSetOpSet>().ends_with("ZeroOrMore"));
-        assert!(rows_of::<SelectOrderSet>().ends_with("ZeroOrMore"));
+        assert!(rows_of::<SelectOrderSet>().ends_with("ExactlyOne"));
     }
 }

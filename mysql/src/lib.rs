@@ -43,8 +43,8 @@ pub mod builder;
 /// views.
 pub mod common;
 pub mod driver;
-pub mod helpers;
 pub mod index;
+pub mod index_hint;
 pub mod result;
 /// Traits implemented by generated MySQL schema types and custom columns.
 pub mod traits;

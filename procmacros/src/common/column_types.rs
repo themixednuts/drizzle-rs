@@ -287,10 +287,12 @@ pub fn generate_columns_module(
 
         impl drizzle::core::scope::SourceColumns for #table {
             type Columns = #columns;
+            type Owner = Self;
         }
 
         impl<Tag: drizzle::core::Tag> drizzle::core::scope::SourceColumns for #alias<Tag> {
             type Columns = #aliased_columns;
+            type Owner = Self;
         }
 
         #(#named_columns)*

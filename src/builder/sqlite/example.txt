@@ -1,0 +1,9 @@
+# #[cfg(not(feature = "rusqlite"))]
+# fn main() {}
+# #[cfg(feature = "rusqlite")]
+# fn main() -> drizzle::Result<()> {
+# mod app { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/readme/sqlite.rs")); }
+# use app::*;
+# use drizzle::core::ToSQL;
+# let (db, Schema { users, posts, comments }) = app::database()?;
+# let _ = (&users, &posts, &comments);

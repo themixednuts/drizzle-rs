@@ -42,7 +42,6 @@ pub mod aws_data_api;
 pub mod builder;
 pub mod common;
 pub mod expr;
-pub mod helpers;
 pub mod setting;
 pub mod traits;
 pub mod transaction;

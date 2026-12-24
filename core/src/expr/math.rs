@@ -226,7 +226,7 @@ impl RoundingPolicy<MySQLDialect> for MyDecimal {
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(abs(users.score).sql(), r#"ABS ("users"."score")"#);
+/// assert_eq!(abs(users.score).sql(), r#"ABS("users"."score")"#);
 /// ```
 ///
 /// # Type safety
@@ -281,7 +281,7 @@ where
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(round(users.score).sql(), r#"ROUND ("users"."score")"#);
+/// assert_eq!(round(users.score).sql(), r#"ROUND("users"."score")"#);
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn round<'a, V, E>(
@@ -328,7 +328,7 @@ where
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(round_to(users.score, 2).sql(), r#"ROUND ("users"."score", ?)"#);
+/// assert_eq!(round_to(users.score, 2).sql(), r#"ROUND("users"."score", ?)"#);
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn round_to<'a, V, E, P>(
@@ -382,7 +382,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     ceil(users.score).sql(),
-///     r#"CAST (CEIL ("users"."score") AS DOUBLE PRECISION)"#
+///     r#"CAST(CEIL("users"."score") AS DOUBLE PRECISION)"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -432,7 +432,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     floor(users.score).sql(),
-///     r#"CAST (FLOOR ("users"."score") AS DOUBLE PRECISION)"#
+///     r#"CAST(FLOOR("users"."score") AS DOUBLE PRECISION)"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -483,7 +483,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     trunc(users.score).sql(),
-///     r#"CAST (TRUNC ("users"."score") AS DOUBLE PRECISION)"#
+///     r#"CAST(TRUNC("users"."score") AS DOUBLE PRECISION)"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -538,7 +538,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     sqrt(users.score).sql(),
-///     r#"CAST (SQRT ("users"."score") AS DOUBLE PRECISION)"#
+///     r#"CAST(SQRT("users"."score") AS DOUBLE PRECISION)"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -582,7 +582,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     power(users.age, 2).sql(),
-///     r#"CAST (POWER ("users"."age", $1) AS DOUBLE PRECISION)"#
+///     r#"CAST(POWER("users"."age", $1) AS DOUBLE PRECISION)"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -639,7 +639,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     exp(users.score).sql(),
-///     r#"CAST (EXP ("users"."score") AS DOUBLE PRECISION)"#
+///     r#"CAST(EXP("users"."score") AS DOUBLE PRECISION)"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -679,7 +679,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     ln(users.score).sql(),
-///     r#"CAST (LN ("users"."score") AS DOUBLE PRECISION)"#
+///     r#"CAST(LN("users"."score") AS DOUBLE PRECISION)"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -726,7 +726,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     log10(users.score).sql(),
-///     r#"CAST (LOG10 ("users"."score") AS DOUBLE PRECISION)"#
+///     r#"CAST(LOG10("users"."score") AS DOUBLE PRECISION)"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -773,7 +773,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     log(2, users.score).sql(),
-///     r#"CAST (LOG (CAST ($1 AS NUMERIC), CAST ("users"."score" AS NUMERIC)) AS DOUBLE PRECISION)"#
+///     r#"CAST(LOG(CAST($1 AS NUMERIC), CAST("users"."score" AS NUMERIC)) AS DOUBLE PRECISION)"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -835,7 +835,7 @@ where
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
-/// assert_eq!(sign(users.score).sql(), r#"SIGN ("users"."score")"#);
+/// assert_eq!(sign(users.score).sql(), r#"SIGN("users"."score")"#);
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn sign<'a, V, E>(

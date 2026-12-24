@@ -15,6 +15,16 @@ pub trait PreparedDriver {
     type Cache: Clone + Default;
 }
 
+/// A database handle or transaction whose queries can be prepared.
+///
+/// A statement prepared inside a transaction has the same type as one prepared
+/// on the handle.
+#[doc(hidden)]
+pub trait Prepares {
+    /// The driver that runs the prepared statements.
+    type PreparedDriver: PreparedDriver;
+}
+
 /// The query's compile-time types. A statement holds no value of them, so it is
 /// `Send` and `Sync` whatever they are.
 type Markers<Marker, DecodedRow, Grouped> = PhantomData<fn() -> (Marker, DecodedRow, Grouped)>;

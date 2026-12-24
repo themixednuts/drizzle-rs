@@ -1,11 +1,3 @@
-#[cfg(any(
-    feature = "postgres-sync",
-    feature = "tokio-postgres",
-    feature = "hyperdrive",
-    feature = "aws-data-api"
-))]
-pub mod typestate;
-
 #[cfg(feature = "postgres-sync")]
 pub mod postgres_sync;
 

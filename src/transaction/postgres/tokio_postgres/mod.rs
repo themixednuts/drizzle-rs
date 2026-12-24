@@ -33,7 +33,7 @@ use crate::builder::postgres::prepared_common::unnamed;
 /// methods as the connection's builder; run it with `.execute()`, `.all()`,
 /// `.get()`, or `.rows()`.
 pub type TransactionBuilder<'tx, 'conn, Schema, Builder, State> =
-    crate::transaction::postgres::typestate::TransactionBuilder<
+    crate::builder::postgres::common::DrizzleBuilder<
         'tx,
         &'tx Transaction<'conn, Schema>,
         Schema,
@@ -43,8 +43,6 @@ pub type TransactionBuilder<'tx, 'conn, Schema, Builder, State> =
 
 use crate::builder::postgres::tokio_postgres::prepared;
 use drizzle_core::prepared::prepare_render;
-
-crate::drizzle_tx_prepare_impl!('conn);
 
 /// An open PostgreSQL transaction, passed to the closure given to
 /// `transaction`.
@@ -271,7 +269,7 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
         .await
     }
 
-    postgres_transaction_constructors!('conn);
+    crate::builder::postgres::common::postgres_start_methods!(&'db Self);
 
     crate::builder::run::statement_methods! {
         async PostgresValue, for<'r> &'r Row;
@@ -321,8 +319,7 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
     }
 }
 
-#[cfg(feature = "query")]
-impl<Schema> common::RelationalPreparedDriver for &Transaction<'_, Schema> {
+impl<Schema> crate::builder::prepared::Prepares for &Transaction<'_, Schema> {
     type PreparedDriver = tokio_postgres::Client;
 }
 
@@ -330,10 +327,6 @@ impl<Schema> common::RelationalPreparedDriver for &Transaction<'_, Schema> {
 crate::builder::relational::relational_finders! {
     async impl['conn, Schema] PostgresValue<'q>, &'db Transaction<'conn, Schema>, for<'r> &'r Row
 }
-
-// `TransactionBuilder<CTEInit>::select` and `.with` are now provided by
-// the shared `DrizzleBuilder` typestate impls (see
-// `crate::builder::postgres::common`).
 
 // An unnamed statement in pooler mode, else the connection's cached one.
 impl<Schema> run::Runner for Transaction<'_, Schema> {
@@ -419,6 +412,3 @@ crate::builder::run::query_methods! {
     /// could.
     get;
 }
-
-// `ToSQL for TransactionBuilder` is now provided by the shared `DrizzleBuilder`
-// impl in `crate::builder::postgres::common`.

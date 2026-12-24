@@ -44,7 +44,7 @@ fn tx_consumed_error() -> DrizzleError {
 /// methods as the connection's builder; run it with `.execute()`, `.all()`,
 /// `.get()`, or `.rows()`.
 pub type TransactionBuilder<'tx, Schema, Builder, State> =
-    crate::transaction::postgres::typestate::TransactionBuilder<
+    crate::builder::postgres::common::DrizzleBuilder<
         'tx,
         &'tx Transaction<Schema>,
         Schema,
@@ -214,7 +214,7 @@ impl<Schema> Transaction<Schema> {
         .await
     }
 
-    postgres_transaction_constructors!();
+    crate::builder::postgres::common::postgres_start_methods!(&'db Self);
 
     // Inline execution methods.
 
@@ -383,6 +383,3 @@ crate::builder::run::query_methods! {
     /// match many.
     get;
 }
-
-// `ToSQL for TransactionBuilder` is now provided by the shared `DrizzleBuilder`
-// impl in `crate::builder::postgres::common`.

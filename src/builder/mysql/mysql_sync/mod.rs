@@ -68,7 +68,7 @@ use mysql::{Row, Value, prelude::Queryable};
 
 use crate::builder::mysql::{
     common,
-    driver_common::{QueryOutput, positional, render},
+    driver_common::{BlockingPreparedAdapter, QueryOutput, positional, render},
     introspect,
     run::blocking as run,
 };
@@ -467,7 +467,7 @@ impl<Connection: Queryable, Schema> Drizzle<Connection, Schema> {
         common::DrizzleQueryBuilder::new(self)
     }
 
-    mysql_builder_constructors!(Connection, [&'db mut self], self);
+    common::mysql_start_methods!(&'db mut Self; [&'db mut self] self);
 }
 
 impl<Connection: Queryable, Schema> run::Runner for &mut Drizzle<Connection, Schema> {
@@ -500,16 +500,8 @@ impl<Connection: Queryable, Schema> run::Runner for &mut Drizzle<Connection, Sch
     }
 }
 
-#[cfg(feature = "query")]
-#[doc(hidden)]
-pub struct RelationalPrepared;
-
-#[cfg(feature = "query")]
-impl common::QueryRowFormat for RelationalPrepared {}
-
-#[cfg(feature = "query")]
-impl<Connection, Schema> common::RelationalPreparedDriver for &mut Drizzle<Connection, Schema> {
-    type PreparedDriver = RelationalPrepared;
+impl<Connection, Schema> crate::builder::prepared::Prepares for &mut Drizzle<Connection, Schema> {
+    type PreparedDriver = BlockingPreparedAdapter;
 }
 
 #[cfg(feature = "query")]
@@ -521,7 +513,7 @@ crate::builder::relational::relational_finders! {
 }
 
 #[cfg(feature = "query")]
-impl<T, Rels, Cols> common::DrizzlePreparedQuery<'_, RelationalPrepared, T, Rels, Cols> {
+impl<T, Rels, Cols> common::DrizzlePreparedQuery<'_, BlockingPreparedAdapter, T, Rels, Cols> {
     /// Runs the prepared relational query with `params` bound and returns
     /// every root row with its loaded relations.
     ///
@@ -704,23 +696,4 @@ crate::builder::run::query_methods! {
     /// Rows after the first are ignored; add `.limit(1)` to a query that could
     /// match many.
     get;
-}
-
-impl<'db, 'q, Connection, Schema, State, Table, Mk, Rw, Grouped>
-    DrizzleBuilder<
-        'db,
-        Connection,
-        Schema,
-        QueryBuilder<'q, Schema, State, Table, Mk, Rw, Grouped>,
-        State,
-    >
-{
-    /// Detaches a reusable prepared query from this runner.
-    #[must_use]
-    pub fn prepare(self) -> prepared::PreparedStatement<'q, Mk, Rw, Grouped>
-    where
-        State: builder::ExecutableState,
-    {
-        prepared::PreparedStatement::new(drizzle_core::prepared::prepare_render(&self.builder.sql))
-    }
 }

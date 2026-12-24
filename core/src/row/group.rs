@@ -47,6 +47,20 @@ pub struct GroupedBy<Tables = Nil, Columns = Nil, Exprs = Nil>(
     PhantomData<(Tables, Columns, Exprs)>,
 );
 
+/// The grouping of `SELECT DISTINCT` without GROUP BY: rows are not grouped,
+/// but each one can stand for several.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DistinctRows;
+
+/// The grouping of a compound query: that of its left query, and the selection
+/// and grouping of the operand added to it.
+///
+/// Each query of a compound groups its own rows, so each is checked by itself.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CompoundGroups<Left, Marker, Grouped>(PhantomData<(Left, Marker, Grouped)>);
+
 /// Something that can be passed to `.group_by()`: a column, an expression,
 /// raw SQL, or a tuple of them.
 ///
@@ -600,6 +614,20 @@ impl<Tables, Columns, Exprs, Cols, Scope, Used, Proof>
     for Scoped<SelectCols<Cols>, Scope, Used>
 where
     Cols: ScalarColumnsIn<GroupedBy<Tables, Columns, Exprs>, Proof>,
+{
+}
+
+impl<M, Scope, Used, Proof> MarkerAggValidFor<DistinctRows, (Proof,)> for Scoped<M, Scope, Used> where
+    Self: MarkerAggValidFor<(), Proof>
+{
+}
+
+impl<M, Scope, Used, Left, Other, OtherGrouped, LeftProof, OtherProof>
+    MarkerAggValidFor<CompoundGroups<Left, Other, OtherGrouped>, (LeftProof, OtherProof)>
+    for Scoped<M, Scope, Used>
+where
+    Self: MarkerAggValidFor<Left, LeftProof>,
+    Other: MarkerAggValidFor<OtherGrouped, OtherProof>,
 {
 }
 

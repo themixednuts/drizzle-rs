@@ -181,12 +181,9 @@ pub type DrizzleBuilder<'a, Schema, Builder, State> =
 
 use crate::transaction::postgres::tokio_postgres::Transaction;
 
-#[cfg(feature = "query")]
-impl<Schema> common::RelationalPreparedDriver for &Drizzle<Schema> {
+impl<Schema> crate::builder::prepared::Prepares for &Drizzle<Schema> {
     type PreparedDriver = Client;
 }
-
-crate::drizzle_prepare_impl!();
 
 /// The async PostgreSQL database handle: a [`tokio_postgres::Client`] plus
 /// the schema's table handles.
@@ -377,7 +374,7 @@ impl<Schema> Drizzle<Schema> {
         }
     }
 
-    postgres_builder_constructors!();
+    common::postgres_start_methods!(&'db Self);
 
     crate::builder::run::statement_methods! {
         async PostgresValue, for<'r> &'r Row;

@@ -83,7 +83,7 @@
 //! let city = profile.json_get("address").json_get_text("city");
 //! assert_eq!(
 //!     city.to_sql().sql(),
-//!     "profile -> CAST ($1 AS TEXT) ->> CAST ($2 AS TEXT)"
+//!     "profile -> CAST($1 AS TEXT) ->> CAST($2 AS TEXT)"
 //! );
 //! ```
 //!

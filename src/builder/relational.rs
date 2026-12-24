@@ -18,6 +18,8 @@ use drizzle_core::query::{
 use drizzle_core::scope::SourcesIn;
 use drizzle_core::{Cons, Nil, PaginationArg, SQL, SQLParam, ToSQL};
 
+use crate::builder::prepared::Prepares;
+
 /// How a driver encodes the root row's base columns when a query selects every
 /// column.
 ///
@@ -28,17 +30,6 @@ use drizzle_core::{Cons, Nil, PaginationArg, SQL, SQLParam, ToSQL};
 pub trait QueryRowFormat {
     /// Whether base columns are wrapped in one JSON `"__base"` column.
     const WRAP_BASE_JSON: bool = false;
-}
-
-/// Maps a relational query runner to the detached prepared-query driver marker.
-///
-/// Each driver implements it for its database handle and its transaction
-/// references, so a query prepared inside a transaction produces the same
-/// prepared query, with the same SQL shape and executors, as one prepared on
-/// the database handle.
-pub trait RelationalPreparedDriver {
-    /// Connection type the prepared query will execute against.
-    type PreparedDriver: QueryRowFormat;
 }
 
 /// The root columns a relational query loads: [`AllColumns`] or
@@ -176,7 +167,7 @@ pub(crate) fn render<'a, Runner, V, T, Rels, Cols, Cl>(
     builder: QueryBuilder<'a, V, T, Rels, Cols, Cl>,
 ) -> SQL<'a, V>
 where
-    Runner: RelationalPreparedDriver,
+    Runner: Prepares<PreparedDriver: QueryRowFormat>,
     V: SQLParam,
     T: QueryTable,
     Rels: RenderRelations<'a, V>,
@@ -194,7 +185,7 @@ where
         builder.order_by_sql,
         builder.limit,
         builder.offset,
-        Cols::WRAP_BASE_JSON || Runner::PreparedDriver::WRAP_BASE_JSON,
+        Cols::WRAP_BASE_JSON || <Runner::PreparedDriver as QueryRowFormat>::WRAP_BASE_JSON,
     )
 }
 
@@ -317,7 +308,7 @@ impl<'db, 'a, V: SQLParam, Runner, Schema, T, Rels, Cols, Cl>
     /// prepared `find_many`/`find_first`, binding each placeholder by name.
     pub fn prepare(self) -> DrizzlePreparedQuery<'a, V, Runner::PreparedDriver, T, Rels, Cols>
     where
-        Runner: RelationalPreparedDriver,
+        Runner: Prepares<PreparedDriver: QueryRowFormat>,
         T: QueryTable,
         Rels: RenderRelations<'a, V>,
         Cols: RootColumns<T>,

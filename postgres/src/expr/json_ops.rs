@@ -143,7 +143,7 @@ impl JsonbOperand for Any {}
 ///
 /// let data = raw_non_null::<PostgresValue, Jsonb>("data");
 /// let address = json_get(data, "address"); // a `jsonb` expression
-/// assert_eq!(address.to_sql().sql(), "data -> CAST ($1 AS TEXT)");
+/// assert_eq!(address.to_sql().sql(), "data -> CAST($1 AS TEXT)");
 /// ```
 pub fn json_get<'a, E>(
     expr: E,
@@ -175,7 +175,7 @@ where
 ///
 /// let data = raw_non_null::<PostgresValue, Jsonb>("data");
 /// let first = json_get_idx(data, 0);
-/// assert_eq!(first.to_sql().sql(), "data -> CAST ($1 AS INTEGER)");
+/// assert_eq!(first.to_sql().sql(), "data -> CAST($1 AS INTEGER)");
 /// ```
 pub fn json_get_idx<'a, E>(
     expr: E,
@@ -207,7 +207,7 @@ where
 ///
 /// let data = raw_non_null::<PostgresValue, Jsonb>("data");
 /// let name = json_get_text(data, "name"); // a `text` expression
-/// assert_eq!(name.to_sql().sql(), "data ->> CAST ($1 AS TEXT)");
+/// assert_eq!(name.to_sql().sql(), "data ->> CAST($1 AS TEXT)");
 /// ```
 pub fn json_get_text<'a, E>(
     expr: E,
@@ -239,7 +239,7 @@ where
 ///
 /// let data = raw_non_null::<PostgresValue, Jsonb>("data");
 /// let first = json_get_text_idx(data, 0);
-/// assert_eq!(first.to_sql().sql(), "data ->> CAST ($1 AS INTEGER)");
+/// assert_eq!(first.to_sql().sql(), "data ->> CAST($1 AS INTEGER)");
 /// ```
 pub fn json_get_text_idx<'a, E>(
     expr: E,
@@ -272,7 +272,7 @@ where
 ///
 /// let data = raw_non_null::<PostgresValue, Jsonb>("data");
 /// let city = json_get_path(data, "{address,city}");
-/// assert_eq!(city.to_sql().sql(), "data #> CAST ($1 AS TEXT[])");
+/// assert_eq!(city.to_sql().sql(), "data #> CAST($1 AS TEXT[])");
 /// ```
 pub fn json_get_path<'a, E>(
     expr: E,
@@ -305,7 +305,7 @@ where
 ///
 /// let data = raw_non_null::<PostgresValue, Jsonb>("data");
 /// let city = json_get_path_text(data, "{address,city}");
-/// assert_eq!(city.to_sql().sql(), "data #>> CAST ($1 AS TEXT[])");
+/// assert_eq!(city.to_sql().sql(), "data #>> CAST($1 AS TEXT[])");
 /// ```
 pub fn json_get_path_text<'a, E>(
     expr: E,
@@ -338,7 +338,7 @@ where
 ///
 /// let data = raw_non_null::<PostgresValue, Jsonb>("data");
 /// let cond = jsonb_contains(data, r#"{"role": "admin"}"#);
-/// assert_eq!(cond.to_sql().sql(), "data @> CAST ($1 AS JSONB)");
+/// assert_eq!(cond.to_sql().sql(), "data @> CAST($1 AS JSONB)");
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn jsonb_contains<'a, L, R>(
@@ -381,7 +381,7 @@ where
 ///
 /// let data = raw_non_null::<PostgresValue, Jsonb>("data");
 /// let cond = jsonb_contained(data, r#"{"role": "admin", "active": true}"#);
-/// assert_eq!(cond.to_sql().sql(), "data <@ CAST ($1 AS JSONB)");
+/// assert_eq!(cond.to_sql().sql(), "data <@ CAST($1 AS JSONB)");
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn jsonb_contained<'a, L, R>(
@@ -423,7 +423,7 @@ where
 ///
 /// let data = raw_non_null::<PostgresValue, Jsonb>("data");
 /// let cond = jsonb_exists_key(data, "email");
-/// assert_eq!(cond.to_sql().sql(), "data ? CAST ($1 AS TEXT)");
+/// assert_eq!(cond.to_sql().sql(), "data ? CAST($1 AS TEXT)");
 /// ```
 #[allow(clippy::type_complexity)]
 pub fn jsonb_exists_key<'a, E>(
@@ -532,7 +532,7 @@ where
 ///
 /// let settings = raw_non_null::<PostgresValue, Jsonb>("settings");
 /// let theme = settings.json_get_path_text("{ui,theme}");
-/// assert_eq!(theme.to_sql().sql(), "settings #>> CAST ($1 AS TEXT[])");
+/// assert_eq!(theme.to_sql().sql(), "settings #>> CAST($1 AS TEXT[])");
 /// ```
 pub trait JsonExprExt<'a>: Expr<'a, PostgresValue<'a>> + Sized {
     /// Gets an object field by key (`->`), keeping the JSON type. See [`json_get`].

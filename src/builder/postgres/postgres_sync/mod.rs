@@ -149,12 +149,9 @@ pub type DrizzleBuilder<'a, Schema, Builder, State> =
 
 use crate::transaction::postgres::postgres_sync::Transaction;
 
-#[cfg(feature = "query")]
-impl<Schema> common::RelationalPreparedDriver for &Drizzle<Schema> {
+impl<Schema> crate::builder::prepared::Prepares for &Drizzle<Schema> {
     type PreparedDriver = Client;
 }
-
-crate::drizzle_prepare_impl!();
 
 /// The blocking PostgreSQL database handle: a [`postgres::Client`] plus the
 /// schema's table handles.
@@ -316,7 +313,7 @@ impl<Schema> Drizzle<Schema> {
         &self.schema
     }
 
-    postgres_builder_constructors!();
+    common::postgres_start_methods!(&'db Self);
 
     crate::builder::run::statement_methods! {
         PostgresValue, for<'r> &'r Row;

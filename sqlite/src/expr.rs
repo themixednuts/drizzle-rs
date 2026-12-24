@@ -134,7 +134,7 @@ where
 /// # fn main() {
 /// let column = SQL::<SQLiteValue>::raw("metadata");
 /// let condition = json_contains(column, "$.preferences[0]", "dark_theme");
-/// assert_eq!(condition.sql(), "json_extract( metadata , ? ) = ?");
+/// assert_eq!(condition.sql(), "json_extract(metadata, ?) = ?");
 /// # }
 /// ```
 pub fn json_contains<'a, L, R>(left: L, path: &'a str, value: R) -> SQL<'a, SQLiteValue<'a>>
@@ -161,7 +161,7 @@ where
 /// # fn main() {
 /// let column = SQL::<SQLiteValue>::raw("metadata");
 /// let condition = json_exists(column, "$.theme");
-/// assert_eq!(condition.sql(), "json_type( metadata , ? ) IS NOT NULL");
+/// assert_eq!(condition.sql(), "json_type(metadata, ?) IS NOT NULL");
 /// # }
 /// ```
 pub fn json_exists<'a, L>(left: L, path: &'a str) -> SQL<'a, SQLiteValue<'a>>
@@ -186,7 +186,7 @@ where
 /// # fn main() {
 /// let column = SQL::<SQLiteValue>::raw("metadata");
 /// let condition = json_not_exists(column, "$.theme");
-/// assert_eq!(condition.sql(), "json_type( metadata , ? ) IS NULL");
+/// assert_eq!(condition.sql(), "json_type(metadata, ?) IS NULL");
 /// # }
 /// ```
 pub fn json_not_exists<'a, L>(left: L, path: &'a str) -> SQL<'a, SQLiteValue<'a>>
@@ -213,7 +213,7 @@ where
 /// let condition = json_array_contains(column, "$.preferences", "dark_theme");
 /// assert_eq!(
 ///     condition.sql(),
-///     "EXISTS(SELECT 1 FROM json_each( metadata , ? ) WHERE value = ? )"
+///     "EXISTS(SELECT 1 FROM json_each(metadata, ?) WHERE value = ?)"
 /// );
 /// # }
 /// ```
@@ -246,7 +246,7 @@ where
 /// # fn main() {
 /// let column = SQL::<SQLiteValue>::raw("metadata");
 /// let condition = json_object_contains_key(column, "$", "theme");
-/// assert_eq!(condition.sql(), "json_type( metadata , ? ) IS NOT NULL");
+/// assert_eq!(condition.sql(), "json_type(metadata, ?) IS NOT NULL");
 /// # }
 /// ```
 pub fn json_object_contains_key<'a, L>(
@@ -286,7 +286,7 @@ where
 /// let condition = json_text_contains(column, "$.description", "user");
 /// assert_eq!(
 ///     condition.sql(),
-///     "instr(lower(json_extract( metadata , ? )), lower( ? )) > 0"
+///     "instr(lower(json_extract(metadata, ?)), lower(?)) > 0"
 /// );
 /// # }
 /// ```
@@ -314,7 +314,7 @@ where
 /// # use drizzle_sqlite::values::SQLiteValue;
 /// let column = SQL::<SQLiteValue>::raw("metadata");
 /// let condition = json_gt(column, "$.score", 85.0);
-/// assert_eq!(condition.sql(), "CAST(json_extract( metadata , ? ) AS NUMERIC) > ?");
+/// assert_eq!(condition.sql(), "CAST(json_extract(metadata, ?) AS NUMERIC) > ?");
 /// ```
 pub fn json_gt<'a, L, R>(left: L, path: &'a str, value: R) -> SQL<'a, SQLiteValue<'a>>
 where
@@ -392,7 +392,7 @@ mod tests {
             "dark",
         );
 
-        assert_eq!(expression.sql(), "json_extract( ? , ? ) = ?");
+        assert_eq!(expression.sql(), "json_extract(?, ?) = ?");
         let document = SQLiteValue::from("document");
         let path = SQLiteValue::from("$.preferences['quoted']");
         let value = SQLiteValue::from("dark");
@@ -407,7 +407,7 @@ mod tests {
         let expression =
             json_object_contains_key(SQL::<SQLiteValue>::raw("metadata"), "$", "quote'key");
 
-        assert_eq!(expression.sql(), "json_type( metadata , ? ) IS NOT NULL");
+        assert_eq!(expression.sql(), "json_type(metadata, ?) IS NOT NULL");
         let path = SQLiteValue::from("$.quote'key");
         assert_eq!(expression.params().collect::<Vec<_>>(), vec![&path]);
     }

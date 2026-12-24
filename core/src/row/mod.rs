@@ -35,8 +35,8 @@ pub use count::{
     first_row,
 };
 pub use group::{
-    AggSkip, GroupByIdentity, GroupedBy, IntoGroupBy, MarkerAggValidFor, ScalarCheck,
-    ScalarColumnsIn, SingleColGroupCheck,
+    AggSkip, CompoundGroups, DistinctRows, GroupByIdentity, GroupedBy, IntoGroupBy,
+    MarkerAggValidFor, ScalarCheck, ScalarColumnsIn, SingleColGroupCheck,
 };
 #[doc(hidden)]
 pub use group::{
@@ -172,6 +172,10 @@ pub use crate::scope::{
 /// }
 /// ```
 pub trait MarkerScopeValidFor<Proof> {}
+
+// The clauses of a statement without a SELECT list, such as DELETE, are checked
+// when they are added.
+impl MarkerScopeValidFor<()> for () {}
 
 impl<Scope, Used, Proof> MarkerScopeValidFor<Proof> for Scoped<SelectStar, Scope, Used> where
     Used: SourcesIn<Nil, Proof>

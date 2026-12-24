@@ -78,9 +78,32 @@ fn mysql_null_safe_comparisons_use_spaceship_operator() {
 
 #[test]
 fn mysql_cte_names_are_quoted_as_identifiers() {
-    let cte = CTEView::<MySQLTestValue, _, _>::new((), "recent`users", SQL::raw("SELECT 1"));
+    struct Recent;
+    impl drizzle_core::Tag for Recent {
+        const NAME: &'static str = "recent`users";
+    }
+    struct One;
+    impl drizzle_core::Tag for One {
+        const NAME: &'static str = "one";
+    }
+    type OneExpr = drizzle_core::expr::SQLExpr<
+        'static,
+        MySQLTestValue,
+        types::Int,
+        drizzle_core::expr::NonNull,
+        drizzle_core::expr::Scalar,
+    >;
+    type Selected = drizzle_core::SelectCols<(drizzle_core::expr::NamedExpr<OneExpr, One>,)>;
 
-    assert_eq!(cte.cte_definition().sql(), "`recent``users` AS (SELECT 1)");
+    // SAFETY: the query returns one integer column, as `Selected` says.
+    let cte = unsafe {
+        CTEView::<MySQLTestValue, Recent, Selected, _>::new_unchecked(SQL::raw("SELECT 1 AS `one`"))
+    };
+
+    assert_eq!(
+        cte.cte_definition().sql(),
+        "`recent``users` AS (SELECT 1 AS `one`)"
+    );
 }
 
 #[test]

@@ -257,12 +257,11 @@ impl<'connection, Schema> Transaction<'connection, Schema> {
         common::DrizzleQueryBuilder::new(self)
     }
 
-    mysql_builder_constructors!(&'db Transaction<'connection, Schema>, [&'db self], self);
+    common::mysql_start_methods!(&'db Self; [&'db self] self);
 }
 
-#[cfg(feature = "query")]
-impl<Schema> common::RelationalPreparedDriver for &Transaction<'_, Schema> {
-    type PreparedDriver = crate::builder::mysql::mysql_sync::RelationalPrepared;
+impl<Schema> crate::builder::prepared::Prepares for &Transaction<'_, Schema> {
+    type PreparedDriver = crate::builder::mysql::driver_common::BlockingPreparedAdapter;
 }
 
 impl<Schema> run::Runner for &Transaction<'_, Schema> {
@@ -332,34 +331,6 @@ crate::builder::run::query_methods! {
     /// Rows after the first are ignored; add `.limit(1)` to a query that could
     /// match many.
     get;
-}
-
-impl<'db, 'connection, 'q, Schema, State, Table, Marker, DecodedRow, Grouped>
-    TransactionBuilder<
-        'db,
-        'connection,
-        Schema,
-        QueryBuilder<'q, Schema, State, Table, Marker, DecodedRow, Grouped>,
-        State,
-    >
-{
-    /// Detaches a reusable prepared query from this transaction.
-    #[must_use]
-    pub fn prepare(
-        self,
-    ) -> crate::builder::mysql::mysql_sync::prepared::PreparedStatement<
-        'q,
-        Marker,
-        DecodedRow,
-        Grouped,
-    >
-    where
-        State: builder::ExecutableState,
-    {
-        crate::builder::mysql::mysql_sync::prepared::PreparedStatement::new(
-            drizzle_core::prepared::prepare_render(&self.builder.sql),
-        )
-    }
 }
 
 #[cfg(test)]

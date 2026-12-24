@@ -211,6 +211,10 @@ pub mod core {
         quote!(drizzle::core::SQLSchema)
     }
 
+    pub fn insert_arg() -> TokenStream {
+        quote!(drizzle::core::InsertArg)
+    }
+
     pub fn sql_model() -> TokenStream {
         quote!(drizzle::core::SQLModel)
     }

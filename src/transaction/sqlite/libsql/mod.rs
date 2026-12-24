@@ -22,9 +22,9 @@ use drizzle_sqlite::{
 /// methods as the connection's builder; run it with `.execute()`, `.all()`,
 /// `.get()`, or `.rows()`.
 pub type TransactionBuilder<'tx, Schema, Builder, State> =
-    crate::transaction::sqlite::typestate::TransactionBuilder<
+    crate::builder::sqlite::common::DrizzleBuilder<
         'tx,
-        Transaction<Schema>,
+        &'tx Transaction<Schema>,
         Schema,
         Builder,
         State,
@@ -32,8 +32,6 @@ pub type TransactionBuilder<'tx, Schema, Builder, State> =
 
 use crate::builder::sqlite::libsql::{prepared, run};
 use drizzle_core::prepared::prepare_render;
-
-crate::drizzle_tx_prepare_impl!();
 
 /// An open libsql transaction, passed to the closure given to `transaction`.
 ///
@@ -159,7 +157,9 @@ impl<Schema> Transaction<Schema> {
         .await
     }
 
-    sqlite_transaction_constructors!();
+    crate::builder::attached::start_methods! {
+        (sqlite, drizzle_sqlite, SQLiteValue, SQLiteSchemaType); &'db Self; [&'db self] self
+    }
 
     crate::builder::run::statement_methods! {
         async SQLiteValue, for<'r> &'r Row;
@@ -242,8 +242,7 @@ impl<Schema> Transaction<Schema> {
     }
 }
 
-#[cfg(feature = "query")]
-impl<Schema> common::RelationalPreparedDriver for &Transaction<Schema> {
+impl<Schema> crate::builder::prepared::Prepares for &Transaction<Schema> {
     type PreparedDriver = ::libsql::Connection;
 }
 
