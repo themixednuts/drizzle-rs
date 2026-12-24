@@ -13,6 +13,9 @@ pub mod d1;
 #[cfg(all(feature = "durable", target_arch = "wasm32"))]
 pub mod durable;
 
+#[cfg(all(any(feature = "d1", feature = "durable"), target_arch = "wasm32"))]
+pub(crate) mod js;
+
 pub mod common;
 pub mod prepared_common;
 pub mod rows;

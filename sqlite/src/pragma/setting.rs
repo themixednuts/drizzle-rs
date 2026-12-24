@@ -9,11 +9,11 @@ use drizzle_core::error::DrizzleError;
 use drizzle_core::{SQL, ToSQL};
 
 use super::{
-    AutoVacuum, CacheSpill, Encoding, JournalMode, LockingMode, PragmaRow, SecureDelete,
-    Synchronous, TempStore, quote_text,
+    AutoVacuum, CacheSpill, Encoding, JournalMode, LockingMode, SecureDelete, Synchronous,
+    TempStore, quote_text,
 };
 use crate::prelude::*;
-use crate::traits::FromSQLiteValue;
+use crate::row::SQLiteRow;
 use crate::values::SQLiteValue;
 
 mod private {
@@ -44,7 +44,7 @@ pub trait PragmaStatement: Sealed {
     fn query_sql(&self) -> String;
 
     #[doc(hidden)]
-    fn decode(&self, rows: Vec<PragmaRow>) -> Result<Self::Output, DrizzleError>;
+    fn decode(&self, rows: Vec<SQLiteRow>) -> Result<Self::Output, DrizzleError>;
 }
 
 /// A [`PragmaStatement`] that also works inside a transaction.
@@ -157,7 +157,7 @@ impl<T, Scope> fmt::Debug for SetSetting<T, Scope> {
     }
 }
 
-fn decode_setting<T: PragmaValue>(name: &str, rows: &[PragmaRow]) -> Result<T, DrizzleError> {
+fn decode_setting<T: PragmaValue>(name: &str, rows: &[SQLiteRow]) -> Result<T, DrizzleError> {
     let row = rows.first().ok_or_else(|| {
         DrizzleError::Other(
             format!("PRAGMA {name} returned no value; this SQLite build does not support it")
@@ -176,7 +176,7 @@ impl<T: PragmaValue> PragmaStatement for GetSetting<T> {
         format!("PRAGMA {}", self.name)
     }
 
-    fn decode(&self, rows: Vec<PragmaRow>) -> Result<T, DrizzleError> {
+    fn decode(&self, rows: Vec<SQLiteRow>) -> Result<T, DrizzleError> {
         decode_setting(self.name, &rows)
     }
 }
@@ -202,7 +202,7 @@ impl<T: PragmaValue, Scope> PragmaStatement for SetSetting<T, Scope> {
         format!("PRAGMA {}", self.name)
     }
 
-    fn decode(&self, rows: Vec<PragmaRow>) -> Result<T, DrizzleError> {
+    fn decode(&self, rows: Vec<SQLiteRow>) -> Result<T, DrizzleError> {
         decode_setting(self.name, &rows)
     }
 }
@@ -228,7 +228,7 @@ pub trait PragmaValue: Sized + Sealed {
     fn encode(&self) -> Cow<'static, str>;
 
     #[doc(hidden)]
-    fn decode(row: &PragmaRow) -> Result<Self, DrizzleError>;
+    fn decode(row: &SQLiteRow) -> Result<Self, DrizzleError>;
 }
 
 impl Sealed for bool {}
@@ -238,7 +238,7 @@ impl PragmaValue for bool {
         Cow::Borrowed(if *self { "ON" } else { "OFF" })
     }
 
-    fn decode(row: &PragmaRow) -> Result<Self, DrizzleError> {
+    fn decode(row: &SQLiteRow) -> Result<Self, DrizzleError> {
         row.get(0)
     }
 }
@@ -252,7 +252,7 @@ macro_rules! integer_values {
                 Cow::Owned(self.to_string())
             }
 
-            fn decode(row: &PragmaRow) -> Result<Self, DrizzleError> {
+            fn decode(row: &SQLiteRow) -> Result<Self, DrizzleError> {
                 row.get(0)
             }
         }
@@ -272,7 +272,7 @@ impl PragmaValue for Duration {
         Cow::Owned(i32::try_from(millis).unwrap_or(i32::MAX).to_string())
     }
 
-    fn decode(row: &PragmaRow) -> Result<Self, DrizzleError> {
+    fn decode(row: &SQLiteRow) -> Result<Self, DrizzleError> {
         row.get::<u32>(0)
             .map(|millis| Self::from_millis(millis.into()))
     }
@@ -302,7 +302,7 @@ impl PragmaValue for CacheSize {
         })
     }
 
-    fn decode(row: &PragmaRow) -> Result<Self, DrizzleError> {
+    fn decode(row: &SQLiteRow) -> Result<Self, DrizzleError> {
         let size: i32 = row.get(0)?;
         Ok(if size < 0 {
             Self::Kibibytes(size.unsigned_abs())
@@ -324,7 +324,7 @@ impl PragmaValue for CacheSpill {
         }
     }
 
-    fn decode(row: &PragmaRow) -> Result<Self, DrizzleError> {
+    fn decode(row: &SQLiteRow) -> Result<Self, DrizzleError> {
         Ok(match row.get(0)? {
             0 => Self::Enabled(false),
             pages => Self::Pages(pages),
@@ -346,7 +346,7 @@ macro_rules! named_values {
                 match self { $(Self::$variant => Cow::Borrowed($name)),+ }
             }
 
-            fn decode(row: &PragmaRow) -> Result<Self, DrizzleError> {
+            fn decode(row: &SQLiteRow) -> Result<Self, DrizzleError> {
                 let name: String = row.get(0)?;
                 $(if name.eq_ignore_ascii_case($name) { return Ok(Self::$variant); })+
                 Err(unexpected(stringify!($ty), name))
@@ -380,7 +380,7 @@ macro_rules! numbered_values {
                 match self { $(Self::$variant => Cow::Borrowed($name)),+ }
             }
 
-            fn decode(row: &PragmaRow) -> Result<Self, DrizzleError> {
+            fn decode(row: &SQLiteRow) -> Result<Self, DrizzleError> {
                 match row.get::<i64>(0)? {
                     $($number => Ok(Self::$variant),)+
                     number => Err(unexpected(stringify!($ty), number)),
@@ -421,7 +421,7 @@ impl PragmaValue for Encoding {
         Cow::Owned(quote_text(self.name()))
     }
 
-    fn decode(row: &PragmaRow) -> Result<Self, DrizzleError> {
+    fn decode(row: &SQLiteRow) -> Result<Self, DrizzleError> {
         let name: String = row.get(0)?;
         [Self::Utf8, Self::Utf16Le, Self::Utf16Be]
             .into_iter()
@@ -555,19 +555,4 @@ read_only! {
     page_count = "page_count": i64;
     /// The number SQLite increases whenever the schema changes.
     schema_version = "schema_version": i64;
-}
-
-impl PragmaRow {
-    /// Decodes the column at `index`, counting from zero.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the row has no such column or its value does not
-    /// fit `T`.
-    pub fn get<T: FromSQLiteValue>(&self, index: usize) -> Result<T, DrizzleError> {
-        let value = self.values().get(index).ok_or_else(|| {
-            DrizzleError::ConversionError(format!("PRAGMA row has no column {index}").into())
-        })?;
-        T::from_sqlite_ref(super::value_ref(value))
-    }
 }

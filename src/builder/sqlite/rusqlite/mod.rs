@@ -256,7 +256,7 @@ impl<Schema> common::Drizzle<Connection, Schema> {
         .with_query(|| QueryContext::new(&sql_str, &params))
     }
 
-    crate::builder::sqlite::common::sqlite_pragma_method!(handle [], |this, sql| this.rows::<_, drizzle_sqlite::pragma::PragmaRow>(sql).and_then(|rows| rows.collect()));
+    crate::builder::sqlite::common::sqlite_pragma_method!(handle [], |this, sql| this.rows::<_, drizzle_sqlite::row::SQLiteRow>(sql).and_then(|rows| rows.collect()));
 
     /// Runs any SQL value and collects its rows into `C` (for example
     /// `Vec<R>`).

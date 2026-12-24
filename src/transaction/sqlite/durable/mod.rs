@@ -7,8 +7,7 @@
 //! storage's `transactionSync`; see
 //! [`DurableStorage`](crate::builder::sqlite::durable::DurableStorage).
 
-use ::worker::{SqlStorage, SqlStorageValue};
-use drizzle_core::error::{DrizzleError, QueryContext, ResultExt};
+use drizzle_core::error::DrizzleError;
 use drizzle_core::traits::ToSQL;
 
 #[cfg(feature = "sqlite")]
@@ -18,15 +17,18 @@ use drizzle_sqlite::{
         update::UpdateBuilder,
     },
     builder::{DeleteInitial, InsertInitial, SelectInitial, UpdateInitial},
+    row::SQLiteRow,
     traits::SQLiteTable,
     values::SQLiteValue,
 };
 
-use crate::builder::sqlite::durable::{DurableStorage, sqlite_value_to_storage};
+use crate::builder::sqlite::durable::{DurableStorage, fetch, run};
+use crate::builder::sqlite::js::decode_selected;
+use crate::builder::sqlite::rows::Rows;
 
 /// A query being built inside a [`Transaction`]. It has the same clause
 /// methods as the connection's builder; run it with `.execute()`, `.all()`,
-/// or `.get()`.
+/// `.get()`, or `.rows()`.
 pub type TransactionBuilder<'tx, Schema, Builder, State> =
     crate::transaction::sqlite::typestate::TransactionBuilder<
         'tx,
@@ -107,79 +109,84 @@ impl<Schema> Transaction<Schema> {
     where
         T: ToSQL<'q, SQLiteValue<'q>>,
     {
-        let cursor = exec_in_tx(self.conn.sql(), &query)?;
-        // Drain so `rows_written` is populated.
-        let _ = cursor
-            .to_array::<serde::de::IgnoredAny>()
-            .map_err(|e| DrizzleError::Other(e.to_string().into()))?;
-        Ok(cursor.rows_written() as u64)
+        let sql = query.to_sql();
+        let (sql, params) = sql.build();
+        run(self.conn.sql(), &sql, &params)
     }
 
-    crate::builder::sqlite::common::sqlite_pragma_method!(transaction [], |this, sql| this.all::<_, drizzle_sqlite::pragma::PragmaRow, _>(sql));
+    crate::builder::sqlite::common::sqlite_pragma_method!(transaction [], |this, sql| fetch(this.conn.sql(), &sql.sql(), &[]));
 
-    /// Runs any SQL value inside the transaction and deserializes its rows
-    /// into `C` (for example `Vec<R>`). `R` must implement
-    /// `serde::Deserialize` with field names matching the column names.
+    /// Runs any SQL value inside the transaction and collects its rows into `C`
+    /// (for example `Vec<R>`).
+    ///
+    /// Each row is decoded with `R: TryFrom<&SQLiteRow>`, which the generated
+    /// `Select*` models and `SQLiteFromRow` types implement. Prefer the
+    /// builder's own `.all()`: this method skips its compile-time scope and
+    /// `NULL` checks.
     ///
     /// # Errors
     ///
-    /// Returns an error when the query fails or a row cannot be
-    /// deserialized into `R`.
+    /// Returns an error when the query fails or a row cannot be decoded into
+    /// `R`.
     pub fn all<'q, T, R, C>(&self, query: T) -> drizzle_core::error::Result<C>
     where
-        R: for<'de> serde::Deserialize<'de>,
+        R: for<'r> TryFrom<&'r SQLiteRow>,
+        for<'r> <R as TryFrom<&'r SQLiteRow>>::Error: Into<DrizzleError>,
         T: ToSQL<'q, SQLiteValue<'q>>,
         C: Default + Extend<R>,
     {
-        let cursor = exec_in_tx(self.conn.sql(), &query)?;
-        let rows: Vec<R> = cursor
-            .to_array::<R>()
-            .map_err(|e| DrizzleError::Other(e.to_string().into()))?;
         let mut out = C::default();
-        out.extend(rows);
+        for row in self.rows(query)? {
+            out.extend([row?]);
+        }
         Ok(out)
     }
 
-    /// Runs any SQL value inside the transaction and deserializes its first
-    /// row into `R`.
+    /// Runs any SQL value inside the transaction and returns its rows decoded into `R`, all fetched
+    /// before this returns.
+    ///
+    /// Like [`all`](Self::all), this skips the builder's compile-time checks.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the query fails or a row cannot be decoded into
+    /// `R`.
+    pub fn rows<'q, T, R>(&self, query: T) -> drizzle_core::error::Result<Rows<R>>
+    where
+        R: for<'r> TryFrom<&'r SQLiteRow>,
+        for<'r> <R as TryFrom<&'r SQLiteRow>>::Error: Into<DrizzleError>,
+        T: ToSQL<'q, SQLiteValue<'q>>,
+    {
+        let sql = query.to_sql();
+        let (sql, params) = sql.build();
+        let rows = fetch(self.conn.sql(), &sql, &params)?;
+        let rows = rows.iter().map(|row| R::try_from(row).map_err(Into::into));
+        Ok(Rows::new(rows.collect::<drizzle_core::error::Result<_>>()?))
+    }
+
+    /// Runs any SQL value inside the transaction and decodes its first row into `R`.
+    ///
+    /// Like [`all`](Self::all), this skips the builder's compile-time checks.
+    /// Every row is still read; add `LIMIT 1` when the query could match many.
     ///
     /// Returns `None` when no row matches.
     ///
     /// # Errors
     ///
-    /// Returns an error when the query fails or a row cannot be
-    /// deserialized into `R`.
+    /// Returns an error when the query fails or the row cannot be decoded into
+    /// `R`.
     pub fn get<'q, T, R>(&self, query: T) -> drizzle_core::error::Result<Option<R>>
     where
-        R: for<'de> serde::Deserialize<'de>,
+        R: for<'r> TryFrom<&'r SQLiteRow>,
+        for<'r> <R as TryFrom<&'r SQLiteRow>>::Error: Into<DrizzleError>,
         T: ToSQL<'q, SQLiteValue<'q>>,
     {
-        let cursor = exec_in_tx(self.conn.sql(), &query)?;
-        let rows = cursor
-            .to_array::<R>()
-            .map_err(|e| DrizzleError::Other(e.to_string().into()))?;
-        Ok(rows.into_iter().next())
+        let sql = query.to_sql();
+        let (sql, params) = sql.build();
+        let rows = fetch(self.conn.sql(), &sql, &params)?;
+        let first = rows.first().map(R::try_from);
+        first.transpose().map_err(Into::into)
     }
-}
-
-fn exec_in_tx<'q, T>(
-    conn: &SqlStorage,
-    query: &T,
-) -> drizzle_core::error::Result<::worker::SqlCursor>
-where
-    T: ToSQL<'q, SQLiteValue<'q>>,
-{
-    let sql = query.to_sql();
-    let (sql_str, params) = sql.build();
-    drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-    let values: Vec<SqlStorageValue> = params
-        .iter()
-        .copied()
-        .map(sqlite_value_to_storage)
-        .collect();
-    conn.exec(&sql_str, Some(values))
-        .map_err(|e| DrizzleError::Other(e.to_string().into()))
-        .with_query(|| QueryContext::new(&sql_str, &params))
 }
 
 // =============================================================================
@@ -201,61 +208,91 @@ impl<'tx, 'q, Schema, State, Table, Mk, Rw, Grouped>
     where
         State: builder::ExecutableState,
     {
-        let cursor = exec_in_tx(self.runner.conn.sql(), &self.builder.sql)?;
-        let _ = cursor
-            .to_array::<serde::de::IgnoredAny>()
-            .map_err(|e| DrizzleError::Other(e.to_string().into()))?;
-        Ok(cursor.rows_written() as u64)
+        let (sql, params) = self.builder.sql.build();
+        run(self.runner.conn.sql(), &sql, &params)
     }
 
-    /// Runs the query inside the transaction and deserializes every row into
-    /// `R`, which must implement `serde::Deserialize` with field names matching
-    /// the selected column names.
+    /// Runs the query inside the transaction and decodes every row into `R`.
     ///
-    /// The scope and grouping checks apply as on the database handle, but `R`
-    /// itself is not checked against the selection at compile time: a mismatch
-    /// is a runtime deserialization error.
+    /// `R` is usually the generated `Select*` model (for `select(())`), a
+    /// tuple matching the selected columns, or a type deriving
+    /// [`SQLiteFromRow`](crate::sqlite::SQLiteFromRow).
     ///
     /// # Errors
     ///
-    /// Returns an error when the query fails or a row cannot be
-    /// deserialized into `R`.
+    /// Returns an error when the query fails or a row cannot be decoded into
+    /// `R`.
+    ///
+    /// # Compile-time checks
+    ///
+    /// The call does not compile unless every column the query reads belongs to
+    /// a table in its `FROM`/`JOIN` list, `R` matches the selection (with
+    /// `Option<T>` wherever a value can be `NULL`), and, with
+    /// `GROUP BY` or next to an aggregate, each selected column is grouped.
     pub fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
     where
         State: builder::ExecutableState,
-        Mk: drizzle_core::row::CheckedQuery<Grouped, Proof>,
-        R: for<'de> serde::Deserialize<'de>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r SQLiteRow, Rw, R, Grouped, Proof>,
     {
-        let cursor = exec_in_tx(self.runner.conn.sql(), &self.builder.sql)?;
-        cursor
-            .to_array::<R>()
-            .map_err(|e| DrizzleError::Other(e.to_string().into()))
+        let (sql, params) = self.builder.sql.build();
+        decode_selected::<Mk, R>(&fetch(self.runner.conn.sql(), &sql, &params)?)
     }
 
-    /// Runs the query inside the transaction and deserializes its first row
-    /// into `R`, with the same requirements as [`all`](Self::all).
+    /// Runs the query inside the transaction and returns an iterator over its rows, decoded into
+    /// the row type the query infers from its selection.
     ///
-    /// Returns `None` when no row matches.
+    /// Every row is fetched and decoded before this returns.
     ///
     /// # Errors
     ///
-    /// Returns an error when the query fails or a row cannot be
-    /// deserialized into `R`.
+    /// Returns an error when the query fails or a row cannot be decoded.
+    ///
+    /// # Compile-time checks
+    ///
+    /// The same scope and grouping checks as [`all`](Self::all).
+    pub fn rows<R, Proof>(self) -> drizzle_core::error::Result<Rows<R>>
+    where
+        Mk: drizzle_core::row::InferRow<Rw, Proof, Row = R>,
+        State: builder::ExecutableState,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r SQLiteRow, Rw, R, Grouped, Proof>,
+    {
+        let (sql, params) = self.builder.sql.build();
+        let rows = fetch(self.runner.conn.sql(), &sql, &params)?;
+        decode_selected::<Mk, R>(&rows).map(Rows::new)
+    }
+
+    /// Runs the query inside the transaction and decodes its first row into `R`.
+    ///
+    /// Every row is still read; add `.limit(1)` when the query could match
+    /// many.
+    ///
+    /// Returns `None` when no row matches. A query that always returns one
+    /// row (only aggregates, with no GROUP BY, HAVING, ORDER BY, LIMIT, OFFSET
+    /// or set operation) returns the row itself, and fails with
+    /// [`DrizzleError::NotFound`](drizzle_core::error::DrizzleError::NotFound)
+    /// if the database returns none.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the query fails or the row cannot be decoded into
+    /// `R`.
+    ///
+    /// # Compile-time checks
+    ///
+    /// The same checks as [`all`](Self::all).
     pub fn get<R, Proof>(
         self,
     ) -> drizzle_core::error::Result<drizzle_core::row::GetRow<Mk, Grouped, State, R>>
     where
         Mk: drizzle_core::row::QueryRows<Grouped, State>,
         State: builder::ExecutableState,
-        Mk: drizzle_core::row::CheckedQuery<Grouped, Proof>,
-        R: for<'de> serde::Deserialize<'de>,
+        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r SQLiteRow, Rw, R, Grouped, Proof>,
     {
-        let cursor = exec_in_tx(self.runner.conn.sql(), &self.builder.sql)?;
-        let rows = cursor
-            .to_array::<R>()
-            .map_err(|e| DrizzleError::Other(e.to_string().into()))?;
-        let row = rows.into_iter().next();
-        drizzle_core::row::first_row::<Mk, Grouped, State, R>(row)
+        let (sql, params) = self.builder.sql.build();
+        let mut rows = fetch(self.runner.conn.sql(), &sql, &params)?;
+        rows.truncate(1);
+        let first = decode_selected::<Mk, R>(&rows)?.pop();
+        drizzle_core::row::first_row::<Mk, Grouped, State, R>(first)
     }
 }
 

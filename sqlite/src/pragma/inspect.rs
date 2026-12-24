@@ -6,26 +6,27 @@ use core::fmt;
 use drizzle_core::error::DrizzleError;
 
 use super::setting::{PragmaStatement, Sealed, TransactionPragma};
-use super::{PragmaRow, WalCheckpointMode, quote_name};
+use super::{WalCheckpointMode, quote_name};
 use crate::prelude::*;
+use crate::row::SQLiteRow;
 
 /// A PRAGMA that returns rows decoded into `T`; made by functions such as
 /// [`table_info`].
 #[must_use = "a PRAGMA does nothing until it runs (`db.pragma(..)`)"]
 pub struct Inspect<T> {
     sql: String,
-    decode: fn(&PragmaRow) -> Result<T, DrizzleError>,
+    decode: fn(&SQLiteRow) -> Result<T, DrizzleError>,
 }
 
 impl<T> Inspect<T> {
-    fn new(sql: impl Into<String>, decode: fn(&PragmaRow) -> Result<T, DrizzleError>) -> Self {
+    fn new(sql: impl Into<String>, decode: fn(&SQLiteRow) -> Result<T, DrizzleError>) -> Self {
         Self {
             sql: sql.into(),
             decode,
         }
     }
 
-    fn on(name: &str, target: &str, decode: fn(&PragmaRow) -> Result<T, DrizzleError>) -> Self {
+    fn on(name: &str, target: &str, decode: fn(&SQLiteRow) -> Result<T, DrizzleError>) -> Self {
         Self::new(format!("PRAGMA {name}({})", quote_name(target)), decode)
     }
 }
@@ -45,7 +46,7 @@ impl<T> PragmaStatement for Inspect<T> {
         self.sql.clone()
     }
 
-    fn decode(&self, rows: Vec<PragmaRow>) -> Result<Vec<T>, DrizzleError> {
+    fn decode(&self, rows: Vec<SQLiteRow>) -> Result<Vec<T>, DrizzleError> {
         rows.iter().map(self.decode).collect()
     }
 }
@@ -87,7 +88,7 @@ pub enum ColumnKind {
     StoredGenerated,
 }
 
-fn column_info(row: &PragmaRow) -> Result<ColumnInfo, DrizzleError> {
+fn column_info(row: &SQLiteRow) -> Result<ColumnInfo, DrizzleError> {
     Ok(ColumnInfo {
         position: row.get(0)?,
         name: row.get(1)?,
@@ -99,7 +100,7 @@ fn column_info(row: &PragmaRow) -> Result<ColumnInfo, DrizzleError> {
     })
 }
 
-fn column_xinfo(row: &PragmaRow) -> Result<ColumnInfo, DrizzleError> {
+fn column_xinfo(row: &SQLiteRow) -> Result<ColumnInfo, DrizzleError> {
     Ok(ColumnInfo {
         kind: match row.get::<i64>(6)? {
             0 => ColumnKind::Normal,
@@ -273,7 +274,7 @@ pub struct ForeignKeyViolation {
     pub foreign_key: u32,
 }
 
-fn violation(row: &PragmaRow) -> Result<ForeignKeyViolation, DrizzleError> {
+fn violation(row: &SQLiteRow) -> Result<ForeignKeyViolation, DrizzleError> {
     Ok(ForeignKeyViolation {
         table: row.get(0)?,
         rowid: row.get(1)?,
@@ -347,7 +348,7 @@ impl PragmaStatement for Check {
         self.0.into()
     }
 
-    fn decode(&self, rows: Vec<PragmaRow>) -> Result<Vec<String>, DrizzleError> {
+    fn decode(&self, rows: Vec<SQLiteRow>) -> Result<Vec<String>, DrizzleError> {
         let problems: Vec<String> = rows
             .iter()
             .map(|row| row.get(0))
@@ -396,7 +397,7 @@ impl PragmaStatement for Checkpoint {
         format!("PRAGMA wal_checkpoint({})", self.0.name())
     }
 
-    fn decode(&self, rows: Vec<PragmaRow>) -> Result<WalCheckpoint, DrizzleError> {
+    fn decode(&self, rows: Vec<SQLiteRow>) -> Result<WalCheckpoint, DrizzleError> {
         let row = rows
             .first()
             .ok_or_else(|| DrizzleError::Other("PRAGMA wal_checkpoint returned no row".into()))?;
@@ -446,7 +447,7 @@ impl PragmaStatement for Maintenance {
         self.0.clone()
     }
 
-    fn decode(&self, _rows: Vec<PragmaRow>) -> Result<(), DrizzleError> {
+    fn decode(&self, _rows: Vec<SQLiteRow>) -> Result<(), DrizzleError> {
         Ok(())
     }
 }

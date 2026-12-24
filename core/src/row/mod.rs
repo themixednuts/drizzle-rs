@@ -815,16 +815,6 @@ where
 {
 }
 
-/// The part of [`DecodeQuery`] that does not depend on how rows decode, for
-/// drivers that decode rows with serde.
-#[doc(hidden)]
-pub trait CheckedQuery<Grouped, Proof> {}
-
-impl<Mk, Grouped, ScopeProof, AggProof> CheckedQuery<Grouped, (ScopeProof, AggProof)> for Mk where
-    Mk: MarkerScopeValidFor<ScopeProof> + MarkerAggValidFor<Grouped, AggProof>
-{
-}
-
 impl<RowRef, R> DecodeSelectedRef<RowRef, R> for SelectAs<R>
 where
     R: TryFrom<RowRef>,

@@ -1,16 +1,12 @@
 //! D1 prepared statements.
-//!
-//! Unlike the other SQLite drivers, D1 returns result rows as JSON objects
-//! keyed by column name, so the `all`/`get` methods here require
-//! `T: serde::Deserialize`. Otherwise the shape
-//! mirrors the other SQLite drivers so `drizzle_prepare_impl!()` still works.
 
 use ::worker::D1Database;
-use drizzle_core::error::{DrizzleError, QueryContext, ResultExt};
+use drizzle_sqlite::row::SQLiteRow;
 use drizzle_sqlite::values::SQLiteValue;
 
-use super::{bind_statement, sqlite_value_to_js};
+use super::{fetch, run};
 use crate::builder::prepared::{PreparedDriver, PreparedStatement as SharedPreparedStatement};
+use crate::builder::sqlite::js::decode_selected;
 
 /// A query prepared for this driver: rendered once, ready to run many times
 /// with new placeholder values.
@@ -41,11 +37,9 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
         conn: &D1Database,
         params: [drizzle_core::param::ParamBind<'b, SQLiteValue<'b>>; N],
     ) -> drizzle_core::error::Result<u64> {
-        let (sql_str, bound) = self.bind(params)?;
-        let context = || QueryContext::new(sql_str, &bound.iter().collect::<Vec<_>>());
-        let values = bound.iter().map(sqlite_value_to_js).collect::<Vec<_>>();
-        let stmt = bind_statement(conn.prepare(sql_str), &values).with_query(context)?;
-        run_execute(stmt).await.with_query(context)
+        let (sql, bound) = self.bind(params)?;
+        let params: Vec<_> = bound.iter().collect();
+        run(conn, sql, &params).await
     }
 
     /// Binds `params`, runs the query, and decodes every row into `T`.
@@ -61,21 +55,19 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
     ///
     /// # Compile-time checks
     ///
-    /// The same scope and grouping checks as the query builder's `all`.
+    /// The same checks as the query builder's `all`.
     pub async fn all<'b, T, Proof, const N: usize>(
         &'b self,
         conn: &D1Database,
         params: [drizzle_core::param::ParamBind<'b, SQLiteValue<'b>>; N],
     ) -> drizzle_core::error::Result<Vec<T>>
     where
-        Marker: drizzle_core::row::CheckedQuery<Grouped, Proof>,
-        T: for<'de> serde::Deserialize<'de>,
+        for<'r> Marker:
+            drizzle_core::row::DecodeQuery<&'r SQLiteRow, DecodedRow, T, Grouped, Proof>,
     {
-        let (sql_str, bound) = self.bind(params)?;
-        let context = || QueryContext::new(sql_str, &bound.iter().collect::<Vec<_>>());
-        let values = bound.iter().map(sqlite_value_to_js).collect::<Vec<_>>();
-        let stmt = bind_statement(conn.prepare(sql_str), &values).with_query(context)?;
-        run_all::<T>(stmt).await.with_query(context)
+        let (sql, bound) = self.bind(params)?;
+        let params: Vec<_> = bound.iter().collect();
+        decode_selected::<Marker, T>(&fetch(conn, sql, &params).await?)
     }
 
     /// Binds `params`, runs the query, and decodes its first row into `T`.
@@ -92,70 +84,20 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
     ///
     /// # Compile-time checks
     ///
-    /// The same scope and grouping checks as the query builder's `get`.
+    /// The same checks as the query builder's `get`.
     pub async fn get<'b, T, Proof, const N: usize>(
         &'b self,
         conn: &D1Database,
         params: [drizzle_core::param::ParamBind<'b, SQLiteValue<'b>>; N],
     ) -> drizzle_core::error::Result<Option<T>>
     where
-        Marker: drizzle_core::row::CheckedQuery<Grouped, Proof>,
-        T: for<'de> serde::Deserialize<'de>,
+        for<'r> Marker:
+            drizzle_core::row::DecodeQuery<&'r SQLiteRow, DecodedRow, T, Grouped, Proof>,
     {
-        let (sql_str, bound) = self.bind(params)?;
-        let context = || QueryContext::new(sql_str, &bound.iter().collect::<Vec<_>>());
-        let values = bound.iter().map(sqlite_value_to_js).collect::<Vec<_>>();
-        let stmt = bind_statement(conn.prepare(sql_str), &values).with_query(context)?;
-        run_get::<T>(stmt).await.with_query(context)
+        let (sql, bound) = self.bind(params)?;
+        let params: Vec<_> = bound.iter().collect();
+        let mut rows = fetch(conn, sql, &params).await?;
+        rows.truncate(1);
+        Ok(decode_selected::<Marker, T>(&rows)?.pop())
     }
-}
-
-async fn run_execute(stmt: ::worker::D1PreparedStatement) -> drizzle_core::error::Result<u64> {
-    let result = stmt
-        .run()
-        .await
-        .map_err(|e| DrizzleError::Other(e.to_string().into()))?;
-    if !result.success() {
-        return Err(DrizzleError::Other(
-            result
-                .error()
-                .unwrap_or_else(|| "D1 statement failed".into())
-                .into(),
-        ));
-    }
-    Ok(result
-        .meta()
-        .map_err(|e| DrizzleError::Other(e.to_string().into()))?
-        .and_then(|m| m.changes)
-        .unwrap_or(0) as u64)
-}
-
-async fn run_all<T>(stmt: ::worker::D1PreparedStatement) -> drizzle_core::error::Result<Vec<T>>
-where
-    T: for<'de> serde::Deserialize<'de>,
-{
-    let result = stmt
-        .all()
-        .await
-        .map_err(|e| DrizzleError::Other(e.to_string().into()))?;
-    if !result.success() {
-        return Err(DrizzleError::Other(
-            result
-                .error()
-                .unwrap_or_else(|| "D1 query failed".into())
-                .into(),
-        ));
-    }
-    result
-        .results::<T>()
-        .map_err(|e| DrizzleError::Other(e.to_string().into()))
-}
-
-async fn run_get<T>(stmt: ::worker::D1PreparedStatement) -> drizzle_core::error::Result<Option<T>>
-where
-    T: for<'de> serde::Deserialize<'de>,
-{
-    stmt.first::<T>(None)
-        .await
-        .map_err(|e| DrizzleError::Other(e.to_string().into()))
 }

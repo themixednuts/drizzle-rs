@@ -174,7 +174,7 @@ pub(crate) fn is_pragma(sql: &str) -> bool {
 
 /// Defines the `pragma` method of a driver's handle or transaction.
 /// `$rows` runs the statement `$sql` and evaluates to its
-/// `Result<Vec<PragmaRow>>`.
+/// `Result<Vec<SQLiteRow>>`.
 macro_rules! sqlite_pragma_method {
     (@define $(#[$doc:meta])* [$($async:tt)?] $bound:ident, |$this:ident, $sql:ident| $rows:expr) => {
         $(#[$doc])*
@@ -185,7 +185,7 @@ macro_rules! sqlite_pragma_method {
             let $this = self;
             if let Some(setup) = pragma.setup_sql() {
                 let $sql = drizzle_core::SQL::<SQLiteValue<'_>>::raw(setup);
-                let _: Vec<drizzle_sqlite::pragma::PragmaRow> = $rows?;
+                let _: Vec<drizzle_sqlite::row::SQLiteRow> = $rows?;
             }
             let $sql = drizzle_core::SQL::<SQLiteValue<'_>>::raw(pragma.query_sql());
             pragma.decode($rows?)

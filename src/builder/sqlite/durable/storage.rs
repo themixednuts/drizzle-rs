@@ -8,6 +8,8 @@ use drizzle_core::error::DrizzleError;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
+use crate::builder::sqlite::js::js_message;
+
 #[wasm_bindgen]
 extern "C" {
     /// A `DurableObjectStorage`, seen through the method `worker` doesn't bind.
@@ -123,12 +125,5 @@ impl DurableStorage {
                 "transactionSync returned without running the callback".into(),
             )),
         }
-    }
-}
-
-fn js_message(value: &JsValue) -> String {
-    match value.dyn_ref::<js_sys::Error>() {
-        Some(error) => error.message().into(),
-        None => value.as_string().unwrap_or_else(|| format!("{value:?}")),
     }
 }

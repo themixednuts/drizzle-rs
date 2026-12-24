@@ -178,7 +178,7 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
         .with_query(|| QueryContext::new(&sql_str, &params))
     }
 
-    crate::builder::sqlite::common::sqlite_pragma_method!(transaction [], |this, sql| this.rows::<_, drizzle_sqlite::pragma::PragmaRow>(sql).and_then(|rows| rows.collect()));
+    crate::builder::sqlite::common::sqlite_pragma_method!(transaction [], |this, sql| this.rows::<_, drizzle_sqlite::row::SQLiteRow>(sql).and_then(|rows| rows.collect()));
 
     /// Runs any SQL value inside the transaction and decodes every row into
     /// `R` with `TryFrom<&Row>`, skipping the builder's compile-time checks.
