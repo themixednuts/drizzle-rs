@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { baselinesByFamily, type RankableTarget } from './leaderboard';
+import { groupTargets, type RankableTarget } from './leaderboard';
 import { osBadge, shardProvenance } from './os';
 import { gapPercent } from './ranking';
 import { legendLabels, targetApi } from './target-display';
@@ -39,7 +39,11 @@ function row(id: string, over: Partial<TargetMeta> = {}): RankableTarget {
 const drizzleRs = (id: string, over: Partial<TargetMeta> = {}) =>
 	row(id, { group: 'drizzle-rs', orm: { name: 'drizzle-rs', ver: '0.1.15' }, ...over });
 
-describe('baselinesByFamily', () => {
+/** The baseline of each section, as the compare page reads it. */
+const baselines = (rows: RankableTarget[]) =>
+	new Map(groupTargets(rows, () => 0).map((group) => [group.key, group.baseline]));
+
+describe('groupTargets baselines', () => {
 	it('gives each database its own drizzle baseline', () => {
 		const rows = [
 			drizzleRs('drizzle-rs-sqlite', { fair: meta({ id: 'x' }).fair }),
@@ -48,18 +52,16 @@ describe('baselinesByFamily', () => {
 			row('tokio-postgres-prepared'),
 		];
 
-		const baselines = baselinesByFamily(rows);
-		expect(baselines.get('sqlite')?.target_id).toBe('drizzle-rs-sqlite');
-		expect(baselines.get('postgres')?.target_id).toBe('drizzle-rs-pg');
+		expect(baselines(rows).get('sqlite')?.target_id).toBe('drizzle-rs-sqlite');
+		expect(baselines(rows).get('postgres')?.target_id).toBe('drizzle-rs-pg');
 	});
 
-	it('has no entry for a database with no drizzle row, rather than borrowing another one', () => {
+	it('has no baseline for a database with no drizzle row, rather than borrowing another one', () => {
 		// The regression this prevents: one global table plus one global baseline would have measured
 		// every Turso row against a SQLite drizzle number and called it a library comparison.
 		const rows = [drizzleRs('drizzle-rs-sqlite'), row('turso-sqlite-prepared', { group: 'turso' })];
-		const baselines = baselinesByFamily(rows);
-		expect(baselines.get('sqlite')?.target_id).toBe('drizzle-rs-sqlite');
-		expect(baselines.has('turso')).toBe(false);
+		expect(baselines(rows).get('sqlite')?.target_id).toBe('drizzle-rs-sqlite');
+		expect(baselines(rows).get('turso')).toBeNull();
 	});
 
 	it('takes the first drizzle row, so a sorted input yields the strongest one', () => {
@@ -68,7 +70,7 @@ describe('baselinesByFamily', () => {
 			drizzleRs('drizzle-rs-sqlite'),
 			row('rusqlite-sqlite-prepared'),
 		];
-		expect(baselinesByFamily(rows).get('sqlite')?.target_id).toBe('drizzle-rs-sqlite-query');
+		expect(baselines(rows).get('sqlite')?.target_id).toBe('drizzle-rs-sqlite-query');
 	});
 
 	it('falls back to a non-rust drizzle row when that is all the database has', () => {
@@ -76,7 +78,7 @@ describe('baselinesByFamily', () => {
 			row('drizzle-ts-pg', { group: 'drizzle-orm', orm: { name: 'drizzle-orm', ver: '0.44' } }),
 			row('prisma-pg', { group: 'prisma', orm: { name: 'prisma', ver: '6' } }),
 		];
-		expect(baselinesByFamily(rows).get('postgres')?.target_id).toBe('drizzle-ts-pg');
+		expect(baselines(rows).get('postgres')?.target_id).toBe('drizzle-ts-pg');
 	});
 });
 

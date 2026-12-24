@@ -451,7 +451,7 @@ export type SaturationDoc = SaturatedDoc | DidNotSaturateDoc | SloNeverMetDoc;
 
 export interface SaturationSlo {
 	/** Which percentile the objective is stated on, e.g. `p99`. */
-	metric: string;
+	metric: keyof StepLatency;
 	ms: number;
 }
 

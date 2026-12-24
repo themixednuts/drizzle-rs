@@ -63,9 +63,10 @@ export function anyMeasured(summaries: readonly Pick<Summary, 'saturation'>[]): 
  * How a target's capacity is known.
  *
  * - `measured` — a real peak. The only state that carries a comparable number.
- * - `lower-bound` — every step held the objective, so the ramp stopped short of the knee. The
+ * - `lower-bound` — the last step still held the objective and throughput had not turned over, so the
+ *   ramp stopped short of the knee. The
  *   number is a floor, not a measurement.
- * - `never-met` — even the smallest step breached the objective. There is no peak.
+ * - `never-met` — no step held the objective inside the error limit. There is no peak.
  * - `not-measured` — this run did not run the saturation suite for this target.
  */
 export type CapacityState = 'measured' | 'lower-bound' | 'never-met' | 'not-measured';
@@ -80,7 +81,7 @@ export type CapacityState = 'measured' | 'lower-bound' | 'never-met' | 'not-meas
 export interface CapacityFigure {
 	/** The number, formatted. Reads "12.5k" when measured, "at least 12.5k" when a lower bound. */
 	text: string;
-	/** Always rendered adjacent to `text`, e.g. "at p99 < 50 ms". */
+	/** Always rendered adjacent to `text`, e.g. "at p99 < 25 ms". */
 	qualifier: string;
 	/** True when `text` is a floor rather than a measurement; drives the muted, marked treatment. */
 	lowerBound: boolean;
@@ -138,12 +139,12 @@ export function fmtSloMs(ms: number): string {
 	return `${Number.isInteger(ms) ? ms : ms.toFixed(1)} ms`;
 }
 
-/** The words that must sit beside every capacity number: "at p99 < 50 ms". */
+/** The words that must sit beside every capacity number: "at p99 < 25 ms". */
 export function sloQualifier(slo: SaturationSlo): string {
 	return `at ${slo.metric} < ${fmtSloMs(slo.ms)}`;
 }
 
-/** How the objective is named on its own, e.g. for a chart rule: "p99 < 50 ms". */
+/** How the objective is named on its own, e.g. for a chart rule: "p99 < 25 ms". */
 export function sloLabel(slo: SaturationSlo): string {
 	return `${slo.metric} < ${fmtSloMs(slo.ms)}`;
 }
@@ -173,7 +174,7 @@ export function capacity(summary: Pick<Summary, 'saturation'>): CapacityView {
 			state: 'measured',
 			figure: { text: fmtRps(peak.rps), qualifier, lowerBound: false },
 			note: `at ${peak.concurrency} concurrent`,
-			detail: `Peak throughput ${fmtRps(peak.rps)} req/s ${qualifier}, reached at ${peak.concurrency} concurrent requests (${doc.slo.metric} ${fmtLatency(peak.latency.p99)}, cpu ${fmtCpu(peak.cpu)}, errors ${fmtPct(peak.err)}). A higher concurrency step breached ${objective}, which is what makes this a measured peak rather than the top of the ramp.`,
+			detail: `Peak throughput ${fmtRps(peak.rps)} req/s ${qualifier}, reached at ${peak.concurrency} concurrent requests (${doc.slo.metric} ${fmtLatency(peak.latency[doc.slo.metric])}, cpu ${fmtCpu(peak.cpu)}, errors ${fmtPct(peak.err)}). Past it throughput fell away or a step stopped qualifying (${objective}, within the error limit), which is what makes this a measured peak rather than the top of the ramp.`,
 			tier: TIERS.measured,
 			tierValue: peak.rps,
 			rankable: true,
@@ -191,7 +192,7 @@ export function capacity(summary: Pick<Summary, 'saturation'>): CapacityView {
 			// first and conclude "the ramp needs extending", which is the wrong inference — a
 			// closed-loop target at its ceiling holds throughput flat however far the ramp runs, so
 			// more rungs re-confirm a plateau rather than finding a knee that is not there.
-			detail: `Throughput was still flat or climbing when the ramp ran out, and every step held ${objective}. ${fmtRps(bound)} req/s is a floor rather than a peak: this target sustains at least that much, and where it stops was not measured. It is ranked on that floor, which is the lowest place its own data allows — above every peak it certainly beats, below the ones it may or may not.`,
+			detail: `Throughput was still flat or climbing when the ramp ran out, and the last step still held ${objective}. ${fmtRps(bound)} req/s is a floor rather than a peak: this target sustains at least that much, and where it stops was not measured. It is ranked on that floor, which is the lowest place its own data allows — above every peak it certainly beats, below the ones it may or may not.`,
 			tier: TIERS['lower-bound'],
 			tierValue: bound,
 			rankable: true,
@@ -202,7 +203,7 @@ export function capacity(summary: Pick<Summary, 'saturation'>): CapacityView {
 		state: 'never-met',
 		figure: null,
 		note: `never met the ${doc.slo.metric} target`,
-		detail: `Even the smallest concurrency step breached ${objective}, so this target has no peak throughput at this objective. No number is reported in place of one.`,
+		detail: `No concurrency step held ${objective} inside the error limit, so this target has no peak throughput at this objective. No number is reported in place of one.`,
 		tier: TIERS['never-met'],
 		tierValue: 0,
 		rankable: false,
@@ -254,7 +255,7 @@ export interface CurvePoint {
 export interface CurveView {
 	points: CurvePoint[];
 	slo: SaturationSlo;
-	/** "p99 < 50 ms", for the threshold rule's label. */
+	/** "p99 < 25 ms", for the threshold rule's label. */
 	sloLabel: string;
 	/** Top of the throughput axis, already headroomed. */
 	rpsMax: number;
