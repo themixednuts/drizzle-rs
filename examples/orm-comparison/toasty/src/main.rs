@@ -7,7 +7,7 @@ struct User {
     email: Option<String>,
     age: i64,
     #[has_many(pair = author)]
-    posts: toasty::HasMany<Post>,
+    posts: toasty::Deferred<Vec<Post>>,
 }
 
 #[derive(Debug, toasty::Model)]
@@ -20,7 +20,7 @@ struct Post {
     #[index]
     author_id: u64,
     #[belongs_to(key = author_id, references = id)]
-    author: toasty::BelongsTo<User>,
+    author: toasty::Deferred<User>,
 }
 
 async fn seed(db: &mut toasty::Db) -> toasty::Result<()> {
@@ -94,11 +94,13 @@ async fn main() -> toasty::Result<()> {
     let mut user = User::get_by_id(&mut db, &1u64).await?;
     user.update().age(27).exec(&mut db).await?;
 
-    println!("--- join ---");
+    // Toasty has no left join, so both sections read the included relation.
     let users = User::all()
         .include(User::fields().posts())
         .exec(&mut db)
         .await?;
+
+    println!("--- join ---");
     for u in &users {
         let posts = u.posts.get();
         if posts.is_empty() {
@@ -111,11 +113,9 @@ async fn main() -> toasty::Result<()> {
     }
 
     println!("--- relations ---");
-    let loaded = User::filter_by_id(1u64)
-        .include(User::fields().posts())
-        .get(&mut db)
-        .await?;
-    println!("{}: {} posts", loaded.name, loaded.posts.get().len());
+    for u in &users {
+        println!("{}: {} posts", u.name, u.posts.get().len());
+    }
 
     Ok(())
 }

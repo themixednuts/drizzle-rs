@@ -13,4 +13,4 @@ path = "src/main.rs"
 
 [dependencies]
 drizzle = { path = "../../..", features = ["rusqlite", "query"] }
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.39", features = ["bundled"] }
