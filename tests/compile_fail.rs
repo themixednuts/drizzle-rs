@@ -21,6 +21,9 @@ fn mysql_macros_ui() {
 // changes only rustc's path formatting for builder diagnostics. Run these
 // suites once on their native builder graphs; the relational suites run
 // separately with `query` enabled.
+//
+// CI runs every suite that has no `not(feature = "query")` gate with `query`
+// enabled, so record those snapshots with `query` enabled too.
 #[cfg(all(feature = "mysql", not(feature = "query")))]
 #[test]
 fn mysql_builder_ui() {
