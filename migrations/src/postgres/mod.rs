@@ -10,7 +10,6 @@ pub mod introspect;
 pub mod reconstruct;
 #[cfg(test)]
 mod regression_tests;
-pub mod serializer;
 mod snapshot;
 pub mod statements;
 
@@ -21,7 +20,6 @@ pub use diff::{diff_full_snapshots, diff_snapshots};
 pub use drizzle_types::postgres::ddl;
 pub use grammar::*;
 pub use introspect::*;
-pub use serializer::*;
 pub use snapshot::*;
 
 // Re-export shared types from core

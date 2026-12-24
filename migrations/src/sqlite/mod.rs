@@ -9,7 +9,6 @@ pub mod collection;
 pub mod diff;
 pub mod introspect;
 pub mod rebuild_data;
-pub mod serializer;
 pub mod snapshot;
 pub mod statements;
 mod table_sql;
@@ -20,7 +19,6 @@ pub use collection::*;
 pub use diff::*;
 pub use introspect::*;
 pub use rebuild_data::*;
-pub use serializer::*;
 pub use snapshot::*;
 
 // Re-export shared types from core
