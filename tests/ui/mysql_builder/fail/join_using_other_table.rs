@@ -24,5 +24,5 @@ fn main() {
     let _ = builder
         .select(users.id)
         .from(users)
-        .left_join_using(posts, posts.id);
+        .left_join((posts, using(users.id)));
 }

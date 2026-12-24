@@ -13,6 +13,8 @@ help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<Nil, Co
    | ^^^^^^^^^^^^^^^^
    = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
    = help: the following other types implement trait `drizzle_core::row::group::MarkerAggValidFor<Grouped, Proof>`:
+             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::CompoundGroups<Left, Other, OtherGrouped>, (LeftProof, OtherProof)>`
+             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::DistinctRows, (Proof,)>`
              `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<()>`
              `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>`
              `Scoped<SelectCols<Cols>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<(), Proof>`
@@ -22,13 +24,24 @@ help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<Nil, Co
              `Scoped<SelectStar, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>`
    = note: required for `(sources::Id, sources::Name)` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<Nil, Cons<sources::Name, Nil>>, (_, (drizzle_core::row::group::ScalarCheck<ScopeHere>,))>`
    = note: required for `Scoped<SelectCols<(sources::Id, sources::Name)>, Cons<Sources, Nil>, ((), At<Cons<Sources, Nil>, Src<Sources, sources::Name>>)>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Nil, Cons<sources::Name, Nil>>, (_, (drizzle_core::row::group::ScalarCheck<ScopeHere>,))>`
-note: required by a bound in `insert::<impl QueryBuilder<'a, Schema, InsertInitial, Table>>::select`
-  --> postgres/src/builder/insert.rs
+note: required by a bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
+  --> core/src/builder/change.rs
    |
-   | impl<'a, Schema, Table> InsertBuilder<'a, Schema, InsertInitial, Table>
+   |           impl<$($g)*, S, T> $B<$($g)*, S, $crate::builder::$state, T>
 ...
-   |     pub fn select<Q, R, ScopeProof, AggProof>(
+   |               pub fn select<Q, Row, ScopeProof, AggProof>(
 ...
-   |             + drizzle_core::MarkerAggValidFor<Q::Grouped, AggProof>,
-   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, Schema, InsertInitial, Table>>::select`
-   = note: this error originates in the attribute macro `PostgresTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+   |                       + $crate::MarkerAggValidFor<Q::Grouped, AggProof>,
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
+   |
+  ::: postgres/src/builder/insert.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (InsertBuilder query ['a] 'a PostgresValue<'a>; PostgresSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     returning;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the attribute macro `PostgresTable` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

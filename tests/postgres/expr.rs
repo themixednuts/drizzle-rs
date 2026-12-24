@@ -152,7 +152,7 @@ fn test_string_substr(db: &mut TestDb<SimpleSchema>) {
         .from(simple);
     assert_eq!(
         tail.to_sql().sql(),
-        r#"SELECT SUBSTR ("simple"."name", $1) AS "result" FROM "simple""#
+        r#"SELECT SUBSTR("simple"."name", $1) AS "result" FROM "simple""#
     );
     let result: Vec<StringResult> = tail.all();
     assert_eq!(result[0].result, "World");

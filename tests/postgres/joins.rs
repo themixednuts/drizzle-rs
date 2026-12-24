@@ -207,7 +207,7 @@ fn join_using_matches_same_named_columns(db: &mut TestDb<JoinUsingSchema>) {
     let stmt = db
         .select((accounts.owner, orders.total))
         .from(accounts)
-        .inner_join_using(orders, SQL::ident("account_id"))
+        .inner_join((orders, using(orders.account_id)))
         .order_by([asc(orders.id)]);
     assert!(
         stmt.to_sql()
@@ -231,7 +231,7 @@ fn join_using_matches_same_named_columns(db: &mut TestDb<JoinUsingSchema>) {
     let rows: Vec<(SelectJoinUsingAccount, Option<SelectJoinUsingOrder>)> = db
         .select(())
         .from(accounts)
-        .left_join_using(orders, SQL::ident("account_id"))
+        .left_join((orders, using(orders.account_id)))
         .order_by((asc(accounts.account_id), asc(orders.id)))
         .all();
     assert_eq!(rows.len(), 4);
@@ -283,7 +283,7 @@ fn natural_join_matches_columns_by_name(db: &mut TestDb<NaturalSchema>) {
     let query = db
         .select((natural_left.left_value, natural_right.right_value))
         .from(natural_left)
-        .natural_join(natural_right);
+        .join(natural(natural_right));
     assert_eq!(
         query.to_sql().sql(),
         r#"SELECT "natural_left"."left_value", "natural_right"."right_value" FROM "natural_left" NATURAL JOIN "natural_right""#
@@ -295,7 +295,7 @@ fn natural_join_matches_columns_by_name(db: &mut TestDb<NaturalSchema>) {
     let left_rows: Vec<String> = db
         .select(natural_left.left_value)
         .from(natural_left)
-        .natural_left_join(natural_right)
+        .left_join(natural(natural_right))
         .order_by(asc(natural_left.left_value))
         .all();
     assert_eq!(left_rows, ["a", "b"]);

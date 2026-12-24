@@ -1,0 +1,7 @@
+error[E0599]: no method named `skip_locked` found for struct `QueryBuilder<'_, Schema, SelectForSet<drizzle_core::builder::states::LocksAll, drizzle_core::builder::states::WaitSet>, Users, Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>>, (i32,)>` in the current scope
+  --> tests/ui/postgres_builder/fail/lock_wait_policy_twice.rs:28:67
+   |
+28 |     let _ = qb.select(users.id).from(users).for_update().nowait().skip_locked();
+   |                                                                   ^^^^^^^^^^^ method not found in `QueryBuilder<'_, Schema, SelectForSet<drizzle_core::builder::states::LocksAll, drizzle_core::builder::states::WaitSet>, Users, Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>>, (i32,)>`
+   |
+   = note: the method was found for `QueryBuilder<'a, S, SelectForSet<Tables>, T, M, R, G>`

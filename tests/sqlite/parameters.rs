@@ -134,7 +134,7 @@ fn a_stored_prepared_statement_lends_its_values() {
         .bind([ParamBind::new("age", SQLiteValue::from(age.as_str()))])
         .expect("the binding matches");
 
-    assert_eq!(text, "SELECT ? , :age , ?");
+    assert_eq!(text, "SELECT ?, :age, ?");
     assert_eq!(
         values.as_slice(),
         [

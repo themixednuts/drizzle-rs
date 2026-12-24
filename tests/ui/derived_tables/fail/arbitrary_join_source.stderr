@@ -1,23 +1,35 @@
 error[E0277]: `SQL<'_, SQLiteValue<'_>>` cannot follow JOIN
- --> tests/ui/derived_tables/fail/arbitrary_join_source.rs:8:25
+ --> tests/ui/derived_tables/fail/arbitrary_join_source.rs:9:25
   |
-8 |     require_join_source(raw);
-  |     ------------------- ^^^ join a table, a view, or an aliased subquery
+9 |     require_join_source(raw);
+  |     ------------------- ^^^ join a table, a view, a CTE, or an aliased subquery
   |     |
   |     required by a bound introduced by this call
   |
-  = help: the trait `SQLiteTable<'_>` is not implemented for `SQL<'_, SQLiteValue<'_>>`
-help: the trait `SQLiteTable<'a>` is implemented for `&T`
- --> sqlite/src/traits/table.rs
+  = help: the trait `DrizzleTable` is not implemented for `SQL<'_, SQLiteValue<'_>>`
+help: the following other types implement trait `drizzle_core::JoinSource<'a, V>`
+ --> core/src/join.rs
   |
-  | / impl<'a, T> SQLiteTable<'a> for &T
+  | / impl<'a, V, Name, Projection, Query> JoinSource<'a, V>
+  | |     for crate::Derived<'a, V, Name, Projection, Query>
   | | where
-  | |     T: SQLiteTable<'a>,
-  | |     for<'x> &'x T: SQLTable<'a, SQLiteSchemaType, SQLiteValue<'a>>,
-  | |___________________________________________________________________^
-  = note: required for `SQL<'_, SQLiteValue<'_>>` to implement `drizzle::sqlite::helpers::JoinSource<'_>`
+  | |     V: SQLParam,
+  | |     Name: crate::Tag,
+  | |     Projection: crate::DerivedProjection<Name>,
+  | |     Query: ToSQL<'a, V>,
+  | |________________________^ `Derived<'a, V, Name, Projection, Query>`
+...
+  | / impl<'a, V, Name, Projection, Query> JoinSource<'a, V>
+  | |     for &crate::cte::CTEView<'a, V, Name, Projection, Query>
+  | | where
+  | |     V: SQLParam,
+  | |     Name: crate::Tag,
+  | |     Projection: crate::DerivedProjection<Name>,
+  | |_______________________________________________^ `&CTEView<'a, V, Name, Projection, Query>`
+  = note: required for `SQL<'_, SQLiteValue<'_>>` to implement `SQLTableInfo`
+  = note: required for `SQL<'_, SQLiteValue<'_>>` to implement `drizzle_core::JoinSource<'_, SQLiteValue<'_>>`
 note: required by a bound in `require_join_source`
- --> tests/ui/derived_tables/fail/arbitrary_join_source.rs:4:36
+ --> tests/ui/derived_tables/fail/arbitrary_join_source.rs:5:36
   |
-4 | fn require_join_source<'a, Source: JoinSource<'a>>(_: Source) {}
-  |                                    ^^^^^^^^^^^^^^ required by this bound in `require_join_source`
+5 | fn require_join_source<'a, Source: JoinSource<'a, SQLiteValue<'a>>>(_: Source) {}
+  |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `require_join_source`

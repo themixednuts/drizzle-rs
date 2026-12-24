@@ -1,26 +1,46 @@
-error[E0277]: this query does not select the columns the set operation needs
+error[E0277]: this query does not select the columns needed here
   --> tests/ui/set_ops_postgres/fail/union_mismatched_markers.rs:25:16
    |
 25 |         .union(qb.select(right_user.id).from(right_user));
-   |          ----- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ it selects different columns from the other side
+   |          ----- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ it is not a complete SELECT of matching columns
    |          |
    |          required by a bound introduced by this call
    |
-   = note: both sides of UNION, INTERSECT and EXCEPT select the same number of columns, of matching types, in the same order
-help: the trait `IntoSelect<'_, Schema, _, SelectUsers>` is not implemented for `drizzle::postgres::builder::QueryBuilder<'_, Schema, SelectFromSet, Users, Scoped<SelectCols<(Id,)>, Cons<Users, Nil>>, (i32,)>`
-      but trait `IntoSelect<'_, Schema, Scoped<SelectCols<(Id,)>, Cons<Users, Nil>>, (i32,)>` is implemented for it
-  --> postgres/src/builder/select.rs
+   = note: a set operand (UNION, INTERSECT, EXCEPT) and an INSERT ... SELECT source select the same number of columns, of matching types, in the same order
+   = note: an INSERT, UPDATE or DELETE cannot be used here, even with RETURNING
+help: the trait `IntoSelectQuery<'_, PostgresValue<'_>, Schema, SelectUsers>` is not implemented for `drizzle::postgres::builder::QueryBuilder<'_, Schema, SelectFromSet, Users, Scoped<SelectCols<(Id,)>, Cons<Users, Nil>>, (i32,)>`
+      but trait `IntoSelectQuery<'_, PostgresValue<'_>, Schema, (i32,)>` is implemented for it
+  --> core/src/builder/select.rs
    |
-   | / impl<'a, S, State: drizzle_core::ClauseAllowed<drizzle_core::clause::Compound>, T, M, R, G>
-   | |     IntoSelect<'a, S, M, R> for SelectBuilder<'a, S, State, T, M, R, G>
-   | |_______________________________________________________________________^
+   | /         impl<'a, S, State, T, M, R, G> $crate::builder::IntoSelectQuery<'a, $Value<'a>, S, R>
+   | |             for $Builder<'a, S, State, T, M, R, G>
+   | |         where
+   | |             State: $crate::ClauseAllowed<$crate::clause::Source>,
+   | |_________________________________________________________________^
+   |
+  ::: postgres/src/builder/select.rs
+   |
+   |   drizzle_core::select_query_traits!(QueryBuilder, PostgresValue);
+   |   --------------------------------------------------------------- in this macro invocation
    = help: for that trait implementation, expected `(i32,)`, found `SelectUsers`
 note: required by a bound in `select::<impl drizzle::postgres::builder::QueryBuilder<'a, S, State, T, M, R, G>>::union`
-  --> postgres/src/builder/select.rs
+  --> core/src/builder/select.rs
    |
-   | impl<'a, S, State, T, M, R, G> SelectBuilder<'a, S, State, T, M, R, G>
+   |           impl<$($g)*, S, State, T, M, R, G> $B<$($g)*, S, State, T, M, R, G>
 ...
-   |     pub fn union<M2>(
-   |         self,
-   |         other: impl IntoSelect<'a, S, M2, R>,
-   |                     ^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::union`
+   |                   $B $mode [$($g)*] $a $V; union,
+...
+   |               O: $crate::builder::IntoSelectQuery<$a, $V, S, R>,
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::union`
+   |
+  ::: postgres/src/builder/select.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (SelectBuilder query ['a] 'a PostgresValue<'a>; PostgresSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     alias;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `drizzle_core::select_query_traits` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -2,6 +2,7 @@
 
 use drizzle::sqlite::{TransactionConfig, prelude::*};
 
+crate::common::clauses::shared_clause_suite!(sqlite, SQLiteTable, SQLiteSchema, SQLiteInsertValue);
 crate::common::crud_join::shared_crud_join_suite!(sqlite, SQLiteTable, SQLiteSchema);
 crate::common::conditions::shared_condition_suite!(
     sqlite,

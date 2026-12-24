@@ -1,11 +1,12 @@
-error[E0277]: the trait bound `Nil: ListContains<Id, _>` is not satisfied
-  --> tests/ui/mysql_builder/fail/set_order_unselected.rs:22:28
+error[E0277]: the column `Id` is missing from the query's column list
+  --> tests/ui/mysql_builder/fail/set_order_unselected.rs:22:19
    |
 22 |     let _ = query.order_by(users.id);
-   |                   -------- ^^^^^^^^ the trait `ListContains<Id, _>` is not implemented for `Nil`
-   |                   |
-   |                   required by a bound introduced by this call
+   |                   ^^^^^^^^ needs `Id` in the column list
    |
+   = help: the trait `ListContains<Id, _>` is not implemented for `Nil`
+   = note: after a set operation, ORDER BY takes only columns the first query selects
+   = note: an INSERT ... SELECT must fill every column that has no default
 help: `Cons<Head, Tail>` implements trait `ListContains<T, Witness>`
   --> core/src/scope.rs
    |
@@ -16,15 +17,5 @@ help: `Cons<Head, Tail>` implements trait `ListContains<T, Witness>`
    | |     Tail: ListContains<T, Witness>
    | |__________________________________^ `ListContains<T, ScopeThere<Witness>>`
    = note: required for `Cons<Name, Nil>` to implement `ListContains<Id, ScopeThere<_>>`
-   = note: required for `Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), ((), At<Cons<Users, Nil>, (Src<Users, Name>, ())>))>` to implement `helpers::set_order_private::ProjectionAllows<'_, Id, Users, ScopeThere<_>>`
-   = note: required for `Cons<Id, Nil>` to implement `helpers::set_order_private::ProjectionListAllowed<'_, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), ((), At<Cons<Users, Nil>, (Src<Users, Name>, ())>))>, Users, (ScopeThere<_>, ())>`
-   = note: required for `Id` to implement `drizzle::mysql::helpers::SetOrderBy<'_, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), ((), At<Cons<Users, Nil>, (Src<Users, Name>, ())>))>, Users, (ScopeThere<_>, ())>`
-note: required by a bound in `select::<impl QueryBuilder<'a, S, SelectSetOpSet, T, M, R, G>>::order_by`
-  --> mysql/src/builder/select.rs
-   |
-   | impl<'a, S, T, M, R, G> SelectBuilder<'a, S, SelectSetOpSet, T, M, R, G> {
-...
-   |     pub fn order_by<O, Proof>(self, order: O) -> SelectBuilder<'a, S, SelectOrderSet, T, M, R, G>
-   |     where
-   |         O: helpers::SetOrderBy<'a, M, T, Proof>,
-   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, SelectSetOpSet, T, M, R, G>>::order_by`
+   = note: required for `Id` to implement `drizzle_core::order::OutputColumn<Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), ((), At<Cons<Users, Nil>, (Src<Users, Name>, ())>))>, Users, drizzle_core::order::Selected<ScopeThere<_>>>`
+   = note: required for `Id` to implement `drizzle_core::order::OrderTerms<'_, drizzle::mysql::MySQLValue<'_>, drizzle_core::order::ByOutputs, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), ((), At<Cons<Users, Nil>, (Src<Users, Name>, ())>))>, Users, drizzle_core::order::OutputTerm<drizzle_core::order::Selected<ScopeThere<_>>>>`

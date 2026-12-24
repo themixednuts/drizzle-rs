@@ -1,3 +1,46 @@
+error[E0277]: builder state `DeleteWhereSet` does not allow `drizzle_core::builder::clause::Source`
+  --> tests/ui/mysql_builder/fail/insert_select_dml.rs:20:42
+   |
+20 |     let _ = builder.insert(users).select(delete);
+   |                                   ------ ^^^^^^ not available at this point of the query
+   |                                   |
+   |                                   required by a bound introduced by this call
+   |
+   = help: the trait `drizzle_core::builder::ClauseAllowed<drizzle_core::builder::clause::Source>` is not implemented for `DeleteWhereSet`
+   = note: SELECT clauses go in order: FROM, JOIN, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT, OFFSET
+   = note: only a SELECT can be a set operand, a subquery, a derived table, or an INSERT source
+   = help: the following other types implement trait `drizzle_core::builder::ClauseAllowed<Clause>`:
+             SelectForSet<Tables, Wait>
+             SelectFromSet
+             SelectGroupSet
+             SelectHavingSet
+             SelectJoinSet
+             SelectLimitSet
+             SelectOffsetSet
+             SelectOrderSet
+           and $N others
+note: required by a bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
+  --> core/src/builder/change.rs
+   |
+   |           impl<$($g)*, S, T> $B<$($g)*, S, $crate::builder::$state, T>
+...
+   |               pub fn select<Q, Row, ScopeProof, AggProof>(
+...
+   |                   Q::State: $crate::ClauseAllowed<$crate::clause::Source>,
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
+   |
+  ::: mysql/src/builder/insert.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (InsertBuilder query ['a] 'a MySQLValue<'a>; MySQLSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     insert_columns_rows;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::insert_rows_methods` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)
+
 error[E0277]: this query cannot be the source of an INSERT into `Users`
   --> tests/ui/mysql_builder/fail/insert_select_dml.rs:20:42
    |
@@ -40,88 +83,24 @@ help: the following other types implement trait `drizzle_core::builder::insert_s
    | |     Target: HasSelectModel + InsertSelectAllColumns,
    | |     Row: TypeEq<Target::SelectModel>,
    | |_____________________________________^ `SelectAs<Selected>`
-note: required by a bound in `insert::<impl QueryBuilder<'a, Schema, State, Table>>::select`
-  --> mysql/src/builder/insert.rs
+note: required by a bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
+  --> core/src/builder/change.rs
    |
-   | impl<'a, Schema, State, Table> InsertBuilder<'a, Schema, State, Table>
+   |           impl<$($g)*, S, T> $B<$($g)*, S, $crate::builder::$state, T>
 ...
-   |     pub fn select<Q, R, ScopeProof, AggProof>(
+   |               pub fn select<Q, Row, ScopeProof, AggProof>(
 ...
-   |         Q::Marker: InsertSelectCompatible<'a, MySQLValue<'a>, Table, R>
-   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, Schema, State, Table>>::select`
-
-error[E0277]: the trait bound `(): MarkerScopeValidFor<_>` is not satisfied
-  --> tests/ui/mysql_builder/fail/insert_select_dml.rs:20:42
+   |                   Q::Marker: $crate::InsertSelectCompatible<$a, $V, T, Row>
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
    |
-20 |     let _ = builder.insert(users).select(delete);
-   |                                   ------ ^^^^^^ the trait `MarkerScopeValidFor<_>` is not implemented for `()`
-   |                                   |
-   |                                   required by a bound introduced by this call
+  ::: mysql/src/builder/insert.rs
    |
-help: the following other types implement trait `MarkerScopeValidFor<Proof>`
-  --> core/src/row/mod.rs
-   |
-   | / impl<Scope, Used, Proof> MarkerScopeValidFor<Proof> for Scoped<SelectStar, Scope, Used> where
-   | |     Used: SourcesIn<Nil, Proof>
-   | |_______________________________^ `Scoped<SelectStar, Scope, Used>` implements `MarkerScopeValidFor<Proof>`
-...
-   | / impl<Scope, Used, Proof> MarkerScopeValidFor<Proof> for Scoped<SelectExpr, Scope, Used> where
-   | |     Used: SourcesIn<Nil, Proof>
-   | |_______________________________^ `Scoped<SelectExpr, Scope, Used>` implements `MarkerScopeValidFor<Proof>`
-...
-   | / impl<R, Scope, Used, UsedProof, FieldsProof> MarkerScopeValidFor<(UsedProof, FieldsProof)>
-   | |     for Scoped<SelectAs<R>, Scope, Used>
-   | | where
-   | |     Used: SourcesIn<Nil, UsedProof>,
-   | |     R: SelectTableFields,
-   | |     R::TableFields: TableFieldsIn<Scope, FieldsProof>,
-   | |______________________________________________________^ `Scoped<SelectAs<R>, Scope, Used>` implements `MarkerScopeValidFor<(UsedProof, FieldsProof)>`
-...
-   | / impl<Cols, Scope, Used, UsedProof, ColsProof> MarkerScopeValidFor<(UsedProof, ColsProof)>
-   | |     for Scoped<SelectCols<Cols>, Scope, Used>
-   | | where
-   | |     Used: SourcesIn<Nil, UsedProof>,
-   | |     Cols: SelectedExpressionList,
-   | |     Cols::Expressions: ProjectionIn<Scope, ColsProof>,
-   | |______________________________________________________^ `Scoped<SelectCols<Cols>, Scope, Used>` implements `MarkerScopeValidFor<(UsedProof, ColsProof)>`
-note: required by a bound in `insert::<impl QueryBuilder<'a, Schema, State, Table>>::select`
-  --> mysql/src/builder/insert.rs
-   |
-   | impl<'a, Schema, State, Table> InsertBuilder<'a, Schema, State, Table>
-...
-   |     pub fn select<Q, R, ScopeProof, AggProof>(
-...
-   |             + drizzle_core::MarkerScopeValidFor<ScopeProof>
-   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, Schema, State, Table>>::select`
-
-error[E0277]: builder state `DeleteWhereSet` does not allow `drizzle_core::builder::clause::Compound`
-  --> tests/ui/mysql_builder/fail/insert_select_dml.rs:20:42
-   |
-20 |     let _ = builder.insert(users).select(delete);
-   |                                   ------ ^^^^^^ not available at this point of the query
-   |                                   |
-   |                                   required by a bound introduced by this call
-   |
-   = help: the trait `drizzle_core::builder::ClauseAllowed<drizzle_core::builder::clause::Compound>` is not implemented for `DeleteWhereSet`
-   = note: SELECT clauses go in order: FROM, JOIN, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT, OFFSET
-   = note: only a SELECT can be a set operand, a subquery, a derived table, or an INSERT source
-   = help: the following other types implement trait `drizzle_core::builder::ClauseAllowed<Clause>`:
-             SelectFromSet
-             SelectGroupSet
-             SelectHavingSet
-             SelectJoinSet
-             SelectLimitSet
-             SelectOffsetSet
-             SelectOrderSet
-             SelectSetOpSet
-             SelectWhereSet
-   = note: required for `QueryBuilder<'_, Schema, DeleteWhereSet, Users>` to implement `drizzle::mysql::builder::IntoSelectQuery<'_, Schema, ()>`
-note: required by a bound in `insert::<impl QueryBuilder<'a, Schema, State, Table>>::select`
-  --> mysql/src/builder/insert.rs
-   |
-   | impl<'a, Schema, State, Table> InsertBuilder<'a, Schema, State, Table>
-...
-   |     pub fn select<Q, R, ScopeProof, AggProof>(
-...
-   |         Q: IntoSelectQuery<'a, Schema, R>,
-   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, Schema, State, Table>>::select`
+   | / drizzle_core::builder_methods! {
+   | |     (InsertBuilder query ['a] 'a MySQLValue<'a>; MySQLSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     insert_columns_rows;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::insert_rows_methods` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

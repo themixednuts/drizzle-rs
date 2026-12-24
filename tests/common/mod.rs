@@ -9,6 +9,7 @@
 pub mod alias;
 #[cfg(feature = "arrayvec")]
 pub mod arrayvec;
+pub mod clauses;
 pub mod comment;
 pub mod condition_list;
 pub mod conditions;

@@ -1,0 +1,21 @@
+error[E0277]: the column `users::Id` is missing from the query's column list
+  --> tests/ui/postgres_builder/fail/set_order_unselected.rs:31:10
+   |
+31 |         .order_by(users.id);
+   |          ^^^^^^^^ needs `users::Id` in the column list
+   |
+   = help: the trait `ListContains<users::Id, _>` is not implemented for `Nil`
+   = note: after a set operation, ORDER BY takes only columns the first query selects
+   = note: an INSERT ... SELECT must fill every column that has no default
+help: `Cons<Head, Tail>` implements trait `ListContains<T, Witness>`
+  --> core/src/scope.rs
+   |
+   |   impl<Head, Tail> ListContains<Head, ScopeHere> for Cons<Head, Tail> {}
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ListContains<Head, ScopeHere>`
+   |
+   | / impl<Head, Tail, T, Witness> ListContains<T, ScopeThere<Witness>> for Cons<Head, Tail> where
+   | |     Tail: ListContains<T, Witness>
+   | |__________________________________^ `ListContains<T, ScopeThere<Witness>>`
+   = note: required for `Cons<Name, Nil>` to implement `ListContains<users::Id, ScopeThere<_>>`
+   = note: required for `users::Id` to implement `drizzle_core::order::OutputColumn<Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), ((), At<Cons<Posts, Nil>, (Src<Posts, posts::Title>, ())>))>, Users, drizzle_core::order::Selected<ScopeThere<_>>>`
+   = note: required for `users::Id` to implement `drizzle_core::order::OrderTerms<'_, drizzle::postgres::prelude::PostgresValue<'_>, drizzle_core::order::ByOutputs, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), ((), At<Cons<Posts, Nil>, (Src<Posts, posts::Title>, ())>))>, Users, drizzle_core::order::OutputTerm<drizzle_core::order::Selected<ScopeThere<_>>>>`

@@ -1,7 +1,8 @@
 use drizzle::core::SQL;
-use drizzle::sqlite::{helpers::JoinSource, prelude::SQLiteValue};
+use drizzle::sqlite::prelude::SQLiteValue;
+use drizzle_core::JoinSource;
 
-fn require_join_source<'a, Source: JoinSource<'a>>(_: Source) {}
+fn require_join_source<'a, Source: JoinSource<'a, SQLiteValue<'a>>>(_: Source) {}
 
 fn main() {
     let raw: SQL<'_, SQLiteValue<'_>> = SQL::raw("bogus");

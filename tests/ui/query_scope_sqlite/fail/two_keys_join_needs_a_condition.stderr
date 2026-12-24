@@ -10,27 +10,32 @@ help: the trait `JoinKey<Users, _>` is not implemented for `Posts`
 10 | #[SQLiteTable]
    | ^^^^^^^^^^^^^^
    = note: with no key, or several, name the condition: `.join((table, eq(left, right)))`
-help: the trait `JoinArg<'a, T, JoinExplicit>` is implemented for `(U, C)`
+help: the following other types implement trait `drizzle_core::join::JoinArg<'a, V, FromTable, Via>`
   --> core/src/join.rs
    |
-   | /         impl<'a, U, C, T> JoinArg<'a, T, $crate::JoinExplicit> for (U, C)
-   | |         where
-   | |             U: $JoinSourceTrait,
-   | |             C: $ConditionTrait + $crate::expr::ExprSources,
-   | |___________________________________________________________^
-   |
-  ::: sqlite/src/helpers.rs
-   |
-   | / drizzle_core::impl_join_arg_trait!(
-   | |     table_trait: SQLiteTable<'a>,
-   | |     table_info_trait: drizzle_core::SQLTableInfo,
-   | |     condition_trait: ToSQL<'a, SQLiteValue<'a>>,
-   | |     join_source_trait: JoinSource<'a>,
-   | |     value_type: SQLiteValue<'a>,
-   | | );
-   | |_- in this macro invocation
-   = note: required for `Posts` to implement `JoinArg<'_, Users, _>`
-   = note: this error originates in the attribute macro `SQLiteTable` which comes from the expansion of the macro `drizzle_core::impl_join_arg_trait` (in Nightly builds, run with -Z macro-backtrace for more info)
+   | / impl<'a, V, Source, Condition, From> JoinArg<'a, V, From, crate::JoinExplicit>
+   | |     for (Source, Condition)
+   | | where
+   | |     V: SQLParam + 'a,
+   | |     Source: JoinSource<'a, V>,
+   | |     Condition: Expr<'a, V, SQLType: BooleanLike>,
+   | |_________________________________________________^ `(Source, Condition)` implements `drizzle_core::join::JoinArg<'a, V, From, JoinExplicit>`
+...
+   | / impl<'a, V, Source, Columns, From> JoinArg<'a, V, From, JoinUsing> for (Source, Using<Columns>)
+   | | where
+   | |     V: SQLParam + 'a,
+   | |     Source: JoinSource<'a, V>,
+   | |     Source::JoinedTable: SourceColumns,
+   | |     Columns: crate::IntoSelectTarget<Marker: UsingColumns<<Source::JoinedTable as SourceColumns>::Owner>>,
+   | |__________________________________________________________________________________________________________^ `(Source, Using<Columns>)` implements `drizzle_core::join::JoinArg<'a, V, From, drizzle_core::join::JoinUsing>`
+...
+   | / impl<'a, V, Source, From> JoinArg<'a, V, From, JoinNatural> for Natural<Source>
+   | | where
+   | |     V: SQLParam,
+   | |     Source: JoinSource<'a, V>,
+   | |______________________________^ `Natural<Source>` implements `drizzle_core::join::JoinArg<'a, V, From, drizzle_core::join::JoinNatural>`
+   = note: required for `Posts` to implement `drizzle_core::join::JoinArg<'_, SQLiteValue<'_>, Users, _>`
+   = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: no single foreign key joins `Users` to `Posts`
   --> tests/ui/query_scope_sqlite/fail/two_keys_join_needs_a_condition.rs:31:45
@@ -44,24 +49,29 @@ help: the trait `JoinKey<Posts, _>` is not implemented for `Users`
  4 | #[SQLiteTable]
    | ^^^^^^^^^^^^^^
    = note: with no key, or several, name the condition: `.join((table, eq(left, right)))`
-help: the trait `JoinArg<'a, T, JoinExplicit>` is implemented for `(U, C)`
+help: the following other types implement trait `drizzle_core::join::JoinArg<'a, V, FromTable, Via>`
   --> core/src/join.rs
    |
-   | /         impl<'a, U, C, T> JoinArg<'a, T, $crate::JoinExplicit> for (U, C)
-   | |         where
-   | |             U: $JoinSourceTrait,
-   | |             C: $ConditionTrait + $crate::expr::ExprSources,
-   | |___________________________________________________________^
-   |
-  ::: sqlite/src/helpers.rs
-   |
-   | / drizzle_core::impl_join_arg_trait!(
-   | |     table_trait: SQLiteTable<'a>,
-   | |     table_info_trait: drizzle_core::SQLTableInfo,
-   | |     condition_trait: ToSQL<'a, SQLiteValue<'a>>,
-   | |     join_source_trait: JoinSource<'a>,
-   | |     value_type: SQLiteValue<'a>,
-   | | );
-   | |_- in this macro invocation
-   = note: required for `Users` to implement `JoinArg<'_, Posts, _>`
-   = note: this error originates in the attribute macro `SQLiteTable` which comes from the expansion of the macro `drizzle_core::impl_join_arg_trait` (in Nightly builds, run with -Z macro-backtrace for more info)
+   | / impl<'a, V, Source, Condition, From> JoinArg<'a, V, From, crate::JoinExplicit>
+   | |     for (Source, Condition)
+   | | where
+   | |     V: SQLParam + 'a,
+   | |     Source: JoinSource<'a, V>,
+   | |     Condition: Expr<'a, V, SQLType: BooleanLike>,
+   | |_________________________________________________^ `(Source, Condition)` implements `drizzle_core::join::JoinArg<'a, V, From, JoinExplicit>`
+...
+   | / impl<'a, V, Source, Columns, From> JoinArg<'a, V, From, JoinUsing> for (Source, Using<Columns>)
+   | | where
+   | |     V: SQLParam + 'a,
+   | |     Source: JoinSource<'a, V>,
+   | |     Source::JoinedTable: SourceColumns,
+   | |     Columns: crate::IntoSelectTarget<Marker: UsingColumns<<Source::JoinedTable as SourceColumns>::Owner>>,
+   | |__________________________________________________________________________________________________________^ `(Source, Using<Columns>)` implements `drizzle_core::join::JoinArg<'a, V, From, drizzle_core::join::JoinUsing>`
+...
+   | / impl<'a, V, Source, From> JoinArg<'a, V, From, JoinNatural> for Natural<Source>
+   | | where
+   | |     V: SQLParam,
+   | |     Source: JoinSource<'a, V>,
+   | |______________________________^ `Natural<Source>` implements `drizzle_core::join::JoinArg<'a, V, From, drizzle_core::join::JoinNatural>`
+   = note: required for `Users` to implement `drizzle_core::join::JoinArg<'_, SQLiteValue<'_>, Posts, _>`
+   = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)

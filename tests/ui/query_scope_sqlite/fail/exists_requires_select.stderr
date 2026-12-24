@@ -19,17 +19,37 @@ help: the following other types implement trait `SelectQuery`
    |   impl<T: SelectQuery + ?Sized> SelectQuery for &T {}
    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&T`
    |
+  ::: core/src/builder/select.rs
+   |
+   | /         impl<S, State, T, M, R, G> $crate::expr::SelectQuery
+   | |             for $Builder<'_, S, State, T, M, R, G>
+   | |         where
+   | |             State: $crate::ClauseAllowed<$crate::clause::Source>,
+   | |_________________________________________________________________^ `QueryBuilder<'_, S, State, T, M, R, G>`
+   |
+  ::: src/builder/attached.rs
+   |
+   | /         impl<Runner, Schema, Builder, State> drizzle_core::expr::SelectQuery
+   | |             for DrizzleBuilder<'_, Runner, Schema, Builder, State>
+   | |         where
+   | |             Builder: drizzle_core::expr::SelectQuery,
+   | |_____________________________________________________^ `drizzle::builder::sqlite::common::DrizzleBuilder<'_, Runner, Schema, Builder, State>`
+   |
   ::: sqlite/src/builder/select.rs
    |
-   | / impl<S, State: drizzle_core::ClauseAllowed<drizzle_core::clause::Source>, T, M, R, G>
-   | |     drizzle_core::expr::SelectQuery for SelectBuilder<'_, S, State, T, M, R, G>
-   | |_______________________________________________________________________________^ `QueryBuilder<'_, S, State, T, M, R, G>`
+   |   drizzle_core::select_query_traits!(QueryBuilder, SQLiteValue);
+   |   ------------------------------------------------------------- in this macro invocation
    |
   ::: src/builder/sqlite/common.rs
    |
-   | / impl<Runner, S, T: drizzle_core::expr::SelectQuery, State> drizzle_core::expr::SelectQuery
-   | |     for DrizzleBuilder<'_, Runner, S, T, State>
-   | |_______________________________________________^ `drizzle::builder::sqlite::common::DrizzleBuilder<'_, Runner, S, T, State>`
+   | / attached_builder! {
+   | |     /// A query being built against a SQLite [`Drizzle`] handle or transaction.
+   | |     ///
+   | |     /// Start one with [`Drizzle::select`], [`insert`](Drizzle::insert),
+...  |
+   | |     SQLiteValue
+   | | }
+   | |_- in this macro invocation
 note: required by a bound in `drizzle::core::expr::exists`
   --> core/src/expr/set.rs
    |
@@ -37,7 +57,7 @@ note: required by a bound in `drizzle::core::expr::exists`
 ...
    |     S: ToSQL<'a, V> + ExprSources + SelectQuery,
    |                                     ^^^^^^^^^^^ required by this bound in `exists`
-   = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the attribute macro `SQLiteTable` which comes from the expansion of the macro `attached_builder` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: builder state `DeleteReturningSet` does not allow `drizzle_core::builder::clause::Source`
   --> tests/ui/query_scope_sqlite/fail/exists_requires_select.rs:24:25
@@ -51,14 +71,15 @@ error[E0277]: builder state `DeleteReturningSet` does not allow `drizzle_core::b
    = note: SELECT clauses go in order: FROM, JOIN, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT, OFFSET
    = note: only a SELECT can be a set operand, a subquery, a derived table, or an INSERT source
    = help: the following other types implement trait `drizzle_core::builder::ClauseAllowed<Clause>`:
+             SelectForSet<Tables, Wait>
              SelectFromSet
              SelectGroupSet
+             SelectHavingSet
              SelectJoinSet
              SelectLimitSet
              SelectOffsetSet
              SelectOrderSet
-             SelectSetOpSet
-             SelectWhereSet
+           and $N others
    = note: required for `QueryBuilder<'_, Schema, DeleteReturningSet, Users, Scoped<SelectCols<(Id,)>, Cons<Users, Nil>>, (i32,)>` to implement `SelectQuery`
 note: required by a bound in `drizzle::core::expr::exists`
   --> core/src/expr/set.rs

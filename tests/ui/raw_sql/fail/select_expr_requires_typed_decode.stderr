@@ -19,7 +19,7 @@ help: the following other types implement trait `drizzle_core::row::StrictDecode
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Scoped<M, Scope, Used>`
    = note: required for `Scoped<SelectExpr, Cons<User, Nil>>` to implement `drizzle_core::row::StrictDecodeMarker`
    = note: required for `Scoped<SelectExpr, Cons<User, Nil>>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (), (), (), ((), ())>`
-note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, drizzle::builder::sqlite::common::Drizzle<Connection, S>, S, drizzle::sqlite::builder::QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, &drizzle::builder::sqlite::common::Drizzle<Connection, S>, S, drizzle::sqlite::builder::QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
   --> src/builder/run.rs
    |
    |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
@@ -27,7 +27,7 @@ note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle:
    |               pub $($async)? fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
 ...
    |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
-   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, &Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
    |
   ::: src/builder/sqlite/rusqlite/mod.rs
    |
@@ -55,7 +55,7 @@ error[E0277]: cannot deserialize `()` from a database row
    = note: 1 redundant requirement hidden
    = note: required for `Scoped<SelectExpr, Cons<User, Nil>>` to implement `for<'r> DecodeSelectedRef<&'r Row<'r>, ()>`
    = note: required for `Scoped<SelectExpr, Cons<User, Nil>>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (), (), (), ((), ())>`
-note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, drizzle::builder::sqlite::common::Drizzle<Connection, S>, S, drizzle::sqlite::builder::QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, &drizzle::builder::sqlite::common::Drizzle<Connection, S>, S, drizzle::sqlite::builder::QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
   --> src/builder/run.rs
    |
    |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
@@ -63,7 +63,7 @@ note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle:
    |               pub $($async)? fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
 ...
    |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
-   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, &Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
    |
   ::: src/builder/sqlite/rusqlite/mod.rs
    |

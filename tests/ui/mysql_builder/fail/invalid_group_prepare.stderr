@@ -11,6 +11,8 @@ help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<Nil, Co
    | ^^^^^^^^^^^^^
    = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
    = help: the following other types implement trait `drizzle_core::row::group::MarkerAggValidFor<Grouped, Proof>`:
+             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::CompoundGroups<Left, Other, OtherGrouped>, (LeftProof, OtherProof)>`
+             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::DistinctRows, (Proof,)>`
              `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<()>`
              `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>`
              `Scoped<SelectCols<Cols>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<(), Proof>`
@@ -20,13 +22,24 @@ help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<Nil, Co
              `Scoped<SelectStar, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>`
    = note: required for `(Name, SQLExpr<'_, drizzle::mysql::MySQLValue<'_>, drizzle::mysql::types::BigInt, drizzle::core::expr::NonNull, Agg, Coalesce<Src<Users, Id>, drizzle::core::expr::NonNull>>)` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<Nil, Cons<Active, Nil>>, (_, (drizzle_core::row::group::AggSkip,))>`
    = note: required for `Scoped<SelectCols<(Name, SQLExpr<'_, drizzle::mysql::MySQLValue<'_>, drizzle::mysql::types::BigInt, drizzle::core::expr::NonNull, Agg, Coalesce<Src<Users, Id>, drizzle::core::expr::NonNull>>)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users, Active>>)>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Nil, Cons<Active, Nil>>, (_, (drizzle_core::row::group::AggSkip,))>`
-note: required by a bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::prepare`
-  --> mysql/src/builder/select.rs
+note: required by a bound in `QueryBuilder::<'a, S, State, T, M, R, G>::prepare`
+  --> core/src/builder/change.rs
    |
-   | impl<'a, S, State, T, M, R, G> SelectBuilder<'a, S, State, T, M, R, G>
+   |           impl<$($g)*, S, State, T, M, R, G> $B<$($g)*, S, State, T, M, R, G>
 ...
-   |     pub fn prepare<ScopeProof, AggProof>(
+   |               pub fn prepare<ScopeProof, AggProof>(
 ...
-   |             + drizzle_core::row::MarkerAggValidFor<G, AggProof>,
-   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::prepare`
-   = note: this error originates in the attribute macro `MySQLTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+   |                       + $crate::MarkerAggValidFor<G, AggProof>,
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `QueryBuilder::<'a, S, State, T, M, R, G>::prepare`
+   |
+  ::: mysql/src/builder/mod.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (QueryBuilder query ['a] 'a MySQLValue<'a>; MySQLSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     prepare;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the attribute macro `MySQLTable` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

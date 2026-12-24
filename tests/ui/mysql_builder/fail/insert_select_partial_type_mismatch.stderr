@@ -19,15 +19,27 @@ error[E0277]: SQL type `drizzle::mysql::types::BigIntUnsigned` is not assignable
    = note: required for `SelectCols<(Name, users::Id)>` to implement `drizzle_core::builder::insert_select::PartialInsertSelectCompatible<'_, drizzle::mysql::MySQLValue<'_>, Cons<UserId, Cons<posts::Title, Nil>>>`
    = note: 1 redundant requirement hidden
    = note: required for `Scoped<SelectCols<(Name, users::Id)>, Cons<Users, Nil>>` to implement `drizzle_core::builder::insert_select::PartialInsertSelectCompatible<'_, drizzle::mysql::MySQLValue<'_>, Cons<UserId, Cons<posts::Title, Nil>>>`
-note: required by a bound in `insert::<impl QueryBuilder<'a, Schema, InsertColumnsSet<Targets>, Table>>::select`
-  --> mysql/src/builder/insert.rs
+note: required by a bound in `insert::<impl QueryBuilder<'a, S, InsertColumnsSet<Targets>, T>>::select`
+  --> core/src/builder/change.rs
    |
-   | impl<'a, Schema, Table, Targets> InsertBuilder<'a, Schema, InsertColumnsSet<Targets>, Table>
+   |           impl<$($g)*, S, T, Targets> $B<$($g)*, S, $crate::builder::InsertColumnsSet<Targets>, T>
 ...
-   |     pub fn select<Q, R, RequiredProof, ScopeProof, AggProof>(
+   |               pub fn select<Q, Row, RequiredProof, ScopeProof, AggProof>(
 ...
-   |         Q::Marker: PartialInsertSelectCompatible<'a, MySQLValue<'a>, Targets>
-   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, Schema, InsertColumnsSet<Targets>, Table>>::select`
+   |                   Q::Marker: $crate::PartialInsertSelectCompatible<$a, $V, Targets>
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, S, InsertColumnsSet<Targets>, T>>::select`
+   |
+  ::: mysql/src/builder/insert.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (InsertBuilder query ['a] 'a MySQLValue<'a>; MySQLSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     insert_columns_rows;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::change_method` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: SQL type `drizzle::mysql::types::Text` is not assignable from `drizzle::mysql::types::BigIntUnsigned`
   --> tests/ui/mysql_builder/fail/insert_select_partial_type_mismatch.rs:31:17
@@ -54,12 +66,24 @@ error[E0277]: SQL type `drizzle::mysql::types::Text` is not assignable from `dri
    = note: required for `SelectCols<(Name, users::Id)>` to implement `drizzle_core::builder::insert_select::PartialInsertSelectCompatible<'_, drizzle::mysql::MySQLValue<'_>, Cons<UserId, Cons<posts::Title, Nil>>>`
    = note: 1 redundant requirement hidden
    = note: required for `Scoped<SelectCols<(Name, users::Id)>, Cons<Users, Nil>>` to implement `drizzle_core::builder::insert_select::PartialInsertSelectCompatible<'_, drizzle::mysql::MySQLValue<'_>, Cons<UserId, Cons<posts::Title, Nil>>>`
-note: required by a bound in `insert::<impl QueryBuilder<'a, Schema, InsertColumnsSet<Targets>, Table>>::select`
-  --> mysql/src/builder/insert.rs
+note: required by a bound in `insert::<impl QueryBuilder<'a, S, InsertColumnsSet<Targets>, T>>::select`
+  --> core/src/builder/change.rs
    |
-   | impl<'a, Schema, Table, Targets> InsertBuilder<'a, Schema, InsertColumnsSet<Targets>, Table>
+   |           impl<$($g)*, S, T, Targets> $B<$($g)*, S, $crate::builder::InsertColumnsSet<Targets>, T>
 ...
-   |     pub fn select<Q, R, RequiredProof, ScopeProof, AggProof>(
+   |               pub fn select<Q, Row, RequiredProof, ScopeProof, AggProof>(
 ...
-   |         Q::Marker: PartialInsertSelectCompatible<'a, MySQLValue<'a>, Targets>
-   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, Schema, InsertColumnsSet<Targets>, Table>>::select`
+   |                   Q::Marker: $crate::PartialInsertSelectCompatible<$a, $V, Targets>
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, S, InsertColumnsSet<Targets>, T>>::select`
+   |
+  ::: mysql/src/builder/insert.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (InsertBuilder query ['a] 'a MySQLValue<'a>; MySQLSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     insert_columns_rows;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::change_method` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

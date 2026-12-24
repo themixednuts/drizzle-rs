@@ -197,7 +197,8 @@ fn for_update_of_sql_generation(db: &mut TestDb<SimpleSchema>) {
         .select(())
         .from(simple)
         .r#where(eq(simple.name, "of_test"))
-        .for_update_of(simple);
+        .for_update()
+        .of(simple);
 
     let sql = stmt.to_sql().sql();
 
@@ -231,7 +232,8 @@ fn for_share_of_sql_generation(db: &mut TestDb<SimpleSchema>) {
         .select(())
         .from(simple)
         .r#where(eq(simple.name, "share_of_test"))
-        .for_share_of(simple);
+        .for_share()
+        .of(simple);
 
     let sql = stmt.to_sql().sql();
 

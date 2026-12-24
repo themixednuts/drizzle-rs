@@ -5,7 +5,7 @@ error[E0599]: the method `having` exists for struct `QueryBuilder<'_, Schema, Se
 13 |         .having(gt(count(users.id), 0)).having(gt(count(users.id), 1));
    |                                         ^^^^^^ method cannot be called due to unsatisfied trait bounds
    |
-  ::: mysql/src/builder/select.rs
+  ::: core/src/builder/states.rs
    |
    | pub struct SelectHavingSet;
    | -------------------------- doesn't satisfy `_: ClauseAllowed<Having>`

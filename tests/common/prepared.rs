@@ -390,13 +390,10 @@ macro_rules! shared_prepared_statement_suite {
                 // placeholder, not replace it with a bound NULL.
                 let name = users.name.placeholder("shared_prepared_owned_name");
                 let row = || InsertSharedPreparedUser::new(name).with_id(1);
-                let borrowed = row();
-                let owned = row().into_owned();
-                assert_eq!(owned.values().sql(), borrowed.values().sql());
-                assert_eq!(
-                    owned.values().params().count(),
-                    borrowed.values().params().count()
-                );
+                let borrowed = row().values();
+                let owned = row().into_owned().values();
+                assert_eq!(owned.sql(), borrowed.sql());
+                assert_eq!(owned.params().count(), borrowed.params().count());
             }
 
             #[drizzle::test($dialect)]

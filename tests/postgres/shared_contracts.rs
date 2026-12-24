@@ -3,6 +3,12 @@
 use drizzle::postgres::TransactionConfig;
 use drizzle::postgres::prelude::*;
 
+crate::common::clauses::shared_clause_suite!(
+    postgres,
+    PostgresTable,
+    PostgresSchema,
+    PostgresInsertValue
+);
 crate::common::crud_join::shared_crud_join_suite!(postgres, PostgresTable, PostgresSchema);
 crate::common::crud_join::shared_bag_set_operation_suite!(postgres, PostgresTable, PostgresSchema);
 crate::common::conditions::shared_condition_suite!(

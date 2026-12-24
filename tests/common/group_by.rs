@@ -292,16 +292,16 @@ macro_rules! shared_sort_terms_suite {
                 let ids: Vec<(i32,)> = result!(
                     db.select((items.id,))
                         .from(items)
-                        .order_by([desc(items.shelf), asc(items.name)])
+                        .order_by((desc(items.shelf), asc(items.name)))
                         .all()
                 )?;
                 assert_eq!(ids, [(2,), (3,), (1,)]);
 
                 for (by_name, first) in [(true, 3), (false, 2)] {
                     let order = if by_name {
-                        asc(items.name)
+                        asc(items.name).erased()
                     } else {
-                        desc(items.shelf)
+                        desc(items.shelf).erased()
                     };
                     let ids: Vec<(i32,)> =
                         result!(db.select((items.id,)).from(items).order_by(order).all())?;

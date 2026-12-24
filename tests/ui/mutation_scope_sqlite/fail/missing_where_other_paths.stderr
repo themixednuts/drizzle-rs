@@ -8,30 +8,36 @@ error[E0277]: this query is not complete yet: `DeleteInitial` cannot run
    = note: a DELETE or UPDATE must say which rows it changes with `.r#where(...)`; write `.r#where(true)` to change every row on purpose
    = note: a SELECT needs `.from(...)`, an INSERT needs `.values(...)`, and an UPDATE needs `.set(...)`
    = help: the following other types implement trait `ExecutableState`:
-             BuilderInit
-             CTEInit
              DeleteReturningSet
              DeleteWhereSet
              InsertDoUpdateSet
              InsertOnConflictSet
              InsertReturningSet
              InsertValuesSet
+             SelectForSet<Tables, Wait>
+             SelectFromSet
            and $N others
-note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'a, drizzle::builder::sqlite::common::Drizzle<Connection, S>, S, drizzle::sqlite::builder::QueryBuilder<'b, Schema, State, Table, Mk, Rw, Grouped>, State>>::prepare`
-  --> src/builder/mod.rs
+note: required by a bound in `drizzle::builder::sqlite::common::DrizzleBuilder::<'_, Runner, Schema, drizzle::sqlite::builder::QueryBuilder<'q, Schema, State, T, M, R, G>, State>::prepare`
+  --> src/builder/attached.rs
    |
-   |         impl<'a, 'b, S, Schema, State, Table, Mk, Rw, Grouped>
+   |           impl<'q, Runner, Schema, State, T, M, R, G>
 ...
-   |             pub fn prepare(self) -> prepared::PreparedStatement<'b, Mk, Rw, Grouped>
-   |             where
-   |                 State: builder::ExecutableState,
-   |                        ^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'a, Drizzle<Connection, S>, S, QueryBuilder<'b, Schema, State, Table, Mk, Rw, Grouped>, State>>::prepare`
+   |               pub fn prepare(
+...
+   |                   State: drizzle_core::builder::ExecutableState,
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `DrizzleBuilder::<'_, Runner, Schema, QueryBuilder<'q, Schema, State, T, M, R, G>, State>::prepare`
    |
-  ::: src/builder/sqlite/rusqlite/mod.rs
+  ::: src/builder/sqlite/common.rs
    |
-   | crate::drizzle_prepare_impl!();
-   | ------------------------------ in this macro invocation
-   = note: this error originates in the macro `crate::drizzle_prepare_impl` (in Nightly builds, run with -Z macro-backtrace for more info)
+   | / attached_builder! {
+   | |     /// A query being built against a SQLite [`Drizzle`] handle or transaction.
+   | |     ///
+   | |     /// Start one with [`Drizzle::select`], [`insert`](Drizzle::insert),
+...  |
+   | |     SQLiteValue
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `attached_builder` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: this query is not complete yet: `UpdateSetClauseSet` cannot run
   --> tests/ui/mutation_scope_sqlite/fail/missing_where_other_paths.rs:27:14
@@ -43,16 +49,16 @@ error[E0277]: this query is not complete yet: `UpdateSetClauseSet` cannot run
    = note: a DELETE or UPDATE must say which rows it changes with `.r#where(...)`; write `.r#where(true)` to change every row on purpose
    = note: a SELECT needs `.from(...)`, an INSERT needs `.values(...)`, and an UPDATE needs `.set(...)`
    = help: the following other types implement trait `ExecutableState`:
-             BuilderInit
-             CTEInit
              DeleteReturningSet
              DeleteWhereSet
              InsertDoUpdateSet
              InsertOnConflictSet
              InsertReturningSet
              InsertValuesSet
+             SelectForSet<Tables, Wait>
+             SelectFromSet
            and $N others
-note: required by a bound in `drizzle::transaction::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, drizzle::sqlite::rusqlite::Transaction<'_, S>, S, drizzle::sqlite::builder::QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::execute`
+note: required by a bound in `drizzle::transaction::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, &drizzle::sqlite::rusqlite::Transaction<'_, S>, S, drizzle::sqlite::builder::QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::execute`
   --> src/builder/run.rs
    |
    |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
@@ -60,7 +66,7 @@ note: required by a bound in `drizzle::transaction::sqlite::rusqlite::<impl driz
    |               pub $($async)? fn execute(
 ...
    |                   State: drizzle_core::ExecutableState,
-   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::transaction::sqlite::rusqlite::<impl DrizzleBuilder<'_, Transaction<'_, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::execute`
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::transaction::sqlite::rusqlite::<impl DrizzleBuilder<'_, &Transaction<'_, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::execute`
    |
   ::: src/transaction/sqlite/rusqlite/mod.rs
    |

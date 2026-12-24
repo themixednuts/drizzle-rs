@@ -22,11 +22,23 @@ help: the following other types implement trait `BooleanLike`
    | impl BooleanLike for crate::mysql::types::Boolean {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle::ddl::mysql::types::Boolean`
 note: required by a bound in `select::<impl drizzle::postgres::builder::QueryBuilder<'a, S, State, T, M, R, G>>::r#where`
-  --> postgres/src/builder/select.rs
+  --> core/src/builder/select.rs
    |
-   | impl<'a, S, State, T, M, R, G> SelectBuilder<'a, S, State, T, M, R, G>
+   |           impl<$($g)*, S, State, T, M, R, G> $B<$($g)*, S, State, T, M, R, G>
 ...
-   |     pub fn r#where<E>(
+   |               pub fn r#where<E>(
 ...
-   |         E::SQLType: drizzle_core::types::BooleanLike,
-   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::r#where`
+   |                   E::SQLType: $crate::types::BooleanLike,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::r#where`
+   |
+  ::: postgres/src/builder/select.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (SelectBuilder query ['a] 'a PostgresValue<'a>; PostgresSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     alias;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::builder_method` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

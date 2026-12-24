@@ -185,7 +185,7 @@ macro_rules! shared_derived_table_suite {
                 let rows: Vec<(String, String)> = db
                     .select((users.name, posts.title))
                     .from(users)
-                    .cross_join((posts, eq(users.id, posts.user_id)))
+                    .inner_join((posts, eq(users.id, posts.user_id)))
                     .order_by((users.id, posts.id))
                     .all();
                 assert_eq!(

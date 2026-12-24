@@ -607,8 +607,9 @@ fn generated_models_have_the_expected_mysql_surface() {
     assert_mysql_select_model::<Accounts>();
     assert_eq!(<Accounts as drizzle::core::HasSelectModel>::COLUMN_COUNT, 6);
 
-    let insert =
-        InsertAccounts::new("hello@example.test", AccountStatus::Draft).with_login_count(7_u32);
+    let row =
+        || InsertAccounts::new("hello@example.test", AccountStatus::Draft).with_login_count(7_u32);
+    let insert = row();
     assert_eq!(
         insert
             .columns()
@@ -617,12 +618,12 @@ fn generated_models_have_the_expected_mysql_surface() {
             .collect::<Vec<_>>(),
         ["email", "status", "login_count"]
     );
+    let owned_values = row().into_owned().values();
+    assert_eq!(owned_values.sql(), "?, ?, ?");
+    assert_eq!(owned_values.params().count(), 3);
     let insert_values = insert.values();
     assert_eq!(insert_values.sql(), "?, ?, ?");
     assert_eq!(insert_values.params().count(), 3);
-    let owned = insert.into_owned();
-    assert_eq!(owned.values().sql(), "?, ?, ?");
-    assert_eq!(owned.values().params().count(), 3);
 
     let update = UpdateAccounts::default().with_email("renamed@example.test");
     assert_eq!(update.to_sql().sql(), "`email` = ?");

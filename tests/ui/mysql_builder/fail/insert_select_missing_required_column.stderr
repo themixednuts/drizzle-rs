@@ -1,9 +1,12 @@
-error[E0277]: the trait bound `Nil: ListContains<posts::Title, _>` is not satisfied
+error[E0277]: the column `posts::Title` is missing from the query's column list
   --> tests/ui/mysql_builder/fail/insert_select_missing_required_column.rs:30:10
    |
 30 |         .select(selected);
-   |          ^^^^^^ the trait `ListContains<posts::Title, _>` is not implemented for `Nil`
+   |          ^^^^^^ needs `posts::Title` in the column list
    |
+   = help: the trait `ListContains<posts::Title, _>` is not implemented for `Nil`
+   = note: after a set operation, ORDER BY takes only columns the first query selects
+   = note: an INSERT ... SELECT must fill every column that has no default
 help: `Cons<Head, Tail>` implements trait `ListContains<T, Witness>`
   --> core/src/scope.rs
    |
@@ -18,12 +21,24 @@ help: `Cons<Head, Tail>` implements trait `ListContains<T, Witness>`
    = note: 1 redundant requirement hidden
    = note: required for `Cons<UserId, Nil>` to implement `ListIncludes<Cons<UserId, Cons<posts::Title, Nil>>, (ScopeHere, (ScopeThere<_>, ()))>`
    = note: required for `Cons<UserId, Nil>` to implement `drizzle_core::builder::insert_select::IncludesRequired<Cons<UserId, Cons<posts::Title, Nil>>, (ScopeHere, (ScopeThere<_>, ()))>`
-note: required by a bound in `insert::<impl QueryBuilder<'a, Schema, InsertColumnsSet<Targets>, Table>>::select`
-  --> mysql/src/builder/insert.rs
+note: required by a bound in `insert::<impl QueryBuilder<'a, S, InsertColumnsSet<Targets>, T>>::select`
+  --> core/src/builder/change.rs
    |
-   | impl<'a, Schema, Table, Targets> InsertBuilder<'a, Schema, InsertColumnsSet<Targets>, Table>
+   |           impl<$($g)*, S, T, Targets> $B<$($g)*, S, $crate::builder::InsertColumnsSet<Targets>, T>
 ...
-   |     pub fn select<Q, R, RequiredProof, ScopeProof, AggProof>(
+   |               pub fn select<Q, Row, RequiredProof, ScopeProof, AggProof>(
 ...
-   |         Targets: IncludesRequired<Table::RequiredColumns, RequiredProof>,
-   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, Schema, InsertColumnsSet<Targets>, Table>>::select`
+   |                   Targets: $crate::IncludesRequired<T::RequiredColumns, RequiredProof>,
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, S, InsertColumnsSet<Targets>, T>>::select`
+   |
+  ::: mysql/src/builder/insert.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (InsertBuilder query ['a] 'a MySQLValue<'a>; MySQLSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     insert_columns_rows;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::change_method` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

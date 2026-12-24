@@ -19,17 +19,37 @@ help: the following other types implement trait `SelectQuery`
    |   impl<T: SelectQuery + ?Sized> SelectQuery for &T {}
    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&T`
    |
-  ::: mysql/src/builder/select.rs
+  ::: core/src/builder/select.rs
    |
-   | / impl<S, State: drizzle_core::ClauseAllowed<drizzle_core::clause::Source>, T, M, R, G>
-   | |     drizzle_core::expr::SelectQuery for SelectBuilder<'_, S, State, T, M, R, G>
-   | |_______________________________________________________________________________^ `QueryBuilder<'_, S, State, T, M, R, G>`
+   | /         impl<S, State, T, M, R, G> $crate::expr::SelectQuery
+   | |             for $Builder<'_, S, State, T, M, R, G>
+   | |         where
+   | |             State: $crate::ClauseAllowed<$crate::clause::Source>,
+   | |_________________________________________________________________^ `QueryBuilder<'_, S, State, T, M, R, G>`
+   |
+  ::: src/builder/attached.rs
+   |
+   | /         impl<Runner, Schema, Builder, State> drizzle_core::expr::SelectQuery
+   | |             for DrizzleBuilder<'_, Runner, Schema, Builder, State>
+   | |         where
+   | |             Builder: drizzle_core::expr::SelectQuery,
+   | |_____________________________________________________^ `drizzle::builder::mysql::common::DrizzleBuilder<'_, Runner, Schema, Builder, State>`
    |
   ::: src/builder/mysql/common.rs
    |
-   | / impl<Runner, Schema, Builder: drizzle_core::expr::SelectQuery, State>
-   | |     drizzle_core::expr::SelectQuery for DrizzleBuilder<'_, Runner, Schema, Builder, State>
-   | |__________________________________________________________________________________________^ `drizzle::builder::mysql::common::DrizzleBuilder<'_, Runner, Schema, Builder, State>`
+   | / attached_builder! {
+   | |     /// A query being built against a MySQL `Drizzle` handle or transaction.
+   | |     ///
+   | |     /// Start one with `select`, `insert`, `update`, or `delete`, chain clauses,
+...  |
+   | |     MySQLValue
+   | | }
+   | |_- in this macro invocation
+   |
+  ::: mysql/src/builder/select.rs
+   |
+   |   drizzle_core::select_query_traits!(QueryBuilder, MySQLValue);
+   |   ------------------------------------------------------------ in this macro invocation
 note: required by a bound in `drizzle::core::expr::exists`
   --> core/src/expr/set.rs
    |
@@ -37,7 +57,7 @@ note: required by a bound in `drizzle::core::expr::exists`
 ...
    |     S: ToSQL<'a, V> + ExprSources + SelectQuery,
    |                                     ^^^^^^^^^^^ required by this bound in `exists`
-   = note: this error originates in the attribute macro `MySQLTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = note: this error originates in the attribute macro `MySQLTable` which comes from the expansion of the macro `drizzle_core::select_query_traits` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `Posts` is not in this query's FROM/JOIN scope
   --> tests/ui/query_scope_mysql/fail/exists_requires_select.rs:35:67
