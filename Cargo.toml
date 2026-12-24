@@ -198,6 +198,7 @@ alloc = [
 ]
 
 rusqlite = [
+  "std",
   "sqlite",
   "drizzle-seed/sqlite",
   "dep:rusqlite",
@@ -206,6 +207,7 @@ rusqlite = [
   "drizzle-core/rusqlite",
 ]
 turso = [
+  "std",
   "sqlite",
   "drizzle-seed/sqlite",
   "dep:turso",
@@ -215,6 +217,7 @@ turso = [
   "drizzle-sqlite?/turso",
 ]
 libsql = [
+  "std",
   "sqlite",
   "drizzle-seed/sqlite",
   "dep:libsql",
@@ -366,6 +369,7 @@ mysql-async = [
 
 # PostgreSQL driver feature flags
 postgres-sync = [
+  "std",
   "postgres",
   "dep:postgres",
   "drizzle-migrations?/tokio-postgres",
@@ -373,6 +377,7 @@ postgres-sync = [
   "drizzle-macros/postgres-sync",
 ]
 tokio-postgres = [
+  "std",
   "postgres",
   "dep:tokio-postgres",
   # Native dialing: `Config::connect` over TCP/UDS. Not part of the workspace
@@ -414,6 +419,7 @@ hyperdrive = [
 # pre-decodes values into `Field` variants, so row decoding goes through
 # `AwsDataApiRow` in drizzle-postgres with its own `FromDrizzleRow` impls.
 aws-data-api = [
+  "std",
   "postgres",
   "dep:aws-sdk-rdsdata",
   "dep:aws-config",
