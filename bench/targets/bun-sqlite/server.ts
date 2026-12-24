@@ -26,7 +26,7 @@ await seedSqlite(dbPath);
 // Opened read-write and then constrained with `query_only`, not with
 // `{ readonly: true }`: a read-only handle to a WAL database cannot create the
 // -shm file it needs, and the built-in rusqlite targets use the same pragma
-// pair (see `open_sqlite_db` in bench/runner/src/load/sqlite.rs).
+// pair (see `open_sqlite_db` in bench/runner/src/load/sqlite/rusqlite_driver.rs).
 const db = new Database(dbPath);
 for (const pragma of READ_PRAGMAS) db.exec(pragma);
 

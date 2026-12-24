@@ -25,9 +25,9 @@ const sql = new SQL({ url: buildUrl(), max: poolSize() });
 const dbGate = queryGate();
 
 // Every query below is a tagged template: Bun binds the interpolated values as
-// wire parameters and caches a *named* prepared statement per call site. The
-// previous `sql.unsafe(text, params)` form disables prepared statements by
-// default, so this is the native-driver best-practice baseline.
+// wire parameters and keeps a named prepared statement per connection.
+//
+// A request passes the gate once, however many queries it makes.
 async function run<T>(query: () => Promise<T>): Promise<T> {
   return await dbGate.run(query);
 }
@@ -211,15 +211,15 @@ const server = Bun.serve({
     }
     if (path === "/order-with-details") {
       const id = idMod(url, SEED_ORDERS);
-      const orderRows = await run(() => selectOrderBase(id));
-      const details = await run(() => selectOrderDetails(id));
-      return jsonResponse(withDetails(orderRows, details));
+      return jsonResponse(
+        await run(async () => withDetails(await selectOrderBase(id), await selectOrderDetails(id))),
+      );
     }
     if (path === "/order-with-details-and-products") {
       const id = idMod(url, SEED_ORDERS);
-      const orderRows = await run(() => selectOrderBase(id));
-      const details = await run(() => selectOrderDetailProducts(id));
-      return jsonResponse(withDetails(orderRows, details));
+      return jsonResponse(
+        await run(async () => withDetails(await selectOrderBase(id), await selectOrderDetailProducts(id))),
+      );
     }
     if (path === "/search-customer") {
       return jsonResponse(await run(() => searchCustomers(termPattern(url))));
