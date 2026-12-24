@@ -1095,24 +1095,21 @@ fn prompt_type(
             "Vec<u8>" => "blob",
             _ => "text",
         },
-        Dialect::Postgresql => postgres_date_time_types(datetime)
-            .into_iter()
-            .find(|(rust, _)| *rust == chosen)
-            .map_or_else(
-                || match chosen {
-                    "i16" => "int2",
-                    "i32" => "int4",
-                    "i64" => "int8",
-                    "f32" => "float4",
-                    "f64" => "float8",
-                    "bool" => "bool",
-                    "Vec<u8>" => "bytea",
-                    "uuid::Uuid" => "uuid",
-                    "serde_json::Value" => "jsonb",
-                    _ => "text",
-                },
-                |(_, sql)| sql,
-            ),
+        Dialect::Postgresql => match chosen {
+            "i16" => "int2",
+            "i32" => "int4",
+            "i64" => "int8",
+            "f32" => "float4",
+            "f64" => "float8",
+            "bool" => "bool",
+            "Vec<u8>" => "bytea",
+            "uuid::Uuid" => "uuid",
+            "serde_json::Value" => "jsonb",
+            _ => postgres_date_time_types(datetime)
+                .into_iter()
+                .find(|(rust, _)| *rust == chosen)
+                .map_or("text", |(_, sql)| sql),
+        },
         Dialect::Mysql => match chosen {
             "i8" => "tinyint",
             "u8" => "tinyint unsigned",
