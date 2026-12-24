@@ -176,22 +176,22 @@ pub(crate) fn is_pragma(sql: &str) -> bool {
 /// `$rows` runs the statement `$sql` and evaluates to its
 /// `Result<Vec<SQLiteRow>>`.
 macro_rules! sqlite_pragma_method {
-    (@define $(#[$doc:meta])* [$($async:tt)?] $bound:ident, |$this:ident, $sql:ident| $rows:expr) => {
+    (@define $(#[$doc:meta])* [$($async:ident)?] [$($await:tt)*] $bound:ident) => {
         $(#[$doc])*
         pub $($async)? fn pragma<P>(&self, pragma: P) -> drizzle_core::error::Result<P::Output>
         where
             P: drizzle_sqlite::pragma::$bound,
         {
-            let $this = self;
             if let Some(setup) = pragma.setup_sql() {
-                let $sql = drizzle_core::SQL::<SQLiteValue<'_>>::raw(setup);
-                let _: Vec<drizzle_sqlite::row::SQLiteRow> = $rows?;
+                let _: Vec<drizzle_sqlite::row::SQLiteRow> = self
+                    .all(drizzle_core::SQL::<SQLiteValue<'_>>::raw(setup))$($await)*?;
             }
-            let $sql = drizzle_core::SQL::<SQLiteValue<'_>>::raw(pragma.query_sql());
-            pragma.decode($rows?)
+            pragma.decode(
+                self.all(drizzle_core::SQL::<SQLiteValue<'_>>::raw(pragma.query_sql()))$($await)*?,
+            )
         }
     };
-    (handle [$($async:tt)?], $($body:tt)+) => {
+    (handle [$($async:ident)?] [$($await:tt)*]) => {
         crate::builder::sqlite::common::sqlite_pragma_method! { @define
             /// Runs a [`pragma`](crate::sqlite::pragma) and returns its typed
             /// result.
@@ -232,10 +232,10 @@ macro_rules! sqlite_pragma_method {
             ///
             /// Returns an error when SQLite rejects the PRAGMA or its result
             /// cannot be decoded, as when this SQLite build does not have it.
-            [$($async)?] PragmaStatement, $($body)+
+            [$($async)?] [$($await)*] PragmaStatement
         }
     };
-    (transaction [$($async:tt)?], $($body:tt)+) => {
+    (transaction [$($async:ident)?] [$($await:tt)*]) => {
         crate::builder::sqlite::common::sqlite_pragma_method! { @define
             /// Runs a [`pragma`](crate::sqlite::pragma) inside the transaction
             /// and returns its typed result.
@@ -251,7 +251,7 @@ macro_rules! sqlite_pragma_method {
             ///
             /// Returns an error when SQLite rejects the PRAGMA or its result
             /// cannot be decoded.
-            [$($async)?] TransactionPragma, $($body)+
+            [$($async)?] [$($await)*] TransactionPragma
         }
     };
 }

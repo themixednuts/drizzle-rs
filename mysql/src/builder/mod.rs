@@ -168,7 +168,8 @@ pub struct QueryBuilder<
     Row = (),
     Grouped = (),
 > {
-    pub(crate) sql: SQL<'a, MySQLValue<'a>>,
+    /// The SQL built so far.
+    pub sql: SQL<'a, MySQLValue<'a>>,
     pub(crate) schema: PhantomData<Schema>,
     pub(crate) state: PhantomData<State>,
     pub(crate) table: PhantomData<Table>,

@@ -3,8 +3,6 @@
 
 use ::worker::SqlStorageValue;
 use drizzle_core::error::{DrizzleError, Result};
-use drizzle_core::row::DecodeSelectedRef;
-use drizzle_sqlite::row::SQLiteRow;
 use drizzle_sqlite::values::SQLiteValue;
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -46,14 +44,6 @@ pub(crate) fn owned_value(value: SqlStorageValue) -> SQLiteValue<'static> {
         SqlStorageValue::String(value) => SQLiteValue::Text(value.into()),
         SqlStorageValue::Blob(value) => SQLiteValue::Blob(value.into()),
     }
-}
-
-/// Decodes a query's rows into `R`, as its select marker `Mk` does.
-pub(crate) fn decode_selected<Mk, R>(rows: &[SQLiteRow]) -> Result<Vec<R>>
-where
-    for<'r> Mk: DecodeSelectedRef<&'r SQLiteRow, R>,
-{
-    rows.iter().map(Mk::decode).collect()
 }
 
 /// The message of a value thrown by JavaScript.

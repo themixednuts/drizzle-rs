@@ -26,11 +26,23 @@ help: the trait `drizzle::core::scope::FindTable<Table>` is implemented for `Con
    = note: required for `Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Coalesce<(((), At<Cons<Posts, Nil>, ((drizzle::core::expr::NonNull, Src<Tags, PostId>), (drizzle::core::expr::NonNull, Src<Posts, posts::Id>))>), At<Cons<Posts, Nil>, (Src<Posts, posts::Id>, ())>), drizzle::core::expr::NonNull>>)>` to implement `MarkerScopeValidFor<(((), ((((), (((), ScopeFound), ((), ScopeFound))), (ScopeFound, ())), ())), (ScopeFound, ()))>`
    = note: required for `Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Coalesce<(((), At<Cons<Posts, Nil>, ((drizzle::core::expr::NonNull, Src<Tags, PostId>), (drizzle::core::expr::NonNull, Src<Posts, posts::Id>))>), At<Cons<Posts, Nil>, (Src<Posts, posts::Id>, ())>), drizzle::core::expr::NonNull>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (i32,), _, (), ((((), ((((), (((), ScopeFound), ((), ScopeFound))), (ScopeFound, ())), ())), (ScopeFound, ())), ())>`
 note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, drizzle::builder::sqlite::common::Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
-  --> src/builder/sqlite/rusqlite/mod.rs
+  --> src/builder/run.rs
    |
-   | impl<S, Schema, State, Table, Mk, Rw, Grouped>
+   |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
 ...
-   |     pub fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
+   |               pub $($async)? fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
 ...
-   |         for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::rusqlite::Row<'r>, Rw, R, Grouped, Proof>,
-   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |
+  ::: src/builder/sqlite/rusqlite/mod.rs
+   |
+   | / crate::builder::run::query_methods! {
+   | |     impl[] DrizzleBuilder<'_>, for<'r> &'r ::rusqlite::Row<'r>;
+   | |     /// # Examples
+   | |     ///
+...  |
+   | |     get;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::builder::run::query_methods` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

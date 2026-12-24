@@ -15,16 +15,27 @@ help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<Cons<Us
    = note: required for `(user::Name, post::Title, AliasedExpr<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>>)` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<Cons<User, Nil>>, (drizzle_core::row::group::ScalarCheck<()>, (_, (drizzle_core::row::group::AggSkip,)))>`
    = note: required for `Scoped<SelectCols<(user::Name, post::Title, AliasedExpr<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>>)>, Cons<OuterJoined<Post>, Cons<User, Nil>>, ((((), ()), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, ((drizzle::core::expr::NonNull, Src<User, user::Id>), (drizzle::core::expr::NonNull, Src<Post, UserId>))>), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, Src<User, user::Id>>)>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Cons<User, Nil>>, (drizzle_core::row::group::ScalarCheck<()>, (_, (drizzle_core::row::group::AggSkip,)))>`
    = note: required for `Scoped<SelectCols<(user::Name, post::Title, AliasedExpr<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>>)>, Cons<OuterJoined<Post>, Cons<User, Nil>>, ((((), ()), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, ((drizzle::core::expr::NonNull, Src<User, user::Id>), (drizzle::core::expr::NonNull, Src<Post, UserId>))>), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, Src<User, user::Id>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (std::string::String, std::string::String, i64), _, GroupedBy<Cons<User, Nil>>, ((((((), ()), (((), ScopeFound), ((), ScopeFound))), ScopeFound), (ScopeFound, (ScopeFound, (((), ()), ())))), (drizzle_core::row::group::ScalarCheck<()>, (_, (drizzle_core::row::group::AggSkip,))))>`
-note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, drizzle::builder::sqlite::common::Drizzle<Connection, S>, S, drizzle::sqlite::builder::QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
-  --> src/builder/sqlite/rusqlite/mod.rs
+note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, drizzle::builder::sqlite::common::Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+  --> src/builder/run.rs
    |
-   | impl<S, Schema, State, Table, Mk, Rw, Grouped>
+   |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
 ...
-   |     pub fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
+   |               pub $($async)? fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
 ...
-   |         for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::rusqlite::Row<'r>, Rw, R, Grouped, Proof>,
-   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
-   = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+   |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |
+  ::: src/builder/sqlite/rusqlite/mod.rs
+   |
+   | / crate::builder::run::query_methods! {
+   | |     impl[] DrizzleBuilder<'_>, for<'r> &'r ::rusqlite::Row<'r>;
+   | |     /// # Examples
+   | |     ///
+...  |
+   | |     get;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the attribute macro `SQLiteTable` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: selected column decodes as `std::option::Option<std::string::String>`, but the decode target uses `std::string::String`
   --> tests/ui/aggregate_mixing_sqlite/fail/joined_scalar_with_pk_group.rs:45:10
@@ -61,12 +72,24 @@ error[E0277]: selected column decodes as `std::option::Option<std::string::Strin
    = note: required for `Cons<std::string::String, Cons<std::option::Option<std::string::String>, Cons<i64, Nil>>>` to implement `for<'r> drizzle_core::row::TypeListCompatible<Row<'r>, Cons<std::string::String, Cons<std::string::String, Cons<i64, Nil>>>>`
    = note: required for `Scoped<SelectCols<(user::Name, post::Title, AliasedExpr<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>>)>, Cons<OuterJoined<Post>, Cons<User, Nil>>, ((((), ()), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, ((drizzle::core::expr::NonNull, Src<User, user::Id>), (drizzle::core::expr::NonNull, Src<Post, UserId>))>), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, Src<User, user::Id>>)>` to implement `for<'r> MarkerColumnCountValid<Row<'r>, (std::string::String, std::string::String, i64), BadRow, (((((), ()), (((), ScopeFound), ((), ScopeFound))), ScopeFound), (ScopeFound, (ScopeFound, (((), ()), ()))))>`
    = note: required for `Scoped<SelectCols<(user::Name, post::Title, AliasedExpr<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>>)>, Cons<OuterJoined<Post>, Cons<User, Nil>>, ((((), ()), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, ((drizzle::core::expr::NonNull, Src<User, user::Id>), (drizzle::core::expr::NonNull, Src<Post, UserId>))>), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, Src<User, user::Id>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (std::string::String, std::string::String, i64), BadRow, GroupedBy<Cons<User, Nil>>, ((((((), ()), (((), ScopeFound), ((), ScopeFound))), ScopeFound), (ScopeFound, (ScopeFound, (((), ()), ())))), (drizzle_core::row::group::ScalarCheck<()>, (_, (drizzle_core::row::group::AggSkip,))))>`
-note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, drizzle::builder::sqlite::common::Drizzle<Connection, S>, S, drizzle::sqlite::builder::QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
-  --> src/builder/sqlite/rusqlite/mod.rs
+note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, drizzle::builder::sqlite::common::Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+  --> src/builder/run.rs
    |
-   | impl<S, Schema, State, Table, Mk, Rw, Grouped>
+   |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
 ...
-   |     pub fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
+   |               pub $($async)? fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
 ...
-   |         for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::rusqlite::Row<'r>, Rw, R, Grouped, Proof>,
-   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |
+  ::: src/builder/sqlite/rusqlite/mod.rs
+   |
+   | / crate::builder::run::query_methods! {
+   | |     impl[] DrizzleBuilder<'_>, for<'r> &'r ::rusqlite::Row<'r>;
+   | |     /// # Examples
+   | |     ///
+...  |
+   | |     get;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::builder::run::query_methods` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

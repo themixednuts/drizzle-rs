@@ -3,9 +3,11 @@
 use drizzle_sqlite::row::SQLiteRow;
 use drizzle_sqlite::values::SQLiteValue;
 
-use super::{DurableStorage, fetch, run};
+use super::{
+    DurableStorage,
+    run::{fetch, run},
+};
 use crate::builder::prepared::{PreparedDriver, PreparedStatement as SharedPreparedStatement};
-use crate::builder::sqlite::js::decode_selected;
 
 /// A query prepared for this driver: rendered once, ready to run many times
 /// with new placeholder values.
@@ -66,7 +68,10 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
     {
         let (sql, bound) = self.bind(params)?;
         let params: Vec<_> = bound.iter().collect();
-        decode_selected::<Marker, T>(&fetch(conn.sql(), sql, &params)?)
+        fetch(conn.sql(), sql, &params)?
+            .iter()
+            .map(<Marker as drizzle_core::row::DecodeSelectedRef<_, T>>::decode)
+            .collect()
     }
 
     /// Binds `params`, runs the query, and decodes its first row into `T`.
@@ -95,8 +100,9 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
     {
         let (sql, bound) = self.bind(params)?;
         let params: Vec<_> = bound.iter().collect();
-        let mut rows = fetch(conn.sql(), sql, &params)?;
-        rows.truncate(1);
-        Ok(decode_selected::<Marker, T>(&rows)?.pop())
+        let rows = fetch(conn.sql(), sql, &params)?;
+        rows.first()
+            .map(<Marker as drizzle_core::row::DecodeSelectedRef<_, T>>::decode)
+            .transpose()
     }
 }

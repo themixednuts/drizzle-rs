@@ -46,7 +46,9 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
         #[cfg(feature = "profiling")]
         drizzle_core::drizzle_profile_scope!("sqlite.rusqlite", "prepared.execute.db");
         conn.prepare_cached(sql_str)
-            .and_then(|mut stmt| super::run_statement(&mut stmt, params_from_iter(params.iter())))
+            .and_then(|mut stmt| {
+                super::run::run_statement(&mut stmt, params_from_iter(params.iter()))
+            })
             .with_query(|| QueryContext::new(sql_str, &params.iter().collect::<Vec<_>>()))
     }
 

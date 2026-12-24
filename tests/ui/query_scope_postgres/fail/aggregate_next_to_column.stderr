@@ -15,12 +15,23 @@ help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy, _>` is
    = note: required for `Scoped<SelectCols<(Name, SQLExpr<'_, drizzle::postgres::prelude::PostgresValue<'_>, Int8, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)>, Cons<Users, Nil>>` to implement `drizzle_core::row::group::MarkerAggValidFor<(), (_, (drizzle_core::row::group::AggSkip,))>`
    = note: required for `Scoped<SelectCols<(Name, SQLExpr<'_, drizzle::postgres::prelude::PostgresValue<'_>, Int8, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)>, Cons<Users, Nil>>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row, (std::string::String, i64), _, (), (((), (ScopeFound, (((), ()), ()))), (_, (drizzle_core::row::group::AggSkip,)))>`
 note: required by a bound in `drizzle::builder::postgres::postgres_sync::<impl drizzle::builder::postgres::common::DrizzleBuilder<'_, &Drizzle<S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
-  --> src/builder/postgres/postgres_sync/mod.rs
+  --> src/builder/run.rs
    |
-   | impl<S, Schema, State, Table, Mk, Rw, Grouped>
+   |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
 ...
-   |     pub fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
+   |               pub $($async)? fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
 ...
-   |         for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::postgres::Row, Rw, R, Grouped, Proof>,
-   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::postgres::postgres_sync::<impl DrizzleBuilder<'_, &Drizzle<S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
-   = note: this error originates in the attribute macro `PostgresTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+   |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::postgres::postgres_sync::<impl DrizzleBuilder<'_, &Drizzle<S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |
+  ::: src/builder/postgres/postgres_sync/mod.rs
+   |
+   | / crate::builder::run::query_methods! {
+   | |     impl[] DrizzleBuilder<'_>, for<'r> &'r Row;
+   | |     execute;
+   | |     all;
+...  |
+   | |     get;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the attribute macro `PostgresTable` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

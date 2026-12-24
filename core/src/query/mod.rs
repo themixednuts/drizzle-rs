@@ -25,7 +25,7 @@ pub use builder::{
 };
 pub use deser::{
     DeserializeStore, FromJsonColumn, FromJsonField, FromJsonObject, JsonBool, JsonObjectDecoder,
-    JsonOptionalBool, JsonQueryRow, RawJson,
+    JsonOptionalBool, RawJson,
 };
 #[doc(hidden)]
 pub use deser::{decode_enum_value, decode_json_bytes, decode_json_text, decode_postgres_bytea};

@@ -4,7 +4,7 @@ error[E0277]: selected column decodes as `std::option::Option<u64>`, but the dec
 38 |         .all();
    |          ^^^ the decode target does not match the selected columns
    |
-   = help: the trait `for<'row> drizzle_core::row::ColumnTypeCompatible<MySQLRow<'row, Row>, std::option::Option<u64>, u64>` is not implemented for `()`
+   = help: the trait `for<'r> drizzle_core::row::ColumnTypeCompatible<MySQLRow<'r, Row>, std::option::Option<u64>, u64>` is not implemented for `()`
    = note: a column that an outer join or a nullable operand can make NULL decodes as an `Option`
    = help: `()` implements trait `drizzle_core::row::ColumnTypeCompatible<Row, Expected, Actual>`:
              drizzle_core::row::ColumnTypeCompatible<Row, T, T>
@@ -28,17 +28,29 @@ error[E0277]: selected column decodes as `std::option::Option<u64>`, but the dec
              drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<u64>>
              drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<u8>>
              drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<usize>>
-   = note: required for `Cons<std::option::Option<u64>, Nil>` to implement `for<'row> drizzle_core::row::TypeListCompatible<MySQLRow<'row, Row>, Cons<u64, Nil>>`
+   = note: required for `Cons<std::option::Option<u64>, Nil>` to implement `for<'r> drizzle_core::row::TypeListCompatible<MySQLRow<'r, Row>, Cons<u64, Nil>>`
    = note: 1 redundant requirement hidden
-   = note: required for `Cons<u64, Cons<std::option::Option<u64>, Nil>>` to implement `for<'row> drizzle_core::row::TypeListCompatible<MySQLRow<'row, Row>, Cons<u64, Cons<u64, Nil>>>`
-   = note: required for `Scoped<SelectCols<(users::Id, ColumnBinOp<posts::Id, u64, drizzle::core::types::AddOp, MySQLDialect, drizzle::mysql::types::BigIntUnsigned, drizzle::core::expr::NonNull>)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::expr::NonNull, Src<Posts, AuthorId>), (drizzle::core::expr::NonNull, Src<Users, users::Id>))>)>` to implement `for<'row> MarkerColumnCountValid<MySQLRow<'row, Row>, (u64, u64), (u64, u64), ((((), ()), (((), ScopeFound), ((), ScopeFound))), (ScopeFound, ((ScopeFound, ()), ())))>`
-   = note: required for `Scoped<SelectCols<(users::Id, ColumnBinOp<posts::Id, u64, drizzle::core::types::AddOp, MySQLDialect, drizzle::mysql::types::BigIntUnsigned, drizzle::core::expr::NonNull>)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::expr::NonNull, Src<Posts, AuthorId>), (drizzle::core::expr::NonNull, Src<Users, users::Id>))>)>` to implement `for<'row> drizzle_core::row::DecodeQuery<&'row MySQLRow<'row, Row>, (u64, u64), (u64, u64), (), (((((), ()), (((), ScopeFound), ((), ScopeFound))), (ScopeFound, ((ScopeFound, ()), ()))), ())>`
-note: required by a bound in `drizzle::builder::mysql::mysql_sync::<impl drizzle::builder::mysql::common::DrizzleBuilder<'db, &'db mut Drizzle<Connection, Schema>, Schema, QueryBuilder<'q, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
-  --> src/builder/mysql/mysql_sync/mod.rs
+   = note: required for `Cons<u64, Cons<std::option::Option<u64>, Nil>>` to implement `for<'r> drizzle_core::row::TypeListCompatible<MySQLRow<'r, Row>, Cons<u64, Cons<u64, Nil>>>`
+   = note: required for `Scoped<SelectCols<(users::Id, ColumnBinOp<posts::Id, u64, drizzle::core::types::AddOp, MySQLDialect, drizzle::mysql::types::BigIntUnsigned, drizzle::core::expr::NonNull>)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::expr::NonNull, Src<Posts, AuthorId>), (drizzle::core::expr::NonNull, Src<Users, users::Id>))>)>` to implement `for<'r> MarkerColumnCountValid<MySQLRow<'r, Row>, (u64, u64), (u64, u64), ((((), ()), (((), ScopeFound), ((), ScopeFound))), (ScopeFound, ((ScopeFound, ()), ())))>`
+   = note: required for `Scoped<SelectCols<(users::Id, ColumnBinOp<posts::Id, u64, drizzle::core::types::AddOp, MySQLDialect, drizzle::mysql::types::BigIntUnsigned, drizzle::core::expr::NonNull>)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::expr::NonNull, Src<Posts, AuthorId>), (drizzle::core::expr::NonNull, Src<Users, users::Id>))>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r MySQLRow<'r, Row>, (u64, u64), (u64, u64), (), (((((), ()), (((), ScopeFound), ((), ScopeFound))), (ScopeFound, ((ScopeFound, ()), ()))), ())>`
+note: required by a bound in `drizzle::builder::mysql::mysql_sync::<impl drizzle::builder::mysql::common::DrizzleBuilder<'_, &mut Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+  --> src/builder/run.rs
    |
-   | impl<'db, 'q, Connection, Schema, State, Table, Mk, Rw, Grouped>
+   |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
 ...
-   |     pub fn all<R, Proof>(self) -> Result<Vec<R>>
+   |               pub $($async)? fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
 ...
-   |         for<'row> Mk: DecodeQuery<&'row MySQLRow<'row, Row>, Rw, R, Grouped, Proof>,
-   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::mysql::mysql_sync::<impl DrizzleBuilder<'db, &mut Drizzle<Connection, Schema>, Schema, QueryBuilder<'q, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::mysql::mysql_sync::<impl DrizzleBuilder<'_, &mut Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |
+  ::: src/builder/mysql/mysql_sync/mod.rs
+   |
+   | / crate::builder::run::query_methods! {
+   | |     impl[Connection: Queryable,] DrizzleBuilder<'_, Connection>, for<'r> &'r MySQLRow<'r, Row>, execute -> MySQLMutationResult;
+   | |     /// The [`MySQLMutationResult`] also holds the last insert id.
+   | |     execute;
+...  |
+   | |     get;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::builder::run::query_methods` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

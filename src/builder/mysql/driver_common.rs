@@ -1,9 +1,10 @@
 //! Protocol-neutral pieces shared by the blocking and Tokio MySQL adapters.
 
+#[cfg(feature = "query")]
+use drizzle_core::row::FromDrizzleRow;
 use drizzle_core::{
+    SQL,
     error::{DrizzleError, QueryContext, Result, ResultExt},
-    row::{DecodeSelectedRef, FromDrizzleRow},
-    traits::ToSQL,
 };
 use drizzle_mysql::{MySQLRow, values::MySQLValue};
 use mysql_common::{params::Params, row::Row, value::Value};
@@ -82,9 +83,9 @@ pub(crate) fn positional(values: impl IntoIterator<Item = Value>) -> Params {
     }
 }
 
-pub(crate) fn render<'q>(query: impl ToSQL<'q, MySQLValue<'q>>) -> (String, Vec<MySQLValue<'q>>) {
-    let sql = query.into_sql();
-    let (text, values) = sql.build();
+/// Renders `query`, with copies of its values: an error carries them.
+pub(crate) fn render<'v>(query: &SQL<'_, MySQLValue<'v>>) -> (String, Vec<MySQLValue<'v>>) {
+    let (text, values) = query.build();
     (text, values.into_iter().cloned().collect())
 }
 
@@ -140,82 +141,38 @@ impl<'q> QueryOutput<'q> {
         Self { sql, values, rows }
     }
 
-    pub(crate) fn decode_all<Mk, R>(self) -> Result<Vec<R>>
-    where
-        for<'row> Mk: DecodeSelectedRef<&'row MySQLRow<'row, Row>, R>,
-    {
-        let context_values = self.values.iter().collect::<Vec<_>>();
-        self.rows
-            .iter()
-            .map(|row| {
-                let row = MySQLRow::new(row);
-                <Mk as DecodeSelectedRef<&MySQLRow<'_, Row>, R>>::decode(&row)
-                    .with_query(|| QueryContext::new(&self.sql, &context_values))
-            })
-            .collect()
-    }
-
-    pub(crate) fn decode_first<Mk, R>(self) -> Result<Option<R>>
-    where
-        for<'row> Mk: DecodeSelectedRef<&'row MySQLRow<'row, Row>, R>,
-    {
-        let Some(row) = self.rows.first() else {
-            return Ok(None);
-        };
-        let context_values = self.values.iter().collect::<Vec<_>>();
-        let row = MySQLRow::new(row);
-        <Mk as DecodeSelectedRef<&MySQLRow<'_, Row>, R>>::decode(&row)
-            .map(Some)
-            .with_query(|| QueryContext::new(&self.sql, &context_values))
-    }
-
-    /// Hands out the rows, decoded as the query's marker selects them.
-    pub(crate) fn rows<Mk, R>(self) -> Rows<R>
-    where
-        for<'row> Mk: DecodeSelectedRef<&'row MySQLRow<'row, Row>, R>,
-    {
-        self.rows_with(|row| <Mk as DecodeSelectedRef<&MySQLRow<'_, Row>, R>>::decode(row))
-    }
-
-    /// Hands out the rows of raw SQL, which has no marker to decode with.
-    pub(crate) fn raw_rows<R>(self) -> Rows<R>
-    where
-        for<'row> R: FromDrizzleRow<MySQLRow<'row, Row>>,
-    {
-        self.rows_with(|row| R::from_row(row))
-    }
-
-    fn rows_with<R>(self, decode: fn(&MySQLRow<'_, Row>) -> Result<R>) -> Rows<R> {
-        let context_values = self.values.iter().collect::<Vec<_>>();
-        let context = QueryContext::new(&self.sql, &context_values);
-        Rows::new(self.rows, context, decode)
-    }
-
-    pub(crate) fn decode_first_row<R>(self) -> Result<Option<R>>
-    where
-        for<'row> R: FromDrizzleRow<MySQLRow<'row, Row>>,
-    {
-        let Some(row) = self.rows.first() else {
-            return Ok(None);
-        };
-        let context_values = self.values.iter().collect::<Vec<_>>();
-        R::from_row(&MySQLRow::new(row))
-            .map(Some)
-            .with_query(|| QueryContext::new(&self.sql, &context_values))
-    }
-
-    /// Maps every row through `decode`.
-    #[cfg(feature = "query")]
-    pub(crate) fn decode_rows<R>(
+    /// Decodes every row.
+    pub(crate) fn decode_all<R>(
         self,
         mut decode: impl for<'r> FnMut(&'r MySQLRow<'r, Row>) -> Result<R>,
     ) -> Result<Vec<R>> {
-        let context_values = self.values.iter().collect::<Vec<_>>();
         self.rows
             .iter()
             .map(|row| decode(&MySQLRow::new(row)))
-            .collect::<Result<Vec<_>>>()
-            .with_query(|| QueryContext::new(&self.sql, &context_values))
+            .collect::<Result<_>>()
+            .with_query(|| self.context())
+    }
+
+    /// Decodes the first row, if there is one.
+    pub(crate) fn decode_first<R>(
+        self,
+        decode: impl for<'r> FnOnce(&'r MySQLRow<'r, Row>) -> Result<R>,
+    ) -> Result<Option<R>> {
+        self.rows
+            .first()
+            .map(|row| decode(&MySQLRow::new(row)))
+            .transpose()
+            .with_query(|| self.context())
+    }
+
+    /// Hands out the rows, decoded as they are read.
+    pub(crate) fn rows<R>(self, decode: fn(&MySQLRow<'_, Row>) -> Result<R>) -> Rows<R> {
+        let context = self.context();
+        Rows::new(self.rows, context, decode)
+    }
+
+    fn context(&self) -> QueryContext {
+        QueryContext::new(&self.sql, &self.values.iter().collect::<Vec<_>>())
     }
 }
 
@@ -289,7 +246,7 @@ macro_rules! mysql_variable_method {
                 $crate::builder::mysql::driver_common::mysql_variable_method!(@run [$($async)?] $this.execute(change))?;
             }
             let rows = $crate::builder::mysql::driver_common::mysql_variable_method!(
-                @run [$($async)?] $this.all::<String>(statement.read_sql())
+                @run [$($async)?] $this.all::<_, String, Vec<_>>(statement.read_sql())
             )?;
             statement.decode(&rows)
         }

@@ -227,7 +227,7 @@ macro_rules! transaction_constructors {
             SelectInitial,
         >
         where
-            T: ToSQL<'q, $value<'q>> + drizzle_core::IntoSelectTarget,
+            T: drizzle_core::ToSQL<'q, $value<'q>> + drizzle_core::IntoSelectTarget,
         {
             use $dialect::builder::QueryBuilder;
 
@@ -248,7 +248,7 @@ macro_rules! transaction_constructors {
             SelectInitial,
         >
         where
-            T: ToSQL<'q, $value<'q>> + drizzle_core::IntoSelectTarget,
+            T: drizzle_core::ToSQL<'q, $value<'q>> + drizzle_core::IntoSelectTarget,
         {
             use $dialect::builder::QueryBuilder;
 
@@ -270,7 +270,7 @@ macro_rules! transaction_constructors {
             $dialect::builder::SelectFromSet,
         >
         where
-            Source: ToSQL<'q, $value<'q>> + drizzle_core::ScopeEntry,
+            Source: drizzle_core::ToSQL<'q, $value<'q>> + drizzle_core::ScopeEntry,
             crate::builder::CountMarker<'q, $value<'q>>: drizzle_core::ResolveRow<Source>,
         {
             use $dialect::builder::QueryBuilder;
@@ -381,8 +381,8 @@ macro_rules! postgres_transaction_constructors {
             SelectInitial,
         >
         where
-            On: ToSQL<'q, PostgresValue<'q>>,
-            Columns: ToSQL<'q, PostgresValue<'q>> + drizzle_core::IntoSelectTarget,
+            On: drizzle_core::ToSQL<'q, PostgresValue<'q>>,
+            Columns: drizzle_core::ToSQL<'q, PostgresValue<'q>> + drizzle_core::IntoSelectTarget,
         {
             use drizzle_postgres::builder::QueryBuilder;
 

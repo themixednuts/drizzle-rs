@@ -1,5 +1,4 @@
-use drizzle_core::error::{DrizzleError, QueryContext, ResultExt};
-use drizzle_core::traits::ToSQL;
+use drizzle_core::error::DrizzleError;
 #[cfg(feature = "sqlite")]
 use drizzle_sqlite::builder::{DeleteInitial, InsertInitial, SelectInitial, UpdateInitial};
 #[cfg(feature = "sqlite")]
@@ -20,28 +19,6 @@ use drizzle_sqlite::{
     values::SQLiteValue,
 };
 
-// `Transaction` derefs to `Connection`, so the compiled-program cache these
-// helpers hit is the connection's and outlives the transaction. Turso caches
-// the compiled program (not the live statement) and builds a fresh statement
-// per call, so concurrent uses of the same SQL don't alias cursors.
-async fn turso_transaction_execute_cached(
-    tx: &turso::transaction::Transaction<'_>,
-    sql: &str,
-    params: Vec<turso::Value>,
-) -> turso::Result<u64> {
-    let mut statement = tx.prepare_cached(sql).await?;
-    crate::builder::sqlite::turso::run_statement(&mut statement, params).await
-}
-
-async fn turso_transaction_query_cached(
-    tx: &turso::transaction::Transaction<'_>,
-    sql: &str,
-    params: Vec<turso::Value>,
-) -> turso::Result<turso::Rows> {
-    let mut statement = tx.prepare_cached(sql).await?;
-    statement.query(params).await
-}
-
 /// A query being built inside a [`Transaction`]. It has the same clause
 /// methods as the connection's builder; run it with `.execute()`, `.all()`,
 /// `.get()`, or `.rows()`.
@@ -54,7 +31,7 @@ pub type TransactionBuilder<'tx, 'conn, Schema, Builder, State> =
         State,
     >;
 
-use crate::builder::sqlite::turso::prepared;
+use crate::builder::sqlite::turso::{prepared, run};
 use drizzle_core::prepared::prepare_render;
 
 crate::drizzle_tx_prepare_impl!('conn);
@@ -174,122 +151,19 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
 
     sqlite_transaction_constructors!('conn);
 
-    /// Runs any SQL value, such as a raw [`sql!`](crate::sql) fragment, inside
-    /// the transaction and returns the number of rows it changed.
-    ///
-    /// Prefer the builder's own `.execute()`. This method skips the builder's
-    /// compile-time checks.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when turso cannot prepare or run the statement.
-    pub async fn execute<'q, T>(&self, query: T) -> Result<u64, DrizzleError>
-    where
-        T: ToSQL<'q, SQLiteValue<'q>>,
-    {
-        self.savepoints.ensure_usable()?;
-        let query = query.to_sql();
-        let (sql_str, params) = query.build();
-        drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-        let driver_params: Vec<turso::Value> = params
-            .iter()
-            .copied()
-            .map(std::convert::Into::into)
-            .collect();
-
-        turso_transaction_execute_cached(&self.tx, &sql_str, driver_params)
-            .await
-            .map_err(DrizzleError::from)
-            .with_query(|| QueryContext::new(&sql_str, &params))
+    crate::builder::run::statement_methods! {
+        async SQLiteValue, for<'r> &'r Row;
+        execute;
+        all;
+        /// Rows are fetched one at a time: call `next().await` on the result, or
+        /// `collect().await` to gather them.
+        rows;
+        /// Rows after the first are ignored; add `.limit(1)` to a query that could
+        /// match many.
+        get;
     }
 
-    crate::builder::sqlite::common::sqlite_pragma_method!(transaction [async], |this, sql| match this.rows::<_, drizzle_sqlite::row::SQLiteRow>(sql).await { Ok(rows) => rows.collect().await, Err(error) => Err(error) });
-
-    /// Runs any SQL value inside the transaction and decodes every row into
-    /// `R` with `TryFrom<&Row>`, skipping the builder's compile-time checks.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when turso cannot prepare or run the query, or when a
-    /// row cannot be decoded into `R`.
-    pub async fn all<'q, T, R>(&self, query: T) -> drizzle_core::error::Result<Vec<R>>
-    where
-        R: for<'r> TryFrom<&'r Row>,
-        for<'r> <R as TryFrom<&'r Row>>::Error: Into<DrizzleError>,
-        T: ToSQL<'q, SQLiteValue<'q>>,
-    {
-        self.rows(query).await?.collect().await
-    }
-
-    /// Runs any SQL value inside the transaction and returns its rows, fetched
-    /// and decoded into `R` as you call `next().await`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when turso cannot prepare or run the query. Decoding
-    /// errors surface per row.
-    pub async fn rows<'q, T, R>(&self, query: T) -> drizzle_core::error::Result<Rows<R>>
-    where
-        R: for<'r> TryFrom<&'r Row>,
-        for<'r> <R as TryFrom<&'r Row>>::Error: Into<DrizzleError>,
-        T: ToSQL<'q, SQLiteValue<'q>>,
-    {
-        self.savepoints.ensure_usable()?;
-        let sql = query.to_sql();
-        let (sql_str, params) = sql.build();
-        drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-        let driver_params: Vec<turso::Value> = params
-            .iter()
-            .copied()
-            .map(std::convert::Into::into)
-            .collect();
-
-        let rows = turso_transaction_query_cached(&self.tx, &sql_str, driver_params)
-            .await
-            .map_err(DrizzleError::from)
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-        Ok(Rows::new(rows, sql_str, params.len(), |row| {
-            R::try_from(row).map_err(Into::into)
-        }))
-    }
-
-    /// Runs any SQL value inside the transaction and decodes its first row
-    /// into `R`.
-    ///
-    /// Returns `None` when no row matches.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error
-    /// when turso cannot prepare or run the query or the row cannot be decoded
-    /// into `R`.
-    pub async fn get<'q, T, R>(&self, query: T) -> drizzle_core::error::Result<Option<R>>
-    where
-        R: for<'r> TryFrom<&'r Row>,
-        for<'r> <R as TryFrom<&'r Row>>::Error: Into<DrizzleError>,
-        T: ToSQL<'q, SQLiteValue<'q>>,
-    {
-        self.savepoints.ensure_usable()?;
-        let sql = query.to_sql();
-        let (sql_str, params) = sql.build();
-        drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-        let driver_params: Vec<turso::Value> = params
-            .iter()
-            .copied()
-            .map(std::convert::Into::into)
-            .collect();
-
-        let mut rows = turso_transaction_query_cached(&self.tx, &sql_str, driver_params)
-            .await
-            .map_err(DrizzleError::from)
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-
-        crate::builder::sqlite::turso::turso_decode_first_and_finish(&mut rows, |row| {
-            R::try_from(row).map_err(Into::into)
-        })
-        .await
-        .with_query(|| QueryContext::new(&sql_str, &params))
-    }
+    crate::builder::sqlite::common::sqlite_pragma_method!(transaction [async] [.await]);
 
     /// Commits the transaction.
     ///
@@ -314,165 +188,25 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
     }
 }
 
-#[cfg(feature = "turso")]
-impl<'tx, 'q, S, Schema, State, Table, Mk, Rw, Grouped>
-    TransactionBuilder<'tx, '_, S, QueryBuilder<'q, Schema, State, Table, Mk, Rw, Grouped>, State>
-{
-    /// Runs the statement inside the transaction and returns the number of rows
-    /// it changed.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when turso cannot prepare or run the statement, for
-    /// example on a constraint violation.
-    pub async fn execute(self) -> drizzle_core::error::Result<u64>
-    where
-        State: builder::ExecutableState,
-    {
-        self.runner.savepoints.ensure_usable()?;
-        let (sql_str, params) = self.builder.sql.build();
-        drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-        let driver_params: Vec<turso::Value> = params
-            .iter()
-            .copied()
-            .map(std::convert::Into::into)
-            .collect();
+impl<'conn, Schema> run::Runner for Transaction<'conn, Schema> {
+    type Executor = turso::transaction::Transaction<'conn>;
 
-        turso_transaction_execute_cached(&self.runner.tx, &sql_str, driver_params)
-            .await
-            .map_err(DrizzleError::from)
-            .with_query(|| QueryContext::new(&sql_str, &params))
+    fn executor(&self) -> drizzle_core::error::Result<&Self::Executor> {
+        self.savepoints.ensure_usable()?;
+        Ok(&self.tx)
     }
+}
 
-    /// Runs the query inside the transaction and decodes every row into `R`.
-    ///
-    /// Reads see the transaction's own uncommitted writes.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when turso cannot prepare or run the query, or when a
-    /// row cannot be decoded into `R`.
-    ///
-    /// # Compile-time checks
-    ///
-    /// The call does not compile unless every column the query reads belongs to
-    /// a table in its `FROM`/`JOIN` list, `R` matches the selection (with
-    /// `Option<T>` wherever a value can be `NULL`), and, with
-    /// `GROUP BY` or next to an aggregate, each plain column in a selected
-    /// tuple is grouped.
-    pub async fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
-    where
-        State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::turso::Row, Rw, R, Grouped, Proof>,
-    {
-        self.runner.savepoints.ensure_usable()?;
-        let (sql_str, params) = self.builder.sql.build();
-        drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-        let driver_params: Vec<turso::Value> = params
-            .iter()
-            .copied()
-            .map(std::convert::Into::into)
-            .collect();
-        let mut rows = turso_transaction_query_cached(&self.runner.tx, &sql_str, driver_params)
-            .await
-            .map_err(DrizzleError::from)
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-        let mut decoded = Vec::new();
-        while let Some(row) = rows
-            .next()
-            .await
-            .map_err(DrizzleError::from)
-            .with_query(|| QueryContext::new(&sql_str, &params))?
-        {
-            decoded.push(<Mk as drizzle_core::row::DecodeSelectedRef<
-                &::turso::Row,
-                R,
-            >>::decode(&row)?);
-        }
-        Ok(decoded)
-    }
-
-    /// Runs the query inside the transaction and returns its rows, decoded into
-    /// the row type the query infers from its selection.
-    ///
-    /// Rows are fetched lazily as you call `next().await`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when turso cannot prepare or run the query. Decoding
-    /// errors surface per row.
-    ///
-    /// # Compile-time checks
-    ///
-    /// The same scope and grouping checks as [`all`](Self::all).
-    pub async fn rows<R, Proof>(self) -> drizzle_core::error::Result<Rows<R>>
-    where
-        Mk: drizzle_core::row::InferRow<Rw, Proof, Row = R>,
-        State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::turso::Row, Rw, R, Grouped, Proof>,
-    {
-        self.runner.savepoints.ensure_usable()?;
-        let (sql_str, params) = self.builder.sql.build();
-        drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-        let driver_params: Vec<turso::Value> = params
-            .iter()
-            .copied()
-            .map(std::convert::Into::into)
-            .collect();
-
-        let rows = turso_transaction_query_cached(&self.runner.tx, &sql_str, driver_params)
-            .await
-            .map_err(DrizzleError::from)
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-        Ok(Rows::new(rows, sql_str, params.len(), |row| {
-            <Mk as drizzle_core::row::DecodeSelectedRef<&::turso::Row, R>>::decode(row)
-        }))
-    }
-
-    /// Runs the query inside the transaction and decodes its first row into
-    /// `R`.
-    ///
-    /// Returns `None` when no row matches. A query that always returns one
-    /// row (only aggregates, with no `GROUP BY`, `HAVING`, `ORDER BY`,
-    /// `LIMIT`, `OFFSET` or set operation) returns the row itself.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when turso cannot prepare or run
-    /// the query or the row cannot be decoded into `R`, and
-    /// [`DrizzleError::NotFound`] when a query that always returns one row
-    /// returns none.
-    ///
-    /// # Compile-time checks
-    ///
-    /// The same checks as [`all`](Self::all).
-    pub async fn get<R, Proof>(
-        self,
-    ) -> drizzle_core::error::Result<drizzle_core::row::GetRow<Mk, Grouped, State, R>>
-    where
-        Mk: drizzle_core::row::QueryRows<Grouped, State>,
-        State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::turso::Row, Rw, R, Grouped, Proof>,
-    {
-        self.runner.savepoints.ensure_usable()?;
-        let (sql_str, params) = self.builder.sql.build();
-        drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-        let driver_params: Vec<turso::Value> = params
-            .iter()
-            .copied()
-            .map(std::convert::Into::into)
-            .collect();
-        let mut rows = turso_transaction_query_cached(&self.runner.tx, &sql_str, driver_params)
-            .await
-            .map_err(DrizzleError::from)
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-        let row = crate::builder::sqlite::turso::turso_decode_first_and_finish(&mut rows, |row| {
-            <Mk as drizzle_core::row::DecodeSelectedRef<&::turso::Row, R>>::decode(row)
-        })
-        .await
-        .with_query(|| QueryContext::new(&sql_str, &params))?;
-        drizzle_core::row::first_row::<Mk, Grouped, State, R>(row)
-    }
+crate::builder::run::query_methods! {
+    async impl[] TransactionBuilder<'_, '_>, for<'r> &'r Row;
+    execute;
+    all;
+    /// Rows are fetched one at a time: call `next().await` on the result, or
+    /// `collect().await` to gather them.
+    rows;
+    /// Rows after the first are ignored; add `.limit(1)` to a query that could
+    /// match many.
+    get;
 }
 
 // =============================================================================
@@ -497,19 +231,6 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
 #[cfg(feature = "query")]
 impl<Schema> common::RelationalPreparedDriver for &Transaction<'_, Schema> {
     type PreparedDriver = ::turso::Connection;
-}
-
-#[cfg(feature = "query")]
-impl<Schema> Transaction<'_, Schema> {
-    /// Runs a rendered relational query and maps its rows through `decode`.
-    pub(crate) async fn load_relational<R>(
-        &self,
-        query: drizzle_core::sql::SQL<'_, SQLiteValue<'_>>,
-        decode: impl FnMut(&Row) -> drizzle_core::error::Result<R>,
-    ) -> drizzle_core::error::Result<Vec<R>> {
-        self.savepoints.ensure_usable()?;
-        crate::builder::sqlite::turso::load_relational(&self.tx, &query, decode).await
-    }
 }
 
 #[cfg(feature = "query")]
