@@ -5,8 +5,7 @@ pub(crate) use external::{resolve_arg_token, resolve_cmd_token};
 // never links it.
 #[cfg(feature = "libsql")]
 mod libsql;
-mod pg_sync;
-mod pg_tokio;
+mod pg;
 mod pool;
 mod spacetime_pg;
 mod sqlite;
@@ -127,11 +126,11 @@ async fn serve_builtin_target(target: &str, seed: u64) -> Result<ServerHandle, F
             sqlite::serve_raw_rusqlite_prepared(seed).await
         }
         "rusqlite-sqlite-unprepared" => sqlite::serve_raw_rusqlite_unprepared(seed).await,
-        "drizzle-rs-pg-sync" => pg_sync::serve(seed).await,
-        "drizzle-rs-pg" => pg_tokio::serve_select(seed).await,
-        "drizzle-rs-pg-query" => pg_tokio::serve_query(seed).await,
-        "tokio-postgres-unprepared" => pg_tokio::serve_unprepared(seed).await,
-        "tokio-postgres-prepared" => pg_tokio::serve_prepared(seed).await,
+        "drizzle-rs-pg-sync" => pg::sync_driver::serve(seed).await,
+        "drizzle-rs-pg" => pg::tokio_driver::serve_select(seed).await,
+        "drizzle-rs-pg-query" => pg::tokio_driver::serve_query(seed).await,
+        "tokio-postgres-unprepared" => pg::tokio_driver::serve_unprepared(seed).await,
+        "tokio-postgres-prepared" => pg::tokio_driver::serve_prepared(seed).await,
         "spacetime-pgwire-rs" => spacetime_pg::serve(seed).await,
         "drizzle-rs-turso" => turso::serve(seed).await,
         "turso-sqlite-prepared" => turso::serve_raw_prepared(seed).await,
@@ -255,7 +254,7 @@ pub(crate) async fn seed_sqlite(args: SeedSqlite) -> Result<Code, Fail> {
 pub(crate) async fn seed_postgres(args: SeedPostgres) -> Result<Code, Fail> {
     let seed = seed_or_default(args.seed);
     let database_url = pg_url();
-    tokio::task::spawn_blocking(move || pg_sync::seed_database_url(&database_url, seed))
+    tokio::task::spawn_blocking(move || pg::seed_database_url(&database_url, seed))
         .await
         .map_err(|err| Fail::new(Code::RunFail, format!("postgres seed panicked: {err}")))?
         .map_err(|msg| Fail::new(Code::RunFail, format!("postgres seed failed: {msg}")))?;
@@ -381,14 +380,13 @@ pub async fn run(args: Load) -> Result<Code, Fail> {
 }
 
 // ---------------------------------------------------------------------------
-// Server handle (owns a spawned axum task + optional worker threads)
+// Server handle (owns a spawned axum task or an external child)
 // ---------------------------------------------------------------------------
 
 pub(crate) struct ServerHandle {
     pub(crate) port: u16,
     stop: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<Result<(), String>>>,
-    workers: Vec<std::thread::JoinHandle<Result<(), String>>>,
     pub(crate) temp_dirs: Vec<tempfile::TempDir>,
     pub(crate) external_child: Option<std::process::Child>,
     pub(crate) target_pid: Option<u32>,
@@ -420,16 +418,6 @@ impl ServerHandle {
                         format!("server task panicked: {err}"),
                     ));
                 }
-            }
-        }
-        for jh in std::mem::take(&mut self.workers) {
-            let res = tokio::task::spawn_blocking(|| jh.join())
-                .await
-                .map_err(|err| Fail::new(Code::RunFail, format!("worker join panicked: {err}")))?;
-            match res {
-                Ok(Ok(())) => {}
-                Ok(Err(msg)) => return Err(Fail::new(Code::RunFail, msg)),
-                Err(_) => return Err(Fail::new(Code::RunFail, "worker thread panicked")),
             }
         }
         self.temp_dirs.clear();
@@ -478,7 +466,6 @@ async fn spawn_server(app: Router) -> Result<ServerHandle, Fail> {
         port,
         stop: Some(stop_tx),
         task: Some(task),
-        workers: Vec::new(),
         temp_dirs: Vec::new(),
         external_child: None,
         target_pid: Some(std::process::id()),
