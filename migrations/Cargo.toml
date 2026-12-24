@@ -23,6 +23,9 @@ quote = { version = "1.0" }
 drizzle-types = { workspace = true, features = ["serde", "std", "uuid"] }
 sha2 = { workspace = true }
 toml = { workspace = true }
+# Only for its `Row`: the catalog readers that every tokio-postgres based driver
+# shares (the blocking `postgres` crate returns the same type).
+tokio-postgres = { workspace = true, optional = true }
 
 [dev-dependencies]
 rusqlite = { workspace = true }
@@ -32,3 +35,4 @@ tempfile = { workspace = true }
 [features]
 default = ["std"]
 std = []
+tokio-postgres = ["dep:tokio-postgres"]

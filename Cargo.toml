@@ -368,6 +368,7 @@ mysql-async = [
 postgres-sync = [
   "postgres",
   "dep:postgres",
+  "drizzle-migrations?/tokio-postgres",
   "drizzle-postgres?/postgres-sync",
   "drizzle-macros/postgres-sync",
 ]
@@ -378,6 +379,7 @@ tokio-postgres = [
   # dep's own feature list so wasm builds can opt out — see `hyperdrive`.
   "tokio-postgres/runtime",
   "dep:tokio",
+  "drizzle-migrations?/tokio-postgres",
   "drizzle-postgres?/tokio-postgres",
   "drizzle-macros/tokio-postgres",
 ]
@@ -403,6 +405,7 @@ hyperdrive = [
   "dep:worker",
   "dep:uuid",
   "uuid/js",
+  "drizzle-migrations?/tokio-postgres",
   "drizzle-postgres?/tokio-postgres",
   "drizzle-macros/tokio-postgres",
 ]

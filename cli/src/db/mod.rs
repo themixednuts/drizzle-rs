@@ -1025,68 +1025,19 @@ async fn repair_dirty_migrations_libsql(
 async fn introspect_catalog_postgres_async(
     client: &tokio_postgres::Client,
 ) -> Result<drizzle_migrations::repair::Catalog, CliError> {
-    use drizzle_migrations::repair::postgres as pg;
+    use drizzle_migrations::{postgres::catalog, repair::postgres};
 
-    async fn two(
-        client: &tokio_postgres::Client,
-        sql: &str,
-    ) -> Result<Vec<(String, String)>, CliError> {
-        Ok(client
-            .query(sql, &[])
+    let mut live = postgres::CatalogRows::default();
+    for query in &catalog::REPAIR_QUERIES {
+        let rows = client
+            .query(query.sql, &[])
             .await
-            .map_err(|e| CliError::MigrationError(e.to_string()))?
-            .iter()
-            .map(|row| (row.get::<_, String>(0), row.get::<_, String>(1)))
-            .collect())
+            .map_err(|e| CliError::MigrationError(e.to_string()))?;
+        query
+            .read(&rows, &mut live)
+            .map_err(|e| CliError::MigrationError(e.to_string()))?;
     }
-
-    async fn three(
-        client: &tokio_postgres::Client,
-        sql: &str,
-    ) -> Result<Vec<(String, String, String)>, CliError> {
-        Ok(client
-            .query(sql, &[])
-            .await
-            .map_err(|e| CliError::MigrationError(e.to_string()))?
-            .iter()
-            .map(|row| {
-                (
-                    row.get::<_, String>(0),
-                    row.get::<_, String>(1),
-                    row.get::<_, String>(2),
-                )
-            })
-            .collect())
-    }
-
-    let indexes = client
-        .query(pg::INDEXES_QUERY, &[])
-        .await
-        .map_err(|e| CliError::MigrationError(e.to_string()))?
-        .iter()
-        .map(|row| {
-            (
-                row.get::<_, String>(0),
-                row.get::<_, String>(1),
-                row.get::<_, bool>(2),
-            )
-        })
-        .collect::<Vec<_>>();
-
-    let tables = two(client, pg::TABLES_QUERY).await?;
-    let columns = three(client, pg::COLUMNS_QUERY).await?;
-    let views = two(client, pg::VIEWS_QUERY).await?;
-    let index_columns = three(client, pg::INDEX_COLUMNS_QUERY).await?;
-    let enums = three(client, pg::ENUMS_QUERY).await?;
-
-    Ok(pg::catalog(
-        &tables,
-        &columns,
-        &views,
-        &indexes,
-        &index_columns,
-        &enums,
-    ))
+    Ok(postgres::catalog(&live))
 }
 
 #[cfg(feature = "tokio-postgres")]
@@ -3608,32 +3559,11 @@ async fn introspect_libsql(target: LibsqlTarget<'_>) -> Result<IntrospectResult,
 // ============================================================================
 
 #[cfg(feature = "tokio-postgres")]
-impl PostgresRawData {
-    const fn empty() -> Self {
-        Self {
-            schemas: Vec::new(),
-            tables: Vec::new(),
-            columns: Vec::new(),
-            enums: Vec::new(),
-            sequences: Vec::new(),
-            views: Vec::new(),
-            indexes: Vec::new(),
-            foreign_keys: Vec::new(),
-            primary_keys: Vec::new(),
-            uniques: Vec::new(),
-            checks: Vec::new(),
-            roles: Vec::new(),
-            policies: Vec::new(),
-        }
-    }
-}
-
-#[cfg(feature = "tokio-postgres")]
 async fn introspect_postgres(creds: &PostgresCreds) -> Result<IntrospectResult, CliError> {
     let client = connect_postgres_async(creds).await?;
 
-    let raw = query_postgres_async_raw(&client).await?;
-    let ddl = build_postgres_ddl(raw);
+    let raw = query_postgres_catalog(&client).await?;
+    let ddl = drizzle_migrations::postgres::introspect::assemble_ddl(raw);
 
     Ok(finalize_postgres_introspection(
         &ddl,
@@ -3642,328 +3572,31 @@ async fn introspect_postgres(creds: &PostgresCreds) -> Result<IntrospectResult, 
 }
 
 #[cfg(feature = "tokio-postgres")]
-async fn query_postgres_async_raw(
+async fn query_postgres_catalog(
     client: &tokio_postgres::Client,
-) -> Result<PostgresRawData, CliError> {
-    let mut raw = PostgresRawData::empty();
-    query_pg_async_core(client, &mut raw).await?;
-    query_pg_async_codegen_meta(client, &mut raw).await?;
-    query_pg_async_constraints(client, &mut raw).await?;
-    query_pg_async_security(client, &mut raw).await?;
+) -> Result<drizzle_migrations::postgres::introspect::RawIntrospection, CliError> {
+    use drizzle_migrations::postgres::{catalog, introspect::RawIntrospection};
+
+    let mut raw = RawIntrospection::default();
+    let mut schemas = Vec::new();
+    for query in std::iter::once(&catalog::SCHEMAS).chain(&catalog::QUERIES) {
+        let failed = |e: tokio_postgres::Error| {
+            CliError::Other(format!("Failed to query {}: {e}", query.label))
+        };
+        let rows = client
+            .query(query.sql, &query.params(&schemas.as_slice()))
+            .await
+            .map_err(failed)?;
+        query.read(&rows, &mut raw).map_err(failed)?;
+        if schemas.is_empty() {
+            schemas = raw
+                .schemas
+                .iter()
+                .map(|schema| schema.name().to_string())
+                .collect();
+        }
+    }
     Ok(raw)
-}
-
-#[cfg(feature = "tokio-postgres")]
-async fn query_pg_async_core(
-    client: &tokio_postgres::Client,
-    raw: &mut PostgresRawData,
-) -> Result<(), CliError> {
-    use drizzle_migrations::postgres::introspect::{RawColumnInfo, RawTableInfo, queries};
-
-    raw.schemas = client
-        .query(queries::SCHEMAS_QUERY, &[])
-        .await
-        .map_err(|e| CliError::Other(format!("Failed to query schemas: {e}")))?
-        .into_iter()
-        .map(|row| RawSchemaInfo {
-            name: row.get::<_, String>(0),
-        })
-        .collect();
-
-    raw.tables = client
-        .query(queries::TABLES_QUERY, &[])
-        .await
-        .map_err(|e| CliError::Other(format!("Failed to query tables: {e}")))?
-        .into_iter()
-        .map(|row| RawTableInfo {
-            schema: row.get::<_, String>(0),
-            name: row.get::<_, String>(1),
-            is_rls_enabled: row.get::<_, bool>(2),
-            is_unlogged: row.get::<_, bool>(3),
-            is_temporary: row.get::<_, bool>(4),
-            tablespace: row.get::<_, Option<String>>(5),
-            comment: row.get::<_, Option<String>>(6),
-        })
-        .collect();
-
-    raw.columns = client
-        .query(queries::COLUMNS_QUERY, &[])
-        .await
-        .map_err(|e| CliError::Other(format!("Failed to query columns: {e}")))?
-        .into_iter()
-        .map(|row| RawColumnInfo {
-            schema: row.get::<_, String>(0),
-            table: row.get::<_, String>(1),
-            name: row.get::<_, String>(2),
-            column_type: row.get::<_, String>(3),
-            type_schema: row.get::<_, Option<String>>(4),
-            not_null: row.get::<_, bool>(5),
-            default_value: row.get::<_, Option<String>>(6),
-            is_identity: row.get::<_, bool>(7),
-            identity_type: row.get::<_, Option<String>>(8),
-            is_generated: row.get::<_, bool>(9),
-            generated_expression: row.get::<_, Option<String>>(10),
-            generated_stored: row.get::<_, bool>(11),
-            dimensions: row.get::<_, Option<i32>>(12),
-            comment: row.get::<_, Option<String>>(13),
-            ordinal_position: row.get::<_, i32>(14),
-        })
-        .collect();
-
-    Ok(())
-}
-
-#[cfg(feature = "tokio-postgres")]
-async fn query_pg_async_codegen_meta(
-    client: &tokio_postgres::Client,
-    raw: &mut PostgresRawData,
-) -> Result<(), CliError> {
-    use drizzle_migrations::postgres::introspect::{
-        RawEnumInfo, RawSequenceInfo, RawViewInfo, queries,
-    };
-
-    raw.enums = client
-        .query(queries::ENUMS_QUERY, &[])
-        .await
-        .map_err(|e| CliError::Other(format!("Failed to query enums: {e}")))?
-        .into_iter()
-        .map(|row| RawEnumInfo {
-            schema: row.get::<_, String>(0),
-            name: row.get::<_, String>(1),
-            values: row.get::<_, Vec<String>>(2),
-        })
-        .collect();
-
-    raw.sequences = client
-        .query(queries::SEQUENCES_QUERY, &[])
-        .await
-        .map_err(|e| CliError::Other(format!("Failed to query sequences: {e}")))?
-        .into_iter()
-        .map(|row| RawSequenceInfo {
-            schema: row.get::<_, String>(0),
-            name: row.get::<_, String>(1),
-            data_type: row.get::<_, Option<String>>(2),
-            start_value: row.get::<_, Option<String>>(3),
-            min_value: row.get::<_, Option<String>>(4),
-            max_value: row.get::<_, Option<String>>(5),
-            increment: row.get::<_, Option<String>>(6),
-            cycle: row.get::<_, Option<bool>>(7),
-            cache_value: row.get::<_, Option<String>>(8),
-            owned_by: row.get::<_, Option<String>>(9),
-        })
-        .collect();
-
-    let view_schema_filters: Option<Vec<String>> = None;
-    raw.views = client
-        .query(queries::VIEWS_QUERY, &[&view_schema_filters])
-        .await
-        .map_err(|e| CliError::Other(format!("Failed to query views: {e}")))?
-        .into_iter()
-        .map(|row| RawViewInfo {
-            schema: row.get::<_, String>(0),
-            name: row.get::<_, String>(1),
-            definition: row.get::<_, String>(2),
-            is_materialized: row.get::<_, bool>(3),
-        })
-        .collect();
-
-    Ok(())
-}
-
-#[cfg(feature = "tokio-postgres")]
-async fn query_pg_async_constraints(
-    client: &tokio_postgres::Client,
-    raw: &mut PostgresRawData,
-) -> Result<(), CliError> {
-    use drizzle_migrations::postgres::introspect::{
-        RawCheckInfo, RawForeignKeyInfo, RawIndexInfo, RawPrimaryKeyInfo, RawUniqueInfo,
-        action_code_to_string, parse_index_columns, queries,
-    };
-
-    raw.indexes = client
-        .query(queries::INDEXES_QUERY, &[])
-        .await
-        .map_err(|e| CliError::Other(format!("Failed to query indexes: {e}")))?
-        .into_iter()
-        .map(|row| {
-            let cols: Vec<String> = row.get(6);
-            RawIndexInfo {
-                schema: row.get::<_, String>(0),
-                table: row.get::<_, String>(1),
-                name: row.get::<_, String>(2),
-                is_unique: row.get::<_, bool>(3),
-                is_primary: row.get::<_, bool>(4),
-                method: row.get::<_, String>(5),
-                columns: parse_index_columns(cols),
-                where_clause: row.get::<_, Option<String>>(7),
-                concurrent: false,
-            }
-        })
-        .collect();
-
-    raw.foreign_keys = client
-        .query(queries::FOREIGN_KEYS_QUERY, &[])
-        .await
-        .map_err(|e| CliError::Other(format!("Failed to query foreign keys: {e}")))?
-        .into_iter()
-        .map(|row| RawForeignKeyInfo {
-            schema: row.get::<_, String>(0),
-            table: row.get::<_, String>(1),
-            name: row.get::<_, String>(2),
-            columns: row.get::<_, Vec<String>>(3),
-            schema_to: row.get::<_, String>(4),
-            table_to: row.get::<_, String>(5),
-            columns_to: row.get::<_, Vec<String>>(6),
-            on_update: action_code_to_string(&row.get::<_, String>(7)),
-            on_delete: action_code_to_string(&row.get::<_, String>(8)),
-            deferrable: row.get::<_, bool>(9),
-            initially_deferred: row.get::<_, bool>(10),
-        })
-        .collect();
-
-    raw.primary_keys = client
-        .query(queries::PRIMARY_KEYS_QUERY, &[])
-        .await
-        .map_err(|e| CliError::Other(format!("Failed to query primary keys: {e}")))?
-        .into_iter()
-        .map(|row| RawPrimaryKeyInfo {
-            schema: row.get::<_, String>(0),
-            table: row.get::<_, String>(1),
-            name: row.get::<_, String>(2),
-            columns: row.get::<_, Vec<String>>(3),
-        })
-        .collect();
-
-    raw.uniques = client
-        .query(queries::UNIQUES_QUERY, &[])
-        .await
-        .map_err(|e| CliError::Other(format!("Failed to query unique constraints: {e}")))?
-        .into_iter()
-        .map(|row| RawUniqueInfo {
-            schema: row.get::<_, String>(0),
-            table: row.get::<_, String>(1),
-            name: row.get::<_, String>(2),
-            columns: row.get::<_, Vec<String>>(3),
-            nulls_not_distinct: row.get::<_, bool>(4),
-            deferrable: row.get::<_, bool>(5),
-            initially_deferred: row.get::<_, bool>(6),
-        })
-        .collect();
-
-    raw.checks = client
-        .query(queries::CHECKS_QUERY, &[])
-        .await
-        .map_err(|e| CliError::Other(format!("Failed to query check constraints: {e}")))?
-        .into_iter()
-        .map(|row| RawCheckInfo {
-            schema: row.get::<_, String>(0),
-            table: row.get::<_, String>(1),
-            name: row.get::<_, String>(2),
-            expression: row.get::<_, String>(3),
-        })
-        .collect();
-
-    Ok(())
-}
-
-#[cfg(feature = "tokio-postgres")]
-async fn query_pg_async_security(
-    client: &tokio_postgres::Client,
-    raw: &mut PostgresRawData,
-) -> Result<(), CliError> {
-    use drizzle_migrations::postgres::introspect::{RawPolicyInfo, RawRoleInfo, queries};
-
-    raw.roles = client
-        .query(queries::ROLES_QUERY, &[])
-        .await
-        .map_err(|e| CliError::Other(format!("Failed to query roles: {e}")))?
-        .into_iter()
-        .map(|row| RawRoleInfo {
-            name: row.get::<_, String>(0),
-            create_db: row.get::<_, bool>(1),
-            create_role: row.get::<_, bool>(2),
-            inherit: row.get::<_, bool>(3),
-        })
-        .collect();
-
-    raw.policies = client
-        .query(queries::POLICIES_QUERY, &[])
-        .await
-        .map_err(|e| CliError::Other(format!("Failed to query policies: {e}")))?
-        .into_iter()
-        .map(|row| RawPolicyInfo {
-            schema: row.get::<_, String>(0),
-            table: row.get::<_, String>(1),
-            name: row.get::<_, String>(2),
-            as_clause: row.get::<_, String>(3),
-            for_clause: row.get::<_, String>(4),
-            to: row.get::<_, Vec<String>>(5),
-            using: row.get::<_, Option<String>>(6),
-            with_check: row.get::<_, Option<String>>(7),
-        })
-        .collect();
-
-    Ok(())
-}
-
-/// Minimal schema list for snapshot
-#[cfg(feature = "tokio-postgres")]
-#[derive(Debug, Clone)]
-struct RawSchemaInfo {
-    name: String,
-}
-
-/// Aggregated raw introspection data collected from a `PostgreSQL` database.
-///
-/// Shared between `postgres-sync` and `tokio-postgres` code paths — the
-/// collection phase differs (blocking vs async), but the downstream
-/// processing is identical.
-#[cfg(feature = "tokio-postgres")]
-struct PostgresRawData {
-    schemas: Vec<RawSchemaInfo>,
-    tables: Vec<drizzle_migrations::postgres::introspect::RawTableInfo>,
-    columns: Vec<drizzle_migrations::postgres::introspect::RawColumnInfo>,
-    enums: Vec<drizzle_migrations::postgres::introspect::RawEnumInfo>,
-    sequences: Vec<drizzle_migrations::postgres::introspect::RawSequenceInfo>,
-    views: Vec<drizzle_migrations::postgres::introspect::RawViewInfo>,
-    indexes: Vec<drizzle_migrations::postgres::introspect::RawIndexInfo>,
-    foreign_keys: Vec<drizzle_migrations::postgres::introspect::RawForeignKeyInfo>,
-    primary_keys: Vec<drizzle_migrations::postgres::introspect::RawPrimaryKeyInfo>,
-    uniques: Vec<drizzle_migrations::postgres::introspect::RawUniqueInfo>,
-    checks: Vec<drizzle_migrations::postgres::introspect::RawCheckInfo>,
-    roles: Vec<drizzle_migrations::postgres::introspect::RawRoleInfo>,
-    policies: Vec<drizzle_migrations::postgres::introspect::RawPolicyInfo>,
-}
-
-/// Build a [`PostgresDDL`] from raw introspection data.
-///
-/// Identical across the sync and async paths — only the query phase differs.
-#[cfg(feature = "tokio-postgres")]
-fn build_postgres_ddl(
-    raw: PostgresRawData,
-) -> drizzle_migrations::postgres::collection::PostgresDDL {
-    use drizzle_migrations::postgres::ddl::Schema;
-    use drizzle_migrations::postgres::introspect::{RawIntrospection, assemble_ddl};
-
-    assemble_ddl(RawIntrospection {
-        schemas: raw
-            .schemas
-            .into_iter()
-            .map(|schema| Schema::new(schema.name))
-            .collect(),
-        tables: raw.tables,
-        columns: raw.columns,
-        enums: raw.enums,
-        sequences: raw.sequences,
-        views: raw.views,
-        indexes: raw.indexes,
-        foreign_keys: raw.foreign_keys,
-        primary_keys: raw.primary_keys,
-        unique_constraints: raw.uniques,
-        check_constraints: raw.checks,
-        roles: raw.roles,
-        policies: raw.policies,
-    })
 }
 
 /// Package a generated DDL + generated code into an [`IntrospectResult`].

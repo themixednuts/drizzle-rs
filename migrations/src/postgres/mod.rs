@@ -1,6 +1,9 @@
 //! PostgreSQL snapshots, diffing, SQL generation, introspection, and codegen
 //! (drizzle-kit format).
 
+#[cfg(feature = "tokio-postgres")]
+#[doc(hidden)]
+pub mod catalog;
 pub mod codegen;
 pub mod collection;
 pub mod diff;

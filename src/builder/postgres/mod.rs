@@ -182,6 +182,12 @@ pub mod aws_data_api;
 ))]
 pub mod bulk;
 pub mod common;
+#[cfg(any(
+    feature = "postgres-sync",
+    feature = "tokio-postgres",
+    feature = "hyperdrive"
+))]
+mod migration;
 pub mod prepared_common;
 pub mod rows;
 

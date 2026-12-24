@@ -1085,29 +1085,29 @@ pub mod postgres {
            AND n.nspname NOT LIKE 'pg\\_%' \
          ORDER BY n.nspname, t.typname, e.enumsortorder";
 
-    /// Fold catalog rows into a [`Catalog`] snapshot.
+    /// The rows of the queries above, in column order.
     ///
-    /// Each argument holds the rows of one query above, in column order:
-    ///
-    /// | argument | query |
-    /// |---|---|
-    /// | `tables` | [`TABLES_QUERY`] |
-    /// | `columns` | [`COLUMNS_QUERY`] |
-    /// | `views` | [`VIEWS_QUERY`] |
-    /// | `indexes` | [`INDEXES_QUERY`] |
-    /// | `index_columns` | [`INDEX_COLUMNS_QUERY`] |
-    /// | `enums` | [`ENUMS_QUERY`] |
-    ///
-    /// Member rows must keep the order their query's `ORDER BY` produced.
+    /// Member rows (`columns`, `index_columns`, `enums`) must keep the order
+    /// their query's `ORDER BY` produced.
+    #[derive(Debug, Clone, Default)]
+    pub struct CatalogRows {
+        /// Rows of [`TABLES_QUERY`].
+        pub tables: Vec<(String, String)>,
+        /// Rows of [`COLUMNS_QUERY`].
+        pub columns: Vec<(String, String, String)>,
+        /// Rows of [`VIEWS_QUERY`].
+        pub views: Vec<(String, String)>,
+        /// Rows of [`INDEXES_QUERY`].
+        pub indexes: Vec<(String, String, bool)>,
+        /// Rows of [`INDEX_COLUMNS_QUERY`].
+        pub index_columns: Vec<(String, String, String)>,
+        /// Rows of [`ENUMS_QUERY`].
+        pub enums: Vec<(String, String, String)>,
+    }
+
+    /// Folds catalog rows into a [`Catalog`] snapshot.
     #[must_use]
-    pub fn catalog(
-        tables: &[(String, String)],
-        columns: &[(String, String, String)],
-        views: &[(String, String)],
-        indexes: &[(String, String, bool)],
-        index_columns: &[(String, String, String)],
-        enums: &[(String, String, String)],
-    ) -> Catalog {
+    pub fn catalog(rows: &CatalogRows) -> Catalog {
         /// Member names belonging to `(schema, owner)`, in row order.
         fn members_of(rows: &[(String, String, String)], schema: &str, owner: &str) -> Vec<String> {
             rows.iter()
@@ -1118,18 +1118,18 @@ pub mod postgres {
 
         let mut catalog = Catalog::new();
 
-        for (schema, name) in tables {
+        for (schema, name) in &rows.tables {
             catalog.push(CatalogObject {
                 kind: ObjectKind::Table,
                 schema: Some(schema.clone()),
                 name: name.clone(),
                 sql: None,
-                members: members_of(columns, schema, name),
+                members: members_of(&rows.columns, schema, name),
                 unique: false,
             });
         }
 
-        for (schema, name) in views {
+        for (schema, name) in &rows.views {
             catalog.push(CatalogObject {
                 kind: ObjectKind::View,
                 schema: Some(schema.clone()),
@@ -1140,7 +1140,7 @@ pub mod postgres {
             });
         }
 
-        for (schema, name, unique) in indexes {
+        for (schema, name, unique) in &rows.indexes {
             catalog.push(CatalogObject {
                 kind: ObjectKind::Index,
                 schema: Some(schema.clone()),
@@ -1148,20 +1148,20 @@ pub mod postgres {
                 // PostgreSQL keeps no DDL text we can safely read mid-repair,
                 // so index equivalence is decided by the column list alone.
                 sql: None,
-                members: members_of(index_columns, schema, name),
+                members: members_of(&rows.index_columns, schema, name),
                 unique: *unique,
             });
         }
 
         let mut enum_names: Vec<(String, String)> = Vec::new();
-        for (schema, name, _) in enums {
+        for (schema, name, _) in &rows.enums {
             let key = (schema.clone(), name.clone());
             if !enum_names.contains(&key) {
                 enum_names.push(key);
             }
         }
         for (schema, name) in enum_names {
-            let members = members_of(enums, &schema, &name);
+            let members = members_of(&rows.enums, &schema, &name);
             catalog.push(CatalogObject {
                 kind: ObjectKind::Enum,
                 schema: Some(schema),
@@ -1400,9 +1400,9 @@ mod tests {
 
     #[test]
     fn postgres_catalog_round_trips_through_the_planner() {
-        let catalog = postgres::catalog(
-            &[("public".to_string(), "users".to_string())],
-            &[
+        let catalog = postgres::catalog(&postgres::CatalogRows {
+            tables: vec![("public".to_string(), "users".to_string())],
+            columns: vec![
                 ("public".to_string(), "users".to_string(), "id".to_string()),
                 (
                     "public".to_string(),
@@ -1410,19 +1410,19 @@ mod tests {
                     "email".to_string(),
                 ),
             ],
-            &[],
-            &[("public".to_string(), "users_email_idx".to_string(), true)],
-            &[(
+            views: Vec::new(),
+            indexes: vec![("public".to_string(), "users_email_idx".to_string(), true)],
+            index_columns: vec![(
                 "public".to_string(),
                 "users_email_idx".to_string(),
                 "email".to_string(),
             )],
-            &[(
+            enums: vec![(
                 "public".to_string(),
                 "status".to_string(),
                 "active".to_string(),
             )],
-        );
+        });
 
         assert!(
             catalog.find(ObjectKind::Table, None, "users").is_some(),
@@ -1448,18 +1448,14 @@ mod tests {
 
     #[test]
     fn postgres_enum_label_mismatch_is_unresolvable() {
-        let catalog = postgres::catalog(
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[(
+        let catalog = postgres::catalog(&postgres::CatalogRows {
+            enums: vec![(
                 "public".to_string(),
                 "status".to_string(),
                 "active".to_string(),
             )],
-        );
+            ..Default::default()
+        });
         let migration = migration(&["CREATE TYPE \"status\" AS ENUM('active', 'archived')"]);
 
         let plan = plan(Dialect::PostgreSQL, &migration, &catalog);
@@ -1470,18 +1466,15 @@ mod tests {
     fn postgres_index_uniqueness_mismatch_is_unresolvable() {
         // PostgreSQL keeps no readable DDL text for indexes, so uniqueness has
         // to come from the catalog flag rather than a text comparison.
-        let catalog = postgres::catalog(
-            &[],
-            &[],
-            &[],
-            &[("public".to_string(), "users_email_idx".to_string(), false)],
-            &[(
+        let catalog = postgres::catalog(&postgres::CatalogRows {
+            indexes: vec![("public".to_string(), "users_email_idx".to_string(), false)],
+            index_columns: vec![(
                 "public".to_string(),
                 "users_email_idx".to_string(),
                 "email".to_string(),
             )],
-            &[],
-        );
+            ..Default::default()
+        });
         let migration =
             migration(&["CREATE UNIQUE INDEX \"users_email_idx\" ON \"users\" (\"email\")"]);
 

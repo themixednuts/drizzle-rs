@@ -1011,10 +1011,8 @@ pub mod queries {
         ORDER BY n.nspname, c.relname
     ";
 
-    /// Query to get all views.
+    /// Query to get the views of the schemas in `$1::text[]`.
     ///
-    /// Accepts `$1::text[]` — when non-NULL, scopes to those schemas;
-    /// when NULL, returns all non-system views.
     /// The schema filter runs in a materialized CTE so `pg_get_viewdef` only
     /// ever sees relations inside the requested schemas: PostgreSQL may
     /// otherwise evaluate it before the `nspname` predicate and fail with
@@ -1029,11 +1027,7 @@ pub mod queries {
                 c.relkind = 'm' AS is_materialized
             FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE (
-                ($1::text[] IS NOT NULL AND n.nspname = ANY($1::text[]))
-                OR ($1::text[] IS NULL AND n.nspname NOT LIKE 'pg_%'
-                    AND n.nspname != 'information_schema')
-            )
+            WHERE n.nspname = ANY($1::text[])
               AND c.relkind IN ('v', 'm')
               AND has_schema_privilege(current_user, n.oid, 'USAGE')
               AND has_table_privilege(current_user, c.oid, 'SELECT')
@@ -1048,57 +1042,13 @@ pub mod queries {
         ORDER BY schema, name
     ";
 
-    /// Query to get all indexes
-    pub const INDEXES_QUERY: &str = r"
-SELECT
-    ns.nspname AS schema,
-    tbl.relname AS table,
-    idx.relname AS name,
-    ix.indisunique AS is_unique,
-    ix.indisprimary AS is_primary,
-    am.amname AS method,
-    -- The per-column pg_get_indexdef omits the ordering and operator
-    -- class; append them so parse_index_columns sees the full key.
-    array_agg(
-        pg_get_indexdef(ix.indexrelid, s.n, true)
-        || CASE WHEN opc.opcdefault IS FALSE THEN ' ' || opc.opcname ELSE '' END
-        || CASE (ix.indoption[s.n - 1] & 3)
-            WHEN 1 THEN ' DESC NULLS LAST'
-            WHEN 2 THEN ' NULLS FIRST'
-            WHEN 3 THEN ' DESC'
-            ELSE ''
-        END
-        ORDER BY s.n
-    ) AS columns,
-    pg_get_expr(ix.indpred, ix.indrelid) AS where_clause
-FROM pg_index ix
-JOIN pg_class idx ON idx.oid = ix.indexrelid
-JOIN pg_class tbl ON tbl.oid = ix.indrelid
-JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
-JOIN pg_am am ON am.oid = idx.relam
-JOIN generate_series(1, ix.indnkeyatts) AS s(n) ON TRUE
-LEFT JOIN pg_opclass opc ON opc.oid = ix.indclass[s.n - 1]
-WHERE ns.nspname NOT LIKE 'pg_%'
-  AND ns.nspname <> 'information_schema'
-  AND has_schema_privilege(current_user, ns.oid, 'USAGE')
-  AND has_table_privilege(current_user, tbl.oid, 'SELECT')
-  -- Indexes backing a primary key or unique constraint are part of that
-  -- constraint (drizzle-kit `forPK` / `forUnique`).
-  AND NOT EXISTS (
-      SELECT 1 FROM pg_constraint con
-      WHERE con.conindid = ix.indexrelid AND con.contype IN ('p', 'u')
-  )
-GROUP BY ns.nspname, tbl.relname, idx.relname, ix.indisunique, ix.indisprimary, am.amname, ix.indpred, ix.indrelid
-ORDER BY ns.nspname, tbl.relname, idx.relname
-";
-
-    /// Schema-filtered variant of [`INDEXES_QUERY`].
+    /// Query to get the indexes of the schemas in `$1::text[]`.
     ///
     /// `pg_get_indexdef()` calls `relation_open()` which is not
     /// MVCC-protected and can fail if concurrent DDL drops an index.
     /// Scoping to specific schemas (`$1::text[]`) avoids encountering
     /// OIDs from schemas being modified by other sessions.
-    pub const INDEXES_QUERY_FILTERED: &str = r"
+    pub const INDEXES_QUERY: &str = r"
 SELECT
     ns.nspname AS schema,
     tbl.relname AS table,
@@ -1227,30 +1177,12 @@ GROUP BY ns.nspname, tbl.relname, con.conname, con.conindid, con.condeferrable, 
 ORDER BY ns.nspname, tbl.relname, con.conname
 ";
 
-    /// Query to get all check constraints
-    pub const CHECKS_QUERY: &str = r"
-SELECT
-    ns.nspname AS schema,
-    tbl.relname AS table,
-    con.conname AS name,
-    pg_get_expr(con.conbin, con.conrelid) AS expression
-FROM pg_constraint con
-JOIN pg_class tbl ON tbl.oid = con.conrelid
-JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
-WHERE con.contype = 'c'
-  AND ns.nspname NOT LIKE 'pg_%'
-  AND ns.nspname <> 'information_schema'
-  AND has_schema_privilege(current_user, ns.oid, 'USAGE')
-  AND has_table_privilege(current_user, tbl.oid, 'SELECT')
-ORDER BY ns.nspname, tbl.relname, con.conname
-";
-
-    /// Schema-filtered variant of [`CHECKS_QUERY`].
+    /// Query to get the check constraints of the schemas in `$1::text[]`.
     ///
     /// `pg_get_expr()` calls `relation_open()` which is not MVCC-protected.
     /// Scoping to specific schemas avoids encountering OIDs from
     /// schemas being modified by other sessions.
-    pub const CHECKS_QUERY_FILTERED: &str = r"
+    pub const CHECKS_QUERY: &str = r"
 SELECT
     ns.nspname AS schema,
     tbl.relname AS table,
