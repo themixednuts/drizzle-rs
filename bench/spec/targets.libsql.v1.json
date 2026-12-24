@@ -14,11 +14,11 @@
     },
     "orm": {
       "name": "drizzle-rs",
-      "ver": "0.1.15"
+      "ver": "workspace"
     },
     "driver": {
       "name": "libsql",
-      "ver": "0.9.30",
+      "ver": "0.10.0",
       "transport": "embedded"
     },
     "proc": {
@@ -89,7 +89,7 @@
     },
     "driver": {
       "name": "libsql",
-      "ver": "0.9.30",
+      "ver": "0.10.0",
       "transport": "embedded"
     },
     "proc": {
@@ -160,7 +160,7 @@
     },
     "driver": {
       "name": "libsql",
-      "ver": "0.9.30",
+      "ver": "0.10.0",
       "transport": "embedded"
     },
     "proc": {

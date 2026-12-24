@@ -11,7 +11,7 @@
   "data": {
     "name": "bench",
     "seed": 42,
-    "schema": "bench/schema.sql"
+    "schema": "bench/runner/src/load"
   },
   "shape": {
     "mode": "single",

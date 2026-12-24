@@ -347,25 +347,16 @@ mod tests {
         assert_eq!(named.len(), targets.len());
     }
 
-    /// Within-family identity is enforced per *run*, but a family can span runs:
-    /// `targets.postgres.v1.json` and `targets.postgres-rust-orms.v1.json` both
-    /// declare `family: postgres`, and outside the publish topology they execute
-    /// as separate CI jobs producing separate artifacts. Each run would then
-    /// check only its own shard and pass, and the drift would not surface until
-    /// a consumer merged the two and marked the family unverified — after
-    /// publish, in someone else's UI.
-    ///
-    /// So check the union of every checked-in spec here, where a mismatch fails
-    /// CI at source instead.
-    #[test]
-    fn every_checked_in_spec_agrees_with_its_family_across_files() {
-        let spec_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .and_then(std::path::Path::parent)
+    fn workspace_root() -> &'static std::path::Path {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
             .expect("workspace root")
-            .join("bench")
-            .join("spec");
+    }
 
+    /// Every target of every `bench/spec/targets.*.json`.
+    fn checked_in_targets() -> Vec<Target> {
+        let spec_dir = workspace_root().join("bench/spec");
         let mut all: Vec<Target> = Vec::new();
         let mut files = 0;
         for entry in std::fs::read_dir(&spec_dir).expect("read bench/spec") {
@@ -385,6 +376,83 @@ mod tests {
             files += 1;
         }
         assert!(files >= 8, "expected every targets.*.json, found {files}");
+        all
+    }
+
+    /// The versions a spec publishes are the ones its target is built with.
+    #[test]
+    fn published_versions_match_the_lock_files() {
+        let read = |path: &str| {
+            std::fs::read_to_string(workspace_root().join(path))
+                .unwrap_or_else(|err| panic!("{path}: {err}"))
+        };
+        let workflow = read(".github/workflows/runners.yml");
+
+        for target in checked_in_targets() {
+            let cmd = target
+                .server
+                .as_ref()
+                .map_or(&[][..], |server| &server.cmd[..]);
+            // Built-in targets run no command and build from the workspace.
+            let source = cmd
+                .iter()
+                .find(|arg| arg.ends_with("server.ts") || arg.ends_with("Cargo.toml"))
+                .map_or("Cargo.toml", String::as_str);
+            let dir = source
+                .rsplit_once('/')
+                .map_or(String::new(), |(dir, _)| format!("{dir}/"));
+            let bun = target.runtime.name == "bun";
+            let lock = read(&format!(
+                "{dir}{}",
+                if bun { "bun.lock" } else { "Cargo.lock" }
+            ));
+
+            for (name, ver) in [
+                (target.orm.name.as_str(), &target.orm.ver),
+                (target.driver.name.as_str(), &target.driver.ver),
+            ] {
+                let expected = match name {
+                    // No library, the workspace itself, or a server feature.
+                    "none" | "drizzle-rs" | "spacetimedb-procedure-http" => continue,
+                    // Part of the Bun runtime the workflow installs.
+                    "bun:sql" | "bun:sqlite" => {
+                        let pinned = workflow.contains(&format!("BUN_VERSION: \"{ver}\""));
+                        assert!(
+                            pinned && *ver == target.runtime.ver,
+                            "{}: Bun {ver}",
+                            target.id
+                        );
+                        continue;
+                    }
+                    "libpq" => format!("+libpq-{ver}\""),
+                    _ if bun => format!("\"{name}@{ver}\""),
+                    "tokio-postgres-simple" => {
+                        format!("name = \"tokio-postgres\"\nversion = \"{ver}\"")
+                    }
+                    _ => format!("name = \"{name}\"\nversion = \"{ver}\""),
+                };
+                assert!(
+                    lock.contains(&expected),
+                    "{}: the spec says {name} {ver}, its lock file does not",
+                    target.id
+                );
+            }
+        }
+    }
+
+    /// Within-family identity is enforced per *run*, but a family can span runs:
+    /// `targets.postgres.v1.json` and `targets.postgres-rust-orms.v1.json` both
+    /// declare `family: postgres`, and outside the publish topology they execute
+    /// as separate CI jobs producing separate artifacts. Each run would then
+    /// check only its own shard and pass, and the drift would not surface until
+    /// a consumer merged the two and marked the family unverified — after
+    /// publish, in someone else's UI.
+    ///
+    /// So check the union of every checked-in spec here, where a mismatch fails
+    /// CI at source instead.
+    #[test]
+    fn every_checked_in_spec_agrees_with_its_family_across_files() {
+        let all = checked_in_targets();
 
         let blocks = harness(&all).unwrap_or_else(|err| {
             panic!(
