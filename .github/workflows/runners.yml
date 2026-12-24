@@ -108,7 +108,7 @@ jobs:
 
           # Paced trials: 3 for full/publish, class default (3) for small.
           # 5 trials does not fit any grouped-job structure inside GitHub's
-          # 360-minute cancellation (27 targets x 5 x ~7 min is 15.6 h on
+          # 360-minute cancellation (28 targets x 5 x ~7 min is 16.3 h on
           # Linux alone). Measured cost of 3 vs 5 on the recorded five-trial
           # cohorts: rps.avg medians move <=2.6% (median 0.1%), whole-ramp p95
           # <=12.5% (median 1.1%); the sustained-latency reference median is
@@ -228,8 +228,8 @@ jobs:
   # never can: the paced ladder is a byte-for-byte transcription of upstream
   # bench.js (400 s per target-trial including the probe rungs), and run
   # 31773786939 measured ~415 s per target-trial wall (~99% benchmark, build
-  # sub-minute). Linux hosts 27 targets, so even a single paced trial of every
-  # family is 27 x 6.9 min = 187 min, and the previous five-trial suite summed
+  # sub-minute). Linux hosts 28 targets, so even a single paced trial of every
+  # family is 28 x 6.9 min = 193 min, and the previous five-trial suite summed
   # to ~15.6 h of paced benchmarking. The ladder is near-inviolable — shortening
   # it forfeits the upstream comparability that primary.rps exists to preserve —
   # so the levers are trials and grouping:
@@ -1115,8 +1115,8 @@ jobs:
           - os: windows-latest
             platform: windows
     runs-on: ${{ matrix.os }}
-    # Twenty-four targets (everything but linux-only libsql) at 2 trials on the
-    # ~215 s saturation ramp: ~196 min padded benchmark + build + the native
+    # Twenty-five targets (everything but linux-only libsql) at 2 trials on the
+    # ~215 s saturation ramp: ~204 min padded benchmark + build + the native
     # PostgreSQL and SpacetimeDB setups. `plan` estimates this sequence and
     # fails the run up front when it does not fit.
     timeout-minutes: 350
