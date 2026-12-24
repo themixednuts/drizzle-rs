@@ -19,8 +19,8 @@ runs:
         # The measured run gets its DATABASE_URL from the service container.
         DATABASE_URL: 'postgresql://postgres:postgres@localhost:5432/drizzle_test'
       run: |
-        cd "$GITHUB_WORKSPACE/bench/targets/drizzle-ts-pg" && bun install
-        cd "$GITHUB_WORKSPACE/bench/targets/prisma-pg" && bun install && bunx prisma generate
-        cd "$GITHUB_WORKSPACE/bench/targets/bun-sql-pg" && bun install
-        cd "$GITHUB_WORKSPACE/bench/targets/drizzle-orm-sqlite" && bun install
-        cd "$GITHUB_WORKSPACE/bench/targets/bun-sqlite" && bun install
+        cd "$GITHUB_WORKSPACE/bench/targets/drizzle-ts-pg" && bun install --frozen-lockfile
+        cd "$GITHUB_WORKSPACE/bench/targets/prisma-pg" && bun install --frozen-lockfile && bunx prisma generate
+        cd "$GITHUB_WORKSPACE/bench/targets/bun-sql-pg" && bun install --frozen-lockfile
+        cd "$GITHUB_WORKSPACE/bench/targets/drizzle-orm-sqlite" && bun install --frozen-lockfile
+        cd "$GITHUB_WORKSPACE/bench/targets/bun-sqlite" && bun install --frozen-lockfile

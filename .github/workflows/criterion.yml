@@ -27,6 +27,12 @@ jobs:
           - os: ubuntu-latest
             platform: linux
             sqlite_features: "rusqlite,turso,uuid,query"
+          # A build of its own: linking libsql replaces rusqlite's SQLite with
+          # libSQL's fork. Linux only, because libsql has crashed the process on
+          # Windows and macOS.
+          - os: ubuntu-latest
+            platform: linux-libsql
+            sqlite_features: "libsql,uuid,query"
           - os: windows-latest
             platform: windows
             sqlite_features: "rusqlite,uuid,query"
