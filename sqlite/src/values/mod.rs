@@ -1,5 +1,5 @@
 //! `SQLite` values: [`SQLiteValue`] (bound parameters and decoded cells),
-//! its owned and borrowed forms, and the insert and update field types used
+//! its borrowed view, and the insert and update field types used
 //! by generated models.
 
 mod conversions;
@@ -9,16 +9,19 @@ pub(crate) mod duration;
 mod insert;
 #[cfg(feature = "serde")]
 mod json;
-pub mod owned;
 mod update;
 
 pub use insert::*;
-pub use owned::*;
 pub use update::*;
 
 use crate::prelude::*;
 use crate::traits::FromSQLiteValue;
-use drizzle_core::{dialect::Dialect, error::DrizzleError, sql::SQL, traits::SQLParam};
+use drizzle_core::{
+    dialect::Dialect,
+    error::DrizzleError,
+    sql::SQL,
+    traits::{BorrowedParam, SQLParam},
+};
 
 //------------------------------------------------------------------------------
 // SQLiteValue Definition
@@ -27,8 +30,8 @@ use drizzle_core::{dialect::Dialect, error::DrizzleError, sql::SQL, traits::SQLP
 /// A value in one of `SQLite`'s five storage classes.
 ///
 /// Used for bound parameters and for values read from a row. Text and blob
-/// payloads may borrow for `'a`; see [`OwnedSQLiteValue`] for an owned
-/// form. Booleans are stored as `Integer(0)` / `Integer(1)`.
+/// payloads may borrow for `'a`. To keep a value longer, turn it into a
+/// `SQLiteValue<'static>` with [`into_owned`](Self::into_owned). Booleans are stored as `Integer(0)` / `Integer(1)`.
 #[derive(Debug, Clone, PartialEq, PartialOrd, Default)]
 pub enum SQLiteValue<'a> {
     /// Integer value (i64)
@@ -180,11 +183,17 @@ impl SQLiteValue<'_> {
         }
     }
 
-    /// Converts this value into an owned representation.
+    /// Copies any borrowed text or bytes, so the value can outlive `'a`.
     #[inline]
     #[must_use]
-    pub fn into_owned(self) -> OwnedSQLiteValue {
-        self.into()
+    pub fn into_owned(self) -> SQLiteValue<'static> {
+        match self {
+            SQLiteValue::Integer(value) => SQLiteValue::Integer(value),
+            SQLiteValue::Real(value) => SQLiteValue::Real(value),
+            SQLiteValue::Text(value) => SQLiteValue::Text(Cow::Owned(value.into_owned())),
+            SQLiteValue::Blob(value) => SQLiteValue::Blob(Cow::Owned(value.into_owned())),
+            SQLiteValue::Null => SQLiteValue::Null,
+        }
     }
 
     /// Decodes this value into `T` with [`FromSQLiteValue`].
@@ -280,20 +289,20 @@ impl SQLParam for SQLiteValue<'_> {
     }
 }
 
+impl BorrowedParam for SQLiteValue<'_> {
+    type At<'b> = SQLiteValue<'b>;
+
+    fn lend(&self) -> SQLiteValue<'_> {
+        self.as_ref().into_value()
+    }
+
+    fn detach<'b>(self) -> SQLiteValue<'b> {
+        self.into_owned()
+    }
+}
+
 impl<'a> From<SQLiteValue<'a>> for SQL<'a, SQLiteValue<'a>> {
     fn from(value: SQLiteValue<'a>) -> Self {
         SQL::param(value)
-    }
-}
-
-impl FromIterator<OwnedSQLiteValue> for Vec<SQLiteValue<'_>> {
-    fn from_iter<T: IntoIterator<Item = OwnedSQLiteValue>>(iter: T) -> Self {
-        iter.into_iter().map(SQLiteValue::from).collect()
-    }
-}
-
-impl<'a> FromIterator<&'a OwnedSQLiteValue> for Vec<SQLiteValue<'a>> {
-    fn from_iter<T: IntoIterator<Item = &'a OwnedSQLiteValue>>(iter: T) -> Self {
-        iter.into_iter().map(SQLiteValue::from).collect()
     }
 }

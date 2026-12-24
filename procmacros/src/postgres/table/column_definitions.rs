@@ -57,7 +57,7 @@ pub(super) fn generate_custom_comparison_operand_impls(
 
             fn into_comparison_sql(self) -> drizzle::core::SQL<'a, #postgres_value<'a>> {
                 let value: #postgres_value<'a> =
-                    <#value_type as #drizzle_postgres_column>::encode_owned(self).into();
+                    <#value_type as #drizzle_postgres_column>::encode_owned(self);
                 drizzle::core::SQL::param(value)
             }
         }

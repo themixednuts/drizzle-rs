@@ -1,15 +1,14 @@
 //! Values bound to and read from `PostgreSQL` queries.
 //!
-//! [`PostgresValue`] is a single parameter or column value; [`OwnedPostgresValue`]
-//! is its owned form. [`PostgresInsertValue`] and [`PostgresUpdateValue`] are
-//! the field types of the generated insert and update models.
+//! [`PostgresValue`] is a single parameter or column value.
+//! [`PostgresInsertValue`] and [`PostgresUpdateValue`] are the field types of
+//! the generated insert and update models.
 
 mod conversions;
 mod drivers;
 mod insert;
 #[cfg(feature = "serde")]
 mod json;
-mod owned;
 #[cfg(any(feature = "chrono", feature = "time", feature = "jiff"))]
 pub(crate) mod temporal_text;
 mod update;
@@ -17,7 +16,6 @@ mod update;
 pub use insert::*;
 #[cfg(feature = "serde")]
 pub use json::PostgresJsonType;
-pub use owned::*;
 #[cfg(any(feature = "chrono", feature = "time", feature = "jiff"))]
 #[doc(hidden)]
 pub use temporal_text::FromTemporalText;
@@ -29,7 +27,11 @@ pub use temporal_text::FromTemporalText;
 pub use temporal_text::decode_projected_temporal;
 pub use update::*;
 
-use drizzle_core::{error::DrizzleError, sql::SQL, traits::SQLParam};
+use drizzle_core::{
+    error::DrizzleError,
+    sql::SQL,
+    traits::{BorrowedParam, SQLParam},
+};
 
 #[cfg(feature = "uuid")]
 use uuid::Uuid;
@@ -721,11 +723,101 @@ impl PostgresValue<'_> {
         }
     }
 
-    /// Converts the value into an [`OwnedPostgresValue`], copying borrowed data.
-    #[inline]
+    /// Returns a view of this value that borrows its text and bytes.
     #[must_use]
-    pub fn into_owned(self) -> OwnedPostgresValue {
-        self.into()
+    pub fn as_ref(&self) -> PostgresValue<'_> {
+        match self {
+            Self::Text(text) => PostgresValue::Text(Cow::Borrowed(text)),
+            Self::Bytea(bytes) => PostgresValue::Bytea(Cow::Borrowed(bytes)),
+            Self::Array(values) => {
+                PostgresValue::Array(values.iter().map(PostgresValue::as_ref).collect())
+            }
+            other => other.clone(),
+        }
+    }
+
+    /// Copies any borrowed text or bytes, so the value can outlive `'a`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use drizzle_postgres::values::PostgresValue;
+    ///
+    /// let kept: PostgresValue<'static> = {
+    ///     let name = String::from("hello");
+    ///     PostgresValue::from(name.as_str()).into_owned()
+    /// };
+    /// assert_eq!(kept.as_str(), Some("hello"));
+    /// ```
+    #[must_use]
+    pub fn into_owned(self) -> PostgresValue<'static> {
+        match self {
+            Self::Smallint(i) => PostgresValue::Smallint(i),
+            Self::Integer(i) => PostgresValue::Integer(i),
+            Self::Bigint(i) => PostgresValue::Bigint(i),
+            Self::Real(r) => PostgresValue::Real(r),
+            Self::DoublePrecision(r) => PostgresValue::DoublePrecision(r),
+            #[cfg(feature = "rust-decimal")]
+            Self::Numeric(d) => PostgresValue::Numeric(d),
+            Self::Text(cow) => PostgresValue::Text(Cow::Owned(cow.into_owned())),
+            Self::Bytea(cow) => PostgresValue::Bytea(Cow::Owned(cow.into_owned())),
+            Self::Boolean(b) => PostgresValue::Boolean(b),
+            #[cfg(feature = "uuid")]
+            Self::Uuid(uuid) => PostgresValue::Uuid(uuid),
+            #[cfg(feature = "serde")]
+            Self::Json(json) => PostgresValue::Json(json),
+            #[cfg(feature = "serde")]
+            Self::Jsonb(json) => PostgresValue::Jsonb(json),
+            Self::Enum(enum_val) => PostgresValue::Enum(enum_val),
+            Self::Null => PostgresValue::Null,
+            #[cfg(feature = "chrono")]
+            Self::Date(date) => PostgresValue::Date(date),
+            #[cfg(feature = "chrono")]
+            Self::Time(time) => PostgresValue::Time(time),
+            #[cfg(feature = "chrono")]
+            Self::Timestamp(ts) => PostgresValue::Timestamp(ts),
+            #[cfg(feature = "chrono")]
+            Self::TimestampTz(ts) => PostgresValue::TimestampTz(ts),
+            #[cfg(feature = "chrono")]
+            Self::Interval(dur) => PostgresValue::Interval(dur),
+            #[cfg(feature = "time")]
+            Self::TimeDate(v) => PostgresValue::TimeDate(v),
+            #[cfg(feature = "time")]
+            Self::TimeTime(v) => PostgresValue::TimeTime(v),
+            #[cfg(feature = "time")]
+            Self::TimeTimestamp(v) => PostgresValue::TimeTimestamp(v),
+            #[cfg(feature = "time")]
+            Self::TimeTimestampTz(v) => PostgresValue::TimeTimestampTz(v),
+            #[cfg(feature = "time")]
+            Self::TimeInterval(v) => PostgresValue::TimeInterval(v),
+            #[cfg(feature = "jiff")]
+            Self::JiffDate(v) => PostgresValue::JiffDate(v),
+            #[cfg(feature = "jiff")]
+            Self::JiffTime(v) => PostgresValue::JiffTime(v),
+            #[cfg(feature = "jiff")]
+            Self::JiffDateTime(v) => PostgresValue::JiffDateTime(v),
+            #[cfg(feature = "jiff")]
+            Self::JiffTimestamp(v) => PostgresValue::JiffTimestamp(v),
+            #[cfg(feature = "cidr")]
+            Self::Inet(net) => PostgresValue::Inet(net),
+            #[cfg(feature = "cidr")]
+            Self::Cidr(net) => PostgresValue::Cidr(net),
+            #[cfg(feature = "cidr")]
+            Self::MacAddr(mac) => PostgresValue::MacAddr(mac),
+            #[cfg(feature = "cidr")]
+            Self::MacAddr8(mac) => PostgresValue::MacAddr8(mac),
+            #[cfg(feature = "geo-types")]
+            Self::Point(point) => PostgresValue::Point(point),
+            #[cfg(feature = "geo-types")]
+            Self::LineString(line) => PostgresValue::LineString(line),
+            #[cfg(feature = "geo-types")]
+            Self::Rect(rect) => PostgresValue::Rect(rect),
+            #[cfg(feature = "bit-vec")]
+            Self::BitVec(bv) => PostgresValue::BitVec(bv),
+            Self::Array(values) => {
+                PostgresValue::Array(values.into_iter().map(PostgresValue::into_owned).collect())
+            }
+        }
     }
 
     /// Converts the value into a Rust type through [`FromPostgresValue`].
@@ -917,6 +1009,18 @@ impl SQLParam for PostgresValue<'_> {
             buf.push_str(&literal);
         }
         written
+    }
+}
+
+impl BorrowedParam for PostgresValue<'_> {
+    type At<'b> = PostgresValue<'b>;
+
+    fn lend(&self) -> PostgresValue<'_> {
+        self.as_ref()
+    }
+
+    fn detach<'b>(self) -> PostgresValue<'b> {
+        self.into_owned()
     }
 }
 

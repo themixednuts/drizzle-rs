@@ -1,6 +1,6 @@
 //! From and `TryFrom` implementations for `SQLiteValue`
 
-use super::{OwnedSQLiteValue, SQLiteValue};
+use super::SQLiteValue;
 use crate::prelude::*;
 use drizzle_core::{error::DrizzleError, sql::SQL, traits::ToSQL};
 
@@ -18,32 +18,8 @@ impl<'a> ToSQL<'a, Self> for SQLiteValue<'a> {
 }
 
 //------------------------------------------------------------------------------
-// From OwnedSQLiteValue
+// From borrowed and `Cow` values
 //------------------------------------------------------------------------------
-
-impl From<OwnedSQLiteValue> for SQLiteValue<'_> {
-    fn from(value: OwnedSQLiteValue) -> Self {
-        match value {
-            OwnedSQLiteValue::Integer(f) => SQLiteValue::Integer(f),
-            OwnedSQLiteValue::Real(r) => SQLiteValue::Real(r),
-            OwnedSQLiteValue::Text(v) => SQLiteValue::Text(Cow::Owned(v)),
-            OwnedSQLiteValue::Blob(v) => SQLiteValue::Blob(Cow::Owned(v.into())),
-            OwnedSQLiteValue::Null => SQLiteValue::Null,
-        }
-    }
-}
-
-impl<'a> From<&'a OwnedSQLiteValue> for SQLiteValue<'a> {
-    fn from(value: &'a OwnedSQLiteValue) -> Self {
-        match value {
-            OwnedSQLiteValue::Integer(f) => SQLiteValue::Integer(*f),
-            OwnedSQLiteValue::Real(r) => SQLiteValue::Real(*r),
-            OwnedSQLiteValue::Text(v) => SQLiteValue::Text(Cow::Borrowed(v)),
-            OwnedSQLiteValue::Blob(v) => SQLiteValue::Blob(Cow::Borrowed(v)),
-            OwnedSQLiteValue::Null => SQLiteValue::Null,
-        }
-    }
-}
 
 impl<'a> From<&'a Self> for SQLiteValue<'a> {
     fn from(value: &'a Self) -> Self {
@@ -975,6 +951,64 @@ impl<const N: usize> TryFrom<&SQLiteValue<'_>> for smallvec::SmallVec<[u8; N]> {
 
     fn try_from(value: &SQLiteValue<'_>) -> Result<Self, Self::Error> {
         value.convert_ref()
+    }
+}
+
+#[cfg(feature = "arrayvec")]
+impl<const N: usize> TryFrom<SQLiteValue<'_>> for arrayvec::ArrayString<N> {
+    type Error = DrizzleError;
+
+    fn try_from(value: SQLiteValue<'_>) -> Result<Self, Self::Error> {
+        Self::try_from(&value)
+    }
+}
+
+#[cfg(feature = "arrayvec")]
+impl<const N: usize> TryFrom<&SQLiteValue<'_>> for arrayvec::ArrayString<N> {
+    type Error = DrizzleError;
+
+    fn try_from(value: &SQLiteValue<'_>) -> Result<Self, Self::Error> {
+        match value {
+            SQLiteValue::Text(text) => Self::from(text).map_err(|_| {
+                DrizzleError::ConversionError(
+                    format!(
+                        "Text length {} exceeds ArrayString capacity {N}",
+                        text.len()
+                    )
+                    .into(),
+                )
+            }),
+            _ => Err(DrizzleError::ConversionError(
+                format!("Cannot convert {value:?} to ArrayString").into(),
+            )),
+        }
+    }
+}
+
+#[cfg(feature = "arrayvec")]
+impl<const N: usize> TryFrom<SQLiteValue<'_>> for arrayvec::ArrayVec<u8, N> {
+    type Error = DrizzleError;
+
+    fn try_from(value: SQLiteValue<'_>) -> Result<Self, Self::Error> {
+        Self::try_from(&value)
+    }
+}
+
+#[cfg(feature = "arrayvec")]
+impl<const N: usize> TryFrom<&SQLiteValue<'_>> for arrayvec::ArrayVec<u8, N> {
+    type Error = DrizzleError;
+
+    fn try_from(value: &SQLiteValue<'_>) -> Result<Self, Self::Error> {
+        match value {
+            SQLiteValue::Blob(bytes) => Self::try_from(bytes.as_ref()).map_err(|_| {
+                DrizzleError::ConversionError(
+                    format!("Blob length {} exceeds ArrayVec capacity {N}", bytes.len()).into(),
+                )
+            }),
+            _ => Err(DrizzleError::ConversionError(
+                format!("Cannot convert {value:?} to ArrayVec<u8>").into(),
+            )),
+        }
     }
 }
 

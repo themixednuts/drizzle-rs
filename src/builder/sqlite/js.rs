@@ -5,7 +5,7 @@ use ::worker::SqlStorageValue;
 use drizzle_core::error::{DrizzleError, Result};
 use drizzle_core::row::DecodeSelectedRef;
 use drizzle_sqlite::row::SQLiteRow;
-use drizzle_sqlite::values::{OwnedSQLiteValue, SQLiteValue};
+use drizzle_sqlite::values::SQLiteValue;
 use wasm_bindgen::{JsCast, JsValue};
 
 /// Converts a query's parameters.
@@ -37,14 +37,14 @@ fn bind_value(value: &SQLiteValue<'_>) -> Result<SqlStorageValue> {
 
 /// Converts a value read from a row. A number above 2^53 becomes a REAL, which
 /// integer types refuse to decode.
-pub(crate) fn owned_value(value: SqlStorageValue) -> OwnedSQLiteValue {
+pub(crate) fn owned_value(value: SqlStorageValue) -> SQLiteValue<'static> {
     match value {
-        SqlStorageValue::Null => OwnedSQLiteValue::Null,
-        SqlStorageValue::Boolean(value) => OwnedSQLiteValue::Integer(value.into()),
-        SqlStorageValue::Integer(value) => OwnedSQLiteValue::Integer(value),
-        SqlStorageValue::Float(value) => OwnedSQLiteValue::Real(value),
-        SqlStorageValue::String(value) => OwnedSQLiteValue::Text(value),
-        SqlStorageValue::Blob(value) => OwnedSQLiteValue::Blob(value.into()),
+        SqlStorageValue::Null => SQLiteValue::Null,
+        SqlStorageValue::Boolean(value) => SQLiteValue::Integer(value.into()),
+        SqlStorageValue::Integer(value) => SQLiteValue::Integer(value),
+        SqlStorageValue::Float(value) => SQLiteValue::Real(value),
+        SqlStorageValue::String(value) => SQLiteValue::Text(value.into()),
+        SqlStorageValue::Blob(value) => SQLiteValue::Blob(value.into()),
     }
 }
 

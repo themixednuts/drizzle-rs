@@ -591,7 +591,7 @@ crate::builder::relational::relational_finders! {
 }
 
 #[cfg(feature = "query")]
-impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, RelationalPrepared, T, Rels, Cols> {
+impl<T, Rels, Cols> common::DrizzlePreparedQuery<'_, RelationalPrepared, T, Rels, Cols> {
     /// Runs the prepared relational query with `params` bound and returns
     /// every root row with its loaded relations.
     ///
@@ -599,10 +599,10 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, RelationalPrepared, T, 
     ///
     /// Returns an error when a placeholder is missing or unknown, when the
     /// query fails, or when a row cannot be decoded.
-    pub fn find_many(
-        &self,
+    pub fn find_many<'b>(
+        &'b self,
         connection: &mut impl Queryable,
-        params: impl IntoIterator<Item = drizzle_core::ParamBind<'a, MySQLValue<'a>>>,
+        params: impl IntoIterator<Item = drizzle_core::ParamBind<'b, MySQLValue<'b>>>,
     ) -> drizzle_core::error::Result<Vec<Loaded<T, Rels, Cols>>>
     where
         T: drizzle_core::query::QueryTable,
@@ -612,7 +612,7 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, RelationalPrepared, T, 
     {
         initialize_session(connection)?;
         let (sql, values) = self.inner.bind(params)?;
-        let values = values.collect::<Vec<_>>();
+        let values = values.into_vec();
         let rows = query_request(connection, sql, &values)?;
         QueryOutput::new(sql.to_owned(), values, rows).decode_rows(|row| Cols::decode::<Rels>(row))
     }
@@ -627,10 +627,10 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, RelationalPrepared, T, 
     ///
     /// Returns an error when a placeholder is missing or unknown, when the
     /// query fails, or when a row cannot be decoded.
-    pub fn find_first(
-        &self,
+    pub fn find_first<'b>(
+        &'b self,
         connection: &mut impl Queryable,
-        params: impl IntoIterator<Item = drizzle_core::ParamBind<'a, MySQLValue<'a>>>,
+        params: impl IntoIterator<Item = drizzle_core::ParamBind<'b, MySQLValue<'b>>>,
     ) -> drizzle_core::error::Result<Option<Loaded<T, Rels, Cols>>>
     where
         T: drizzle_core::query::QueryTable,

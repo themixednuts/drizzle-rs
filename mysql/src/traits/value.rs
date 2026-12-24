@@ -1,7 +1,7 @@
 //! [`DrizzleMySQLColumn`], for custom column types, and the JSON projection
 //! metadata of the built-in SQL type markers.
 
-use crate::values::{MySQLValue, OwnedMySQLValue};
+use crate::values::MySQLValue;
 use drizzle_core::error::DrizzleError;
 
 /// A Rust type that can be stored in a `MySQL` column.
@@ -80,7 +80,7 @@ pub trait DrizzleMySQLColumn: Sized {
     ///
     /// The default calls [`encode`](Self::encode) and copies the result.
     /// Override it when the type can move its buffer into the value instead.
-    fn encode_owned(self) -> OwnedMySQLValue {
+    fn encode_owned(self) -> MySQLValue<'static> {
         self.encode().into_owned()
     }
 
@@ -104,7 +104,7 @@ pub trait DrizzleMySQLColumn: Sized {
             value,
             <Self::SQLType as MySQLColumnType>::JSON_STORAGE,
         )?;
-        Self::decode(value.into())
+        Self::decode(value)
     }
 }
 

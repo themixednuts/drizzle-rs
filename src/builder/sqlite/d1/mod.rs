@@ -116,7 +116,7 @@ use wasm_bindgen::prelude::*;
 use drizzle_sqlite::{
     builder::{self, QueryBuilder},
     row::SQLiteRow,
-    values::{OwnedSQLiteValue, SQLiteValue},
+    values::SQLiteValue,
 };
 
 crate::drizzle_prepare_impl!();
@@ -238,10 +238,10 @@ async fn fetch(
 }
 
 /// Converts one value of a row. D1 returns a BLOB as an array of its bytes.
-fn row_value(value: JsValue) -> drizzle_core::error::Result<OwnedSQLiteValue> {
+fn row_value(value: JsValue) -> drizzle_core::error::Result<SQLiteValue<'static>> {
     if Array::is_array(&value) {
         let bytes = Uint8Array::new(&value).to_vec();
-        return Ok(OwnedSQLiteValue::Blob(bytes.into()));
+        return Ok(SQLiteValue::Blob(bytes.into()));
     }
     SqlStorageValue::try_from(value)
         .map(owned_value)
@@ -911,7 +911,7 @@ crate::builder::relational::relational_finders! {
 }
 
 #[cfg(feature = "query")]
-impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, D1Database, T, Rels, Cols> {
+impl<T, Rels, Cols> common::DrizzlePreparedQuery<'_, D1Database, T, Rels, Cols> {
     /// Runs the prepared relational query with `params` bound and returns
     /// every root row with its loaded relations.
     ///
@@ -919,10 +919,10 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, D1Database, T, Rels, Co
     ///
     /// Returns an error when a placeholder is missing or unknown, when the
     /// query fails, or when a row cannot be decoded.
-    pub async fn find_many<const N: usize>(
-        &self,
+    pub async fn find_many<'b, const N: usize>(
+        &'b self,
         conn: &D1Database,
-        params: [drizzle_core::param::ParamBind<'a, SQLiteValue<'a>>; N],
+        params: [drizzle_core::param::ParamBind<'b, SQLiteValue<'b>>; N],
     ) -> drizzle_core::error::Result<Vec<Loaded<T, Rels, Cols>>>
     where
         T: drizzle_core::query::QueryTable,
@@ -931,7 +931,6 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, D1Database, T, Rels, Co
         Rels::Store: drizzle_core::query::DeserializeStore,
     {
         let (sql, bound) = self.inner.bind(params)?;
-        let bound: smallvec::SmallVec<[_; 8]> = bound.collect();
         let params: Vec<_> = bound.iter().collect();
         let rows = query_json_rows(conn, sql, &params).await?;
         rows.into_iter().map(Cols::decode::<Rels>).collect()
@@ -947,10 +946,10 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, D1Database, T, Rels, Co
     ///
     /// Returns an error when a placeholder is missing or unknown, when the
     /// query fails, or when a row cannot be decoded.
-    pub async fn find_first<const N: usize>(
-        &self,
+    pub async fn find_first<'b, const N: usize>(
+        &'b self,
         conn: &D1Database,
-        params: [drizzle_core::param::ParamBind<'a, SQLiteValue<'a>>; N],
+        params: [drizzle_core::param::ParamBind<'b, SQLiteValue<'b>>; N],
     ) -> drizzle_core::error::Result<Option<Loaded<T, Rels, Cols>>>
     where
         T: drizzle_core::query::QueryTable,

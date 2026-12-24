@@ -1,19 +1,17 @@
 mod chunk;
 mod comment;
 mod cte;
-mod owned;
 mod tokens;
 
 use crate::prelude::*;
 use crate::{
     param::{Param, ParamBind},
     placeholder::Placeholder,
-    traits::{SQLParam, ToSQL},
+    traits::{BorrowedParam, SQLParam, ToSQL},
 };
 pub use chunk::*;
 pub use comment::{comment, comment_tags};
 use core::fmt::{Display, Write};
-pub use owned::*;
 use smallvec::SmallVec;
 pub use tokens::*;
 
@@ -490,60 +488,21 @@ impl<'a, V: SQLParam> SQL<'a, V> {
 
     // ==================== output methods ====================
 
-    /// Converts every bound value with `f`, changing the value type to `U`.
+    /// Copies everything the fragment borrows, giving a fragment valid for
+    /// any lifetime.
     ///
-    /// Only parameter chunks change. Useful for converting between owned and
-    /// borrowed value types (for example `OwnedPostgresValue` to
-    /// `PostgresValue<'a>`).
-    pub fn map_params<U: SQLParam>(self, mut f: impl FnMut(V) -> U) -> SQL<'a, U> {
-        let chunks = self
-            .chunks
-            .into_iter()
-            .map(|chunk| match chunk {
-                SQLChunk::Token(t) => SQLChunk::Token(t),
-                SQLChunk::Ident(s) => SQLChunk::Ident(s),
-                SQLChunk::Raw(s) => SQLChunk::Raw(s),
-                SQLChunk::Number(n) => SQLChunk::Number(n),
-                SQLChunk::Param(param) => SQLChunk::Param(Param::new(
-                    param.placeholder,
-                    param.value.map(|cow| Cow::Owned(f(cow.into_owned()))),
-                )),
-                SQLChunk::Table(t) => SQLChunk::Table(t),
-                SQLChunk::Column(c) => SQLChunk::Column(c),
-            })
-            .collect();
-        SQL { chunks }
-    }
-
-    /// Copies every borrowed string into owned storage and converts bound
-    /// values with `f`, giving a `'static` fragment.
-    ///
-    /// Generated models use this to outlive the values they were built from.
-    /// Identifiers, raw text, placeholders, tables and columns are all kept.
-    pub fn into_owned_with<U: SQLParam>(self, mut f: impl FnMut(V) -> U) -> SQL<'static, U> {
-        let chunks = self
-            .chunks
-            .into_iter()
-            .map(|chunk| match chunk {
-                SQLChunk::Token(token) => SQLChunk::Token(token),
-                SQLChunk::Ident(value) => SQLChunk::Ident(Cow::Owned(value.into_owned())),
-                SQLChunk::Raw(value) => SQLChunk::Raw(Cow::Owned(value.into_owned())),
-                SQLChunk::Number(value) => SQLChunk::Number(value),
-                SQLChunk::Param(param) => SQLChunk::Param(Param::new(
-                    param.placeholder,
-                    param.value.map(|value| Cow::Owned(f(value.into_owned()))),
-                )),
-                SQLChunk::Table(table) => SQLChunk::Table(table),
-                SQLChunk::Column(column) => SQLChunk::Column(column),
-            })
-            .collect();
-        SQL { chunks }
-    }
-
-    /// Converts into an [`OwnedSQL`] with no borrowed data.
-    #[inline]
-    pub fn into_owned(self) -> OwnedSQL<V> {
-        OwnedSQL::from(self)
+    /// Keep the result as `SQL<'static, _>`, or use it in a query that
+    /// borrows other data: `'b` is whatever the caller needs. Text and values
+    /// the fragment already owns are moved. Placeholders, tables and columns
+    /// are kept as they are.
+    #[must_use]
+    pub fn into_owned<'b>(self) -> SQL<'b, V::At<'b>>
+    where
+        V: BorrowedParam,
+    {
+        SQL {
+            chunks: self.chunks.into_iter().map(SQLChunk::into_owned).collect(),
+        }
     }
 
     /// Renders the SQL text.
@@ -1199,6 +1158,18 @@ mod tests {
         type DialectMarker = MySQLDialect;
     }
 
+    impl BorrowedParam for TestParam {
+        type At<'b> = TestParam;
+
+        fn lend(&self) -> Self {
+            self.clone()
+        }
+
+        fn detach<'b>(self) -> Self::At<'b> {
+            self
+        }
+    }
+
     impl From<TestParam> for Cow<'_, TestParam> {
         fn from(value: TestParam) -> Self {
             Cow::Owned(value)
@@ -1206,7 +1177,7 @@ mod tests {
     }
 
     #[test]
-    fn owning_mapped_params_preserves_every_chunk_kind() {
+    fn into_owned_preserves_every_chunk_kind() {
         let raw = String::from("COALESCE(");
         let identifier = String::from("display_name");
         let sql = SQL::raw(raw.as_str())
@@ -1217,7 +1188,7 @@ mod tests {
             .push(Param::<TestParam>::from(Placeholder::named("fallback")))
             .push(Token::RPAREN);
 
-        let owned = sql.into_owned_with(|value| value);
+        let owned = sql.into_owned();
         drop(raw);
         drop(identifier);
 

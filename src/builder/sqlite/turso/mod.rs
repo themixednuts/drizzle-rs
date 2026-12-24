@@ -1325,7 +1325,7 @@ crate::builder::relational::relational_finders! {
 }
 
 #[cfg(feature = "query")]
-impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, Connection, T, Rels, Cols> {
+impl<T, Rels, Cols> common::DrizzlePreparedQuery<'_, Connection, T, Rels, Cols> {
     /// Runs the prepared relational query with `params` bound and returns
     /// every root row with its loaded relations.
     ///
@@ -1333,10 +1333,10 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, Connection, T, Rels, Co
     ///
     /// Returns an error when a placeholder is missing or unknown, when the
     /// query fails, or when a row cannot be decoded.
-    pub async fn find_many<const N: usize>(
-        &self,
+    pub async fn find_many<'b, const N: usize>(
+        &'b self,
         conn: &impl prepared::TursoExecutor,
-        params: [drizzle_core::param::ParamBind<'a, SQLiteValue<'a>>; N],
+        params: [drizzle_core::param::ParamBind<'b, SQLiteValue<'b>>; N],
     ) -> drizzle_core::error::Result<Vec<Loaded<T, Rels, Cols>>>
     where
         T: drizzle_core::query::QueryTable,
@@ -1345,9 +1345,8 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, Connection, T, Rels, Co
         Rels::Store: drizzle_core::query::DeserializeStore,
     {
         let (sql, params) = self.inner.bind(params)?;
-        let mut driver_params = Vec::with_capacity(self.inner.params.len());
-        driver_params.extend(params.map(Into::into));
-        let mut rows = conn.fetch(sql, driver_params).await?;
+        let params = params.into_iter().map(Into::into).collect();
+        let mut rows = conn.fetch(sql, params).await?;
         let mut results = Vec::new();
         while let Some(row) = rows.next().await? {
             results.push(Cols::decode::<Rels>(&row)?);
@@ -1365,10 +1364,10 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, Connection, T, Rels, Co
     ///
     /// Returns an error when a placeholder is missing or unknown, when the
     /// query fails, or when a row cannot be decoded.
-    pub async fn find_first<const N: usize>(
-        &self,
+    pub async fn find_first<'b, const N: usize>(
+        &'b self,
         conn: &impl prepared::TursoExecutor,
-        params: [drizzle_core::param::ParamBind<'a, SQLiteValue<'a>>; N],
+        params: [drizzle_core::param::ParamBind<'b, SQLiteValue<'b>>; N],
     ) -> drizzle_core::error::Result<Option<Loaded<T, Rels, Cols>>>
     where
         T: drizzle_core::query::QueryTable,

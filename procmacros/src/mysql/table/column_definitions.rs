@@ -66,7 +66,7 @@ pub(super) fn generate_custom_comparison_operand_impls(
 
             fn into_comparison_sql(self) -> drizzle::core::SQL<'a, #mysql_value<'a>> {
                 let value: #mysql_value<'a> =
-                    <#value_type as #drizzle_mysql_column>::encode_owned(self).into();
+                    <#value_type as #drizzle_mysql_column>::encode_owned(self);
                 drizzle::core::SQL::param(value)
             }
         }

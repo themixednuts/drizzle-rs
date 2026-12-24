@@ -56,14 +56,20 @@ pub trait SQLParam: Clone + core::fmt::Debug {
     }
 }
 
-// Implement SQLParam for common types
-// impl<T: SQLParam> SQLParam for Option<T> {}
-// impl<T: SQLParam> SQLParam for Vec<T> {}
-// impl<T: SQLParam> SQLParam for Box<[T]> {}
-// impl<T: SQLParam> SQLParam for Rc<T> {}
-// impl<T: SQLParam> SQLParam for Arc<T> {}
-// impl<T: SQLParam> SQLParam for RefCell<T> {}
-// impl<'a, T: SQLParam> SQLParam for Cow<'a, T> {}
-// impl<T: SQLParam> SQLParam for &[T] {}
-// impl<T: SQLParam> SQLParam for &T {}
-// impl<const N: usize, T: SQLParam> SQLParam for [T; N] {}
+/// A value type that can borrow its data, such as `SQLiteValue<'a>`.
+///
+/// Lets generic code lend a stored value for one query, or copy what it
+/// borrows so it can be kept: [`SQL::into_owned`](crate::SQL::into_owned) and
+/// [`PreparedStatement`](crate::prepared::PreparedStatement) use it. Each
+/// dialect's value type implements it.
+pub trait BorrowedParam: SQLParam {
+    /// The same value type, borrowing for `'b`.
+    type At<'b>: SQLParam;
+
+    /// Lends this value without copying its text or bytes.
+    fn lend(&self) -> Self::At<'_>;
+
+    /// Copies the borrowed data, giving a value valid for any lifetime. Data
+    /// the value already owns is moved.
+    fn detach<'b>(self) -> Self::At<'b>;
+}

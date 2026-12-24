@@ -35,8 +35,8 @@ impl DrizzlePostgresColumn for PgU32Be {
         PostgresValue::Bytea(Cow::Owned(self.0.to_be_bytes().to_vec()))
     }
 
-    fn encode_owned(self) -> OwnedPostgresValue {
-        OwnedPostgresValue::Bytea(self.0.to_be_bytes().to_vec())
+    fn encode_owned(self) -> PostgresValue<'static> {
+        PostgresValue::from(self.0.to_be_bytes().to_vec())
     }
 }
 

@@ -267,10 +267,15 @@ async fn turso_owned_prepared_query_survives_transaction_rollback() -> drizzle::
     Ok(())
 }
 
-// Static assertion: OwnedPreparedStatement is Send + Sync
+// Static assertion: a stored prepared statement is Send + Sync
 #[cfg(feature = "rusqlite")]
 #[test]
 fn test_sqlite_owned_prepared_send_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
-    assert_send_sync::<drizzle_sqlite::builder::prepared::OwnedPreparedStatement>();
+    assert_send_sync::<
+        drizzle_core::prepared::PreparedStatement<
+            'static,
+            drizzle::sqlite::values::SQLiteValue<'static>,
+        >,
+    >();
 }

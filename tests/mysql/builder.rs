@@ -875,8 +875,8 @@ fn named_bindings_are_reordered_and_repeated_for_the_wire_plan() {
         .expect("all named bindings are present");
 
     assert_eq!(
-        values.collect::<Vec<_>>(),
-        vec![
+        values.as_slice(),
+        [
             MySQLValue::UInt(7),
             MySQLValue::from("Alice"),
             MySQLValue::UInt(7),

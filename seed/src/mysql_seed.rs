@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use drizzle_core::{ColumnRef, SQL, Token};
-use drizzle_mysql::values::OwnedMySQLValue;
+use drizzle_mysql::values::MySQLValue;
 use drizzle_types::mysql::MySQLTypeCategory;
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
 
 pub(crate) fn build_statement(chunk: &GeneratedChunk<'_>) -> Result<MySQLSeedStatement, SeedError> {
     let table = TableId::from_ref(chunk.table);
-    let rows: Result<Vec<Vec<SQL<'static, OwnedMySQLValue>>>, SeedError> = chunk
+    let rows: Result<Vec<Vec<SQL<'static, MySQLValue<'static>>>>, SeedError> = chunk
         .rows
         .iter()
         .map(|row| {
@@ -34,7 +34,7 @@ fn value_to_sql(
     value: &SeedValue,
     column: &ColumnRef,
     table: TableId,
-) -> Result<SQL<'static, OwnedMySQLValue>, SeedError> {
+) -> Result<SQL<'static, MySQLValue<'static>>, SeedError> {
     let category = MySQLTypeCategory::classify(column.sql_type);
     let invalid = |reason: String| SeedError::InvalidValue {
         table: table.to_string(),
@@ -45,7 +45,7 @@ fn value_to_sql(
     let owned = match value {
         SeedValue::Default => return Ok(SQL::token(Token::DEFAULT)),
         SeedValue::CurrentTime => return Ok(SQL::raw("CURRENT_TIMESTAMP")),
-        SeedValue::Null => OwnedMySQLValue::Null,
+        SeedValue::Null => MySQLValue::Null,
         SeedValue::Integer(value) => {
             integer_value(*value, category).map_err(|reason| invalid(reason.to_string()))?
         }
@@ -53,13 +53,16 @@ fn value_to_sql(
             .ok_or_else(|| invalid(format!("{value} is outside the declared floating domain")))?,
         SeedValue::Text(value) => text_value(value, column, category)
             .ok_or_else(|| invalid(format!("{value:?} is outside the declared SQL domain")))?,
-        SeedValue::Bool(value) => OwnedMySQLValue::Int(i64::from(*value)),
-        SeedValue::Blob(value) => OwnedMySQLValue::Bytes(value.clone()),
+        SeedValue::Bool(value) => MySQLValue::Int(i64::from(*value)),
+        SeedValue::Blob(value) => MySQLValue::Bytes(value.clone().into()),
     };
     Ok(SQL::param(Cow::Owned(owned)))
 }
 
-fn integer_value(value: i64, category: MySQLTypeCategory) -> Result<OwnedMySQLValue, &'static str> {
+fn integer_value(
+    value: i64,
+    category: MySQLTypeCategory,
+) -> Result<MySQLValue<'static>, &'static str> {
     let signed_bounds = match category {
         MySQLTypeCategory::TinyInt => Some((i64::from(i8::MIN), i64::from(i8::MAX))),
         MySQLTypeCategory::SmallInt => Some((i64::from(i16::MIN), i64::from(i16::MAX))),
@@ -71,7 +74,7 @@ fn integer_value(value: i64, category: MySQLTypeCategory) -> Result<OwnedMySQLVa
     if let Some((minimum, maximum)) = signed_bounds {
         return (minimum..=maximum)
             .contains(&value)
-            .then_some(OwnedMySQLValue::Int(value))
+            .then_some(MySQLValue::Int(value))
             .ok_or("integer is outside the declared signed MySQL type range");
     }
 
@@ -94,14 +97,14 @@ fn integer_value(value: i64, category: MySQLTypeCategory) -> Result<OwnedMySQLVa
             return Err("YEAR must be in 1901..=2155");
         }
         return (unsigned <= maximum)
-            .then_some(OwnedMySQLValue::UInt(unsigned))
+            .then_some(MySQLValue::UInt(unsigned))
             .ok_or("integer is outside the declared unsigned MySQL type range");
     }
 
-    Ok(OwnedMySQLValue::Int(value))
+    Ok(MySQLValue::Int(value))
 }
 
-fn float_value(value: f64, category: MySQLTypeCategory) -> Option<OwnedMySQLValue> {
+fn float_value(value: f64, category: MySQLTypeCategory) -> Option<MySQLValue<'static>> {
     if !value.is_finite() {
         return None;
     }
@@ -109,11 +112,13 @@ fn float_value(value: f64, category: MySQLTypeCategory) -> Option<OwnedMySQLValu
         MySQLTypeCategory::Float
             if value <= f64::from(f32::MAX) && value >= f64::from(f32::MIN) =>
         {
-            Some(OwnedMySQLValue::Float(value as f32))
+            Some(MySQLValue::Float(value as f32))
         }
         MySQLTypeCategory::Float => None,
-        MySQLTypeCategory::Decimal => Some(OwnedMySQLValue::Bytes(value.to_string().into_bytes())),
-        _ => Some(OwnedMySQLValue::Double(value)),
+        MySQLTypeCategory::Decimal => {
+            Some(MySQLValue::Bytes(value.to_string().into_bytes().into()))
+        }
+        _ => Some(MySQLValue::Double(value)),
     }
 }
 
@@ -121,7 +126,7 @@ fn text_value(
     value: &str,
     column: &ColumnRef,
     category: MySQLTypeCategory,
-) -> Option<OwnedMySQLValue> {
+) -> Option<MySQLValue<'static>> {
     match category {
         MySQLTypeCategory::Date => parse_date(value).map(DateParts::into_value),
         MySQLTypeCategory::DateTime => parse_datetime(value).map(DateParts::into_value),
@@ -132,7 +137,7 @@ fn text_value(
             allowed
                 .iter()
                 .any(|candidate| candidate == value)
-                .then(|| OwnedMySQLValue::Bytes(value.as_bytes().to_vec()))
+                .then(|| MySQLValue::Bytes(value.as_bytes().to_vec().into()))
         }
         MySQLTypeCategory::Set => {
             let allowed = inference::mysql_inline_labels(column.sql_type, "SET")?;
@@ -140,9 +145,9 @@ fn text_value(
                 || value
                     .split(',')
                     .all(|member| allowed.iter().any(|candidate| candidate == member)))
-            .then(|| OwnedMySQLValue::Bytes(value.as_bytes().to_vec()))
+            .then(|| MySQLValue::Bytes(value.as_bytes().to_vec().into()))
         }
-        _ => Some(OwnedMySQLValue::Bytes(value.as_bytes().to_vec())),
+        _ => Some(MySQLValue::Bytes(value.as_bytes().to_vec().into())),
     }
 }
 
@@ -157,8 +162,8 @@ struct DateParts {
 }
 
 impl DateParts {
-    fn into_value(self) -> OwnedMySQLValue {
-        OwnedMySQLValue::Date {
+    fn into_value(self) -> MySQLValue<'static> {
+        MySQLValue::Date {
             year: self.year,
             month: self.month,
             day: self.day,
@@ -235,7 +240,7 @@ fn parse_timestamp(value: &str) -> Option<DateParts> {
         .then_some(parts)
 }
 
-fn parse_time(value: &str) -> Option<OwnedMySQLValue> {
+fn parse_time(value: &str) -> Option<MySQLValue<'static>> {
     let (negative, value) = value
         .strip_prefix('-')
         .map_or((false, value), |value| (true, value));
@@ -243,7 +248,7 @@ fn parse_time(value: &str) -> Option<OwnedMySQLValue> {
     if hours > 838 {
         return None;
     }
-    Some(OwnedMySQLValue::Time {
+    Some(MySQLValue::Time {
         negative,
         days: u32::from(hours / 24),
         hours: u8::try_from(hours % 24).ok()?,
@@ -284,7 +289,7 @@ mod tests {
 
     #[test]
     fn parses_temporal_values_with_microseconds() {
-        let OwnedMySQLValue::Date { microseconds, .. } = parse_datetime("2024-02-29 23:59:58.0123")
+        let MySQLValue::Date { microseconds, .. } = parse_datetime("2024-02-29 23:59:58.0123")
             .unwrap()
             .into_value()
         else {
@@ -303,7 +308,7 @@ mod tests {
         assert!(integer_value(128, MySQLTypeCategory::TinyInt).is_err());
         assert_eq!(
             integer_value(255, MySQLTypeCategory::TinyIntUnsigned).unwrap(),
-            OwnedMySQLValue::UInt(255)
+            MySQLValue::UInt(255)
         );
         assert!(integer_value(-1, MySQLTypeCategory::TinyIntUnsigned).is_err());
     }

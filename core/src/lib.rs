@@ -162,7 +162,7 @@ pub use join::{Join, JoinType, LateralArg, LateralSource};
 #[cfg(feature = "serde")]
 pub use json::Json;
 pub use pagination::PaginationArg;
-pub use param::{OwnedParam, Param, ParamBind, ParamSet};
+pub use param::{Param, ParamBind, ParamSet};
 pub use placeholder::*;
 #[cfg(feature = "query")]
 pub use relation::{AssembleRel, CardWrap, Many, One, OptionalOne, RelationDef};
@@ -194,8 +194,8 @@ pub use scope::{
 };
 pub use sql::{
     ColumnDialect, ColumnFlags, ColumnRef, ColumnSqlRef, ConstraintRef, EnumVariantRef,
-    ForeignKeyRef, OwnedSQL, OwnedSQLChunk, PrimaryKeyRef, SQL, SQLChunk, SQLEnumVariants,
-    TableDialect, TableRef, TableSqlRef, Token, enum_default_literal,
+    ForeignKeyRef, PrimaryKeyRef, SQL, SQLChunk, SQLEnumVariants, TableDialect, TableRef,
+    TableSqlRef, Token, enum_default_literal,
 };
 pub use traits::*;
 

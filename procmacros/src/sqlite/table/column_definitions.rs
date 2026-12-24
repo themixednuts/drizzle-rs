@@ -60,7 +60,7 @@ pub(super) fn generate_column_comparison_operand_impls(
 
             fn into_comparison_sql(self) -> drizzle::core::SQL<'a, #sqlite_value<'a>> {
                 let value: #sqlite_value<'a> =
-                    <#value_type as #drizzle_sqlite_column>::encode_owned(self).into();
+                    <#value_type as #drizzle_sqlite_column>::encode_owned(self);
                 drizzle::core::SQL::param(value)
             }
         }

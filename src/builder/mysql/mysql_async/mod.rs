@@ -889,7 +889,7 @@ crate::builder::relational::relational_finders! {
 }
 
 #[cfg(feature = "query")]
-impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, RelationalPrepared, T, Rels, Cols> {
+impl<T, Rels, Cols> common::DrizzlePreparedQuery<'_, RelationalPrepared, T, Rels, Cols> {
     /// Runs the prepared relational query with `params` bound and returns
     /// every root row with its loaded relations.
     ///
@@ -899,10 +899,10 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, RelationalPrepared, T, 
     ///
     /// Returns an error when a placeholder is missing or unknown, when the
     /// query fails, or when a row cannot be decoded.
-    pub async fn find_many<'connection, 'transaction, Connection>(
-        &self,
+    pub async fn find_many<'b, 'connection, 'transaction, Connection>(
+        &'b self,
         connection: Connection,
-        params: impl IntoIterator<Item = drizzle_core::ParamBind<'a, MySQLValue<'a>>>,
+        params: impl IntoIterator<Item = drizzle_core::ParamBind<'b, MySQLValue<'b>>>,
     ) -> drizzle_core::error::Result<Vec<Loaded<T, Rels, Cols>>>
     where
         'transaction: 'connection,
@@ -919,7 +919,7 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, RelationalPrepared, T, 
             .map_err(driver_error)?;
         initialize_session(&mut connection).await?;
         let (sql, values) = self.inner.bind(params)?;
-        let values = values.collect::<Vec<_>>();
+        let values = values.into_vec();
         let rows = query_request(&mut connection, sql, &values).await?;
         QueryOutput::new(sql.to_owned(), values, rows).decode_rows(|row| Cols::decode::<Rels>(row))
     }
@@ -934,10 +934,10 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, RelationalPrepared, T, 
     ///
     /// Returns an error when a placeholder is missing or unknown, when the
     /// query fails, or when a row cannot be decoded.
-    pub async fn find_first<'connection, 'transaction, Connection>(
-        &self,
+    pub async fn find_first<'b, 'connection, 'transaction, Connection>(
+        &'b self,
         connection: Connection,
-        params: impl IntoIterator<Item = drizzle_core::ParamBind<'a, MySQLValue<'a>>>,
+        params: impl IntoIterator<Item = drizzle_core::ParamBind<'b, MySQLValue<'b>>>,
     ) -> drizzle_core::error::Result<Option<Loaded<T, Rels, Cols>>>
     where
         'transaction: 'connection,

@@ -202,16 +202,18 @@ fn normalize(statement: drizzle_seed::PostgresSeedStatement) -> Statement {
         params: params
             .into_iter()
             .map(|param| match param {
-                drizzle::postgres::values::OwnedPostgresValue::Smallint(value) => {
+                drizzle::postgres::values::PostgresValue::Smallint(value) => {
                     Param::Integer(i128::from(value))
                 }
-                drizzle::postgres::values::OwnedPostgresValue::Integer(value) => {
+                drizzle::postgres::values::PostgresValue::Integer(value) => {
                     Param::Integer(i128::from(value))
                 }
-                drizzle::postgres::values::OwnedPostgresValue::Bigint(value) => {
+                drizzle::postgres::values::PostgresValue::Bigint(value) => {
                     Param::Integer(i128::from(value))
                 }
-                drizzle::postgres::values::OwnedPostgresValue::Text(value) => Param::Text(value),
+                drizzle::postgres::values::PostgresValue::Text(value) => {
+                    Param::Text(value.into_owned())
+                }
                 other => Param::Other(format!("{other:?}")),
             })
             .collect(),
@@ -280,7 +282,7 @@ mod jiff_values {
             assert!(
                 statement.build().1.iter().any(|value| matches!(
                     value,
-                    drizzle::postgres::values::OwnedPostgresValue::JiffTimestamp(_)
+                    drizzle::postgres::values::PostgresValue::JiffTimestamp(_)
                 )),
                 "{}",
                 statement.sql()
@@ -426,7 +428,10 @@ mod executed {
     #[test]
     fn runtime_schema_and_names_match_the_macro_schema() {
         use drizzle_seed::generators;
-        type Built = Vec<(String, Vec<drizzle::postgres::values::OwnedPostgresValue>)>;
+        type Built = Vec<(
+            String,
+            Vec<drizzle::postgres::values::PostgresValue<'static>>,
+        )>;
 
         let schema = SeedTypedSchema::new();
         let typed: Built = SeedConfig::postgres(&schema)

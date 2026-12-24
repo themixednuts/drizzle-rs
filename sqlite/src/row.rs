@@ -2,7 +2,7 @@
 
 use crate::prelude::*;
 use crate::traits::{DrizzleRowByIndex, DrizzleRowByName, FromSQLiteValue};
-use crate::values::{OwnedSQLiteValue, SQLiteValueRef};
+use crate::values::SQLiteValue;
 use drizzle_core::error::DrizzleError;
 use drizzle_core::row::{SQLiteCell, SQLiteValueRow};
 
@@ -13,11 +13,11 @@ use drizzle_core::row::{SQLiteCell, SQLiteValueRow};
 ///
 /// ```
 /// use drizzle_sqlite::row::SQLiteRow;
-/// use drizzle_sqlite::values::OwnedSQLiteValue;
+/// use drizzle_sqlite::values::SQLiteValue;
 ///
 /// let row = SQLiteRow::from(vec![
-///     OwnedSQLiteValue::Integer(1),
-///     OwnedSQLiteValue::Text("Ada".into()),
+///     SQLiteValue::Integer(1),
+///     SQLiteValue::Text("Ada".into()),
 /// ]);
 ///
 /// assert_eq!(row.get::<i32>(0)?, 1);
@@ -28,14 +28,14 @@ use drizzle_core::row::{SQLiteCell, SQLiteValueRow};
 #[derive(Debug, Clone, PartialEq)]
 pub struct SQLiteRow {
     columns: Arc<[String]>,
-    values: Vec<OwnedSQLiteValue>,
+    values: Vec<SQLiteValue<'static>>,
 }
 
 impl SQLiteRow {
     /// Makes a row from its `values` and the names of its `columns`, which the
     /// rows of one query share.
     #[must_use]
-    pub const fn new(columns: Arc<[String]>, values: Vec<OwnedSQLiteValue>) -> Self {
+    pub const fn new(columns: Arc<[String]>, values: Vec<SQLiteValue<'static>>) -> Self {
         Self { columns, values }
     }
 
@@ -50,7 +50,7 @@ impl SQLiteRow {
 
     /// The row's values, in column order.
     #[must_use]
-    pub fn values(&self) -> &[OwnedSQLiteValue] {
+    pub fn values(&self) -> &[SQLiteValue<'static>] {
         &self.values
     }
 
@@ -61,16 +61,10 @@ impl SQLiteRow {
     /// Returns an error when the row has no such column or its value does not
     /// fit `T`.
     pub fn get<T: FromSQLiteValue>(&self, index: usize) -> Result<T, DrizzleError> {
-        T::from_sqlite_ref(match self.value(index)? {
-            OwnedSQLiteValue::Integer(value) => SQLiteValueRef::Integer(*value),
-            OwnedSQLiteValue::Real(value) => SQLiteValueRef::Real(*value),
-            OwnedSQLiteValue::Text(value) => SQLiteValueRef::Text(value),
-            OwnedSQLiteValue::Blob(value) => SQLiteValueRef::Blob(value),
-            OwnedSQLiteValue::Null => SQLiteValueRef::Null,
-        })
+        self.value(index)?.convert_ref()
     }
 
-    fn value(&self, index: usize) -> Result<&OwnedSQLiteValue, DrizzleError> {
+    fn value(&self, index: usize) -> Result<&SQLiteValue<'static>, DrizzleError> {
         self.values.get(index).ok_or_else(|| {
             DrizzleError::ConversionError(
                 format!("no column {index} in a row of {}", self.values.len()).into(),
@@ -80,8 +74,8 @@ impl SQLiteRow {
 }
 
 /// A row whose column names are not known.
-impl From<Vec<OwnedSQLiteValue>> for SQLiteRow {
-    fn from(values: Vec<OwnedSQLiteValue>) -> Self {
+impl From<Vec<SQLiteValue<'static>>> for SQLiteRow {
+    fn from(values: Vec<SQLiteValue<'static>>) -> Self {
         Self::new(Arc::default(), values)
     }
 }
@@ -117,16 +111,16 @@ impl DrizzleRowByName for SQLiteRow {
 impl SQLiteValueRow for SQLiteRow {
     fn cell_at(&self, offset: usize) -> Result<SQLiteCell, DrizzleError> {
         Ok(match self.value(offset)?.clone() {
-            OwnedSQLiteValue::Integer(value) => SQLiteCell::Integer(value),
-            OwnedSQLiteValue::Real(value) => SQLiteCell::Real(value),
-            OwnedSQLiteValue::Text(value) => SQLiteCell::Text(value),
-            OwnedSQLiteValue::Blob(value) => SQLiteCell::Blob(value.into()),
-            OwnedSQLiteValue::Null => SQLiteCell::Null,
+            SQLiteValue::Integer(value) => SQLiteCell::Integer(value),
+            SQLiteValue::Real(value) => SQLiteCell::Real(value),
+            SQLiteValue::Text(value) => SQLiteCell::Text(value.into_owned()),
+            SQLiteValue::Blob(value) => SQLiteCell::Blob(value.into_owned()),
+            SQLiteValue::Null => SQLiteCell::Null,
         })
     }
 
     fn is_null_at(&self, offset: usize) -> Result<bool, DrizzleError> {
-        Ok(matches!(self.value(offset)?, OwnedSQLiteValue::Null))
+        Ok(matches!(self.value(offset)?, SQLiteValue::Null))
     }
 }
 
@@ -137,7 +131,7 @@ impl TryFrom<&rusqlite::Row<'_>> for SQLiteRow {
     fn try_from(row: &rusqlite::Row<'_>) -> Result<Self, DrizzleError> {
         let names = row.as_ref().column_names();
         let values = (0..names.len())
-            .map(|index| Ok(row.get_ref(index)?.into()))
+            .map(|index| Ok(SQLiteValue::from(row.get_ref(index)?).into_owned()))
             .collect::<Result<_, DrizzleError>>()?;
         Ok(Self::new(
             names.into_iter().map(String::from).collect(),
@@ -153,11 +147,11 @@ macro_rules! row_values {
         (0..$row.column_count())
             .map(|index| {
                 Ok(match $row.get_value(index)? {
-                    $driver::Value::Integer(value) => OwnedSQLiteValue::Integer(value),
-                    $driver::Value::Real(value) => OwnedSQLiteValue::Real(value),
-                    $driver::Value::Text(value) => OwnedSQLiteValue::Text(value),
-                    $driver::Value::Blob(value) => OwnedSQLiteValue::Blob(value.into()),
-                    $driver::Value::Null => OwnedSQLiteValue::Null,
+                    $driver::Value::Integer(value) => SQLiteValue::Integer(value),
+                    $driver::Value::Real(value) => SQLiteValue::Real(value),
+                    $driver::Value::Text(value) => SQLiteValue::Text(value.into()),
+                    $driver::Value::Blob(value) => SQLiteValue::Blob(value.into()),
+                    $driver::Value::Null => SQLiteValue::Null,
                 })
             })
             .collect::<Result<Vec<_>, DrizzleError>>()
@@ -192,11 +186,11 @@ mod tests {
 
     fn row() -> SQLiteRow {
         SQLiteRow::from(vec![
-            OwnedSQLiteValue::Integer(1),
-            OwnedSQLiteValue::Text("Ada".into()),
-            OwnedSQLiteValue::Null,
-            OwnedSQLiteValue::Blob(vec![1, 2].into()),
-            OwnedSQLiteValue::Real(1e17),
+            SQLiteValue::Integer(1),
+            SQLiteValue::Text("Ada".into()),
+            SQLiteValue::Null,
+            SQLiteValue::from(vec![1, 2]),
+            SQLiteValue::Real(1e17),
         ])
     }
 
@@ -220,10 +214,7 @@ mod tests {
         let columns = Arc::from(["id".to_string(), "name".to_string()]);
         let row = SQLiteRow::new(
             columns,
-            vec![
-                OwnedSQLiteValue::Integer(1),
-                OwnedSQLiteValue::Text("Ada".into()),
-            ],
+            vec![SQLiteValue::Integer(1), SQLiteValue::Text("Ada".into())],
         );
         assert_eq!(row.get_column_by_name::<String>("name").unwrap(), "Ada");
         assert!(row.get_column_by_name::<String>("email").is_err());

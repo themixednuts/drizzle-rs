@@ -270,17 +270,16 @@ fn normalize(statement: drizzle_seed::MySQLSeedStatement) -> Statement {
         params: params
             .into_iter()
             .map(|param| match param {
-                drizzle::mysql::values::OwnedMySQLValue::Int(value) => {
+                drizzle::mysql::values::MySQLValue::Int(value) => Param::Integer(i128::from(value)),
+                drizzle::mysql::values::MySQLValue::UInt(value) => {
                     Param::Integer(i128::from(value))
                 }
-                drizzle::mysql::values::OwnedMySQLValue::UInt(value) => {
-                    Param::Integer(i128::from(value))
-                }
-                drizzle::mysql::values::OwnedMySQLValue::Bytes(value) => String::from_utf8(value)
-                    .map_or_else(
+                drizzle::mysql::values::MySQLValue::Bytes(value) => {
+                    String::from_utf8(value.into_owned()).map_or_else(
                         |error| Param::Other(format!("Bytes({:?})", error.into_bytes())),
                         Param::Text,
-                    ),
+                    )
+                }
                 other => Param::Other(format!("{other:?}")),
             })
             .collect(),
@@ -291,7 +290,7 @@ crate::common::seed::seed_contract_tests!(MySQLSeedContract);
 
 #[test]
 fn mysql_seed_uses_native_rendering_and_values() {
-    use drizzle::mysql::values::OwnedMySQLValue;
+    use drizzle::mysql::values::MySQLValue;
 
     let schema = MySQLSpecificSchema::new();
     let statements = SeedConfig::mysql(&schema)
@@ -311,13 +310,17 @@ fn mysql_seed_uses_native_rendering_and_values() {
     assert!(
         params
             .iter()
-            .any(|param| matches!(param, OwnedMySQLValue::UInt(_)))
+            .any(|param| matches!(param, MySQLValue::UInt(_)))
     );
 
     let enum_values = params
         .iter()
         .filter_map(|param| match param {
-            OwnedMySQLValue::Bytes(value) if value == b"Member" || value == b"Admin" => Some(value),
+            MySQLValue::Bytes(value)
+                if [b"Member" as &[u8], b"Admin"].contains(&value.as_ref()) =>
+            {
+                Some(value)
+            }
             _ => None,
         })
         .count();
@@ -326,7 +329,7 @@ fn mysql_seed_uses_native_rendering_and_values() {
     let set_values = params
         .iter()
         .filter_map(|param| match param {
-            OwnedMySQLValue::Bytes(value) => std::str::from_utf8(value).ok(),
+            MySQLValue::Bytes(value) => std::str::from_utf8(value).ok(),
             _ => None,
         })
         .filter(|value| {
@@ -342,7 +345,7 @@ fn mysql_seed_uses_native_rendering_and_values() {
     let years = params
         .iter()
         .filter_map(|param| match param {
-            OwnedMySQLValue::UInt(2024) => Some(2024),
+            MySQLValue::UInt(2024) => Some(2024),
             _ => None,
         })
         .count();
@@ -351,7 +354,7 @@ fn mysql_seed_uses_native_rendering_and_values() {
 
 #[test]
 fn mysql_seed_binds_temporal_fsp_columns_as_native_values() {
-    use drizzle::mysql::values::OwnedMySQLValue;
+    use drizzle::mysql::values::MySQLValue;
 
     let schema = MySQLTemporalSchema::new();
     let params = SeedConfig::mysql(&schema)
@@ -366,14 +369,14 @@ fn mysql_seed_binds_temporal_fsp_columns_as_native_values() {
     assert_eq!(
         params
             .iter()
-            .filter(|param| matches!(param, OwnedMySQLValue::Date { .. }))
+            .filter(|param| matches!(param, MySQLValue::Date { .. }))
             .count(),
         6
     );
     assert_eq!(
         params
             .iter()
-            .filter(|param| matches!(param, OwnedMySQLValue::Time { .. }))
+            .filter(|param| matches!(param, MySQLValue::Time { .. }))
             .count(),
         2
     );
@@ -575,7 +578,7 @@ fn runtime_specific_schema() -> drizzle_seed::schema::Schema {
 #[test]
 fn mysql_runtime_schema_and_names_match_the_macro_schema() {
     let schema = MySQLSpecificSchema::new();
-    let typed: Vec<(String, Vec<drizzle::mysql::values::OwnedMySQLValue>)> =
+    let typed: Vec<(String, Vec<drizzle::mysql::values::MySQLValue<'static>>)> =
         SeedConfig::mysql(&schema)
             .seed(6)
             .count(&schema.specific, 12)
@@ -585,7 +588,7 @@ fn mysql_runtime_schema_and_names_match_the_macro_schema() {
             .collect();
 
     let runtime = runtime_specific_schema();
-    let named: Vec<(String, Vec<drizzle::mysql::values::OwnedMySQLValue>)> =
+    let named: Vec<(String, Vec<drizzle::mysql::values::MySQLValue<'static>>)> =
         SeedConfig::mysql(&runtime)
             .seed(6)
             .count_by_name("seed_specific", 12)

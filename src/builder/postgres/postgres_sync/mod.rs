@@ -1700,7 +1700,7 @@ crate::builder::relational::relational_finders! {
 }
 
 #[cfg(feature = "query")]
-impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, Client, T, Rels, Cols> {
+impl<T, Rels, Cols> common::DrizzlePreparedQuery<'_, Client, T, Rels, Cols> {
     /// Runs the prepared relational query with `params` bound and returns
     /// every root row with its loaded relations.
     ///
@@ -1708,10 +1708,10 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, Client, T, Rels, Cols> 
     ///
     /// Returns an error when a placeholder is missing or unknown, when the
     /// query fails, or when a row cannot be decoded.
-    pub fn find_many<const N: usize>(
-        &self,
+    pub fn find_many<'b, const N: usize>(
+        &'b self,
         client: &mut Client,
-        params: [drizzle_core::param::ParamBind<'a, PostgresValue<'a>>; N],
+        params: [drizzle_core::param::ParamBind<'b, PostgresValue<'b>>; N],
     ) -> drizzle_core::error::Result<Vec<Loaded<T, Rels, Cols>>>
     where
         T: drizzle_core::query::QueryTable,
@@ -1719,8 +1719,7 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, Client, T, Rels, Cols> 
         Rels: drizzle_core::query::BuildRow<Cols::Model>,
         Rels::Store: drizzle_core::query::DeserializeStore,
     {
-        let (sql, bound_params) = self.inner.bind(params)?;
-        let params: SmallVec<[PostgresValue<'a>; 8]> = bound_params.collect();
+        let (sql, params) = self.inner.bind(params)?;
         let param_refs: SmallVec<[&PostgresValue<'_>; 8]> = params.iter().collect();
         let rows = prepared::query_uncached(client, sql, &param_refs)?;
         rows.iter().map(Cols::decode::<Rels>).collect()
@@ -1736,10 +1735,10 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, Client, T, Rels, Cols> 
     ///
     /// Returns an error when a placeholder is missing or unknown, when the
     /// query fails, or when a row cannot be decoded.
-    pub fn find_first<const N: usize>(
-        &self,
+    pub fn find_first<'b, const N: usize>(
+        &'b self,
         client: &mut Client,
-        params: [drizzle_core::param::ParamBind<'a, PostgresValue<'a>>; N],
+        params: [drizzle_core::param::ParamBind<'b, PostgresValue<'b>>; N],
     ) -> drizzle_core::error::Result<Option<Loaded<T, Rels, Cols>>>
     where
         T: drizzle_core::query::QueryTable,

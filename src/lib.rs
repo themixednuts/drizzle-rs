@@ -475,7 +475,7 @@ pub mod core {
 
     /// Prepared statement types.
     #[doc(inline)]
-    pub use drizzle_core::prepared::{OwnedPreparedStatement, PreparedStatement};
+    pub use drizzle_core::prepared::PreparedStatement;
 
     /// SQL type markers used by expressions.
     #[doc(inline)]
@@ -647,13 +647,13 @@ pub mod sqlite {
     /// `SQLite` prelude for schema declarations.
     pub mod prelude {
         // Core types and traits
+        pub use crate::core::PreparedStatement;
         pub use crate::core::ToSQL;
         pub use crate::core::{Joinable, Relation, SchemaHasTable};
         pub use crate::core::{
             OrderBy, Param, ParamBind, ParamSet, Placeholder, SQL, SQLChunk, Token,
             TypedPlaceholder, asc, desc,
         };
-        pub use crate::core::{OwnedPreparedStatement, PreparedStatement};
         pub use drizzle_core::tag;
         pub use drizzle_core::traits::*;
         // SQLite macros
@@ -666,7 +666,7 @@ pub mod sqlite {
         pub use drizzle_sqlite::common::SQLiteSchemaType;
         pub use drizzle_sqlite::traits::{DrizzleSQLiteColumn, SQLiteColumn, SQLiteTable};
         pub use drizzle_sqlite::values::{
-            OwnedSQLiteValue, SQLiteInsertValue, SQLiteUpdateValue, SQLiteValue, SQLiteValueRef,
+            SQLiteInsertValue, SQLiteUpdateValue, SQLiteValue, SQLiteValueRef,
         };
     }
 }
@@ -773,13 +773,13 @@ pub mod postgres {
     /// `PostgreSQL` prelude for schema declarations.
     pub mod prelude {
         // Core types and traits
+        pub use crate::core::PreparedStatement;
         pub use crate::core::ToSQL;
         pub use crate::core::{Joinable, Relation, SchemaHasTable};
         pub use crate::core::{
             OrderBy, Param, ParamBind, ParamSet, Placeholder, SQL, SQLChunk, Token,
             TypedPlaceholder, asc, desc,
         };
-        pub use crate::core::{OwnedPreparedStatement, PreparedStatement};
         pub use drizzle_core::tag;
         pub use drizzle_core::traits::*;
         // PostgreSQL macros
@@ -792,7 +792,7 @@ pub mod postgres {
         pub use drizzle_postgres::common::PostgresSchemaType;
         pub use drizzle_postgres::traits::{DrizzlePostgresColumn, PostgresColumn, PostgresTable};
         pub use drizzle_postgres::values::{
-            OwnedPostgresValue, PostgresInsertValue, PostgresUpdateValue, PostgresValue,
+            PostgresInsertValue, PostgresUpdateValue, PostgresValue,
         };
         pub use drizzle_postgres::{AccessMode, IsolationLevel, SnapshotId, TransactionConfig};
     }
@@ -820,7 +820,7 @@ pub mod postgres {
 /// ```
 /// use drizzle::ddl::mysql::{MySQLType, MySQLTypeCategory};
 /// use drizzle::mysql::{
-///     MySQLDialect, MySQLMutationResult, MySQLValue, OwnedMySQLValue, TransactionConfig,
+///     MySQLDialect, MySQLMutationResult, MySQLValue, TransactionConfig,
 /// };
 /// ```
 ///
@@ -837,7 +837,7 @@ pub mod mysql {
         MySQLEnum, MySQLFromRow, MySQLIndex, MySQLSchema, MySQLTable, MySQLView,
     };
     #[doc(inline)]
-    pub use drizzle_mysql::values::{MySQLValue, OwnedMySQLValue};
+    pub use drizzle_mysql::values::MySQLValue;
     #[doc(inline)]
     pub use drizzle_mysql::{
         AccessMode, IndexKeyPart, IndexOrder, IsolationLevel, MySQLDialect, MySQLMutationResult,
@@ -877,13 +877,13 @@ pub mod mysql {
     /// `MySQL` prelude for schema declarations.
     pub mod prelude {
         // Core types and traits
+        pub use crate::core::PreparedStatement;
         pub use crate::core::ToSQL;
         pub use crate::core::{Joinable, Relation, SchemaHasTable};
         pub use crate::core::{
             OrderBy, Param, ParamBind, ParamSet, Placeholder, SQL, SQLChunk, Token,
             TypedPlaceholder,
         };
-        pub use crate::core::{OwnedPreparedStatement, PreparedStatement};
         pub use drizzle_core::tag;
         pub use drizzle_core::traits::*;
         pub use drizzle_mysql::helpers::{MySQLIndexHintExt, asc, desc, output_alias};
@@ -899,9 +899,7 @@ pub mod mysql {
         pub use drizzle_mysql::traits::{
             DrizzleMySQLColumn, MySQLColumn, MySQLEnum, MySQLIndexColumn, MySQLTable,
         };
-        pub use drizzle_mysql::values::{
-            MySQLInsertValue, MySQLUpdateValue, MySQLValue, OwnedMySQLValue,
-        };
+        pub use drizzle_mysql::values::{MySQLInsertValue, MySQLUpdateValue, MySQLValue};
         pub use drizzle_mysql::{AccessMode, IsolationLevel, TransactionConfig};
         pub use drizzle_mysql::{
             IndexKeyPart, IndexOrder, MySQLIndexAlgorithm, MySQLIndexLock, MySQLIndexMethod,

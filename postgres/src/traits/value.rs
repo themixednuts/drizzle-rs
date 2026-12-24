@@ -2,7 +2,7 @@
 //! and driver-neutral row access ([`DrizzleRowByIndex`], [`DrizzleRowByName`]).
 
 use crate::prelude::*;
-use crate::values::{OwnedPostgresValue, PostgresValue};
+use crate::values::PostgresValue;
 use drizzle_core::conv::checked_float_to_int;
 use drizzle_core::error::DrizzleError;
 
@@ -2660,20 +2660,7 @@ impl FromPostgresValue for Vec<PostgresValue<'_>> {
     impl_from_postgres_value_errors!("ARRAY");
 
     fn from_postgres_array(value: Vec<PostgresValue<'_>>) -> Result<Self, DrizzleError> {
-        let values = value
-            .into_iter()
-            .map(OwnedPostgresValue::from)
-            .map(PostgresValue::from)
-            .collect();
-        Ok(values)
-    }
-}
-
-impl FromPostgresValue for Vec<OwnedPostgresValue> {
-    impl_from_postgres_value_errors!("ARRAY");
-
-    fn from_postgres_array(value: Vec<PostgresValue<'_>>) -> Result<Self, DrizzleError> {
-        Ok(value.into_iter().map(OwnedPostgresValue::from).collect())
+        Ok(value.into_iter().map(PostgresValue::into_owned).collect())
     }
 }
 

@@ -18,7 +18,7 @@ use drizzle_core::error::DrizzleError;
 pub use table::*;
 pub use value::*;
 
-use crate::values::{OwnedPostgresValue, PostgresValue};
+use crate::values::PostgresValue;
 
 /// Object-safe view of a Rust enum stored as a `PostgreSQL` enum value.
 ///
@@ -145,7 +145,7 @@ pub trait DrizzlePostgresColumn: Sized {
     /// The default implementation owns the borrowed result of [`encode`](Self::encode).
     /// Override this for wrappers that can move an internal string or byte buffer
     /// directly into the SQL parameter.
-    fn encode_owned(self) -> OwnedPostgresValue {
+    fn encode_owned(self) -> PostgresValue<'static> {
         self.encode().into_owned()
     }
 }
@@ -155,7 +155,7 @@ where
     T: DrizzlePostgresColumn,
 {
     fn from(value: T) -> Self {
-        value.encode_owned().into()
+        value.encode_owned()
     }
 }
 
@@ -205,7 +205,7 @@ pub trait DrizzlePostgresColumn: Sized {
     /// The default implementation owns the borrowed result of [`encode`](Self::encode).
     /// Override this for wrappers that can move an internal string or byte buffer
     /// directly into the SQL parameter.
-    fn encode_owned(self) -> OwnedPostgresValue {
+    fn encode_owned(self) -> PostgresValue<'static> {
         self.encode().into_owned()
     }
 }

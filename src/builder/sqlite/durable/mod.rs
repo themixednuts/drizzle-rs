@@ -765,7 +765,7 @@ crate::builder::relational::relational_finders! {
 }
 
 #[cfg(feature = "query")]
-impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, DurableStorage, T, Rels, Cols> {
+impl<T, Rels, Cols> common::DrizzlePreparedQuery<'_, DurableStorage, T, Rels, Cols> {
     /// Runs the prepared relational query with `params` bound and returns
     /// every root row with its loaded relations.
     ///
@@ -773,10 +773,10 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, DurableStorage, T, Rels
     ///
     /// Returns an error when a placeholder is missing or unknown, when the
     /// query fails, or when a row cannot be decoded.
-    pub fn find_many<const N: usize>(
-        &self,
+    pub fn find_many<'b, const N: usize>(
+        &'b self,
         conn: &DurableStorage,
-        params: [drizzle_core::param::ParamBind<'a, SQLiteValue<'a>>; N],
+        params: [drizzle_core::param::ParamBind<'b, SQLiteValue<'b>>; N],
     ) -> drizzle_core::error::Result<Vec<Loaded<T, Rels, Cols>>>
     where
         T: drizzle_core::query::QueryTable,
@@ -785,7 +785,6 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, DurableStorage, T, Rels
         Rels::Store: drizzle_core::query::DeserializeStore,
     {
         let (sql, bound) = self.inner.bind(params)?;
-        let bound: smallvec::SmallVec<[_; 8]> = bound.collect();
         let params: Vec<_> = bound.iter().collect();
         let rows = query_json_rows(conn.sql(), sql, &params)?;
         rows.into_iter().map(Cols::decode::<Rels>).collect()
@@ -801,10 +800,10 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, DurableStorage, T, Rels
     ///
     /// Returns an error when a placeholder is missing or unknown, when the
     /// query fails, or when a row cannot be decoded.
-    pub fn find_first<const N: usize>(
-        &self,
+    pub fn find_first<'b, const N: usize>(
+        &'b self,
         conn: &DurableStorage,
-        params: [drizzle_core::param::ParamBind<'a, SQLiteValue<'a>>; N],
+        params: [drizzle_core::param::ParamBind<'b, SQLiteValue<'b>>; N],
     ) -> drizzle_core::error::Result<Option<Loaded<T, Rels, Cols>>>
     where
         T: drizzle_core::query::QueryTable,

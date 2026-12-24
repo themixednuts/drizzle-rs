@@ -1,26 +1,24 @@
-//! `MySQL` values: [`MySQLValue`] (bound parameters and decoded cells), its
-//! owned form, and the insert and update field types used by generated
-//! models.
+//! `MySQL` values: [`MySQLValue`] (bound parameters and decoded cells), and
+//! the insert and update field types used by generated models.
 
 mod conversions;
 mod insert;
 #[cfg(feature = "serde")]
 mod json;
-mod owned;
 mod update;
 
 pub use insert::{MySQLInsertValue, ValueWrapper};
-pub use owned::OwnedMySQLValue;
 pub use update::MySQLUpdateValue;
 
 use crate::prelude::*;
-use drizzle_core::{Dialect, MySQLDialect, SQL, SQLParam, ToSQL};
+use drizzle_core::{BorrowedParam, Dialect, MySQLDialect, SQL, SQLParam, ToSQL};
 
 /// A value in one of `MySQL`'s wire categories, possibly borrowing its bytes.
 ///
 /// Used for bound parameters and for cells read from a row. The variants
 /// mirror the values of the `mysql` and `mysql_async` clients, so this crate
-/// does not depend on either. See [`OwnedMySQLValue`] for an owned form.
+/// does not depend on either. To keep a value longer, turn it into a
+/// `MySQLValue<'static>` with [`into_owned`](Self::into_owned).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum MySQLValue<'a> {
     /// SQL `NULL`.
@@ -87,16 +85,25 @@ impl MySQLValue<'_> {
         }
     }
 
-    /// Returns a borrowed view of this value.
+    /// Returns a view of this value that borrows its bytes.
     #[must_use]
     pub fn as_ref(&self) -> MySQLValue<'_> {
         match self {
+            Self::Bytes(value) => MySQLValue::Bytes(Cow::Borrowed(value)),
+            other => other.clone(),
+        }
+    }
+
+    /// Copies any borrowed bytes, so the value can outlive `'a`.
+    #[must_use]
+    pub fn into_owned(self) -> MySQLValue<'static> {
+        match self {
             Self::Null => MySQLValue::Null,
-            Self::Bytes(value) => MySQLValue::Bytes(Cow::Borrowed(value.as_ref())),
-            Self::Int(value) => MySQLValue::Int(*value),
-            Self::UInt(value) => MySQLValue::UInt(*value),
-            Self::Float(value) => MySQLValue::Float(*value),
-            Self::Double(value) => MySQLValue::Double(*value),
+            Self::Bytes(value) => MySQLValue::Bytes(Cow::Owned(value.into_owned())),
+            Self::Int(value) => MySQLValue::Int(value),
+            Self::UInt(value) => MySQLValue::UInt(value),
+            Self::Float(value) => MySQLValue::Float(value),
+            Self::Double(value) => MySQLValue::Double(value),
             Self::Date {
                 year,
                 month,
@@ -106,13 +113,13 @@ impl MySQLValue<'_> {
                 second,
                 microseconds,
             } => MySQLValue::Date {
-                year: *year,
-                month: *month,
-                day: *day,
-                hour: *hour,
-                minute: *minute,
-                second: *second,
-                microseconds: *microseconds,
+                year,
+                month,
+                day,
+                hour,
+                minute,
+                second,
+                microseconds,
             },
             Self::Time {
                 negative,
@@ -122,20 +129,14 @@ impl MySQLValue<'_> {
                 seconds,
                 microseconds,
             } => MySQLValue::Time {
-                negative: *negative,
-                days: *days,
-                hours: *hours,
-                minutes: *minutes,
-                seconds: *seconds,
-                microseconds: *microseconds,
+                negative,
+                days,
+                hours,
+                minutes,
+                seconds,
+                microseconds,
             },
         }
-    }
-
-    /// Converts this value into an owned representation.
-    #[must_use]
-    pub fn into_owned(self) -> OwnedMySQLValue {
-        self.into()
     }
 }
 
@@ -223,6 +224,18 @@ impl SQLParam for MySQLValue<'_> {
     }
 }
 
+impl BorrowedParam for MySQLValue<'_> {
+    type At<'b> = MySQLValue<'b>;
+
+    fn lend(&self) -> MySQLValue<'_> {
+        self.as_ref()
+    }
+
+    fn detach<'b>(self) -> MySQLValue<'b> {
+        self.into_owned()
+    }
+}
+
 impl<'a> ToSQL<'a, Self> for MySQLValue<'a> {
     fn to_sql(&self) -> SQL<'a, Self> {
         SQL::param(self.clone())
@@ -240,7 +253,7 @@ where
     T: crate::traits::DrizzleMySQLColumn,
 {
     fn from(value: T) -> Self {
-        value.encode_owned().into()
+        value.encode_owned()
     }
 }
 
@@ -254,7 +267,7 @@ mod tests {
         assert_eq!(value.as_bytes(), Some(b"hello".as_slice()));
         assert_eq!(
             value.into_owned(),
-            OwnedMySQLValue::Bytes(b"hello".to_vec())
+            MySQLValue::Bytes(Cow::Owned(b"hello".to_vec()))
         );
     }
 
@@ -268,23 +281,6 @@ mod tests {
     fn optional_values_encode_none_as_sql_null() {
         assert_eq!(MySQLValue::from(Option::<u32>::None), MySQLValue::Null);
         assert_eq!(MySQLValue::from(Some(7_u32)), MySQLValue::UInt(7));
-    }
-
-    #[test]
-    fn owned_values_accept_literals_and_optional_model_fields() {
-        assert_eq!(OwnedMySQLValue::from(-7_i32), OwnedMySQLValue::Int(-7));
-        assert_eq!(
-            OwnedMySQLValue::from("hello"),
-            OwnedMySQLValue::Bytes(b"hello".to_vec())
-        );
-        assert_eq!(
-            OwnedMySQLValue::from(Some(u64::MAX)),
-            OwnedMySQLValue::UInt(u64::MAX)
-        );
-        assert_eq!(
-            OwnedMySQLValue::from(Option::<String>::None),
-            OwnedMySQLValue::Null
-        );
     }
 
     #[cfg(feature = "chrono")]

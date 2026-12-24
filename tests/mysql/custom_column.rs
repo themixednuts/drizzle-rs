@@ -44,8 +44,8 @@ impl DrizzleMySQLColumn for U32Be {
         MySQLValue::Bytes(Cow::Owned(self.0.to_be_bytes().to_vec()))
     }
 
-    fn encode_owned(self) -> OwnedMySQLValue {
-        OwnedMySQLValue::Bytes(self.0.to_be_bytes().to_vec())
+    fn encode_owned(self) -> MySQLValue<'static> {
+        MySQLValue::from(self.0.to_be_bytes().to_vec())
     }
 }
 

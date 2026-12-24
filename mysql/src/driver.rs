@@ -9,11 +9,7 @@
 
 #[cfg(feature = "query")]
 use crate::traits::MySQLJsonStorage;
-use crate::{
-    prelude::*,
-    traits::DrizzleMySQLColumn,
-    values::{MySQLValue, OwnedMySQLValue},
-};
+use crate::{prelude::*, traits::DrizzleMySQLColumn, values::MySQLValue};
 use drizzle_core::{FromDrizzleRow, error::DrizzleError};
 
 #[cfg(not(feature = "std"))]
@@ -21,8 +17,8 @@ use alloc::format;
 
 /// A driver row whose cells can be read as [`MySQLValue`]s.
 ///
-/// Implemented for `[OwnedMySQLValue]`, `Vec<OwnedMySQLValue>`,
-/// `[MySQLValue]`, and (with `mysql-common`) `mysql_common::Row`.
+/// Implemented for `[MySQLValue]`, `Vec<MySQLValue>` and, with
+/// `mysql-common`, `mysql_common::Row`.
 /// Implementations must return `Ok(None)` for a missing or already consumed
 /// cell, and must not panic on a bad offset or conversion.
 pub trait MySQLRowAccess {
@@ -51,12 +47,12 @@ pub trait MySQLRowAccess {
 /// ```
 /// use drizzle_core::FromDrizzleRow;
 /// use drizzle_mysql::MySQLRow;
-/// use drizzle_mysql::values::OwnedMySQLValue;
+/// use drizzle_mysql::values::MySQLValue;
 ///
 /// let cells = vec![
-///     OwnedMySQLValue::Int(7),
-///     OwnedMySQLValue::Bytes(b"Alice".to_vec()),
-///     OwnedMySQLValue::Null,
+///     MySQLValue::Int(7),
+///     MySQLValue::from(b"Alice".to_vec()),
+///     MySQLValue::Null,
 /// ];
 /// let row = MySQLRow::new(&cells);
 ///
@@ -117,13 +113,7 @@ impl<'row, R: MySQLRowAccess + ?Sized> MySQLRow<'row, R> {
     }
 }
 
-impl MySQLRowAccess for [OwnedMySQLValue] {
-    fn value_at(&self, offset: usize) -> Result<Option<MySQLValue<'_>>, DrizzleError> {
-        Ok(self.get(offset).map(MySQLValue::from))
-    }
-}
-
-impl MySQLRowAccess for Vec<OwnedMySQLValue> {
+impl MySQLRowAccess for Vec<MySQLValue<'_>> {
     fn value_at(&self, offset: usize) -> Result<Option<MySQLValue<'_>>, DrizzleError> {
         self.as_slice().value_at(offset)
     }
@@ -227,45 +217,45 @@ pub fn decode_projected<T: DrizzleMySQLColumn>(
 pub fn projected_value(
     projected: &serde_json::Value,
     storage: MySQLJsonStorage,
-) -> Result<OwnedMySQLValue, DrizzleError> {
+) -> Result<MySQLValue<'static>, DrizzleError> {
     match storage {
         MySQLJsonStorage::Signed => projected
             .as_i64()
-            .map(OwnedMySQLValue::Int)
+            .map(MySQLValue::Int)
             .ok_or_else(|| projected_error("signed integer")),
         MySQLJsonStorage::Unsigned => projected
             .as_u64()
-            .map(OwnedMySQLValue::UInt)
+            .map(MySQLValue::UInt)
             .ok_or_else(|| projected_error("unsigned integer")),
         MySQLJsonStorage::Double => projected
             .as_f64()
-            .map(OwnedMySQLValue::Double)
+            .map(MySQLValue::Double)
             .ok_or_else(|| projected_error("number")),
         MySQLJsonStorage::Boolean => projected
             .as_bool()
             .map(i64::from)
             .or_else(|| projected.as_i64().filter(|value| matches!(value, 0 | 1)))
-            .map(OwnedMySQLValue::Int)
+            .map(MySQLValue::Int)
             .ok_or_else(|| projected_error("boolean")),
         MySQLJsonStorage::Text => projected
             .as_str()
-            .map(|value| OwnedMySQLValue::Bytes(value.as_bytes().to_vec()))
+            .map(|value| MySQLValue::from(value.to_owned()))
             .ok_or_else(|| projected_error("string")),
         MySQLJsonStorage::SignedText => projected_text(projected)?
             .parse()
-            .map(OwnedMySQLValue::Int)
+            .map(MySQLValue::Int)
             .map_err(|_| projected_error("signed integer string")),
         MySQLJsonStorage::UnsignedText => projected_text(projected)?
             .parse()
-            .map(OwnedMySQLValue::UInt)
+            .map(MySQLValue::UInt)
             .map_err(|_| projected_error("unsigned integer string")),
         MySQLJsonStorage::FloatText => projected_text(projected)?
             .parse()
-            .map(OwnedMySQLValue::Float)
+            .map(MySQLValue::Float)
             .map_err(|_| projected_error("float string")),
-        MySQLJsonStorage::Binary => projected_binary(projected).map(OwnedMySQLValue::Bytes),
+        MySQLJsonStorage::Binary => projected_binary(projected).map(MySQLValue::from),
         MySQLJsonStorage::Json => serde_json::to_vec(projected)
-            .map(OwnedMySQLValue::Bytes)
+            .map(MySQLValue::from)
             .map_err(Into::into),
         MySQLJsonStorage::Date => projected_date(projected_text(projected)?),
         MySQLJsonStorage::Time => projected_time(projected_text(projected)?),
@@ -279,7 +269,7 @@ fn projected_text(projected: &serde_json::Value) -> Result<&str, DrizzleError> {
 }
 
 #[cfg(feature = "query")]
-fn projected_date(value: &str) -> Result<OwnedMySQLValue, DrizzleError> {
+fn projected_date(value: &str) -> Result<MySQLValue<'static>, DrizzleError> {
     let mut parts = value.split('-');
     let year = parse_projected_part(parts.next(), "date")?;
     let month = parse_projected_part(parts.next(), "date")?;
@@ -287,7 +277,7 @@ fn projected_date(value: &str) -> Result<OwnedMySQLValue, DrizzleError> {
     if parts.next().is_some() {
         return Err(projected_error("date string"));
     }
-    Ok(OwnedMySQLValue::Date {
+    Ok(MySQLValue::Date {
         year,
         month,
         day,
@@ -299,11 +289,11 @@ fn projected_date(value: &str) -> Result<OwnedMySQLValue, DrizzleError> {
 }
 
 #[cfg(feature = "query")]
-fn projected_datetime(value: &str) -> Result<OwnedMySQLValue, DrizzleError> {
+fn projected_datetime(value: &str) -> Result<MySQLValue<'static>, DrizzleError> {
     let (date, time) = value
         .split_once(' ')
         .ok_or_else(|| projected_error("datetime string"))?;
-    let OwnedMySQLValue::Date {
+    let MySQLValue::Date {
         year, month, day, ..
     } = projected_date(date)?
     else {
@@ -311,7 +301,7 @@ fn projected_datetime(value: &str) -> Result<OwnedMySQLValue, DrizzleError> {
     };
     let (hour, minute, second, microseconds) = projected_clock(time, "datetime")?;
     let hour = u8::try_from(hour).map_err(|_| projected_error("datetime string"))?;
-    Ok(OwnedMySQLValue::Date {
+    Ok(MySQLValue::Date {
         year,
         month,
         day,
@@ -323,12 +313,12 @@ fn projected_datetime(value: &str) -> Result<OwnedMySQLValue, DrizzleError> {
 }
 
 #[cfg(feature = "query")]
-fn projected_time(value: &str) -> Result<OwnedMySQLValue, DrizzleError> {
+fn projected_time(value: &str) -> Result<MySQLValue<'static>, DrizzleError> {
     let (negative, value) = value
         .strip_prefix('-')
         .map_or((false, value), |value| (true, value));
     let (hours, minutes, seconds, microseconds) = projected_clock(value, "time")?;
-    Ok(OwnedMySQLValue::Time {
+    Ok(MySQLValue::Time {
         negative,
         days: hours / 24,
         hours: u8::try_from(hours % 24).expect("hour remainder is below 24"),
@@ -1281,8 +1271,8 @@ impl From<MySQLValue<'_>> for mysql_common::Value {
 mod tests {
     use super::*;
 
-    fn decode<T: for<'row> FromDrizzleRow<MySQLRow<'row, [OwnedMySQLValue]>>>(
-        values: &[OwnedMySQLValue],
+    fn decode<'v, T: for<'row> FromDrizzleRow<MySQLRow<'row, [MySQLValue<'v>]>>>(
+        values: &[MySQLValue<'v>],
     ) -> Result<T, DrizzleError> {
         T::from_row(&MySQLRow::new(values))
     }
@@ -1290,9 +1280,9 @@ mod tests {
     #[test]
     fn signed_unsigned_null_and_offsets_decode_without_panics() {
         let values = [
-            OwnedMySQLValue::Int(-1),
-            OwnedMySQLValue::UInt(u64::MAX),
-            OwnedMySQLValue::Null,
+            MySQLValue::Int(-1),
+            MySQLValue::UInt(u64::MAX),
+            MySQLValue::Null,
         ];
         assert_eq!(
             decode::<(i64, u64, Option<i32>)>(&values).unwrap(),
@@ -1305,17 +1295,17 @@ mod tests {
 
     #[test]
     fn text_protocol_numbers_are_checked_for_overflow() {
-        let valid = [OwnedMySQLValue::Bytes(b"255".to_vec())];
+        let valid = [MySQLValue::from(b"255".to_vec())];
         assert_eq!(decode::<u8>(&valid).unwrap(), 255);
-        let overflow = [OwnedMySQLValue::Bytes(b"256".to_vec())];
+        let overflow = [MySQLValue::from(b"256".to_vec())];
         assert!(decode::<u8>(&overflow).is_err());
-        let negative = [OwnedMySQLValue::Bytes(b"-1".to_vec())];
+        let negative = [MySQLValue::from(b"-1".to_vec())];
         assert!(decode::<u64>(&negative).is_err());
     }
 
     #[test]
     fn invalid_utf8_is_a_conversion_error() {
-        let values = [OwnedMySQLValue::Bytes(vec![0xff])];
+        let values = [MySQLValue::from(vec![0xff])];
         assert!(decode::<String>(&values).is_err());
     }
 
@@ -1352,11 +1342,11 @@ mod tests {
                 MySQLJsonStorage::SignedText
             )
             .unwrap(),
-            OwnedMySQLValue::Int(-9_223_372_036_854_775_801)
+            MySQLValue::Int(-9_223_372_036_854_775_801)
         );
         assert_eq!(
             projected_value(&serde_json::json!("1.25"), MySQLJsonStorage::FloatText).unwrap(),
-            OwnedMySQLValue::Float(1.25)
+            MySQLValue::Float(1.25)
         );
         assert_eq!(
             projected_value(
@@ -1364,7 +1354,7 @@ mod tests {
                 MySQLJsonStorage::DateTime,
             )
             .unwrap(),
-            OwnedMySQLValue::Date {
+            MySQLValue::Date {
                 year: 2026,
                 month: 8,
                 day: 27,
@@ -1376,7 +1366,7 @@ mod tests {
         );
         assert_eq!(
             projected_value(&serde_json::json!("-49:02:03.4"), MySQLJsonStorage::Time).unwrap(),
-            OwnedMySQLValue::Time {
+            MySQLValue::Time {
                 negative: true,
                 days: 2,
                 hours: 1,
@@ -1395,7 +1385,7 @@ mod tests {
     ))]
     #[test]
     fn feature_forwarded_text_and_binary_types_decode_through_the_same_row_contract() {
-        let text = [OwnedMySQLValue::Bytes(b"drizzle".to_vec())];
+        let text = [MySQLValue::from(b"drizzle".to_vec())];
         assert_eq!(
             decode::<compact_str::CompactString>(&text).unwrap(),
             "drizzle"
@@ -1406,7 +1396,7 @@ mod tests {
         );
         assert!(decode::<arrayvec::ArrayString<3>>(&text).is_err());
 
-        let binary = [OwnedMySQLValue::Bytes(vec![1, 2, 3])];
+        let binary = [MySQLValue::from(vec![1, 2, 3])];
         assert_eq!(
             decode::<arrayvec::ArrayVec<u8, 3>>(&binary)
                 .unwrap()
@@ -1431,25 +1421,23 @@ mod tests {
     fn uuid_accepts_binary_and_text_forms_but_rejects_malformed_bytes() {
         let expected = uuid::Uuid::from_u128(0x12345678_90ab_cdef_1234_567890abcdef);
         assert_eq!(
-            decode::<uuid::Uuid>(&[OwnedMySQLValue::Bytes(expected.as_bytes().to_vec())]).unwrap(),
+            decode::<uuid::Uuid>(&[MySQLValue::from(expected.as_bytes().to_vec())]).unwrap(),
             expected
         );
         assert_eq!(
-            decode::<uuid::Uuid>(&[OwnedMySQLValue::Bytes(expected.to_string().into_bytes())])
-                .unwrap(),
+            decode::<uuid::Uuid>(&[MySQLValue::from(expected.to_string().into_bytes())]).unwrap(),
             expected
         );
-        assert!(decode::<uuid::Uuid>(&[OwnedMySQLValue::Bytes(vec![1, 2, 3])]).is_err());
+        assert!(decode::<uuid::Uuid>(&[MySQLValue::from(vec![1, 2, 3])]).is_err());
     }
 
     #[cfg(feature = "serde")]
     #[test]
     fn json_decode_reports_invalid_payloads() {
         let value =
-            decode::<serde_json::Value>(&[OwnedMySQLValue::Bytes(br#"{"ok":true}"#.to_vec())])
-                .unwrap();
+            decode::<serde_json::Value>(&[MySQLValue::from(br#"{"ok":true}"#.to_vec())]).unwrap();
         assert_eq!(value["ok"], true);
-        assert!(decode::<serde_json::Value>(&[OwnedMySQLValue::Bytes(b"{".to_vec())]).is_err());
+        assert!(decode::<serde_json::Value>(&[MySQLValue::from(b"{".to_vec())]).is_err());
     }
 
     #[cfg(feature = "chrono")]
@@ -1460,18 +1448,18 @@ mod tests {
             .and_hms_micro_opt(12, 34, 56, 789)
             .unwrap();
         assert_eq!(
-            decode::<chrono::NaiveDateTime>(&[OwnedMySQLValue::from(expected)]).unwrap(),
+            decode::<chrono::NaiveDateTime>(&[MySQLValue::from(expected)]).unwrap(),
             expected
         );
         assert_eq!(
-            decode::<chrono::NaiveDateTime>(&[OwnedMySQLValue::Bytes(
+            decode::<chrono::NaiveDateTime>(&[MySQLValue::from(
                 b"2026-08-26 12:34:56.000789".to_vec(),
             )])
             .unwrap(),
             expected
         );
         assert!(
-            decode::<chrono::NaiveDate>(&[OwnedMySQLValue::Date {
+            decode::<chrono::NaiveDate>(&[MySQLValue::Date {
                 year: 0,
                 month: 0,
                 day: 0,
@@ -1492,11 +1480,11 @@ mod tests {
             .with_hms_micro(12, 34, 56, 789)
             .unwrap();
         assert_eq!(
-            decode::<time::PrimitiveDateTime>(&[OwnedMySQLValue::from(expected)]).unwrap(),
+            decode::<time::PrimitiveDateTime>(&[MySQLValue::from(expected)]).unwrap(),
             expected
         );
         assert!(
-            decode::<time::Time>(&[OwnedMySQLValue::Time {
+            decode::<time::Time>(&[MySQLValue::Time {
                 negative: false,
                 days: 1,
                 hours: 0,
@@ -1513,16 +1501,16 @@ mod tests {
     fn jiff_round_trips_binary_dates_and_rejects_duration_as_clock_time() {
         let expected = jiff::civil::date(2026, 8, 26).at(12, 34, 56, 789_000);
         assert_eq!(
-            decode::<jiff::civil::DateTime>(&[OwnedMySQLValue::from(expected)]).unwrap(),
+            decode::<jiff::civil::DateTime>(&[MySQLValue::from(expected)]).unwrap(),
             expected
         );
         let instant: jiff::Timestamp = "2026-08-26T12:34:56.000789Z".parse().unwrap();
         assert_eq!(
-            decode::<jiff::Timestamp>(&[OwnedMySQLValue::from(instant)]).unwrap(),
+            decode::<jiff::Timestamp>(&[MySQLValue::from(instant)]).unwrap(),
             instant
         );
         assert!(
-            decode::<jiff::civil::Time>(&[OwnedMySQLValue::Time {
+            decode::<jiff::civil::Time>(&[MySQLValue::Time {
                 negative: false,
                 days: 1,
                 hours: 0,
@@ -1537,16 +1525,12 @@ mod tests {
     #[cfg(feature = "rust-decimal")]
     #[test]
     fn decimal_boundaries_fail_instead_of_truncating() {
-        let max = [OwnedMySQLValue::Bytes(
-            b"79228162514264337593543950335".to_vec(),
-        )];
+        let max = [MySQLValue::from(b"79228162514264337593543950335".to_vec())];
         assert_eq!(
             decode::<rust_decimal::Decimal>(&max).unwrap(),
             rust_decimal::Decimal::MAX
         );
-        let overflow = [OwnedMySQLValue::Bytes(
-            b"79228162514264337593543950336".to_vec(),
-        )];
+        let overflow = [MySQLValue::from(b"79228162514264337593543950336".to_vec())];
         assert!(decode::<rust_decimal::Decimal>(&overflow).is_err());
     }
 
@@ -1562,11 +1546,11 @@ mod tests {
 
     #[test]
     fn bit_metadata_preserves_binary_targets_and_enables_numeric_targets() {
-        struct PackedBitRow(OwnedMySQLValue);
+        struct PackedBitRow(MySQLValue<'static>);
 
         impl MySQLRowAccess for PackedBitRow {
             fn value_at(&self, offset: usize) -> Result<Option<MySQLValue<'_>>, DrizzleError> {
-                Ok((offset == 0).then(|| MySQLValue::from(&self.0)))
+                Ok((offset == 0).then(|| self.0.as_ref()))
             }
 
             fn is_bit_at(&self, offset: usize) -> bool {
@@ -1574,7 +1558,7 @@ mod tests {
             }
         }
 
-        let row = PackedBitRow(OwnedMySQLValue::Bytes(vec![0xa5]));
+        let row = PackedBitRow(MySQLValue::from(vec![0xa5]));
         let row = MySQLRow::new(&row);
         assert_eq!(u64::from_row(&row).unwrap(), 0xa5);
         assert!(bool::from_row(&row).unwrap());

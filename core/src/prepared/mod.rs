@@ -1,12 +1,9 @@
-mod owned;
-pub use owned::OwnedPreparedStatement;
-
 use crate::prelude::*;
 use crate::{
     error::DrizzleError,
     param::{Param, ParamBind},
     sql::{SQL, SQLChunk, SQLiteNamedParams},
-    traits::{SQLParam, ToSQL},
+    traits::{BorrowedParam, SQLParam, ToSQL},
 };
 use compact_str::CompactString;
 use core::fmt;
@@ -25,13 +22,18 @@ use smallvec::SmallVec;
 /// ```
 /// use drizzle_core::prepared::prepare_render;
 /// use drizzle_core::{ParamBind, Placeholder, SQL, ToSQL};
-/// # use drizzle_core::{Dialect, SQLParam, SQLiteDialect};
+/// # use drizzle_core::{BorrowedParam, Dialect, SQLParam, SQLiteDialect};
 /// # use std::borrow::Cow;
 /// # #[derive(Debug, Clone, PartialEq)]
 /// # struct Value(i64);
 /// # impl SQLParam for Value {
 /// #     const DIALECT: Dialect = Dialect::SQLite;
 /// #     type DialectMarker = SQLiteDialect;
+/// # }
+/// # impl BorrowedParam for Value {
+/// #     type At<'b> = Value;
+/// #     fn lend(&self) -> Value { self.clone() }
+/// #     fn detach<'b>(self) -> Self::At<'b> { self }
 /// # }
 /// # impl From<Value> for Cow<'_, Value> {
 /// #     fn from(value: Value) -> Self { Cow::Owned(value) }
@@ -45,7 +47,7 @@ use smallvec::SmallVec;
 ///
 /// let (text, values) = prepared.bind([ParamBind::new("id", Value(5))])?;
 /// assert_eq!(text, "SELECT * FROM users WHERE id = :id");
-/// assert_eq!(values.collect::<Vec<_>>(), [Value(5)]);
+/// assert_eq!(values.as_slice(), [Value(5)]);
 /// # Ok::<(), drizzle_core::error::DrizzleError>(())
 /// ```
 #[derive(Debug, Clone)]
@@ -58,16 +60,6 @@ pub struct PreparedStatement<'a, V: SQLParam> {
     pub sql: CompactString,
 }
 
-impl<V: SQLParam> From<OwnedPreparedStatement<V>> for PreparedStatement<'_, V> {
-    fn from(value: OwnedPreparedStatement<V>) -> Self {
-        Self {
-            text_segments: value.text_segments,
-            params: value.params.iter().map(|v| v.clone().into()).collect(),
-            sql: value.sql,
-        }
-    }
-}
-
 impl<V: SQLParam> core::fmt::Display for PreparedStatement<'_, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.sql())
@@ -75,32 +67,24 @@ impl<V: SQLParam> core::fmt::Display for PreparedStatement<'_, V> {
 }
 
 /// Matches `param_binds` to `params` and returns the values to send, in
-/// order. `embed` turns a value stored in the statement into one to send. See
-/// [`PreparedStatement::bind`] for the errors.
-pub(crate) fn bind_values_internal<'a, 'p, V, S: 'p, T, P>(
-    params: &'p [P],
-    param_binds: impl IntoIterator<Item = ParamBind<'a, T>>,
-    param_name_fn: impl Fn(&P) -> Option<&str>,
-    param_value_fn: impl Fn(&'p P) -> Option<&'p S>,
-    embed: impl Fn(&'p S) -> V,
-) -> crate::error::Result<SmallVec<[V; 8]>>
-where
-    V: SQLParam,
-    T: SQLParam + Into<V>,
-{
+/// order. See [`PreparedStatement::bind`] for the errors.
+fn bind_values<'b, V: BorrowedParam>(
+    params: &'b [Param<'_, V>],
+    param_binds: impl IntoIterator<Item = ParamBind<'b, V::At<'b>>>,
+) -> crate::error::Result<SmallVec<[V::At<'b>; 8]>> {
     #[cfg(feature = "profiling")]
-    crate::drizzle_profile_scope!("prepared", "bind_values_internal");
+    crate::drizzle_profile_scope!("prepared", "bind_values");
     let param_binds = param_binds.into_iter();
     let (binds_lower, binds_upper) = param_binds.size_hint();
 
     let mut expected_named = HashMap::<&str, usize>::new();
     let mut expected_positional = 0usize;
     for param in params {
-        if param_value_fn(param).is_some() {
+        if param.value.is_some() {
             continue;
         }
 
-        match param_name_fn(param) {
+        match param.placeholder.name {
             Some(name) if !name.is_empty() => {
                 *expected_named.entry(name).or_insert(0) += 1;
             }
@@ -108,15 +92,16 @@ where
         }
     }
 
-    let mut param_map = HashMap::<&str, V>::with_capacity(expected_named.len().max(binds_lower));
+    let mut param_map =
+        HashMap::<&str, V::At<'b>>::with_capacity(expected_named.len().max(binds_lower));
 
-    let mut positional_params: SmallVec<[V; 8]> =
+    let mut positional_params: SmallVec<[V::At<'b>; 8]> =
         SmallVec::with_capacity(binds_upper.unwrap_or(binds_lower));
 
     for bind in param_binds {
         if bind.name.is_empty() {
-            positional_params.push(bind.value.into());
-        } else if param_map.insert(bind.name, bind.value.into()).is_some() {
+            positional_params.push(bind.value);
+        } else if param_map.insert(bind.name, bind.value).is_some() {
             return Err(DrizzleError::ParameterError(
                 format!("Duplicate parameter binding: '{}'", bind.name).into(),
             ));
@@ -170,24 +155,24 @@ where
 
     let mut positional_iter = positional_params.into_iter();
 
-    let mut bound_params = SmallVec::<[V; 8]>::with_capacity(params.len());
+    let mut bound_params = SmallVec::<[V::At<'b>; 8]>::with_capacity(params.len());
     let mut sqlite_names = SQLiteNamedParams::default();
 
     for param in params {
         // SQLite renders a named parameter as `:name` and gives each distinct
         // name one slot, so only its first occurrence binds a value.
         if V::DIALECT == crate::dialect::Dialect::SQLite
-            && let Some(name) = param_name_fn(param)
+            && let Some(name) = param.placeholder.name
             && sqlite_names.is_repeat(name)
         {
             continue;
         }
 
         // For parameters, prioritize internal values first, then external bindings
-        if let Some(value) = param_value_fn(param) {
+        if let Some(value) = &param.value {
             // Use internal parameter value (from prepared statement)
-            bound_params.push(embed(value));
-        } else if let Some(name) = param_name_fn(param) {
+            bound_params.push(value.lend());
+        } else if let Some(name) = param.placeholder.name {
             // If no internal value, try external binding for named parameters
             if !name.is_empty() {
                 if let Some(value) = param_map.get(name) {
@@ -234,46 +219,42 @@ impl<'a, V: SQLParam> PreparedStatement<'a, V> {
     /// ([`ParamBind::positional`]) fill unnamed placeholders in order. For
     /// SQLite, a name used more than once is sent once.
     ///
+    /// The values live for this call only: those stored in the statement are
+    /// lent, not copied, and `param_binds` may borrow for less than `'a`.
+    ///
     /// # Errors
     ///
     /// Returns [`DrizzleError::ParameterError`] when a name is bound twice,
     /// a placeholder has no binding, or a binding matches no placeholder.
-    pub fn bind<T: SQLParam + Into<V>>(
-        &self,
-        param_binds: impl IntoIterator<Item = ParamBind<'a, T>>,
-    ) -> crate::error::Result<(&str, impl Iterator<Item = V>)> {
-        let bound_params = bind_values_internal(
-            &self.params,
-            param_binds,
-            |p| p.placeholder.name,
-            |p| p.value.as_deref(),
-            Clone::clone,
-        )?;
-
-        Ok((self.sql.as_str(), bound_params.into_iter()))
+    pub fn bind<'b>(
+        &'b self,
+        param_binds: impl IntoIterator<Item = ParamBind<'b, V::At<'b>>>,
+    ) -> crate::error::Result<(&'b str, SmallVec<[V::At<'b>; 8]>)>
+    where
+        V: BorrowedParam,
+    {
+        let values = bind_values(&self.params, param_binds)?;
+        Ok((self.sql.as_str(), values))
     }
 
-    /// Binds like [`bind`](Self::bind), with values that need to live only as
-    /// long as this call: `embed` lends each value stored in the statement.
-    ///
-    /// # Errors
-    ///
-    /// The same as [`bind`](Self::bind).
-    #[doc(hidden)]
-    pub fn bind_with<'b, W: SQLParam>(
-        &'b self,
-        param_binds: impl IntoIterator<Item = ParamBind<'b, W>>,
-        embed: impl Fn(&'b V) -> W,
-    ) -> crate::error::Result<(&'b str, SmallVec<[W; 8]>)> {
-        let bound_params = bind_values_internal(
-            &self.params,
-            param_binds,
-            |p| p.placeholder.name,
-            |p| p.value.as_deref(),
-            embed,
-        )?;
-
-        Ok((self.sql.as_str(), bound_params))
+    /// Copies the values the statement borrows, giving a statement valid for
+    /// any lifetime. As a `PreparedStatement<'static, _>` it can be stored,
+    /// for example in a cache.
+    #[must_use]
+    pub fn into_owned<'b>(self) -> PreparedStatement<'b, V::At<'b>>
+    where
+        V: BorrowedParam,
+    {
+        PreparedStatement {
+            text_segments: self.text_segments,
+            params: self
+                .params
+                .into_vec()
+                .into_iter()
+                .map(Param::into_owned)
+                .collect(),
+            sql: self.sql,
+        }
     }
 
     /// Returns the SQL text, with the dialect's placeholders.

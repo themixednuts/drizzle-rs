@@ -39,19 +39,19 @@ struct Named {
     id: i64,
 }
 
-fn row(columns: &[&str], values: Vec<OwnedSQLiteValue>) -> SQLiteRow {
+fn row(columns: &[&str], values: Vec<SQLiteValue<'static>>) -> SQLiteRow {
     let columns: Arc<[String]> = columns.iter().map(ToString::to_string).collect();
     SQLiteRow::new(columns, values)
 }
 
-fn item(id: i64) -> Vec<OwnedSQLiteValue> {
+fn item(id: i64) -> Vec<SQLiteValue<'static>> {
     vec![
         id.into(),
         "x".to_string().into(),
-        OwnedSQLiteValue::Integer(1),
+        SQLiteValue::Integer(1),
         "High".to_string().into(),
         vec![0_u8, 255].into(),
-        OwnedSQLiteValue::Null,
+        SQLiteValue::Null,
     ]
 }
 
@@ -69,7 +69,7 @@ fn model_decodes_by_position() {
 #[test]
 fn joined_models_share_column_names() {
     let columns: Vec<_> = [COLUMNS, COLUMNS].concat();
-    let missing = vec![OwnedSQLiteValue::Null; COLUMNS.len()];
+    let missing = vec![SQLiteValue::Null; COLUMNS.len()];
 
     let both = row(&columns, [item(1), item(2)].concat());
     let (left, right): (SelectItem, Option<SelectItem>) =
@@ -105,7 +105,7 @@ fn from_row_structs() {
 #[test]
 fn wrong_values_are_errors() {
     let mut values = item(1);
-    values[1] = OwnedSQLiteValue::Null;
+    values[1] = SQLiteValue::Null;
     assert!(SelectItem::try_from(&row(COLUMNS, values)).is_err());
     assert!(SelectItem::try_from(&row(&["id"], vec![1.into()])).is_err());
 }

@@ -634,7 +634,6 @@ fn generate_sqlite_uuid_decode(
                     ::std::format!("field '{}': {e}", #col_name)
                 )
             })?;
-        let value = value.as_value();
         <#base_type as drizzle::sqlite::traits::FromSQLiteValue>::from_sqlite_ref(value.as_ref())
             .map_err(|e| {
                 <__A::Error as drizzle::core::serde::de::Error>::custom(
@@ -732,7 +731,7 @@ fn generate_blob_decode(
                     ::std::format!("field '{}': {e}", #col_name)
                 )
             })?;
-        let drizzle::sqlite::values::OwnedSQLiteValue::Blob(bytes) = projected else {
+        let drizzle::sqlite::values::SQLiteValue::Blob(bytes) = projected else {
             return ::std::result::Result::Err(
                 <__A::Error as drizzle::core::serde::de::Error>::custom(
                     ::std::format!("field '{}': projected value is not a SQLite BLOB", #col_name)

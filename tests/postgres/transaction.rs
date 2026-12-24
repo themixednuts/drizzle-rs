@@ -39,12 +39,17 @@ fn transaction_config_reaches_the_server(db: &mut TestDb<SimpleSchema>) {
     }))?;
 }
 
-// Static assertion: OwnedPreparedStatement is Send + Sync
+// Static assertion: a stored prepared statement is Send + Sync
 #[cfg(feature = "tokio-postgres")]
 #[test]
 fn test_pg_owned_prepared_send_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
-    assert_send_sync::<drizzle_postgres::builder::prepared::OwnedPreparedStatement>();
+    assert_send_sync::<
+        drizzle_core::prepared::PreparedStatement<
+            'static,
+            drizzle::postgres::values::PostgresValue<'static>,
+        >,
+    >();
 }
 
 // Static assertion: a tokio-postgres transaction future is Send, so it can run
