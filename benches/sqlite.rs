@@ -1,15 +1,16 @@
-#[cfg(any(feature = "rusqlite", feature = "turso", feature = "libsql"))]
-use criterion::{BenchmarkId, Throughput};
+//! SQLite drivers: drizzle against the bare driver, in memory unless noted.
+
+#[macro_use]
+mod common;
+
 use criterion::{Criterion, criterion_group, criterion_main};
-#[cfg(any(feature = "rusqlite", feature = "turso", feature = "libsql"))]
+use drizzle::core::SQLColumn;
+use drizzle::core::expr::{count, eq, gt, lte};
+use drizzle::sqlite::builder::QueryBuilder;
+use drizzle::sqlite::connection::SQLiteTransactionType;
+use drizzle::sqlite::prelude::*;
 use std::hint::black_box;
 
-#[cfg(any(feature = "rusqlite", feature = "turso", feature = "libsql"))]
-use drizzle::core::expr::{count, eq, gt};
-#[cfg(any(feature = "rusqlite", feature = "turso", feature = "libsql"))]
-use drizzle::sqlite::prelude::*;
-
-#[cfg(any(feature = "rusqlite", feature = "turso", feature = "libsql"))]
 #[SQLiteTable(name = "bench_users")]
 struct User {
     #[column(primary)]
@@ -18,7 +19,6 @@ struct User {
     email: String,
 }
 
-#[cfg(any(feature = "rusqlite", feature = "turso", feature = "libsql"))]
 #[SQLiteTable(name = "bench_posts")]
 struct Post {
     #[column(primary)]
@@ -29,1058 +29,509 @@ struct Post {
     author_id: i32,
 }
 
-#[cfg(any(feature = "rusqlite", feature = "turso", feature = "libsql"))]
+/// The table the write scenarios change.
+#[SQLiteTable(name = "bench_accounts")]
+struct Account {
+    #[column(primary)]
+    id: i32,
+    name: String,
+    email: String,
+}
+
 #[derive(SQLiteSchema)]
 struct Schema {
     user: User,
-}
-
-#[cfg(any(feature = "rusqlite", feature = "turso", feature = "libsql"))]
-#[derive(SQLiteSchema)]
-struct BlogSchema {
-    user: User,
     post: Post,
+    account: Account,
 }
 
-#[cfg(any(feature = "rusqlite", feature = "turso", feature = "libsql"))]
-macro_rules! users {
-    ($n:expr) => {
-        (0..$n).map(|i| InsertUser::new(format!("User {}", i), format!("user{}@x.dev", i)))
-    };
+const BY_ID: &str = "SELECT id, name, email FROM bench_users WHERE id = ?1";
+const ROWS: &str = "SELECT id, name, email FROM bench_users ORDER BY id LIMIT ?1";
+const JOIN: &str = "SELECT u.name, p.title FROM bench_users u \
+     INNER JOIN bench_posts p ON u.id = p.author_id WHERE u.id <= ?1";
+const INSERT: &str = "INSERT INTO bench_accounts (name, email) VALUES (?1, ?2)";
+const UPDATE: &str = "UPDATE bench_accounts SET name = ?1 WHERE id = ?2";
+
+fn bulk_sql(rows: usize) -> String {
+    let mut sql = String::from("INSERT INTO bench_accounts (name, email) VALUES ");
+    for row in 0..rows {
+        sql.push_str(if row == 0 { "(?, ?)" } else { ", (?, ?)" });
+    }
+    sql
 }
 
-#[cfg(any(feature = "rusqlite", feature = "turso", feature = "libsql"))]
-macro_rules! posts {
-    ($n:expr, $authors:expr) => {
-        (0..$n).map(|i| {
-            InsertPost::new(
-                format!("Post {}", i),
-                format!("Body {}", i),
-                (i % $authors) + 1,
-            )
-        })
-    };
+/// drizzle prepares a builder query afresh on rusqlite, so the raw side does
+/// too, except in `by_id_prepared`.
+#[cfg(feature = "rusqlite")]
+mod rusqlite_raw {
+    use super::common::Row;
+    use rusqlite::{Connection, params, params_from_iter};
+
+    pub struct Raw;
+
+    impl Raw {
+        pub fn batch(&self, conn: &Connection, sql: &str) {
+            conn.execute_batch(sql).expect("batch");
+        }
+
+        pub fn by_id(&self, conn: &Connection, id: i32) -> Vec<Row> {
+            self.select(conn, super::BY_ID, i64::from(id))
+        }
+
+        pub fn rows(&self, conn: &Connection, limit: i64) -> Vec<Row> {
+            self.select(conn, super::ROWS, limit)
+        }
+
+        fn select(&self, conn: &Connection, sql: &str, param: i64) -> Vec<Row> {
+            Self::read(&mut conn.prepare(sql).expect("prepare"), param)
+        }
+
+        /// drizzle's `.prepare()` goes through rusqlite's statement cache.
+        pub fn by_id_prepared(&self, conn: &Connection, id: i32) -> Vec<Row> {
+            let mut stmt = conn.prepare_cached(super::BY_ID).expect("prepare");
+            Self::read(&mut stmt, i64::from(id))
+        }
+
+        fn read(stmt: &mut rusqlite::Statement<'_>, param: i64) -> Vec<Row> {
+            stmt.query_map([param], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .expect("query")
+                .collect::<Result<_, _>>()
+                .expect("rows")
+        }
+
+        pub fn join(&self, conn: &Connection, max_id: i32) -> Vec<(String, String)> {
+            conn.prepare(super::JOIN)
+                .expect("prepare")
+                .query_map([max_id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .expect("query")
+                .collect::<Result<_, _>>()
+                .expect("rows")
+        }
+
+        pub fn insert(&self, conn: &Connection, name: &str, email: &str) -> usize {
+            conn.prepare(super::INSERT)
+                .expect("prepare")
+                .execute([name, email])
+                .expect("insert")
+        }
+
+        pub fn insert_bulk(&self, conn: &Connection, rows: Vec<(String, String)>) -> usize {
+            let sql = super::bulk_sql(rows.len());
+            let values = rows.into_iter().flat_map(|(name, email)| [name, email]);
+            conn.prepare(&sql)
+                .expect("prepare")
+                .execute(params_from_iter(values))
+                .expect("bulk insert")
+        }
+
+        pub fn update(&self, conn: &Connection, id: i32, name: &str) -> usize {
+            conn.prepare(super::UPDATE)
+                .expect("prepare")
+                .execute(params![name, id])
+                .expect("update")
+        }
+    }
+}
+
+/// drizzle goes through turso's statement cache, so the raw side does too.
+#[cfg(feature = "turso")]
+mod turso_raw {
+    use super::common::Row;
+    use turso::{Connection, IntoParams, Rows, params_from_iter};
+
+    pub struct Raw;
+
+    impl Raw {
+        pub async fn batch(&self, conn: &Connection, sql: &str) {
+            conn.execute_batch(sql).await.expect("batch");
+        }
+
+        async fn query(&self, conn: &Connection, sql: &str, params: impl IntoParams) -> Rows {
+            let mut stmt = conn.prepare_cached(sql).await.expect("prepare");
+            stmt.query(params).await.expect("query")
+        }
+
+        async fn execute(&self, conn: &Connection, sql: &str, params: impl IntoParams) -> u64 {
+            let mut stmt = conn.prepare_cached(sql).await.expect("prepare");
+            stmt.execute(params).await.expect("execute")
+        }
+
+        pub async fn by_id(&self, conn: &Connection, id: i32) -> Vec<Row> {
+            self.select(conn, super::BY_ID, i64::from(id)).await
+        }
+
+        pub async fn by_id_prepared(&self, conn: &Connection, id: i32) -> Vec<Row> {
+            self.by_id(conn, id).await
+        }
+
+        pub async fn rows(&self, conn: &Connection, limit: i64) -> Vec<Row> {
+            self.select(conn, super::ROWS, limit).await
+        }
+
+        async fn select(&self, conn: &Connection, sql: &str, param: i64) -> Vec<Row> {
+            let mut rows = self.query(conn, sql, [param]).await;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next().await.expect("row") {
+                out.push((
+                    row.get(0).expect("id"),
+                    row.get(1).expect("name"),
+                    row.get(2).expect("email"),
+                ));
+            }
+            out
+        }
+
+        pub async fn join(&self, conn: &Connection, max_id: i32) -> Vec<(String, String)> {
+            let mut rows = self.query(conn, super::JOIN, [max_id]).await;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next().await.expect("row") {
+                out.push((row.get(0).expect("name"), row.get(1).expect("title")));
+            }
+            out
+        }
+
+        pub async fn insert(&self, conn: &Connection, name: &str, email: &str) -> u64 {
+            self.execute(conn, super::INSERT, [name, email]).await
+        }
+
+        pub async fn insert_bulk(&self, conn: &Connection, rows: Vec<(String, String)>) -> u64 {
+            let sql = super::bulk_sql(rows.len());
+            let values = rows.into_iter().flat_map(|(name, email)| [name, email]);
+            self.execute(conn, &sql, params_from_iter(values)).await
+        }
+
+        pub async fn update(&self, conn: &Connection, id: i32, name: &str) -> u64 {
+            self.execute(conn, super::UPDATE, (name, id)).await
+        }
+    }
+}
+
+/// libsql has no statement cache. drizzle keeps its last statement compiled, so
+/// the raw side keeps its statements too.
+#[cfg(feature = "libsql")]
+mod libsql_raw {
+    use super::common::Row;
+    use libsql::params::IntoParams;
+    use libsql::{Connection, Statement, params_from_iter};
+    use std::collections::HashMap;
+
+    #[derive(Default)]
+    pub struct Raw {
+        statements: HashMap<String, Statement>,
+    }
+
+    impl Raw {
+        pub async fn batch(&self, conn: &Connection, sql: &str) {
+            conn.execute_batch(sql).await.expect("batch");
+        }
+
+        async fn statement(&mut self, conn: &Connection, sql: &str) -> &Statement {
+            if !self.statements.contains_key(sql) {
+                let stmt = conn.prepare(sql).await.expect("prepare");
+                self.statements.insert(sql.to_owned(), stmt);
+            }
+            let stmt = &self.statements[sql];
+            stmt.reset();
+            stmt
+        }
+
+        async fn execute(
+            &mut self,
+            conn: &Connection,
+            sql: &str,
+            params: impl IntoParams,
+        ) -> usize {
+            let stmt = self.statement(conn, sql).await;
+            stmt.execute(params).await.expect("execute")
+        }
+
+        pub async fn by_id(&mut self, conn: &Connection, id: i32) -> Vec<Row> {
+            self.select(conn, super::BY_ID, i64::from(id)).await
+        }
+
+        pub async fn by_id_prepared(&mut self, conn: &Connection, id: i32) -> Vec<Row> {
+            self.by_id(conn, id).await
+        }
+
+        pub async fn rows(&mut self, conn: &Connection, limit: i64) -> Vec<Row> {
+            self.select(conn, super::ROWS, limit).await
+        }
+
+        async fn select(&mut self, conn: &Connection, sql: &str, param: i64) -> Vec<Row> {
+            let stmt = self.statement(conn, sql).await;
+            let mut rows = stmt.query([param]).await.expect("query");
+            let mut out = Vec::new();
+            while let Some(row) = rows.next().await.expect("row") {
+                out.push((
+                    row.get(0).expect("id"),
+                    row.get(1).expect("name"),
+                    row.get(2).expect("email"),
+                ));
+            }
+            out
+        }
+
+        pub async fn join(&mut self, conn: &Connection, max_id: i32) -> Vec<(String, String)> {
+            let stmt = self.statement(conn, super::JOIN).await;
+            let mut rows = stmt.query([max_id]).await.expect("query");
+            let mut out = Vec::new();
+            while let Some(row) = rows.next().await.expect("row") {
+                out.push((row.get(0).expect("name"), row.get(1).expect("title")));
+            }
+            out
+        }
+
+        pub async fn insert(&mut self, conn: &Connection, name: &str, email: &str) -> usize {
+            self.execute(conn, super::INSERT, [name, email]).await
+        }
+
+        pub async fn insert_bulk(
+            &mut self,
+            conn: &Connection,
+            rows: Vec<(String, String)>,
+        ) -> usize {
+            let sql = super::bulk_sql(rows.len());
+            let values = rows.into_iter().flat_map(|(name, email)| [name, email]);
+            self.execute(conn, &sql, params_from_iter(values)).await
+        }
+
+        pub async fn update(&mut self, conn: &Connection, id: i32, name: &str) -> usize {
+            self.execute(conn, super::UPDATE, (name, id)).await
+        }
+    }
 }
 
 #[cfg(feature = "rusqlite")]
-fn rs_raw() -> ::rusqlite::Connection {
-    let conn = ::rusqlite::Connection::open_in_memory().expect("open");
-    conn.execute(User::ddl_sql(), []).expect("ddl");
-    conn
-}
-
-#[cfg(feature = "rusqlite")]
-fn rs_raw_blog() -> ::rusqlite::Connection {
-    let conn = ::rusqlite::Connection::open_in_memory().expect("open");
-    conn.execute(User::ddl_sql(), []).expect("ddl users");
-    conn.execute(Post::ddl_sql(), []).expect("ddl posts");
-    conn
-}
-
-#[cfg(feature = "rusqlite")]
-fn rs_db() -> (drizzle::sqlite::rusqlite::Drizzle<Schema>, User) {
-    let conn = ::rusqlite::Connection::open_in_memory().expect("open");
-    let (db, Schema { user }) = drizzle::sqlite::rusqlite::Drizzle::<Schema>::new(conn);
+fn open_rusqlite(path: &str) -> (drizzle::sqlite::rusqlite::Drizzle<Schema>, Schema) {
+    let conn = rusqlite::Connection::open(path).expect("open");
+    let (db, schema) = drizzle::sqlite::rusqlite::Drizzle::<Schema>::new(conn);
     db.create().expect("create");
-    (db, user)
-}
-
-#[cfg(feature = "rusqlite")]
-fn rs_db_blog() -> (drizzle::sqlite::rusqlite::Drizzle<BlogSchema>, User, Post) {
-    let conn = ::rusqlite::Connection::open_in_memory().expect("open");
-    let (db, BlogSchema { user, post }) =
-        drizzle::sqlite::rusqlite::Drizzle::<BlogSchema>::new(conn);
-    db.create().expect("create");
-    (db, user, post)
+    (db, schema)
 }
 
 #[cfg(feature = "turso")]
-async fn tu_raw() -> ::turso::Connection {
-    let db = ::turso::Builder::new_local(":memory:")
-        .build()
-        .await
-        .expect("db");
-    let conn = db.connect().expect("connect");
-    conn.execute(User::ddl_sql(), ()).await.expect("ddl");
-    conn
-}
-
-#[cfg(feature = "turso")]
-async fn tu_db() -> (drizzle::sqlite::turso::Drizzle<Schema>, User) {
-    let db = ::turso::Builder::new_local(":memory:")
-        .build()
-        .await
-        .expect("db");
-    let conn = db.connect().expect("connect");
-    let (db, Schema { user }) = drizzle::sqlite::turso::Drizzle::<Schema>::new(conn);
-    db.execute(drizzle::core::SQL::raw(User::ddl_sql()))
-        .await
-        .expect("create");
-    (db, user)
-}
-
-#[cfg(feature = "turso")]
-async fn tu_db_blog() -> (drizzle::sqlite::turso::Drizzle<BlogSchema>, User, Post) {
-    let db = ::turso::Builder::new_local(":memory:")
-        .build()
-        .await
-        .expect("db");
-    let conn = db.connect().expect("connect");
-    let (db, BlogSchema { user, post }) = drizzle::sqlite::turso::Drizzle::<BlogSchema>::new(conn);
-    db.execute(drizzle::core::SQL::raw(User::ddl_sql()))
-        .await
-        .expect("create users");
-    db.execute(drizzle::core::SQL::raw(Post::ddl_sql()))
-        .await
-        .expect("create posts");
-    (db, user, post)
+async fn open_turso(
+    path: &str,
+) -> (
+    turso::Database,
+    drizzle::sqlite::turso::Drizzle<Schema>,
+    Schema,
+) {
+    let database = turso::Builder::new_local(path).build().await.expect("open");
+    let conn = database.connect().expect("connect");
+    let (db, schema) = drizzle::sqlite::turso::Drizzle::<Schema>::new(conn);
+    db.create().await.expect("create");
+    (database, db, schema)
 }
 
 #[cfg(feature = "libsql")]
-async fn ls_raw() -> ::libsql::Connection {
-    let db = ::libsql::Builder::new_local(":memory:")
+async fn open_libsql(
+    path: &str,
+) -> (
+    libsql::Database,
+    drizzle::sqlite::libsql::Drizzle<Schema>,
+    Schema,
+) {
+    let database = libsql::Builder::new_local(path)
         .build()
         .await
-        .expect("db");
-    let conn = db.connect().expect("connect");
-    conn.execute(User::ddl_sql(), ()).await.expect("ddl");
-    conn
-}
-
-#[cfg(feature = "libsql")]
-async fn ls_db() -> (drizzle::sqlite::libsql::Drizzle<Schema>, User) {
-    let db = ::libsql::Builder::new_local(":memory:")
-        .build()
-        .await
-        .expect("db");
-    let conn = db.connect().expect("connect");
-    let (db, Schema { user }) = drizzle::sqlite::libsql::Drizzle::<Schema>::new(conn);
-    db.execute(drizzle::core::SQL::raw(User::ddl_sql()))
-        .await
-        .expect("create");
-    (db, user)
-}
-
-#[cfg(feature = "libsql")]
-async fn ls_db_blog() -> (drizzle::sqlite::libsql::Drizzle<BlogSchema>, User, Post) {
-    let db = ::libsql::Builder::new_local(":memory:")
-        .build()
-        .await
-        .expect("db");
-    let conn = db.connect().expect("connect");
-    let (db, BlogSchema { user, post }) = drizzle::sqlite::libsql::Drizzle::<BlogSchema>::new(conn);
-    db.execute(drizzle::core::SQL::raw(User::ddl_sql()))
-        .await
-        .expect("create users");
-    db.execute(drizzle::core::SQL::raw(Post::ddl_sql()))
-        .await
-        .expect("create posts");
-    (db, user, post)
+        .expect("open");
+    let conn = database.connect().expect("connect");
+    let (db, schema) = drizzle::sqlite::libsql::Drizzle::<Schema>::new(conn);
+    db.create().await.expect("create");
+    (database, db, schema)
 }
 
 #[cfg(feature = "rusqlite")]
 fn bench_rusqlite(c: &mut Criterion) {
-    use drizzle::sqlite::connection::SQLiteTransactionType;
-    use drizzle_core::asc;
-
-    let mut read = c.benchmark_group("rusqlite/read");
-    read.bench_function("select_raw", |b| {
-        b.iter_batched(
-            || {
-                let conn = rs_raw();
-                for i in 0..100 {
-                    conn.execute(
-                        "INSERT INTO bench_users (name, email) VALUES (?1, ?2)",
-                        [format!("User {}", i), format!("user{}@x.dev", i)],
-                    )
-                    .expect("seed");
-                }
-                conn
-            },
-            |conn| {
-                let mut stmt = conn
-                    .prepare("SELECT id, name, email FROM bench_users")
-                    .expect("prepare");
-                let rows = stmt
-                    .query_map([], |r| {
-                        Ok((
-                            r.get::<_, i32>(0)?,
-                            r.get::<_, String>(1)?,
-                            r.get::<_, String>(2)?,
-                        ))
-                    })
-                    .expect("query");
-                black_box(rows.collect::<Vec<_>>());
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-    read.bench_function("select_drizzle", |b| {
-        b.iter_batched(
-            || {
-                let (db, user) = rs_db();
-                db.insert(user).values(users!(100)).execute().expect("seed");
-                (db, user)
-            },
-            |(db, user)| {
-                let out: Vec<(i32, String, String)> = db
-                    .select((user.id, user.name, user.email))
-                    .from(user)
-                    .all()
-                    .expect("select");
-                black_box(out);
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-    read.bench_function("select_drizzle_warm", |b| {
-        let (db, user) = rs_db();
-        db.insert(user).values(users!(100)).execute().expect("seed");
-        b.iter(|| {
-            let out: Vec<(i32, String, String)> = db
-                .select((user.id, user.name, user.email))
-                .from(user)
-                .all()
-                .expect("select");
-            black_box(out);
-        });
-    });
-    read.finish();
-
-    let mut write = c.benchmark_group("rusqlite/write");
-    write.bench_function("insert", |b| {
-        b.iter_batched(
-            rs_db,
-            |(db, user)| {
-                db.insert(user)
-                    .values([InsertUser::new("one", "one@x.dev")])
-                    .execute()
-                    .expect("insert");
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-    write.bench_function("update", |b| {
-        b.iter_batched(
-            || {
-                let (db, user) = rs_db();
-                db.insert(user)
-                    .values([InsertUser::new("a", "a@x.dev").with_id(1)])
-                    .execute()
-                    .expect("seed");
-                (db, user)
-            },
-            |(db, user)| {
-                db.update(user)
-                    .set(UpdateUser::default().with_name("b"))
-                    .r#where(eq(user.id, 1))
-                    .execute()
-                    .expect("update");
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-    write.bench_function("delete", |b| {
-        b.iter_batched(
-            || {
-                let (db, user) = rs_db();
-                db.insert(user)
-                    .values([InsertUser::new("a", "a@x.dev").with_id(1)])
-                    .execute()
-                    .expect("seed");
-                (db, user)
-            },
-            |(db, user)| {
-                db.delete(user)
-                    .r#where(eq(user.id, 1))
-                    .execute()
-                    .expect("delete");
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-    write.finish();
-
-    let mut bulk = c.benchmark_group("rusqlite/bulk");
-    bulk.bench_function("drizzle", |b| {
-        b.iter_batched(
-            rs_db,
-            |(db, user)| {
-                db.insert(user)
-                    .values(users!(1_000))
-                    .execute()
-                    .expect("bulk");
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-    bulk.finish();
-
-    let mut query = c.benchmark_group("rusqlite/query");
-    query.bench_function("join", |b| {
-        b.iter_batched(
-            || {
-                let (db, user, post) = rs_db_blog();
-                db.insert(user)
-                    .values(users!(10))
-                    .execute()
-                    .expect("seed users");
-                db.insert(post)
-                    .values(posts!(100, 10))
-                    .execute()
-                    .expect("seed posts");
-                (db, user, post)
-            },
-            |(db, user, post)| {
-                let out: Vec<(String, String)> = db
-                    .select((user.name, post.title))
-                    .from(user)
-                    .inner_join((post, eq(user.id, post.author_id)))
-                    .all()
-                    .expect("join");
-                black_box(out);
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-    query.bench_function("agg", |b| {
-        b.iter_batched(
-            || {
-                let (db, user) = rs_db();
-                db.insert(user).values(users!(100)).execute().expect("seed");
-                (db, user)
-            },
-            |(db, user)| {
-                let out: Vec<(i32,)> = db.select((count(user.id),)).from(user).all().expect("agg");
-                black_box(out);
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-    query.bench_function("page", |b| {
-        b.iter_batched(
-            || {
-                let (db, user) = rs_db();
-                db.insert(user).values(users!(100)).execute().expect("seed");
-                (db, user)
-            },
-            |(db, user)| {
-                let out: Vec<(i32, String, String)> = db
-                    .select((user.id, user.name, user.email))
-                    .from(user)
-                    .order_by([asc(user.name)])
-                    .limit(10)
-                    .offset(20)
-                    .all()
-                    .expect("page");
-                black_box(out);
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-    #[cfg(feature = "query")]
-    query.bench_function("relations_json_decode", |b| {
-        b.iter_batched(
-            || {
-                let (db, user, post) = rs_db_blog();
-                db.insert(user)
-                    .values(users!(25))
-                    .execute()
-                    .expect("seed users");
-                db.insert(post)
-                    .values(posts!(250, 25))
-                    .execute()
-                    .expect("seed posts");
-                (db, user)
-            },
-            |(db, user)| {
-                let out = db
-                    .query(user)
-                    .with(user.author_posts())
-                    .order_by([asc(user.id)])
-                    .find_many()
-                    .expect("relations");
-                let post_count = out.iter().map(|row| row.author_posts.len()).sum::<usize>();
-                black_box(post_count);
-                black_box(out);
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-    query.finish();
-
-    let mut extra = c.benchmark_group("rusqlite/extra");
-    extra.bench_function("tx", |b| {
-        b.iter_batched(
-            rs_db,
-            |(mut db, user)| {
-                db.transaction(SQLiteTransactionType::Immediate, |tx| {
-                    tx.insert(user).values(users!(25)).execute()?;
-                    Ok::<(), drizzle::error::DrizzleError>(())
-                })
-                .expect("tx");
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-    extra.bench_function("upsert", |b| {
-        b.iter_batched(
-            rs_db,
-            |(db, user)| {
-                db.insert(user)
-                    .values([InsertUser::new("up", "up@x.dev").with_id(1)])
-                    .on_conflict(user.id)
-                    .do_update(UpdateUser::default().with_name("up").with_email("up@x.dev"))
-                    .execute()
-                    .expect("upsert");
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-    extra.bench_function("ret", |b| {
-        b.iter_batched(
-            rs_db,
-            |(db, user)| {
-                let out: Vec<(i32, String, String)> = db
-                    .insert(user)
-                    .values([InsertUser::new("ret", "ret@x.dev")])
-                    .returning((user.id, user.name, user.email))
-                    .all()
-                    .expect("ret");
-                black_box(out);
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-    extra.bench_function("sql", |b| {
-        b.iter_batched(
-            rs_db,
-            |(db, user)| {
-                let sql = db
-                    .select((user.id,))
-                    .from(user)
-                    .r#where(eq(user.id, 42))
-                    .to_sql();
-                black_box(sql.sql());
-                black_box(sql.params().count());
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-    extra.bench_function("build", |b| {
-        b.iter_batched(
-            rs_db,
-            |(db, user)| {
-                let sql = db
-                    .select((user.id, user.name, user.email))
-                    .from(user)
-                    .r#where(gt(user.id, 10))
-                    .order_by([asc(user.name)])
-                    .limit(10)
-                    .to_sql();
-                let built = sql.build();
-                black_box(built);
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-    extra.finish();
-
-    let mut scale = c.benchmark_group("rusqlite/scale");
-    for n in [10, 100, 1_000] {
-        scale.throughput(Throughput::Elements(n as u64));
-        scale.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, &n| {
-            b.iter_batched(
-                || {
-                    let (db, user) = rs_db();
-                    db.insert(user).values(users!(n)).execute().expect("seed");
-                    (db, user)
-                },
-                |(db, user)| {
-                    let out: Vec<(i32, String, String)> = db
-                        .select((user.id, user.name, user.email))
-                        .from(user)
-                        .r#where(eq(user.id, n / 2))
-                        .all()
-                        .expect("where");
-                    black_box(out);
-                },
-                criterion::BatchSize::SmallInput,
-            );
-        });
-    }
-    scale.finish();
-
-    let _ = rs_raw_blog;
+    bench_driver!(
+        c, "rusqlite", common::Blocking, await: [], async: [],
+        raw: rusqlite_raw::Raw,
+        drizzle: open_rusqlite(":memory:"),
+        conn: conn,
+        clear: "DELETE FROM bench_accounts",
+        begin: "BEGIN IMMEDIATE",
+        tx: SQLiteTransactionType::Immediate,
+    );
 }
 
 #[cfg(feature = "turso")]
 fn bench_turso(c: &mut Criterion) {
-    use drizzle::sqlite::connection::SQLiteTransactionType;
-    use drizzle_core::asc;
-
-    let rt = tokio::runtime::Runtime::new().expect("runtime");
-    let mut read = c.benchmark_group("turso/read");
-    read.bench_function("select", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (db, user) = tu_db().await;
-                db.insert(user)
-                    .values(users!(100))
-                    .execute()
-                    .await
-                    .expect("seed");
-                let out: Vec<(i32, String, String)> = db
-                    .select((user.id, user.name, user.email))
-                    .from(user)
-                    .all()
-                    .await
-                    .expect("select");
-                black_box(out);
-            })
-        })
-    });
-    read.finish();
-
-    let mut write = c.benchmark_group("turso/write");
-    write.bench_function("insert", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (db, user) = tu_db().await;
-                db.insert(user)
-                    .values([InsertUser::new("one", "one@x.dev")])
-                    .execute()
-                    .await
-                    .expect("insert");
-            })
-        })
-    });
-    write.bench_function("tx", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (mut db, user) = tu_db().await;
-                db.transaction(SQLiteTransactionType::Immediate, async |tx| {
-                    tx.insert(user).values(users!(25)).execute().await?;
-                    Ok::<(), drizzle::error::DrizzleError>(())
-                })
-                .await
-                .expect("tx");
-            })
-        })
-    });
-    write.bench_function("upsert", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (db, user) = tu_db().await;
-                db.insert(user)
-                    .values([InsertUser::new("up", "up@x.dev").with_id(1)])
-                    .on_conflict(user.id)
-                    .do_update(UpdateUser::default().with_name("up").with_email("up@x.dev"))
-                    .execute()
-                    .await
-                    .expect("upsert");
-            })
-        })
-    });
-    // NOTE: turso/libsql local in-memory DBs do not reliably support
-    // INSERT ... RETURNING (parse error on table name). Skipped.
-    write.finish();
-
-    let mut query = c.benchmark_group("turso/query");
-    query.bench_function("join", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (db, user, post) = tu_db_blog().await;
-                db.insert(user)
-                    .values(users!(10))
-                    .execute()
-                    .await
-                    .expect("seed users");
-                db.insert(post)
-                    .values(posts!(100, 10))
-                    .execute()
-                    .await
-                    .expect("seed posts");
-                let out: Vec<(String, String)> = db
-                    .select((user.name, post.title))
-                    .from(user)
-                    .inner_join((post, eq(user.id, post.author_id)))
-                    .all()
-                    .await
-                    .expect("join");
-                black_box(out);
-            })
-        })
-    });
-    query.bench_function("agg", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (db, user) = tu_db().await;
-                db.insert(user)
-                    .values(users!(100))
-                    .execute()
-                    .await
-                    .expect("seed");
-                let out: Vec<(i32,)> = db
-                    .select((count(user.id),))
-                    .from(user)
-                    .all()
-                    .await
-                    .expect("agg");
-                black_box(out);
-            })
-        })
-    });
-    query.bench_function("page", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (db, user) = tu_db().await;
-                db.insert(user)
-                    .values(users!(100))
-                    .execute()
-                    .await
-                    .expect("seed");
-                let out: Vec<(i32, String, String)> = db
-                    .select((user.id, user.name, user.email))
-                    .from(user)
-                    .order_by([asc(user.name)])
-                    .limit(10)
-                    .offset(20)
-                    .all()
-                    .await
-                    .expect("page");
-                black_box(out);
-            })
-        })
-    });
-    query.finish();
-
-    let mut extra = c.benchmark_group("turso/extra");
-    extra.bench_function("sql", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (db, user) = tu_db().await;
-                let sql = db
-                    .select((user.id,))
-                    .from(user)
-                    .r#where(eq(user.id, 42))
-                    .to_sql();
-                black_box(sql.sql());
-                black_box(sql.params().count());
-            })
-        })
-    });
-    extra.bench_function("build", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (db, user) = tu_db().await;
-                let sql = db
-                    .select((user.id, user.name, user.email))
-                    .from(user)
-                    .r#where(gt(user.id, 10))
-                    .order_by([asc(user.name)])
-                    .limit(10)
-                    .to_sql();
-                let built = sql.build();
-                black_box(built);
-            })
-        })
-    });
-    extra.finish();
-
-    let mut scale = c.benchmark_group("turso/scale");
-    for n in [10, 100, 1_000] {
-        scale.throughput(Throughput::Elements(n as u64));
-        scale.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, &n| {
-            b.iter(|| {
-                rt.block_on(async {
-                    let (db, user) = tu_db().await;
-                    db.insert(user)
-                        .values(users!(n))
-                        .execute()
-                        .await
-                        .expect("seed");
-                    let out: Vec<(i32, String, String)> = db
-                        .select((user.id, user.name, user.email))
-                        .from(user)
-                        .r#where(eq(user.id, n / 2))
-                        .all()
-                        .await
-                        .expect("where");
-                    black_box(out);
-                })
-            });
-        });
-    }
-    scale.finish();
-
-    let _ = tu_raw;
+    let runtime = common::runtime();
+    let (_database, db, schema) = runtime.block_on(open_turso(":memory:"));
+    bench_driver!(
+        c, "turso", runtime, await: [.await], async: [async],
+        raw: turso_raw::Raw,
+        drizzle: (db, schema),
+        conn: conn,
+        clear: "DELETE FROM bench_accounts",
+        begin: "BEGIN IMMEDIATE",
+        tx: SQLiteTransactionType::Immediate,
+    );
 }
 
 #[cfg(feature = "libsql")]
 fn bench_libsql(c: &mut Criterion) {
-    use drizzle::sqlite::connection::SQLiteTransactionType;
-    use drizzle_core::asc;
+    let runtime = common::runtime();
+    let (_database, db, schema) = runtime.block_on(open_libsql(":memory:"));
+    bench_driver!(
+        c, "libsql", runtime, await: [.await], async: [async],
+        raw: libsql_raw::Raw::default(),
+        drizzle: (db, schema),
+        conn: conn,
+        clear: "DELETE FROM bench_accounts",
+        begin: "BEGIN IMMEDIATE",
+        tx: SQLiteTransactionType::Immediate,
+    );
+}
 
-    let rt = tokio::runtime::Runtime::new().expect("runtime");
-    let mut read = c.benchmark_group("libsql/read");
-    read.bench_function("select", |b| {
+/// Building SQL text and parameters, without a database.
+fn bench_sql(c: &mut Criterion) {
+    let Schema { user, account, .. } = Schema::new();
+    let mut group = c.benchmark_group("sqlite/build_sql");
+    group.bench_function("select_by_id", |b| {
         b.iter(|| {
-            rt.block_on(async {
-                let (db, user) = ls_db().await;
-                db.insert(user)
-                    .values(users!(100))
-                    .execute()
-                    .await
-                    .expect("seed");
-                let out: Vec<(i32, String, String)> = db
-                    .select((user.id, user.name, user.email))
-                    .from(user)
-                    .all()
-                    .await
-                    .expect("select");
-                black_box(out);
-            })
-        })
-    });
-    read.finish();
-
-    let mut write = c.benchmark_group("libsql/write");
-    write.bench_function("insert", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (db, user) = ls_db().await;
-                db.insert(user)
-                    .values([InsertUser::new("one", "one@x.dev")])
-                    .execute()
-                    .await
-                    .expect("insert");
-            })
-        })
-    });
-    write.bench_function("tx", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (db, user) = ls_db().await;
-                db.transaction(SQLiteTransactionType::Immediate, async |tx| {
-                    tx.insert(user).values(users!(25)).execute().await?;
-                    Ok::<(), drizzle::error::DrizzleError>(())
-                })
-                .await
-                .expect("tx");
-            })
-        })
-    });
-    write.bench_function("upsert", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (db, user) = ls_db().await;
-                db.insert(user)
-                    .values([InsertUser::new("up", "up@x.dev").with_id(1)])
-                    .on_conflict(user.id)
-                    .do_update(UpdateUser::default().with_name("up").with_email("up@x.dev"))
-                    .execute()
-                    .await
-                    .expect("upsert");
-            })
-        })
-    });
-    write.bench_function("ret", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (db, user) = ls_db().await;
-                let out: Vec<(i32, String, String)> = db
-                    .insert(user)
-                    .values([InsertUser::new("ret", "ret@x.dev")])
-                    .returning((user.id, user.name, user.email))
-                    .all()
-                    .await
-                    .expect("ret");
-                black_box(out);
-            })
-        })
-    });
-    write.finish();
-
-    let mut query = c.benchmark_group("libsql/query");
-    query.bench_function("join", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (db, user, post) = ls_db_blog().await;
-                db.insert(user)
-                    .values(users!(10))
-                    .execute()
-                    .await
-                    .expect("seed users");
-                db.insert(post)
-                    .values(posts!(100, 10))
-                    .execute()
-                    .await
-                    .expect("seed posts");
-                let out: Vec<(String, String)> = db
-                    .select((user.name, post.title))
-                    .from(user)
-                    .inner_join((post, eq(user.id, post.author_id)))
-                    .all()
-                    .await
-                    .expect("join");
-                black_box(out);
-            })
-        })
-    });
-    query.bench_function("agg", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (db, user) = ls_db().await;
-                db.insert(user)
-                    .values(users!(100))
-                    .execute()
-                    .await
-                    .expect("seed");
-                let out: Vec<(i32,)> = db
-                    .select((count(user.id),))
-                    .from(user)
-                    .all()
-                    .await
-                    .expect("agg");
-                black_box(out);
-            })
-        })
-    });
-    query.bench_function("page", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (db, user) = ls_db().await;
-                db.insert(user)
-                    .values(users!(100))
-                    .execute()
-                    .await
-                    .expect("seed");
-                let out: Vec<(i32, String, String)> = db
-                    .select((user.id, user.name, user.email))
-                    .from(user)
-                    .order_by([asc(user.name)])
-                    .limit(10)
-                    .offset(20)
-                    .all()
-                    .await
-                    .expect("page");
-                black_box(out);
-            })
-        })
-    });
-    query.finish();
-
-    let mut extra = c.benchmark_group("libsql/extra");
-    extra.bench_function("sql", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (db, user) = ls_db().await;
-                let sql = db
-                    .select((user.id,))
-                    .from(user)
-                    .r#where(eq(user.id, 42))
-                    .to_sql();
-                black_box(sql.sql());
-                black_box(sql.params().count());
-            })
-        })
-    });
-    extra.bench_function("build", |b| {
-        b.iter(|| {
-            rt.block_on(async {
-                let (db, user) = ls_db().await;
-                let sql = db
-                    .select((user.id, user.name, user.email))
-                    .from(user)
-                    .r#where(gt(user.id, 10))
-                    .order_by([asc(user.name)])
-                    .limit(10)
-                    .to_sql();
-                let built = sql.build();
-                black_box(built);
-            })
-        })
-    });
-    extra.finish();
-
-    let mut scale = c.benchmark_group("libsql/scale");
-    for n in [10, 100, 1_000] {
-        scale.throughput(Throughput::Elements(n as u64));
-        scale.bench_with_input(BenchmarkId::from_parameter(n), &n, |b, &n| {
-            b.iter(|| {
-                rt.block_on(async {
-                    let (db, user) = ls_db().await;
-                    db.insert(user)
-                        .values(users!(n))
-                        .execute()
-                        .await
-                        .expect("seed");
-                    let out: Vec<(i32, String, String)> = db
-                        .select((user.id, user.name, user.email))
-                        .from(user)
-                        .r#where(eq(user.id, n / 2))
-                        .all()
-                        .await
-                        .expect("where");
-                    black_box(out);
-                })
-            });
+            let query = QueryBuilder::new::<Schema>()
+                .select((user.id, user.name, user.email))
+                .from(user)
+                .r#where(eq(user.id, black_box(42)))
+                .to_sql();
+            let (sql, params) = query.build();
+            black_box((sql.len(), params.len()))
         });
-    }
-    scale.finish();
-
-    let _ = ls_raw;
-}
-
-#[cfg(all(feature = "rusqlite", feature = "turso"))]
-fn bench_mvcc(c: &mut Criterion) {
-    use drizzle::sqlite::connection::SQLiteTransactionType;
-    use std::sync::mpsc;
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-    fn path(prefix: &str) -> String {
-        let n = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        std::env::temp_dir()
-            .join(format!(
-                "drizzle-{}-{}-{}.db",
-                prefix,
-                std::process::id(),
-                n
-            ))
-            .to_string_lossy()
-            .into_owned()
-    }
-
-    let rt = tokio::runtime::Runtime::new().expect("runtime");
-    let mut g = c.benchmark_group("mvcc/readwrite");
-
-    g.bench_function("rusqlite", |b| {
+    });
+    group.bench_function("page_by_name", |b| {
+        b.iter(|| {
+            let query = QueryBuilder::new::<Schema>()
+                .select((user.id, user.name, user.email))
+                .from(user)
+                .r#where(gt(user.id, black_box(10)))
+                .order_by([asc(user.name)])
+                .limit(10)
+                .to_sql();
+            let (sql, params) = query.build();
+            black_box((sql.len(), params.len()))
+        });
+    });
+    group.bench_function("insert_100_rows", |b| {
         b.iter_batched(
             || {
-                let p = path("rs");
-                let conn = ::rusqlite::Connection::open(&p).expect("open");
-                let _ = conn.execute("PRAGMA journal_mode=WAL", []);
-                conn.execute(User::ddl_sql(), []).expect("ddl");
-                conn.execute(
-                    "INSERT INTO bench_users (id, name, email) VALUES (1, 'seed', 'seed@x.dev')",
-                    [],
-                )
-                .expect("seed");
-                p
+                (0..100)
+                    .map(|i| InsertAccount::new(common::name(i), common::email(i)))
+                    .collect::<Vec<_>>()
             },
-            |p| {
-                let (tx, rx) = mpsc::channel();
-                let p2 = p.clone();
-                let writer = std::thread::spawn(move || {
-                    let conn = ::rusqlite::Connection::open(&p2).expect("open");
-                    conn.execute("BEGIN IMMEDIATE", []).expect("begin");
-                    conn.execute("UPDATE bench_users SET name = 'writer' WHERE id = 1", [])
-                        .expect("update");
-                    let _ = tx.send(());
-                    std::thread::sleep(Duration::from_millis(2));
-                    conn.execute("COMMIT", []).expect("commit");
-                });
+            |rows| {
+                let query = QueryBuilder::new::<Schema>()
+                    .insert(account)
+                    .values(rows)
+                    .to_sql();
+                let (sql, params) = query.build();
+                black_box((sql.len(), params.len()))
+            },
+            criterion::BatchSize::SmallInput,
+        );
+    });
+    group.finish();
+}
 
-                let _ = rx.recv();
-                let conn = ::rusqlite::Connection::open(&p).expect("open");
-                let (db, Schema { user }) = drizzle::sqlite::rusqlite::Drizzle::<Schema>::new(conn);
-                let out: Vec<(i32, String, String)> = db
-                    .select((user.id, user.name, user.email))
-                    .from(user)
-                    .r#where(eq(user.id, 1))
-                    .all()
+/// Reading a row while another connection holds an open transaction that
+/// changed it, on a file in the journal mode each engine uses for concurrent
+/// access. Every read must see the old value.
+fn bench_read_during_write(c: &mut Criterion) {
+    #[allow(unused_macros, reason = "unused when no driver is enabled")]
+    macro_rules! read_during_write {
+        ($group:ident, $driver:literal, $runner:expr, [$($aw:tt)*], $writer:expr, $db:expr) => {{
+            use common::Runner as _;
+            let runner = $runner;
+            let writer = $writer;
+            let (db, Schema { account, .. }) = $db;
+            runner.run(async {
+                writer.execute_batch(&common::accounts_sql("DELETE FROM bench_accounts", 1))
+                    $($aw)* .expect("seed");
+                writer
+                    .execute_batch("BEGIN IMMEDIATE; UPDATE bench_accounts SET name = 'uncommitted'")
+                    $($aw)* .expect("open transaction");
+            });
+            let read = || runner.run(async {
+                let rows: Vec<common::Row> = db
+                    .select((account.id, account.name, account.email))
+                    .from(account)
+                    .r#where(eq(account.id, 1))
+                    .all() $($aw)*
                     .expect("read");
-                black_box(out);
-                let _ = writer.join();
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
+                rows
+            });
+            assert_eq!(read(), [(1, common::name(1), common::email(1))]);
+            $group.bench_function($driver, |b| b.iter(read));
+            runner.run(async {
+                writer.execute_batch("ROLLBACK") $($aw)* .expect("rollback");
+            });
+        }};
+    }
 
-    g.bench_function("turso", |b| {
-        b.iter_batched(
-            || {
-                rt.block_on(async {
-                    let p = path("tu");
-                    let db = ::turso::Builder::new_local(&p).build().await.expect("db");
-                    let conn = db.connect().expect("connect");
-                    conn.execute(User::ddl_sql(), ()).await.expect("ddl");
-                    conn.execute(
-                        "INSERT INTO bench_users (id, name, email) VALUES (1, 'seed', 'seed@x.dev')",
-                        (),
-                    )
-                    .await
-                    .expect("seed");
-                    p
-                })
-            },
-            |p| {
-                rt.block_on(async {
-                    let db = ::turso::Builder::new_local(&p).build().await.expect("db");
-                    let wc = db.connect().expect("wc");
-                    let rc = db.connect().expect("rc");
+    let dir = tempfile::tempdir().expect("temp dir");
+    #[allow(unused_variables, reason = "unused when no driver is enabled")]
+    let path = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+    #[allow(unused_mut, reason = "unused when no driver is enabled")]
+    let mut group = c.benchmark_group("sqlite/read_during_write");
 
-                    let (mut wdb, Schema { user: wu }) =
-                        drizzle::sqlite::turso::Drizzle::<Schema>::new(wc);
-                    let (rdb, Schema { user: ru }) =
-                        drizzle::sqlite::turso::Drizzle::<Schema>::new(rc);
-
-                    let w = async {
-                        wdb.transaction(SQLiteTransactionType::Immediate, async |tx| {
-                            tx.update(wu)
-                                .set(UpdateUser::default().with_name("writer"))
-                                .r#where(eq(wu.id, 1))
-                                .execute()
-                                .await?;
-                            tokio::time::sleep(Duration::from_millis(2)).await;
-                            Ok::<(), drizzle::error::DrizzleError>(())
-                        })
-                        .await
-                        .expect("tx");
-                    };
-
-                    let r = async {
-                        tokio::time::sleep(Duration::from_micros(200)).await;
-                        let out: Vec<(i32, String, String)> = rdb
-                            .select((ru.id, ru.name, ru.email))
-                            .from(ru)
-                            .r#where(eq(ru.id, 1))
-                            .all()
-                            .await
-                            .expect("read");
-                        black_box(out);
-                    };
-
-                    tokio::join!(w, r);
-                });
-            },
-            criterion::BatchSize::SmallInput,
-        );
-    });
-
-    g.finish();
-}
-
-fn bench_sqlite(c: &mut Criterion) {
     #[cfg(feature = "rusqlite")]
-    bench_rusqlite(c);
+    {
+        let path = path("rusqlite.db");
+        let writer = rusqlite::Connection::open(&path).expect("open");
+        writer
+            .pragma_update(None, "journal_mode", "wal")
+            .expect("journal mode");
+        let db = open_rusqlite(&path);
+        read_during_write!(group, "rusqlite_wal", common::Blocking, [], writer, db);
+    }
 
     #[cfg(feature = "turso")]
-    bench_turso(c);
+    {
+        let runtime = common::runtime();
+        let path = path("turso.db");
+        let (writer, database, db, schema) = runtime.block_on(async {
+            let (database, db, schema) = open_turso(&path).await;
+            db.conn()
+                .pragma_update("journal_mode", "'mvcc'")
+                .await
+                .expect("journal mode");
+            let writer = database.connect().expect("connect");
+            (writer, database, db, schema)
+        });
+        read_during_write!(group, "turso_mvcc", runtime, [.await], writer, (db, schema));
+        drop(database);
+    }
 
     #[cfg(feature = "libsql")]
+    {
+        let runtime = common::runtime();
+        let path = path("libsql.db");
+        let (writer, database, db, schema) = runtime.block_on(async {
+            let (database, db, schema) = open_libsql(&path).await;
+            db.conn()
+                .query("PRAGMA journal_mode = wal", ())
+                .await
+                .expect("journal mode");
+            let writer = database.connect().expect("connect");
+            (writer, database, db, schema)
+        });
+        read_during_write!(group, "libsql_wal", runtime, [.await], writer, (db, schema));
+        drop(database);
+    }
+
+    group.finish();
+}
+
+fn bench_drivers(c: &mut Criterion) {
+    #[cfg(feature = "rusqlite")]
+    bench_rusqlite(c);
+    #[cfg(feature = "turso")]
+    bench_turso(c);
+    #[cfg(feature = "libsql")]
     bench_libsql(c);
-
-    #[cfg(all(feature = "rusqlite", feature = "turso"))]
-    bench_mvcc(c);
-
-    #[cfg(not(any(feature = "rusqlite", feature = "turso", feature = "libsql")))]
     let _ = c;
 }
 
-criterion_group!(sqlite, bench_sqlite);
+criterion_group!(sqlite, bench_sql, bench_drivers, bench_read_during_write);
 criterion_main!(sqlite);

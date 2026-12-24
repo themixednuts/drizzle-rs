@@ -170,10 +170,12 @@ bit-vec = { workspace = true }
 [[bench]]
 name = "sqlite"
 harness = false
+required-features = ["sqlite"]
 
 [[bench]]
 name = "postgres"
 harness = false
+required-features = ["postgres"]
 
 [features]
 default = ["std"]
