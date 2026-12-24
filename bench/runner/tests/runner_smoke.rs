@@ -245,34 +245,6 @@ fn missing_baseline_exits_no_baseline_code() {
 }
 
 #[test]
-fn capture_writes_telemetry() {
-    let tmp = TempDir::new().expect("tmp");
-    let out = tmp.path().join("telemetry");
-    fs::create_dir_all(&out).expect("mkdir out");
-
-    let output = run_cmd(
-        &[
-            "capture",
-            "--out",
-            out.to_str().expect("out path"),
-            "--ms",
-            "100",
-            "--",
-            "rustc",
-            "--version",
-        ],
-        true,
-    );
-    assert_eq!(output.status.code(), Some(0));
-
-    assert!(out.join("host.json").exists());
-    assert!(out.join("summary.json").exists());
-
-    let samples = fs::read_to_string(out.join("samples.jsonl")).expect("samples read");
-    assert!(!samples.trim().is_empty());
-}
-
-#[test]
 fn load_can_spawn_builtin_server_process() {
     let tmp = TempDir::new().expect("tmp");
     let root = tmp.path();

@@ -14,7 +14,7 @@
     },
     "orm": {
       "name": "drizzle-rs",
-      "ver": "0.1.15"
+      "ver": "workspace"
     },
     "driver": {
       "name": "rusqlite",
@@ -67,7 +67,7 @@
         "load"
       ]
     },
-    "sql_variant": "drizzle-rs select builder on every route, including the employees self-join (table alias) and the /orders-with-details aggregate; that aggregate groups by every non-aggregate column it projects because the builder rejects bare columns under GROUP BY"
+    "sql_variant": "drizzle-rs select builder on every route, including the employees self-join (table alias) and the GROUP BY aggregate on /orders-with-details"
   },
   {
     "version": "v1",
@@ -84,7 +84,7 @@
     },
     "orm": {
       "name": "drizzle-rs",
-      "ver": "0.1.15"
+      "ver": "workspace"
     },
     "driver": {
       "name": "rusqlite",

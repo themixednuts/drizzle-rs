@@ -1,0 +1,91 @@
+error[E0277]: `users::Id` is selected but is not in GROUP BY
+  --> tests/ui/query_scope_mysql/fail/star_not_grouped.rs:34:56
+   |
+34 |         db.select(()).from(users).group_by(users.name).all();
+   |                                                        ^^^ this column must appear in .group_by(...) or be wrapped in an aggregate function
+   |
+   = help: the trait `drizzle_core::row::group::GroupedColumn<users::Id, _>` is not implemented for `Nil`
+   = note: when using GROUP BY, every non-aggregate column in SELECT must be listed in GROUP BY, unless its table is grouped by its primary key (`.group_by(table.pk)`)
+help: `Cons<Head, Tail>` implements trait `drizzle_core::row::group::GroupedColumn<Column, Witness>`
+  --> core/src/row/group.rs
+   |
+   |   impl<Head, Tail> GroupedColumn<Head, ScopeHere> for Cons<Head, Tail> {}
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle_core::row::group::GroupedColumn<Head, ScopeHere>`
+   |
+   | / impl<Head, Tail, Column, Witness> GroupedColumn<Column, ScopeThere<Witness>> for Cons<Head, Tail> where
+   | |     Tail: GroupedColumn<Column, Witness>
+   | |________________________________________^ `drizzle_core::row::group::GroupedColumn<Column, ScopeThere<Witness>>`
+   = note: required for `Cons<Name, Nil>` to implement `drizzle_core::row::group::GroupedColumn<users::Id, ScopeThere<_>>`
+   = note: required for `False` to implement `drizzle_core::row::group::FoundOrAllGrouped<Cons<users::Id, Cons<Name, Cons<Email, Nil>>>, Cons<Name, Nil>, (ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ())))>`
+   = note: required for `Users` to implement `drizzle_core::row::group::SourceGrouped<Cons<users::Id, Cons<Name, Cons<Email, Nil>>>, Nil, Cons<Name, Nil>, (ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ())))>`
+   = note: required for `Cons<Users, Nil>` to implement `drizzle_core::row::group::StarGrouped<Nil, Cons<Name, Nil>, ((ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ()))), ())>`
+   = note: required for `Scoped<SelectStar, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users, Name>>)>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Nil, Cons<Name, Nil>>, ((ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ()))), ())>`
+   = note: required for `Scoped<SelectStar, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users, Name>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r MySQLRow<'r, Row>, SelectUsers, _, GroupedBy<Nil, Cons<Name, Nil>>, (((), ScopeFound), ((ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ()))), ()))>`
+note: required by a bound in `drizzle::builder::mysql::mysql_sync::<impl drizzle::builder::mysql::common::DrizzleBuilder<'_, &mut Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+  --> src/builder/run.rs
+   |
+   |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
+...
+   |               pub $($async)? fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
+...
+   |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::mysql::mysql_sync::<impl DrizzleBuilder<'_, &mut Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |
+  ::: src/builder/mysql/mysql_sync/mod.rs
+   |
+   | / crate::builder::run::query_methods! {
+   | |     impl[Connection: Queryable,] DrizzleBuilder<'_, Connection>, for<'r> &'r MySQLRow<'r, Row>, execute -> MySQLMutationResult;
+   | |     /// The [`MySQLMutationResult`] also holds the last insert id.
+   | |     execute;
+...  |
+   | |     get;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::builder::run::query_methods` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Email` is selected but is not in GROUP BY
+  --> tests/ui/query_scope_mysql/fail/star_not_grouped.rs:34:56
+   |
+34 |         db.select(()).from(users).group_by(users.name).all();
+   |                                                        ^^^ this column must appear in .group_by(...) or be wrapped in an aggregate function
+   |
+   = help: the trait `drizzle_core::row::group::GroupedColumn<Email, _>` is not implemented for `Nil`
+   = note: when using GROUP BY, every non-aggregate column in SELECT must be listed in GROUP BY, unless its table is grouped by its primary key (`.group_by(table.pk)`)
+help: `Cons<Head, Tail>` implements trait `drizzle_core::row::group::GroupedColumn<Column, Witness>`
+  --> core/src/row/group.rs
+   |
+   |   impl<Head, Tail> GroupedColumn<Head, ScopeHere> for Cons<Head, Tail> {}
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle_core::row::group::GroupedColumn<Head, ScopeHere>`
+   |
+   | / impl<Head, Tail, Column, Witness> GroupedColumn<Column, ScopeThere<Witness>> for Cons<Head, Tail> where
+   | |     Tail: GroupedColumn<Column, Witness>
+   | |________________________________________^ `drizzle_core::row::group::GroupedColumn<Column, ScopeThere<Witness>>`
+   = note: required for `Cons<Name, Nil>` to implement `drizzle_core::row::group::GroupedColumn<Email, ScopeThere<_>>`
+   = note: required for `False` to implement `drizzle_core::row::group::FoundOrAllGrouped<Cons<Email, Nil>, Cons<Name, Nil>, (ScopeThere<_>, ())>`
+   = note: 2 redundant requirements hidden
+   = note: required for `False` to implement `drizzle_core::row::group::FoundOrAllGrouped<Cons<users::Id, Cons<Name, Cons<Email, Nil>>>, Cons<Name, Nil>, (ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ())))>`
+   = note: required for `Users` to implement `drizzle_core::row::group::SourceGrouped<Cons<users::Id, Cons<Name, Cons<Email, Nil>>>, Nil, Cons<Name, Nil>, (ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ())))>`
+   = note: required for `Cons<Users, Nil>` to implement `drizzle_core::row::group::StarGrouped<Nil, Cons<Name, Nil>, ((ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ()))), ())>`
+   = note: required for `Scoped<SelectStar, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users, Name>>)>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Nil, Cons<Name, Nil>>, ((ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ()))), ())>`
+   = note: required for `Scoped<SelectStar, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users, Name>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r MySQLRow<'r, Row>, SelectUsers, _, GroupedBy<Nil, Cons<Name, Nil>>, (((), ScopeFound), ((ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ()))), ()))>`
+note: required by a bound in `drizzle::builder::mysql::mysql_sync::<impl drizzle::builder::mysql::common::DrizzleBuilder<'_, &mut Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+  --> src/builder/run.rs
+   |
+   |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
+...
+   |               pub $($async)? fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
+...
+   |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::mysql::mysql_sync::<impl DrizzleBuilder<'_, &mut Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |
+  ::: src/builder/mysql/mysql_sync/mod.rs
+   |
+   | / crate::builder::run::query_methods! {
+   | |     impl[Connection: Queryable,] DrizzleBuilder<'_, Connection>, for<'r> &'r MySQLRow<'r, Row>, execute -> MySQLMutationResult;
+   | |     /// The [`MySQLMutationResult`] also holds the last insert id.
+   | |     execute;
+...  |
+   | |     get;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::builder::run::query_methods` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

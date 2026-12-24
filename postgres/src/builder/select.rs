@@ -955,11 +955,16 @@ where
 {
     /// Adds a `GROUP BY` list: one expression or a tuple of them.
     ///
-    /// Non-aggregate columns in the `SELECT` list must appear in the
-    /// `GROUP BY` list, with one exception: grouping by a table's
-    /// single-column primary key determines the whole row, so any column of
-    /// that table may be selected without being listed (`PostgreSQL` allows
-    /// this too).
+    /// A grouped query returns one row per group, so everything it selects must
+    /// have one value per group. That holds for an aggregate, a constant, a
+    /// grouped expression, and any expression whose columns are all grouped.
+    /// Grouping by a table's single-column primary key determines the whole
+    /// row, so it covers every column of that table; `PostgreSQL` allows this
+    /// too.
+    ///
+    /// The query is checked when it is prepared or run. Two cases must list
+    /// their columns: an aliased table grouped by its key, and an expression
+    /// over grouped columns when `GROUP BY` also has a computed expression.
     ///
     /// # Examples
     ///
@@ -1050,7 +1055,7 @@ where
         T,
         <M as drizzle_core::HasScope>::With<Gr::Sources>,
         R,
-        Gr::Columns,
+        Gr::Grouped,
     >
     where
         M: drizzle_core::HasScope,
@@ -1844,6 +1849,7 @@ where
             drizzle_core::dialect::PostgresDialect,
         >>::RustType,
     >;
+    type OrNull = Self::ValueType;
 }
 
 impl<S, State: drizzle_core::ClauseAllowed<drizzle_core::clause::Source>, T, M, R, G>

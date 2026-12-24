@@ -18,6 +18,21 @@ pub(crate) mod relational;
 ))]
 pub mod prepared;
 
+#[cfg(any(
+    feature = "rusqlite",
+    feature = "libsql",
+    feature = "turso",
+    all(feature = "d1", target_arch = "wasm32"),
+    all(feature = "durable", target_arch = "wasm32"),
+    feature = "postgres-sync",
+    feature = "tokio-postgres",
+    feature = "hyperdrive",
+    feature = "aws-data-api",
+    feature = "mysql-sync",
+    feature = "mysql-async"
+))]
+pub(crate) mod run;
+
 #[cfg(feature = "sqlite")]
 #[macro_use]
 pub mod sqlite;
@@ -106,7 +121,7 @@ macro_rules! drizzle_prepare_impl {
             where
                 State: builder::ExecutableState,
             {
-                prepared::PreparedStatement::new(prepare_render(&self.to_sql()))
+                prepared::PreparedStatement::new(prepare_render(&self.builder.sql))
             }
         }
     };
@@ -119,7 +134,7 @@ macro_rules! drizzle_prepare_impl {
 /// only the borrow lifetime (libsql, durable).
 ///
 /// Expects `TransactionBuilder`, `QueryBuilder`, `builder`, `prepare_render`,
-/// `ToSQL`, and the driver's `prepared` module to be in scope.
+/// and the driver's `prepared` module to be in scope.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! drizzle_tx_prepare_impl {
@@ -152,7 +167,7 @@ macro_rules! drizzle_tx_prepare_impl {
             where
                 State: builder::ExecutableState,
             {
-                prepared::PreparedStatement::new(prepare_render(&self.to_sql()))
+                prepared::PreparedStatement::new(prepare_render(&self.builder.sql))
             }
         }
     };

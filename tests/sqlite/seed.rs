@@ -188,10 +188,12 @@ fn normalize(statement: drizzle_seed::SQLiteSeedStatement) -> Statement {
         params: params
             .into_iter()
             .map(|param| match param {
-                drizzle::sqlite::values::OwnedSQLiteValue::Integer(value) => {
+                drizzle::sqlite::values::SQLiteValue::Integer(value) => {
                     Param::Integer(i128::from(value))
                 }
-                drizzle::sqlite::values::OwnedSQLiteValue::Text(value) => Param::Text(value),
+                drizzle::sqlite::values::SQLiteValue::Text(value) => {
+                    Param::Text(value.into_owned())
+                }
                 other => Param::Other(format!("{other:?}")),
             })
             .collect(),
@@ -265,7 +267,7 @@ fn config_kind_override_via_column_ref() {
     assert!(sql.starts_with("INSERT INTO") && sql.contains("simple"));
 
     for name_param in params.iter().skip(1).step_by(2) {
-        let drizzle::sqlite::values::OwnedSQLiteValue::Text(name_val) = name_param else {
+        let drizzle::sqlite::values::SQLiteValue::Text(name_val) = name_param else {
             panic!("expected TEXT for name column");
         };
         assert!(
@@ -288,7 +290,7 @@ fn config_kind_override_via_schema_config() {
 
     let (_sql, params) = stmts[0].build();
     for name_param in params.iter().skip(1).step_by(2) {
-        let drizzle::sqlite::values::OwnedSQLiteValue::Text(name_val) = name_param else {
+        let drizzle::sqlite::values::SQLiteValue::Text(name_val) = name_param else {
             panic!("expected TEXT for name column");
         };
         assert!(
@@ -326,7 +328,7 @@ fn config_custom_generator_via_column_ref() {
         .filter(|v| {
             matches!(
                 v,
-                drizzle::sqlite::values::OwnedSQLiteValue::Text(s) if s == "FIXED"
+                drizzle::sqlite::values::SQLiteValue::Text(s) if s == "FIXED"
             )
         })
         .count();
@@ -348,7 +350,7 @@ fn config_generator_accepts_column_generator() {
         .iter()
         .skip(1)
         .step_by(2)
-        .filter(|v| matches!(v, drizzle::sqlite::values::OwnedSQLiteValue::Text(_)))
+        .filter(|v| matches!(v, drizzle::sqlite::values::SQLiteValue::Text(_)))
         .count();
     assert_eq!(generated_text_count, 4);
 }
@@ -497,7 +499,7 @@ fn config_relation_groups_fk_values_per_parent() {
 
     let mut parent_ids = Vec::new();
     for parent_param in params.iter().skip(1).step_by(3) {
-        let drizzle::sqlite::values::OwnedSQLiteValue::Integer(v) = parent_param else {
+        let drizzle::sqlite::values::SQLiteValue::Integer(v) = parent_param else {
             panic!("expected integer parent_id param");
         };
         parent_ids.push(*v);
@@ -524,10 +526,10 @@ fn config_relation_groups_composite_fk_values_per_parent() {
 
     let mut fk_pairs = Vec::new();
     for row_params in params.as_chunks::<4>().0 {
-        let drizzle::sqlite::values::OwnedSQLiteValue::Integer(parent_a) = row_params[1] else {
+        let drizzle::sqlite::values::SQLiteValue::Integer(parent_a) = row_params[1] else {
             panic!("expected integer parent_a param");
         };
-        let drizzle::sqlite::values::OwnedSQLiteValue::Integer(parent_b) = row_params[2] else {
+        let drizzle::sqlite::values::SQLiteValue::Integer(parent_b) = row_params[2] else {
             panic!("expected integer parent_b param");
         };
         fk_pairs.push((parent_a, parent_b));
@@ -560,7 +562,7 @@ fn seeder_simple_table_pk_sequential_and_name_inferred() {
 
     let mut ids = Vec::new();
     for id_param in params.iter().step_by(2) {
-        let drizzle::sqlite::values::OwnedSQLiteValue::Integer(id) = id_param else {
+        let drizzle::sqlite::values::SQLiteValue::Integer(id) = id_param else {
             panic!("expected integer id");
         };
         ids.push(*id);
@@ -568,7 +570,7 @@ fn seeder_simple_table_pk_sequential_and_name_inferred() {
     assert_eq!(ids, vec![1, 2, 3, 4, 5]);
 
     for name_param in params.iter().skip(1).step_by(2) {
-        let drizzle::sqlite::values::OwnedSQLiteValue::Text(name) = name_param else {
+        let drizzle::sqlite::values::SQLiteValue::Text(name) = name_param else {
             panic!("expected text name");
         };
         assert!(!name.is_empty());
@@ -657,7 +659,7 @@ fn seeder_fk_values_are_valid_parent_pks() {
         .unwrap();
 
     for parent_param in params.iter().skip(1).step_by(3) {
-        if let drizzle::sqlite::values::OwnedSQLiteValue::Integer(parent_id) = parent_param {
+        if let drizzle::sqlite::values::SQLiteValue::Integer(parent_id) = parent_param {
             assert!(
                 valid_pks.contains(parent_id),
                 "FK parent_id={parent_id} not in valid parent PKs {valid_pks:?}"
@@ -830,7 +832,7 @@ fn seeder_email_column_produces_emails() {
     let (_sql, params) = stmts[0].build();
     let mut email_count = 0;
     for param in &params {
-        if let drizzle::sqlite::values::OwnedSQLiteValue::Text(email_text) = param
+        if let drizzle::sqlite::values::SQLiteValue::Text(email_text) = param
             && email_text.contains('@')
             && email_text.contains('.')
         {
@@ -848,7 +850,7 @@ fn seeder_email_column_produces_emails() {
 /// models.
 mod executed {
     use drizzle::sqlite::prelude::*;
-    use drizzle::sqlite::values::OwnedSQLiteValue;
+    use drizzle::sqlite::values::SQLiteValue;
     use drizzle_seed::SeedConfig;
 
     #[derive(SQLiteEnum, Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -1072,7 +1074,7 @@ mod executed {
         use drizzle_seed::generators;
 
         let schema = SeedRuntimeMirror::new();
-        let typed: Vec<(String, Vec<OwnedSQLiteValue>)> = SeedConfig::sqlite(&schema)
+        let typed: Vec<(String, Vec<SQLiteValue<'static>>)> = SeedConfig::sqlite(&schema)
             .seed(9)
             .count(&schema.typed, 30)
             .count(&schema.member, 6)
@@ -1084,7 +1086,7 @@ mod executed {
             .collect();
 
         let runtime = runtime_schema();
-        let named: Vec<(String, Vec<OwnedSQLiteValue>)> = SeedConfig::sqlite(&runtime)
+        let named: Vec<(String, Vec<SQLiteValue<'static>>)> = SeedConfig::sqlite(&runtime)
             .seed(9)
             .count_by_name("seed_typed", 30)
             .count_by_name("seed_member", 6)
@@ -1387,7 +1389,7 @@ fn rows_output_matches_generated_statements() {
     assert_eq!(tables[1].rows.len(), 6);
 
     // Same values, in the same order, as the bound parameters.
-    let params: Vec<OwnedSQLiteValue> = config
+    let params: Vec<SQLiteValue<'static>> = config
         .generate()
         .flat_map(|statement| statement.build().1)
         .collect();
@@ -1398,8 +1400,8 @@ fn rows_output_matches_generated_statements() {
     assert_eq!(params.len(), values.len());
     for (param, value) in params.iter().zip(values) {
         match (param, value) {
-            (OwnedSQLiteValue::Integer(a), SeedValue::Integer(b)) => assert_eq!(a, b),
-            (OwnedSQLiteValue::Text(a), SeedValue::Text(b)) => assert_eq!(a, b),
+            (SQLiteValue::Integer(a), SeedValue::Integer(b)) => assert_eq!(a, b),
+            (SQLiteValue::Text(a), SeedValue::Text(b)) => assert_eq!(a, b),
             other => panic!("unexpected pair {other:?}"),
         }
     }
@@ -1419,10 +1421,10 @@ fn generators_module_plugs_into_columns() {
         .generate()
         .collect::<Vec<_>>();
     let (_, params) = statements[0].build();
-    let names: Vec<&OwnedSQLiteValue> = params.iter().skip(1).step_by(2).collect();
+    let names: Vec<&SQLiteValue<'static>> = params.iter().skip(1).step_by(2).collect();
     assert_eq!(names.len(), 4);
     assert!(names.iter().all(|name| matches!(
         name,
-        OwnedSQLiteValue::Text(text) if text == "ada" || text == "grace"
+        SQLiteValue::Text(text) if text == "ada" || text == "grace"
     )));
 }

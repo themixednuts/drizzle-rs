@@ -20,7 +20,6 @@ use core::{fmt::Debug, marker::PhantomData};
 pub mod cte;
 pub mod delete;
 pub mod insert;
-pub mod prepared;
 pub mod select;
 pub mod update;
 

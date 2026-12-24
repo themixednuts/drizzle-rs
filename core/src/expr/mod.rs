@@ -129,9 +129,8 @@ mod private {
     label = "expected `NonNull` or `Null`"
 )]
 pub trait Nullability: private::Sealed + Copy + Default + 'static {
-    /// How a decoded value of Rust type `T` is wrapped: `T` for [`NonNull`],
-    /// [`MaybeNull<T>`](crate::row::MaybeNull) for [`Null`].
-    type Decoded<T>;
+    /// `IfNonNull` for [`NonNull`], `IfNull` for [`Null`].
+    type Pick<IfNonNull, IfNull>;
 
     /// NULL propagation: nullable when either side is (`a + b`, `f(a, b)`).
     ///
@@ -163,12 +162,12 @@ pub struct Null;
 impl private::Sealed for NonNull {}
 impl private::Sealed for Null {}
 impl Nullability for NonNull {
-    type Decoded<T> = T;
+    type Pick<IfNonNull, IfNull> = IfNonNull;
     type Or<Rhs: Nullability> = Rhs;
     type And<Rhs: Nullability> = Self;
 }
 impl Nullability for Null {
-    type Decoded<T> = crate::row::MaybeNull<T>;
+    type Pick<IfNonNull, IfNull> = IfNull;
     type Or<Rhs: Nullability> = Self;
     type And<Rhs: Nullability> = Rhs;
 }
@@ -376,16 +375,7 @@ macro_rules! impl_tuple_expr_sources {
     };
 }
 
-with_col_sizes_8!(impl_tuple_expr_sources);
-
-#[cfg(any(
-    feature = "col16",
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_col_sizes_16!(impl_tuple_expr_sources);
+with_col_sizes!(impl_tuple_expr_sources);
 
 /// A typed SQL expression.
 ///

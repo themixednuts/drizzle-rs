@@ -12,30 +12,6 @@ use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
 use syn::Result;
 
-/// Generate a const that references the original marker tokens from the attribute.
-///
-/// This creates a hidden const that uses the exact tokens from `#[column(PRIMARY, UNIQUE)]`,
-/// enabling rust-analyzer to resolve them and provide hover documentation.
-fn generate_marker_const(info: &FieldInfo, _zst_ident: &TokenStream) -> TokenStream {
-    if info.marker_exprs.is_empty() {
-        return TokenStream::new();
-    }
-
-    let field_name = info.ident.to_string().to_uppercase();
-    let marker_const_name = format_ident!("_ATTR_MARKERS_{}", field_name);
-    let markers = &info.marker_exprs;
-
-    quote! {
-        /// Hidden const that references the original attribute markers.
-        /// This enables IDE hover documentation for `#[column(...)]` attributes.
-        #[doc(hidden)]
-        #[allow(dead_code, non_upper_case_globals)]
-        const #marker_const_name: () = {
-            #( let _ = #markers; )*
-        };
-    }
-}
-
 pub(super) fn generate_custom_comparison_operand_impls(
     field_info: &FieldInfo,
     zst_ident: &impl ToTokens,
@@ -57,7 +33,7 @@ pub(super) fn generate_custom_comparison_operand_impls(
 
             fn into_comparison_sql(self) -> drizzle::core::SQL<'a, #postgres_value<'a>> {
                 let value: #postgres_value<'a> =
-                    <#value_type as #drizzle_postgres_column>::encode_owned(self).into();
+                    <#value_type as #drizzle_postgres_column>::encode_owned(self);
                 drizzle::core::SQL::param(value)
             }
         }
@@ -133,14 +109,10 @@ pub fn generate_column_definitions(ctx: &MacroContext) -> Result<(TokenStream, V
         let default_fn_body = field_info.default_fn.as_ref().map_or_else(
             || quote! { None::<fn() -> Self::Type> },
             |func| {
-                if !field_info.is_json_payload() {
-                    quote! { Some(#func) }
-                } else if field_info.is_nullable {
-                    quote! {
-                        Some(|| ::std::option::Option::map((#func)(), drizzle::core::Json))
-                    }
+                if field_info.is_json_payload() {
+                    crate::common::generators::json_default_fn(func, field_info.is_nullable)
                 } else {
-                    quote! { Some(|| drizzle::core::Json((#func)())) }
+                    quote! { Some(#func) }
                 }
             },
         );
@@ -153,6 +125,11 @@ pub fn generate_column_definitions(ctx: &MacroContext) -> Result<(TokenStream, V
             field_info.json_value_type()
         } else {
             quote! { #rust_type }
+        };
+        let decoded_or_null = if field_info.is_nullable {
+            decoded_value_type.clone()
+        } else {
+            quote! { ::core::option::Option<#decoded_value_type> }
         };
 
         let name = field_info.column_name.clone();
@@ -292,7 +269,11 @@ pub fn generate_column_definitions(ctx: &MacroContext) -> Result<(TokenStream, V
         };
 
         // Generate marker const using original tokens for IDE documentation
-        let marker_const = generate_marker_const(field_info, &zst_ident);
+        let marker_const = crate::common::generators::attr_markers(
+            "",
+            &field_info.ident.to_string().to_uppercase(),
+            &field_info.marker_exprs,
+        );
 
         // Generate Expr trait implementation for type-safe expressions
         let postgres_value = postgres_paths::postgres_value();
@@ -334,15 +315,18 @@ pub fn generate_column_definitions(ctx: &MacroContext) -> Result<(TokenStream, V
         let column_scope_impl =
             crate::common::insert_select::generate_column_scope_impl(&zst_ident, struct_ident);
 
-        // Grouping by a table's sole primary key functionally determines the
-        // whole row (SQL:1999 — Postgres implements this natively), so
-        // `.group_by(table.pk)` produces the `PkGroup` marker, which lets any
-        // scalar column of the table appear in SELECT. Composite-PK members
-        // keep exact-list semantics.
-        let group_by_columns_ty = if field_info.constraint.is_inline_primary() {
-            quote! { drizzle::core::PkGroup<#struct_ident> }
+        // Grouping by a table's sole primary key determines the whole row
+        // (SQL:1999), so it groups the table and any of its columns may be
+        // selected. A member of a composite key groups only itself.
+        let grouped_ty = if field_info.constraint.is_inline_primary() {
+            quote! { drizzle::core::GroupedBy<drizzle::core::Cons<#struct_ident, drizzle::core::Nil>> }
         } else {
-            quote! { drizzle::core::Cons<#zst_ident, drizzle::core::Nil> }
+            quote! {
+                drizzle::core::GroupedBy<
+                    drizzle::core::Nil,
+                    drizzle::core::Cons<#zst_ident, drizzle::core::Nil>,
+                >
+            }
         };
 
         let column_code = quote! {
@@ -422,6 +406,7 @@ pub fn generate_column_definitions(ctx: &MacroContext) -> Result<(TokenStream, V
             }
             impl #expr_value_type for #zst_ident {
                 type ValueType = #decoded_value_type;
+                type OrNull = #decoded_or_null;
             }
             impl #into_select_target for #zst_ident {
                 type Marker = #select_cols<(#zst_ident,)>;
@@ -444,7 +429,7 @@ pub fn generate_column_definitions(ctx: &MacroContext) -> Result<(TokenStream, V
                 }
             }
             impl<'a> drizzle::core::IntoGroupBy<'a, PostgresValue<'a>> for #zst_ident {
-                type Columns = #group_by_columns_ty;
+                type Grouped = #grouped_ty;
             }
 
             // Expr trait implementation for type-safe expressions

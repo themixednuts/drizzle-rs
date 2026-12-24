@@ -14,7 +14,7 @@
     },
     "orm": {
       "name": "drizzle-rs",
-      "ver": "0.1.15"
+      "ver": "workspace"
     },
     "driver": {
       "name": "tokio-postgres",
@@ -67,7 +67,7 @@
         "load"
       ]
     },
-    "sql_variant": "drizzle-rs select builder; /orders-with-details groups by every non-aggregate column it projects (the builder rejects bare columns under GROUP BY) instead of by the primary key alone"
+    "sql_variant": "drizzle-rs select builder on every route, including the GROUP BY aggregate on /orders-with-details"
   },
   {
     "version": "v1",
@@ -84,7 +84,7 @@
     },
     "orm": {
       "name": "drizzle-rs",
-      "ver": "0.1.15"
+      "ver": "workspace"
     },
     "driver": {
       "name": "tokio-postgres",
@@ -144,7 +144,7 @@
     "id": "drizzle-rs-pg-sync",
     "display": {
       "name": "Drizzle RS PostgreSQL (sync driver)",
-      "description": "drizzle-rs typed select builder over the blocking postgres driver, dispatched to a shared worker-thread pool"
+      "description": "drizzle-rs typed select builder over the blocking postgres driver; each request holds one pooled connection and runs its queries on tokio's blocking threads"
     },
     "group": "drizzle-rs",
     "lang": "rust",
@@ -154,11 +154,11 @@
     },
     "orm": {
       "name": "drizzle-rs",
-      "ver": "0.1.15"
+      "ver": "workspace"
     },
     "driver": {
       "name": "postgres",
-      "ver": "0.19.10"
+      "ver": "0.19.14"
     },
     "proc": {
       "mode": "single",
@@ -207,7 +207,7 @@
         "load"
       ]
     },
-    "sql_variant": "drizzle-rs select builder on the blocking driver; same GROUP BY widening as drizzle-rs-pg"
+    "sql_variant": "drizzle-rs select builder on the blocking driver; same queries as drizzle-rs-pg"
   },
   {
     "version": "v1",

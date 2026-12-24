@@ -112,8 +112,19 @@ pub struct FieldJsonInfo {
     pub base_type: syn::Type,
     /// The generated select model field type.
     pub select_type: TokenStream,
-    /// The generated partial select model field type.
-    pub partial_select_type: TokenStream,
+}
+
+impl FieldJsonInfo {
+    /// The field's type in the select model, or in the partial one, where
+    /// every field is optional.
+    fn decoded_type(&self, partial: bool) -> TokenStream {
+        if partial {
+            let base_type = &self.base_type;
+            quote!(::std::option::Option<#base_type>)
+        } else {
+            self.select_type.clone()
+        }
+    }
 }
 
 /// Generates all query API code for a table.
@@ -304,11 +315,7 @@ fn generate_json_decoder(
         .iter()
         .map(|f| {
             let ident = &f.ident;
-            let ty = if nullable_all {
-                &f.partial_select_type
-            } else {
-                &f.select_type
-            };
+            let ty = f.decoded_type(nullable_all);
 
             quote! { #ident: ::std::option::Option<#ty> }
         })
@@ -384,12 +391,8 @@ fn generate_json_decoder(
                     generate_mysql_json_decode(ident, col_name, &f.base_type, is_nullable)
                 }
                 FieldStorageKind::Plain => {
-                    let ty = if nullable_all {
-                        &f.partial_select_type
-                    } else {
-                        &f.select_type
-                    };
-                    generate_plain_decode(ident, col_name, ty)
+                    let ty = f.decoded_type(nullable_all);
+                    generate_plain_decode(ident, col_name, &ty)
                 }
             }
         })
@@ -634,7 +637,6 @@ fn generate_sqlite_uuid_decode(
                     ::std::format!("field '{}': {e}", #col_name)
                 )
             })?;
-        let value = value.as_value();
         <#base_type as drizzle::sqlite::traits::FromSQLiteValue>::from_sqlite_ref(value.as_ref())
             .map_err(|e| {
                 <__A::Error as drizzle::core::serde::de::Error>::custom(
@@ -732,7 +734,7 @@ fn generate_blob_decode(
                     ::std::format!("field '{}': {e}", #col_name)
                 )
             })?;
-        let drizzle::sqlite::values::OwnedSQLiteValue::Blob(bytes) = projected else {
+        let drizzle::sqlite::values::SQLiteValue::Blob(bytes) = projected else {
             return ::std::result::Result::Err(
                 <__A::Error as drizzle::core::serde::de::Error>::custom(
                     ::std::format!("field '{}': projected value is not a SQLite BLOB", #col_name)

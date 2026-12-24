@@ -162,7 +162,7 @@ pub use join::{Join, JoinType, LateralArg, LateralSource};
 #[cfg(feature = "serde")]
 pub use json::Json;
 pub use pagination::PaginationArg;
-pub use param::{OwnedParam, Param, ParamBind, ParamSet};
+pub use param::{Param, ParamBind, ParamSet};
 pub use placeholder::*;
 #[cfg(feature = "query")]
 pub use relation::{AssembleRel, CardWrap, Many, One, OptionalOne, RelationDef};
@@ -172,15 +172,15 @@ pub use relation::{
 #[cfg(any(feature = "tokio-postgres", feature = "postgres-sync"))]
 #[doc(hidden)]
 pub use row::AnyNullProbe;
+#[doc(hidden)]
+pub use row::ProjectionIn;
 pub use row::{
-    DecodeSelectedRef, ExprValueType, FromDrizzleRow, GroupByIdentity, HasSelectModel, IntoGroupBy,
-    IntoSelectTarget, JoinedStarRow, LeftLateralSelection, MarkerAggValidFor,
-    MarkerColumnCountValid, MarkerScopeValidFor, NullProbeRow, PkGroup, ResolveRow, RowColumnList,
+    DecodeSelectedRef, ExprValueType, FromDrizzleRow, GroupByIdentity, GroupedBy, HasSelectModel,
+    IntoGroupBy, IntoSelectTarget, JoinedStarRow, LeftLateralSelection, MarkerAggValidFor,
+    MarkerColumnCountValid, MarkerScopeValidFor, NullProbeRow, ResolveRow, RowColumnList,
     SQLTypeToRust, SelectAs, SelectAsFrom, SelectCols, SelectExpr, SelectStar, SelectTableFields,
     SelectedExpressionList, TableFields, WrapNullable,
 };
-#[doc(hidden)]
-pub use row::{MaybeNull, ProjectionIn};
 pub use schema::{OrderBy, OrderTerm, Ordered, asc, desc};
 // With both PostgreSQL drivers enabled, the row conversions take the shared
 // `postgres-types` items from `tokio_postgres`; `postgres` is still a needed
@@ -189,13 +189,13 @@ pub use schema::{OrderBy, OrderTerm, Ordered, asc, desc};
 use ::postgres as _;
 
 pub use scope::{
-    AliasKey, FromMarker, FullJoin, HasScope, InnerJoin, JoinStep, Lateral, LeftJoin, OuterJoined,
-    RightJoin, ScopeContains, ScopeEntry, Scoped, SelectSources, SetOperand, Src,
+    AliasKey, AnyColumn, FromMarker, FullJoin, HasScope, InnerJoin, JoinStep, Lateral, LeftJoin,
+    OuterJoined, RightJoin, ScopeContains, ScopeEntry, Scoped, SelectSources, SetOperand, Src,
 };
 pub use sql::{
     ColumnDialect, ColumnFlags, ColumnRef, ColumnSqlRef, ConstraintRef, EnumVariantRef,
-    ForeignKeyRef, OwnedSQL, OwnedSQLChunk, PrimaryKeyRef, SQL, SQLChunk, SQLEnumVariants,
-    TableDialect, TableRef, TableSqlRef, Token, enum_default_literal,
+    ForeignKeyRef, PrimaryKeyRef, SQL, SQLChunk, SQLEnumVariants, TableDialect, TableRef,
+    TableSqlRef, Token, enum_default_literal,
 };
 pub use traits::*;
 

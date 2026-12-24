@@ -194,3 +194,35 @@ fn nullable_element_json_arrays_round_trip(db: &mut TestDb<NullableElementJsonAr
     assert_eq!(shape.len(), 1);
     assert_eq!((shape[0].0.as_str(), shape[0].1), ("[1,null]", true));
 }
+
+#[cfg(feature = "serde")]
+#[PostgresTable(NAME = "pg_json_defaults")]
+struct JsonDefault {
+    #[column(serial, primary)]
+    id: i32,
+    #[column(json, DEFAULT_FN = || vec![1])]
+    scores: Vec<i32>,
+    #[column(jsonb, DEFAULT_FN = || Some(vec![2]))]
+    backup: Option<Vec<i32>>,
+    #[column(jsonb, DEFAULT_FN = || None)]
+    missing: Option<Vec<i32>>,
+}
+
+#[cfg(feature = "serde")]
+#[derive(PostgresSchema)]
+struct JsonDefaultSchema {
+    rows: JsonDefault,
+}
+
+/// `DEFAULT_FN` on a JSON column returns the declared type, as elsewhere.
+#[cfg(feature = "serde")]
+#[drizzle::test]
+fn json_columns_take_application_defaults(db: &mut TestDb<JsonDefaultSchema>) {
+    let JsonDefaultSchema { rows } = schema;
+    db.insert(rows).value(InsertJsonDefault::new()).execute();
+
+    let row: SelectJsonDefault = db.select(()).from(rows).get().expect("a row");
+    assert_eq!(row.scores, vec![1]);
+    assert_eq!(row.backup, Some(vec![2]));
+    assert_eq!(row.missing, None);
+}

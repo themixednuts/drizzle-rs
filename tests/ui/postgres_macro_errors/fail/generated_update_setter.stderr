@@ -1,0 +1,17 @@
+error[E0599]: no method named `with_id` found for struct `UpdateOrders<'a, S>` in the current scope
+  --> tests/ui/postgres_macro_errors/fail/generated_update_setter.rs:14:51
+   |
+ 3 | #[PostgresTable]
+   | ---------------- method `with_id` not found for this struct
+...
+14 |     let _ = UpdateOrders::default().with_cents(1).with_id(2);
+   |                                                   ^^^^^^^ method not found in `UpdateOrders<'_, NonEmpty>`
+
+error[E0599]: no method named `with_doubled` found for struct `UpdateOrders<'a, S>` in the current scope
+  --> tests/ui/postgres_macro_errors/fail/generated_update_setter.rs:15:51
+   |
+ 3 | #[PostgresTable]
+   | ---------------- method `with_doubled` not found for this struct
+...
+15 |     let _ = UpdateOrders::default().with_cents(1).with_doubled(2);
+   |                                                   ^^^^^^^^^^^^ method not found in `UpdateOrders<'_, NonEmpty>`

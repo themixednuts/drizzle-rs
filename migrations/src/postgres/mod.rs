@@ -1,6 +1,9 @@
 //! PostgreSQL snapshots, diffing, SQL generation, introspection, and codegen
 //! (drizzle-kit format).
 
+#[cfg(feature = "tokio-postgres")]
+#[doc(hidden)]
+pub mod catalog;
 pub mod codegen;
 pub mod collection;
 pub mod diff;
@@ -10,7 +13,6 @@ pub mod introspect;
 pub mod reconstruct;
 #[cfg(test)]
 mod regression_tests;
-pub mod serializer;
 mod snapshot;
 pub mod statements;
 
@@ -21,7 +23,6 @@ pub use diff::{diff_full_snapshots, diff_snapshots};
 pub use drizzle_types::postgres::ddl;
 pub use grammar::*;
 pub use introspect::*;
-pub use serializer::*;
 pub use snapshot::*;
 
 // Re-export shared types from core

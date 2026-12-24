@@ -1,6 +1,10 @@
 //! Detached prepared statements for the Tokio MySQL adapter.
 
-use drizzle_core::{error::Result, param::ParamBind, row::DecodeQuery};
+use drizzle_core::{
+    error::Result,
+    param::ParamBind,
+    row::{DecodeQuery, DecodeSelectedRef},
+};
 use drizzle_mysql::{MySQLMutationResult, MySQLRow, values::MySQLValue};
 use mysql_async::{Row, prelude::ToConnection};
 
@@ -72,7 +76,8 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
         let (sql, values) = self.bind(params)?;
         let values = values.into_vec();
         let rows = query_request(&mut connection, sql, &values).await?;
-        QueryOutput::new(sql.to_owned(), values, rows).decode_all::<Marker, R>()
+        QueryOutput::new(sql.to_owned(), values, rows)
+            .decode_all(|row| <Marker as DecodeSelectedRef<_, R>>::decode(row))
     }
 
     /// Executes the prepared query and decodes its first row.
@@ -109,6 +114,7 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
             .await?
             .into_iter()
             .collect();
-        QueryOutput::new(sql.to_owned(), values, rows).decode_first::<Marker, R>()
+        QueryOutput::new(sql.to_owned(), values, rows)
+            .decode_first(|row| <Marker as DecodeSelectedRef<_, R>>::decode(row))
     }
 }

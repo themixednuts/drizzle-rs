@@ -32,6 +32,13 @@ crate::common::expressions::shared_expression_suite!(postgres, PostgresTable, Po
 crate::common::foreign_keys::shared_foreign_key_suite!(postgres, PostgresTable, PostgresSchema);
 crate::common::errors::shared_error_kind_suite!(postgres, PostgresTable, PostgresSchema);
 crate::common::get_rows::shared_get_rows_suite!(postgres, PostgresTable, PostgresSchema);
+crate::common::group_by::shared_group_by_suite!(
+    postgres,
+    PostgresTable,
+    PostgresSchema,
+    PostgresFromRow
+);
+crate::common::group_by::shared_sort_terms_suite!(postgres, PostgresTable, PostgresSchema);
 crate::common::comment::shared_comment_suite!(postgres, PostgresTable, PostgresSchema);
 crate::common::wrappers::shared_wrapper_type_suite!(postgres, PostgresTable, PostgresSchema);
 // `json` columns hold the plain payloads; PostgreSQL defines `=` only for

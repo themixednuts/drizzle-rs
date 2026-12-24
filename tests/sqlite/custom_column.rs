@@ -34,8 +34,8 @@ impl DrizzleSQLiteColumn for U32Be {
         SQLiteValue::Blob(Cow::Owned(self.0.to_be_bytes().to_vec()))
     }
 
-    fn encode_owned(self) -> OwnedSQLiteValue {
-        OwnedSQLiteValue::Blob(Box::new(self.0.to_be_bytes()))
+    fn encode_owned(self) -> SQLiteValue<'static> {
+        SQLiteValue::from(self.0.to_be_bytes().to_vec())
     }
 }
 

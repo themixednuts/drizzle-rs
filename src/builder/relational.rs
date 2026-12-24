@@ -1,10 +1,9 @@
 //! The relational query builder (`db.query(table)`), shared by every driver.
 //!
 //! A driver supplies a [`QueryRowFormat`] for its connection, a
-//! [`PositionalRow`] impl for its row type, and a `load_relational` method on
-//! each runner, which runs a rendered query and maps its rows.
-//! [`relational_finders!`] then writes that runner's `find_many` and
-//! `find_first`.
+//! [`PositionalRow`] impl for its row type, and the `run` module its other
+//! queries go through ([`crate::builder::run`]). [`relational_finders!`] then
+//! writes a runner's `find_many` and `find_first`.
 
 use core::marker::PhantomData;
 
@@ -13,8 +12,8 @@ use drizzle_core::expr::{Expr, ExprSources};
 use drizzle_core::prepared::PreparedStatement;
 use drizzle_core::query::{
     AllColumns, BuildRow, Clauses, DeserializeStore, FromJsonObject, HasLimit, HasOffset,
-    HasOrderBy, HasWhere, IntoColumnSelection, JsonQueryRow, NoLimit, NoOrderBy, NoWhere,
-    PartialColumns, QueryBuilder, QueryTable, RelationHandle, RenderRelations, ResolveSelect,
+    HasOrderBy, HasWhere, IntoColumnSelection, NoLimit, NoOrderBy, NoWhere, PartialColumns,
+    QueryBuilder, QueryTable, RelationHandle, RenderRelations, ResolveSelect,
 };
 use drizzle_core::scope::SourcesIn;
 use drizzle_core::{Cons, Nil, PaginationArg, SQL, SQLParam, ToSQL};
@@ -22,10 +21,10 @@ use drizzle_core::{Cons, Nil, PaginationArg, SQL, SQLParam, ToSQL};
 /// How a driver encodes the root row's base columns when a query selects every
 /// column.
 ///
-/// Rows read by index carry each base column as its own result column
-/// (`false`). Workers rows (Cloudflare D1, Durable Objects) are JS objects
-/// keyed by column name, so the base columns travel as one JSON `"__base"`
-/// column (`true`).
+/// Most rows carry each base column as its own result column (`false`). The
+/// Workers runtime (Cloudflare D1, Durable Objects) passes integers as
+/// JavaScript numbers, exact only up to 2^53, so there the base columns travel
+/// as one JSON `"__base"` column (`true`).
 pub trait QueryRowFormat {
     /// Whether base columns are wrapped in one JSON `"__base"` column.
     const WRAP_BASE_JSON: bool = false;
@@ -114,28 +113,40 @@ where
         Rels: BuildRow<T::PartialSelect>,
         Rels::Store: DeserializeStore,
     {
-        // Column 0 is the JSON "__base" object.
-        let base = row.json(0)?.ok_or_else(|| {
-            DrizzleError::ConversionError("relational query returned no \"__base\" object".into())
-        })?;
-        let base = T::PartialSelect::from_json_str(&base, "base")?;
-        assemble::<Rels, _, _>(base, row, 1)
+        assemble::<Rels, _, _>(json_base(row)?, row, 1)
     }
 }
 
-/// Workers rows, which carry the root model as `"__base"` in either selection.
-impl<T, Cols> DecodeRow<T, JsonQueryRow> for Cols
+/// Workers rows, whose root model is always JSON: a number above 2^53 is only
+/// exact as text.
+#[cfg(all(any(feature = "d1", feature = "durable"), target_arch = "wasm32"))]
+impl<'r, T> DecodeRow<T, &'r drizzle_sqlite::row::SQLiteRow> for AllColumns
 where
     T: QueryTable,
-    Cols: RootColumns<T, Model: FromJsonObject>,
+    T::Select: FromJsonObject,
 {
-    fn decode<Rels>(row: JsonQueryRow) -> Result<Loaded<T, Rels, Self>>
+    fn decode<Rels>(row: &'r drizzle_sqlite::row::SQLiteRow) -> Result<Loaded<T, Rels, Self>>
     where
-        Rels: BuildRow<Self::Model>,
+        Rels: BuildRow<T::Select>,
         Rels::Store: DeserializeStore,
     {
-        row.into_row::<Self::Model, Rels>()
+        assemble::<Rels, _, _>(json_base(row)?, row, 1)
     }
+}
+
+#[cfg(all(any(feature = "d1", feature = "durable"), target_arch = "wasm32"))]
+impl PositionalRow for drizzle_sqlite::row::SQLiteRow {
+    fn json(&self, index: usize) -> Result<Option<String>> {
+        self.get(index)
+    }
+}
+
+/// Reads the root model from the JSON `"__base"` object, which is column 0.
+fn json_base<Base: FromJsonObject>(row: &impl PositionalRow) -> Result<Base> {
+    let base = row.json(0)?.ok_or_else(|| {
+        DrizzleError::ConversionError("relational query returned no \"__base\" object".into())
+    })?;
+    Base::from_json_str(&base, "base")
 }
 
 /// Adds the relations, one JSON column each from `first_relation` on, to the
@@ -461,9 +472,7 @@ macro_rules! relational_finders {
                 let query = $crate::builder::relational::render::<$runner, _, _, _, _, _>(
                     self.builder,
                 );
-                self.runner
-                    .load_relational(query, |row| Cols::decode::<Rels>(row))
-                    $($await)*
+                run::all(self.runner, &query, |row| Cols::decode::<Rels>(row))$($await)*
             }
         }
 

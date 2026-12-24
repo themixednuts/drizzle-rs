@@ -114,11 +114,11 @@ await seedSqlite(dbPath);
 // Opened read-write and then constrained with `query_only`, not with
 // `{ readonly: true }`: a read-only handle to a WAL database cannot create the
 // -shm file it needs, and the built-in rusqlite targets use the same pragma
-// pair (see `open_sqlite_db` in bench/runner/src/load/sqlite.rs).
+// pair (see `open_sqlite_db` in bench/runner/src/load/sqlite/rusqlite_driver.rs).
 const client = new Database(dbPath);
 for (const pragma of READ_PRAGMAS) client.exec(pragma);
 
-const db = drizzle({ client });
+const db = drizzle({ client, jit: true });
 
 const customerColumns = {
   id: customers.id,
@@ -273,9 +273,10 @@ const pOrdersWithDetails = db
     shipName: orders.shipName,
     shipCity: orders.shipCity,
     shipCountry: orders.shipCountry,
-    productsCount: sql<number>`count(${orderDetails.productId})`,
-    quantitySum: sql<number>`coalesce(sum(${orderDetails.quantity}), 0)`,
-    totalPrice: sql<number>`coalesce(sum(${orderDetails.quantity} * ${orderDetails.unitPrice}), 0)`,
+    // drizzle reads integers as bigint and only column types convert them back.
+    productsCount: sql`count(${orderDetails.productId})`.mapWith(Number),
+    quantitySum: sql`coalesce(sum(${orderDetails.quantity}), 0)`.mapWith(Number),
+    totalPrice: sql`coalesce(sum(${orderDetails.quantity} * ${orderDetails.unitPrice}), 0)`.mapWith(Number),
   })
   .from(orders)
   .leftJoin(orderDetails, eq(orders.id, orderDetails.orderId))

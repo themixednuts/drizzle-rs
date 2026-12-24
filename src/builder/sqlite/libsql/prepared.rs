@@ -48,7 +48,7 @@ impl LibsqlExecutor for Connection {
         params: Vec<libsql::Value>,
     ) -> drizzle_core::error::Result<u64> {
         let statement = self.prepare(sql).await?;
-        super::run_statement(&statement, params)
+        super::run::run_statement(&statement, params)
             .await
             .map_err(Into::into)
     }
@@ -69,7 +69,7 @@ impl LibsqlExecutor for libsql::Transaction {
         params: Vec<libsql::Value>,
     ) -> drizzle_core::error::Result<u64> {
         let statement = self.prepare(sql).await?;
-        super::run_statement(&statement, params)
+        super::run::run_statement(&statement, params)
             .await
             .map_err(Into::into)
     }

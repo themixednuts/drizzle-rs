@@ -13,6 +13,7 @@
 
 use super::context::MacroContext;
 use crate::common::enum_utils::ENUM_DEFAULT_PLACEHOLDER;
+use crate::common::table_constraints::TableConstraints;
 use crate::paths::ddl::sqlite as ddl_paths;
 use crate::paths::{core as core_paths, sqlite as sqlite_paths};
 use crate::sqlite::field::FieldInfo;
@@ -29,16 +30,6 @@ enum DdlPiece {
     Literal(String),
     Expr(TokenStream),
     TableNameOf(syn::Ident),
-}
-
-fn table_check_name(ctx: &MacroContext, idx: usize, explicit: &Option<String>) -> String {
-    explicit.clone().unwrap_or_else(|| {
-        if ctx.attrs.check_constraints.len() == 1 {
-            format!("{}_check", ctx.table_name)
-        } else {
-            format!("{}_check{}", ctx.table_name, idx + 1)
-        }
-    })
 }
 
 /// Resolve a target column's SQL name at compile time via its `NAME` const.
@@ -263,20 +254,8 @@ fn build_create_table_pieces(ctx: &MacroContext) -> Vec<DdlPiece> {
     }
 
     for unique in &ctx.attrs.unique_constraints {
-        let unique_cols: Vec<String> = unique
-            .columns
-            .iter()
-            .map(|src| {
-                ctx.field_infos
-                    .iter()
-                    .find(|f| f.ident == src)
-                    .map_or_else(|| src.to_string(), |f| f.column_name.clone())
-            })
-            .collect();
-        let unique_name = unique
-            .name
-            .clone()
-            .unwrap_or_else(|| format!("{}_{}_unique", table_name, unique_cols.join("_")));
+        let unique_cols = ctx.column_names(&unique.columns);
+        let unique_name = ctx.unique_name(&unique_cols, unique.name.as_ref());
         let cols = unique_cols
             .iter()
             .map(|c| format!("`{c}`"))
@@ -289,7 +268,7 @@ fn build_create_table_pieces(ctx: &MacroContext) -> Vec<DdlPiece> {
 
     for field in field_infos {
         if let Some(ref check) = field.check_constraint {
-            let check_name = format!("{}_{}_check", table_name, field.column_name);
+            let check_name = ctx.column_check_name(field);
             lines.push(vec![DdlPiece::Literal(format!(
                 "\tCONSTRAINT `{check_name}` CHECK({check})"
             ))]);
@@ -297,7 +276,7 @@ fn build_create_table_pieces(ctx: &MacroContext) -> Vec<DdlPiece> {
     }
 
     for (idx, check) in ctx.attrs.check_constraints.iter().enumerate() {
-        let check_name = table_check_name(ctx, idx, &check.name);
+        let check_name = ctx.table_check_name(idx, check.name.as_ref());
         let expr = check.expr.trim();
         lines.push(vec![DdlPiece::Literal(format!(
             "\tCONSTRAINT `{check_name}` CHECK({expr})"
@@ -704,20 +683,8 @@ pub fn generate_const_ddl(ctx: &MacroContext) -> TokenStream {
         .collect();
 
     for unique in &ctx.attrs.unique_constraints {
-        let unique_columns: Vec<String> = unique
-            .columns
-            .iter()
-            .map(|src| {
-                ctx.field_infos
-                    .iter()
-                    .find(|f| f.ident == src)
-                    .map_or_else(|| src.to_string(), |f| f.column_name.clone())
-            })
-            .collect();
-        let unique_name = unique
-            .name
-            .clone()
-            .unwrap_or_else(|| format!("{}_{}_unique", table_name, unique_columns.join("_")));
+        let unique_columns = ctx.column_names(&unique.columns);
+        let unique_name = ctx.unique_name(&unique_columns, unique.name.as_ref());
         let unique_cols: Vec<TokenStream> = unique_columns
             .iter()
             .map(|c| quote! { ::std::borrow::Cow::Borrowed(#c) })
@@ -744,14 +711,14 @@ pub fn generate_const_ddl(ctx: &MacroContext) -> TokenStream {
         .iter()
         .filter_map(|field| {
             let check = field.check_constraint.as_ref()?;
-            let check_name = format!("{}_{}_check", table_name, field.column_name);
+            let check_name = ctx.column_check_name(field);
             Some(quote! {
                 #check_constraint_def::new(#table_name, #check_name).value(#check)
             })
         })
         .collect();
     for (idx, check) in ctx.attrs.check_constraints.iter().enumerate() {
-        let check_name = table_check_name(ctx, idx, &check.name);
+        let check_name = ctx.table_check_name(idx, check.name.as_ref());
         let expr = check.expr.as_str();
         check_defs.push(quote! {
             #check_constraint_def::new(#table_name, #check_name)

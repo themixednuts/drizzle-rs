@@ -39,6 +39,23 @@ fn check(mut db: Drizzle<Schema>, Schema { users, posts }: Schema) {
             .from(users)
             .inner_join((posts, eq(posts.author_id, users.id)))
             .rows()?;
+        // Columns of the nullable side decode as `Option`.
+        for row in tx
+            .select((users.name, posts.title, posts.content))
+            .from(users)
+            .left_join((posts, eq(posts.author_id, users.id)))
+            .rows()?
+        {
+            let _: (String, Option<String>, Option<String>) = row?;
+        }
+        for row in tx
+            .select((users.email, posts.title))
+            .from(users)
+            .full_join((posts, eq(posts.author_id, users.id)))
+            .rows()?
+        {
+            let _: (Option<String>, Option<String>) = row?;
+        }
         tx.select((users.name, count(())))
             .from(users)
             .group_by(users.name)

@@ -1,13 +1,12 @@
 import {
 	DB_PROFILE_ORDER,
 	dbProfile,
-	dbProfileLabel,
 	dbProfileNote,
+	familyLabel,
 	isDrizzleRsTarget,
 	isDrizzleTarget,
 	isInProcessCache,
 	targetFamily,
-	type DbProfile,
 } from './target-display';
 import type { TargetMeta } from './types';
 
@@ -43,21 +42,26 @@ const CACHE_GROUP_NOTE =
 	'These targets answer from a replicated in-process cache rather than crossing a database boundary.';
 
 /**
- * Split rows into comparable sections, one per database plus one for in-process caches.
+ * Split rows into sections, one per comparison group plus one for in-process caches.
+ *
+ * A comparison group is usually a database, but not always: `sqlite` and `sqlite-ts` are the same
+ * engine on different runtimes. Each section's baseline comes from its own rows, so a Bun row is
+ * measured against drizzle-orm on Bun rather than drizzle-rs on Rust. A section with no drizzle
+ * target has a null baseline. Rows are sorted first, so the baseline is the best drizzle row.
  *
  * This is `/compare`'s layout, and only `/compare`'s. That page exists to put chosen numbers side
  * by side on a chosen metric, which is exactly where an unlabelled adjacency between an
  * embedded-file engine and a TCP database is most likely to be read as a like-for-like result — so
  * there the split stays, along with the amber callout above it.
  *
- * The ranking does not use this. It is one global table whose rows each carry their own database,
- * machine and per-database baseline; see `RankingRow`.
+ * The ranking does not use this. It is one global table whose rows each carry their own database and
+ * machine; see `RankingRow`.
  */
 export function groupTargets<T extends RankableTarget>(
 	rows: readonly T[],
 	compare: (a: T, b: T) => number,
 ): TargetGroup<T>[] {
-	const sql = new Map<DbProfile, T[]>();
+	const byFamily = new Map<string, T[]>();
 	const cached: T[] = [];
 
 	for (const row of rows) {
@@ -65,21 +69,24 @@ export function groupTargets<T extends RankableTarget>(
 			cached.push(row);
 			continue;
 		}
-		const profile = dbProfile(row);
-		const bucket = sql.get(profile);
+		const family = targetFamily(row);
+		const bucket = byFamily.get(family);
 		if (bucket) bucket.push(row);
-		else sql.set(profile, [row]);
+		else byFamily.set(family, [row]);
 	}
 
+	const engineOrder = (bucket: T[]) => DB_PROFILE_ORDER.indexOf(dbProfile(bucket[0]));
+	const ordered = [...byFamily].sort(
+		([a, aRows], [b, bRows]) => engineOrder(aRows) - engineOrder(bRows) || a.localeCompare(b),
+	);
+
 	const groups: TargetGroup<T>[] = [];
-	for (const profile of DB_PROFILE_ORDER) {
-		const bucket = sql.get(profile);
-		if (!bucket || bucket.length === 0) continue;
+	for (const [family, bucket] of ordered) {
 		const sorted = [...bucket].sort(compare);
 		groups.push({
-			key: profile,
-			label: dbProfileLabel(profile),
-			note: dbProfileNote(profile),
+			key: family,
+			label: familyLabel(family),
+			note: dbProfileNote(dbProfile(bucket[0])),
 			ranked: true,
 			rows: sorted,
 			baseline: pickBaseline(sorted),
@@ -108,39 +115,6 @@ export function pickBaseline<T extends RankableTarget>(rows: readonly T[]): T | 
 	return (
 		rows.find((row) => isDrizzleRsTarget(row)) ?? rows.find((row) => isDrizzleTarget(row)) ?? null
 	);
-}
-
-/**
- * The drizzle baseline for each comparison group present in `rows`, keyed by group.
- *
- * The ranking is one global table, but "vs drizzle" is a within-group question: comparing a
- * PostgreSQL row against a SQLite drizzle number would measure the two engines rather than the two
- * libraries. The scope is the *comparison group* rather than the database, which matters wherever
- * one database holds two groups — a `sqlite-ts` row is measured against the drizzle target on its
- * own runtime, not against drizzle-rs on Rust, because those two differ by language and concurrency
- * model before they differ by library.
- *
- * A group with no drizzle target simply has no entry here; its rows say so rather than borrowing
- * someone else's reference.
- *
- * `rows` must be pre-sorted by whatever "best" means to the caller: `pickBaseline` takes the first
- * drizzle row it finds, so a sorted input yields the strongest drizzle result as the baseline.
- */
-export function baselinesByFamily<T extends RankableTarget>(rows: readonly T[]): Map<string, T> {
-	const byFamily = new Map<string, T[]>();
-	for (const row of rows) {
-		const family = targetFamily(row);
-		const bucket = byFamily.get(family);
-		if (bucket) bucket.push(row);
-		else byFamily.set(family, [row]);
-	}
-
-	const out = new Map<string, T>();
-	for (const [family, bucket] of byFamily) {
-		const baseline = pickBaseline(bucket);
-		if (baseline) out.set(family, baseline);
-	}
-	return out;
 }
 
 function shardsOf<T extends RankableTarget>(rows: readonly T[]): { os: string; run_id: string }[] {

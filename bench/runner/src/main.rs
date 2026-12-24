@@ -3,7 +3,6 @@
 // (`recursion_depth_exceeding_limit`).
 #![recursion_limit = "256"]
 
-mod capture;
 mod cli;
 mod clock;
 mod code;

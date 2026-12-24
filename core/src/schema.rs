@@ -5,6 +5,7 @@
 //! take. [`SQLEnumInfo`] is implemented by `#[PostgresEnum]`.
 
 use crate::prelude::*;
+use crate::scope::WithoutColumns;
 use crate::{ToSQL, sql::SQL, traits::SQLParam};
 use core::any::Any;
 
@@ -48,8 +49,8 @@ pub enum OrderBy {
 ///
 /// `S` records the tables the term reads, for the query's scope check. To
 /// order by several columns, pass a tuple of terms:
-/// `order_by((asc(a), desc(b)))`. An array or `Vec` also works when every
-/// term has the same type.
+/// `order_by((asc(a), desc(b)))`. An array or `Vec` also works, as does
+/// choosing a term with `if`/`else`, when every term reads the same table.
 #[derive(Debug, Clone)]
 pub struct Ordered<'a, V: SQLParam, S> {
     sql: SQL<'a, V>,
@@ -127,10 +128,10 @@ impl<T: OrderTerm> crate::expr::ExprSources for Vec<T> {
 /// let terms = (desc(users.score), asc(users.name));
 /// assert_eq!(terms.to_sql().sql(), r#""users"."score" DESC, "users"."name" ASC"#);
 /// ```
-pub fn asc<'a, V, T>(column: T) -> Ordered<'a, V, T::Sources>
+pub fn asc<'a, V, T>(column: T) -> Ordered<'a, V, <T::Sources as WithoutColumns>::Tree>
 where
     V: SQLParam + 'a,
-    T: ToSQL<'a, V> + crate::expr::ExprSources,
+    T: ToSQL<'a, V> + crate::expr::ExprSources<Sources: WithoutColumns>,
 {
     Ordered {
         sql: column.to_sql().append(&OrderBy::Asc),
@@ -166,10 +167,10 @@ where
 /// let terms = (desc(users.score), asc(users.name));
 /// assert_eq!(terms.to_sql().sql(), r#""users"."score" DESC, "users"."name" ASC"#);
 /// ```
-pub fn desc<'a, V, T>(column: T) -> Ordered<'a, V, T::Sources>
+pub fn desc<'a, V, T>(column: T) -> Ordered<'a, V, <T::Sources as WithoutColumns>::Tree>
 where
     V: SQLParam + 'a,
-    T: ToSQL<'a, V> + crate::expr::ExprSources,
+    T: ToSQL<'a, V> + crate::expr::ExprSources<Sources: WithoutColumns>,
 {
     Ordered {
         sql: column.to_sql().append(&OrderBy::Desc),

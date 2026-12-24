@@ -7,7 +7,7 @@ use core::marker::PhantomData;
 use crate::prelude::*;
 use drizzle_core::{Placeholder, SQL, SQLParam, TypedPlaceholder};
 
-use super::{OwnedSQLiteValue, SQLiteValue};
+use super::SQLiteValue;
 
 #[doc(hidden)]
 #[derive(Debug, Clone)]
@@ -53,9 +53,7 @@ impl<'a, T> SQLiteInsertValue<'a, SQLiteValue<'a>, T> {
             SQLiteInsertValue::Omit => SQLiteInsertValue::Omit,
             SQLiteInsertValue::Null => SQLiteInsertValue::Null,
             SQLiteInsertValue::Value(wrapper) => {
-                let static_sql = wrapper
-                    .value
-                    .into_owned_with(|value| SQLiteValue::from(OwnedSQLiteValue::from(value)));
+                let static_sql = wrapper.value.into_owned();
                 SQLiteInsertValue::Value(ValueWrapper::<SQLiteValue<'static>, T>::new(static_sql))
             }
         }

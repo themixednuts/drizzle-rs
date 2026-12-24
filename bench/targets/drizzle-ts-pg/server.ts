@@ -110,6 +110,7 @@ const client = new SQL({ url: buildUrl(), max: poolSize() });
 const db = drizzle({ client, jit: true });
 const dbGate = queryGate();
 
+// A request passes the gate once, however many queries it makes.
 async function dbQuery<T>(fn: () => Promise<T>): Promise<T> {
   return await dbGate.run(fn);
 }
@@ -367,15 +368,19 @@ const server = Bun.serve({
     }
     if (path === "/order-with-details") {
       const id = idMod(url, SEED_ORDERS);
-      const orderRows = await dbQuery(() => pOrderBase.execute({ id }));
-      const details = await dbQuery(() => pOrderDetails.execute({ id }));
-      return jsonResponse(withDetails(orderRows, details));
+      return jsonResponse(
+        await dbQuery(async () =>
+          withDetails(await pOrderBase.execute({ id }), await pOrderDetails.execute({ id })),
+        ),
+      );
     }
     if (path === "/order-with-details-and-products") {
       const id = idMod(url, SEED_ORDERS);
-      const orderRows = await dbQuery(() => pOrderBase.execute({ id }));
-      const details = await dbQuery(() => pOrderDetailProducts.execute({ id }));
-      return jsonResponse(withDetails(orderRows, details));
+      return jsonResponse(
+        await dbQuery(async () =>
+          withDetails(await pOrderBase.execute({ id }), await pOrderDetailProducts.execute({ id })),
+        ),
+      );
     }
     if (path === "/search-customer") {
       return jsonResponse(await dbQuery(() => pSearchCustomers.execute({ term: termPattern(url) })));

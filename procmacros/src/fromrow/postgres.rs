@@ -7,20 +7,12 @@
 //! driver's `FromSql` otherwise. Every path returns a decode error instead of
 //! panicking.
 
+use super::ColumnAt;
+use crate::common::is_option_type;
 use crate::postgres::field::TypeCategory;
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::Field;
-use syn::ext::IdentExt;
-
-fn is_option_type(ty: &syn::Type) -> bool {
-    if let syn::Type::Path(type_path) = ty
-        && let Some(segment) = type_path.path.segments.last()
-    {
-        return segment.ident == "Option";
-    }
-    false
-}
 
 fn extract_inner_type(ty: &syn::Type) -> &syn::Type {
     if let syn::Type::Path(type_path) = ty
@@ -48,7 +40,7 @@ fn index_by_name(name: &str) -> TokenStream {
 }
 
 /// Decode `field`'s value from the column at `idx`, a `usize` expression.
-fn field_value(idx: &TokenStream, field: &Field) -> TokenStream {
+fn value_at(idx: &TokenStream, field: &Field) -> TokenStream {
     let drizzle_error = crate::paths::core::drizzle_error();
     let ty = &field.ty;
     let category = TypeCategory::from_type(ty);
@@ -98,62 +90,16 @@ fn field_value(idx: &TokenStream, field: &Field) -> TokenStream {
     }
 }
 
-fn assign(field_name: Option<&syn::Ident>, value: &TokenStream) -> TokenStream {
-    field_name.map_or_else(
-        || quote! { #value, },
-        |field_name| quote! { #field_name: #value, },
-    )
-}
-
-/// Generate one field's assignment for `TryFrom<&Row>`: by column name for a
-/// named field, by index for a tuple field.
-pub fn generate_field_assignment(
-    idx: usize,
-    field: &Field,
-    field_name: Option<&syn::Ident>,
-) -> TokenStream {
-    let index = field_name.map_or_else(
-        || quote!(#idx),
-        |name| index_by_name(&name.unraw().to_string()),
-    );
-    let value = field_value(&quote!(__drizzle_idx), field);
-    assign(
-        field_name,
-        &quote!({ let __drizzle_idx: usize = #index; #value }),
-    )
-}
-
-/// Generate field assignment using an arbitrary index expression.
-///
-/// Used by `FromDrizzleRow::from_row_at` for offset-aware decoding.
-pub fn generate_field_assignment_with_index_expr(
-    idx_expr: &TokenStream,
-    field: &Field,
-    field_name: Option<&syn::Ident>,
-) -> TokenStream {
-    let value = field_value(&quote!(__drizzle_idx), field);
-    assign(
-        field_name,
-        &quote!({ let __drizzle_idx: usize = #idx_expr; #value }),
-    )
-}
-
-/// Generate named field assignment that decodes by name at top-level
-/// (`offset == 0`) and by index for non-zero offsets.
-///
-/// This preserves named-struct behavior for top-level selects while keeping
-/// offset-aware decoding correct when nested in larger selections.
-pub fn generate_named_field_assignment_with_offset_fallback(
-    idx: usize,
-    field: &Field,
-    field_name: &syn::Ident,
-) -> TokenStream {
-    let by_name = index_by_name(&field_name.unraw().to_string());
-    let value = field_value(&quote!(__drizzle_idx), field);
-    quote! {
-        #field_name: {
-            let __drizzle_idx: usize = if offset == 0 { #by_name } else { offset + #idx };
-            #value
-        },
-    }
+/// The field's value, decoded from the row.
+pub fn field_value(at: &ColumnAt, field: &Field) -> TokenStream {
+    let index = match at {
+        ColumnAt::Index(index) => index.clone(),
+        ColumnAt::Name(name) => index_by_name(name),
+        ColumnAt::NameAtStart { name, nested } => {
+            let by_name = index_by_name(name);
+            quote!(if offset == 0 { #by_name } else { #nested })
+        }
+    };
+    let value = value_at(&quote!(__drizzle_idx), field);
+    quote!({ let __drizzle_idx: usize = #index; #value })
 }

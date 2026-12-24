@@ -1,4 +1,4 @@
-use std::ops::Deref;
+use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -68,6 +68,12 @@ impl<T> Deref for PooledResource<T> {
 
     fn deref(&self) -> &Self::Target {
         self.value.as_ref().expect("pooled resource missing")
+    }
+}
+
+impl<T> DerefMut for PooledResource<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.value.as_mut().expect("pooled resource missing")
     }
 }
 

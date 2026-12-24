@@ -26,6 +26,8 @@ env:
   CARGO_TERM_COLOR: always
   RUST_VERSION: "1.98"
   NODE_VERSION: "24"
+  # The specs disclose this version, so it is pinned rather than `latest`.
+  BUN_VERSION: "1.4.5"
   BENCHMARK_SIZE: ${{ inputs.benchmark_size || 'full' }}
   BENCH_COHORT_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-throughput-http
   PUBLISH_TO_R2: ${{ inputs.publish_to_r2 && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
@@ -106,7 +108,7 @@ jobs:
 
           # Paced trials: 3 for full/publish, class default (3) for small.
           # 5 trials does not fit any grouped-job structure inside GitHub's
-          # 360-minute cancellation (27 targets x 5 x ~7 min is 15.6 h on
+          # 360-minute cancellation (28 targets x 5 x ~7 min is 16.3 h on
           # Linux alone). Measured cost of 3 vs 5 on the recorded five-trial
           # cohorts: rps.avg medians move <=2.6% (median 0.1%), whole-ramp p95
           # <=12.5% (median 1.1%); the sustained-latency reference median is
@@ -226,8 +228,8 @@ jobs:
   # never can: the paced ladder is a byte-for-byte transcription of upstream
   # bench.js (400 s per target-trial including the probe rungs), and run
   # 31773786939 measured ~415 s per target-trial wall (~99% benchmark, build
-  # sub-minute). Linux hosts 27 targets, so even a single paced trial of every
-  # family is 27 x 6.9 min = 187 min, and the previous five-trial suite summed
+  # sub-minute). Linux hosts 28 targets, so even a single paced trial of every
+  # family is 28 x 6.9 min = 193 min, and the previous five-trial suite summed
   # to ~15.6 h of paced benchmarking. The ladder is near-inviolable — shortening
   # it forfeits the upstream comparability that primary.rps exists to preserve —
   # so the levers are trials and grouping:
@@ -282,7 +284,7 @@ jobs:
       - name: Install Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Cache Rust dependencies
         if: ${{ !env.ACT }}
@@ -358,10 +360,9 @@ jobs:
           save-if: ${{ env.PUBLISH_TO_R2 == 'true' }}
 
       # libsql is Linux-only, deliberately: it has a history of segfaulting the
-      # benchmark process on Windows and macOS — that is why it was dropped
-      # from the criterion benches — and `bench-runner` only links it when the
-      # `libsql` cargo feature is on, so no other job is affected by this
-      # family existing.
+      # benchmark process on Windows and macOS. It sits behind the `libsql`
+      # cargo feature because linking it replaces rusqlite's SQLite with
+      # libSQL's fork in the whole binary.
       - name: Benchmark libSQL family
         uses: ./.github/actions/bench-runner-run
         with:
@@ -377,7 +378,9 @@ jobs:
           runner-features: libsql
 
       # SpacetimeDB's daemon starts after libsql has finished measuring, so it
-      # is not sitting resident underneath another family's run.
+      # is not sitting resident underneath another family's run. It is pinned to
+      # the core the PostgreSQL service owns in its own paced job, so both
+      # out-of-process engines are measured under the same split.
       - name: Install SpacetimeDB CLI
         if: ${{ !cancelled() }}
         uses: ./.github/actions/install-spacetime
@@ -389,7 +392,7 @@ jobs:
           rm -rf "$HOME/.local/share/spacetime/data" "$HOME/.config/spacetime"
           pkill -f spacetimedb-standalone 2>/dev/null || true
           sleep 1
-          spacetime start --listen-addr 127.0.0.1:3000 --pg-port 5433 &
+          taskset -c 3 spacetime start --listen-addr 127.0.0.1:3000 --pg-port 5433 &
           for i in $(seq 1 30); do
             if spacetime server ping http://127.0.0.1:3000 2>/dev/null; then
               echo "SpacetimeDB WebSocket ready"
@@ -425,7 +428,6 @@ jobs:
           token=$(sed -n 's/^[[:space:]]*spacetimedb_token[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' "$config" | head -n1)
           if [[ -z "$token" ]]; then
             echo "WARNING: No token found in $config"
-            cat "$config"
             exit 0
           fi
           echo "::add-mask::$token"
@@ -442,6 +444,7 @@ jobs:
           cohort-id: ${{ env.BENCH_COHORT_ID }}
           publish: ${{ needs.plan.outputs.publish }}
           trials: ${{ needs.plan.outputs.paced_trials }}
+          db-cpuset: '3'
           prebuild-manifests: bench/targets/spacetime-native-rs/Cargo.toml
 
   paced-linux-postgres:
@@ -489,7 +492,7 @@ jobs:
       - name: Install Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Cache Rust dependencies
         if: ${{ !env.ACT }}
@@ -587,7 +590,7 @@ jobs:
       - name: Install Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Cache Rust dependencies
         if: ${{ !env.ACT }}
@@ -747,7 +750,7 @@ jobs:
       - name: Install Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Cache Rust dependencies
         if: ${{ !env.ACT }}
@@ -902,7 +905,7 @@ jobs:
       - name: Install Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Cache Rust dependencies
         if: ${{ !env.ACT }}
@@ -921,16 +924,28 @@ jobs:
           port: ${{ job.services.postgres.ports[5432] }}
           service-id: ${{ job.services.postgres.id }}
 
-      # Every family below passes `runner-features: libsql`, so `bench-runner`
-      # is built once and the identical binary serves all eight. Building it
-      # per family would put a cargo rebuild between measured families and
-      # leave the ranking's rows running on binaries that differ in which
-      # drivers are linked in.
+      # libSQL first, in a build of its own. Both libSQL and rusqlite define the
+      # `sqlite3_*` symbols and the linker keeps one copy, so a runner built with
+      # the `libsql` feature serves the rusqlite family from libSQL's fork of
+      # SQLite. The families after it share one build without the feature.
       #
-      # Order is fixed and in-process first: the two out-of-process engines are
-      # the ones with a resident daemon, and SpacetimeDB's is started last so it
-      # is not sitting idle underneath anything else.
+      # In-process engines run before the two with a resident daemon, and
+      # SpacetimeDB's daemon starts last so it is not idle underneath the rest.
+      - name: Benchmark libSQL family
+        uses: ./.github/actions/bench-runner-run
+        with:
+          family: libsql
+          slug-suffix: cross
+          targets: bench/spec/targets.libsql.v1.json
+          workload: ${{ needs.plan.outputs.cross_workload }}
+          class: ${{ needs.plan.outputs.class }}
+          cohort-id: ${{ env.BENCH_COHORT_ID }}-cross
+          publish: ${{ needs.plan.outputs.publish }}
+          trials: ${{ needs.plan.outputs.cross_trials }}
+          runner-features: libsql
+
       - name: Benchmark SQLite family
+        if: ${{ !cancelled() }}
         uses: ./.github/actions/bench-runner-run
         with:
           family: sqlite
@@ -941,7 +956,6 @@ jobs:
           cohort-id: ${{ env.BENCH_COHORT_ID }}-cross
           publish: ${{ needs.plan.outputs.publish }}
           trials: ${{ needs.plan.outputs.cross_trials }}
-          runner-features: libsql
 
       - name: Benchmark SQLite TS family
         if: ${{ !cancelled() }}
@@ -955,21 +969,6 @@ jobs:
           cohort-id: ${{ env.BENCH_COHORT_ID }}-cross
           publish: ${{ needs.plan.outputs.publish }}
           trials: ${{ needs.plan.outputs.cross_trials }}
-          runner-features: libsql
-
-      - name: Benchmark libSQL family
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/bench-runner-run
-        with:
-          family: libsql
-          slug-suffix: cross
-          targets: bench/spec/targets.libsql.v1.json
-          workload: ${{ needs.plan.outputs.cross_workload }}
-          class: ${{ needs.plan.outputs.class }}
-          cohort-id: ${{ env.BENCH_COHORT_ID }}-cross
-          publish: ${{ needs.plan.outputs.publish }}
-          trials: ${{ needs.plan.outputs.cross_trials }}
-          runner-features: libsql
 
       - name: Benchmark Turso family
         if: ${{ !cancelled() }}
@@ -983,7 +982,6 @@ jobs:
           cohort-id: ${{ env.BENCH_COHORT_ID }}-cross
           publish: ${{ needs.plan.outputs.publish }}
           trials: ${{ needs.plan.outputs.cross_trials }}
-          runner-features: libsql
           prebuild-manifests: bench/targets/toasty/Cargo.toml
 
       - name: Benchmark PostgreSQL family
@@ -998,7 +996,6 @@ jobs:
           cohort-id: ${{ env.BENCH_COHORT_ID }}-cross
           publish: ${{ needs.plan.outputs.publish }}
           trials: ${{ needs.plan.outputs.cross_trials }}
-          runner-features: libsql
           database-url: ${{ steps.pgurl.outputs.url }}
           db-cpuset: '3'
 
@@ -1014,7 +1011,6 @@ jobs:
           cohort-id: ${{ env.BENCH_COHORT_ID }}-cross
           publish: ${{ needs.plan.outputs.publish }}
           trials: ${{ needs.plan.outputs.cross_trials }}
-          runner-features: libsql
           database-url: ${{ steps.pgurl.outputs.url }}
           db-cpuset: '3'
           prebuild-manifests: |
@@ -1033,7 +1029,6 @@ jobs:
           cohort-id: ${{ env.BENCH_COHORT_ID }}-cross
           publish: ${{ needs.plan.outputs.publish }}
           trials: ${{ needs.plan.outputs.cross_trials }}
-          runner-features: libsql
           database-url: ${{ steps.pgurl.outputs.url }}
           db-cpuset: '3'
 
@@ -1087,7 +1082,6 @@ jobs:
           token=$(sed -n 's/^[[:space:]]*spacetimedb_token[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' "$config" | head -n1)
           if [[ -z "$token" ]]; then
             echo "WARNING: No token found in $config"
-            cat "$config"
             exit 0
           fi
           echo "::add-mask::$token"
@@ -1105,7 +1099,6 @@ jobs:
           cohort-id: ${{ env.BENCH_COHORT_ID }}-cross
           publish: ${{ needs.plan.outputs.publish }}
           trials: ${{ needs.plan.outputs.cross_trials }}
-          runner-features: libsql
           db-cpuset: '3'
           prebuild-manifests: bench/targets/spacetime-native-rs/Cargo.toml
 
@@ -1122,8 +1115,8 @@ jobs:
           - os: windows-latest
             platform: windows
     runs-on: ${{ matrix.os }}
-    # Twenty-four targets (everything but linux-only libsql) at 2 trials on the
-    # ~215 s saturation ramp: ~196 min padded benchmark + build + the native
+    # Twenty-five targets (everything but linux-only libsql) at 2 trials on the
+    # ~215 s saturation ramp: ~204 min padded benchmark + build + the native
     # PostgreSQL and SpacetimeDB setups. `plan` estimates this sequence and
     # fails the run up front when it does not fit.
     timeout-minutes: 350
@@ -1149,7 +1142,7 @@ jobs:
       - name: Install Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Cache Rust dependencies
         if: ${{ !env.ACT }}

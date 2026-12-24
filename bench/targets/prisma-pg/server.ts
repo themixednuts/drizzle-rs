@@ -23,7 +23,20 @@ await seedPostgres();
 
 process.env.DATABASE_URL = buildUrl();
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: poolSize() });
-const adapter = new PrismaPg(pool);
+// The adapter leaves statements unnamed by default, so PostgreSQL parses and
+// plans every one again. Naming them by their text gives Prisma the same
+// per-connection prepared statements the other targets use.
+const statementNames = new Map<string, string>();
+const adapter = new PrismaPg(pool, {
+  statementNameGenerator: ({ sql }) => {
+    let name = statementNames.get(sql);
+    if (!name) {
+      name = `bench_${statementNames.size}`;
+      statementNames.set(sql, name);
+    }
+    return name;
+  },
+});
 const prisma = new PrismaClient({ adapter });
 
 // Same backpressure contract as the other two Bun targets: at most pool-size

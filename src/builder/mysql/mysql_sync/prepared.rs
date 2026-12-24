@@ -1,6 +1,10 @@
 //! Detached prepared statements for the blocking MySQL adapter.
 
-use drizzle_core::{error::Result, param::ParamBind, row::DecodeQuery};
+use drizzle_core::{
+    error::Result,
+    param::ParamBind,
+    row::{DecodeQuery, DecodeSelectedRef},
+};
 use drizzle_mysql::{MySQLMutationResult, MySQLRow, values::MySQLValue};
 use mysql::{Row, prelude::Queryable};
 
@@ -60,7 +64,8 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
         let (sql, values) = self.bind(params)?;
         let values = values.into_vec();
         let rows = query_request(connection, sql, &values)?;
-        QueryOutput::new(sql.to_owned(), values, rows).decode_all::<Marker, R>()
+        QueryOutput::new(sql.to_owned(), values, rows)
+            .decode_all(|row| <Marker as DecodeSelectedRef<_, R>>::decode(row))
     }
 
     /// Executes the prepared query and decodes its first row.
@@ -88,6 +93,7 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
         let rows = query_first_request(connection, sql, &values)?
             .into_iter()
             .collect();
-        QueryOutput::new(sql.to_owned(), values, rows).decode_first::<Marker, R>()
+        QueryOutput::new(sql.to_owned(), values, rows)
+            .decode_first(|row| <Marker as DecodeSelectedRef<_, R>>::decode(row))
     }
 }

@@ -24,8 +24,8 @@ note: required by a bound in `drizzle::sqlite::rusqlite::Transaction::<'conn, Sc
    |
    | impl<'conn, Schema> Transaction<'conn, Schema> {
 ...
-   |     crate::builder::sqlite::common::sqlite_pragma_method!(transaction [], |this, sql| this.rows::<_, drizzle_sqlite::pragma::PragmaRow>(sql).and_then(|rows| rows.collect()));
-   |     ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- in this macro invocation
+   |     crate::builder::sqlite::common::sqlite_pragma_method!(transaction [] []);
+   |     ------------------------------------------------------------------------ in this macro invocation
    = note: this error originates in the macro `crate::builder::sqlite::common::sqlite_pragma_method` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `Pragma` cannot be run inside a transaction
@@ -55,6 +55,6 @@ note: required by a bound in `drizzle::sqlite::rusqlite::Transaction::<'conn, Sc
    |
    | impl<'conn, Schema> Transaction<'conn, Schema> {
 ...
-   |     crate::builder::sqlite::common::sqlite_pragma_method!(transaction [], |this, sql| this.rows::<_, drizzle_sqlite::pragma::PragmaRow>(sql).and_then(|rows| rows.collect()));
-   |     ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- in this macro invocation
+   |     crate::builder::sqlite::common::sqlite_pragma_method!(transaction [] []);
+   |     ------------------------------------------------------------------------ in this macro invocation
    = note: this error originates in the macro `crate::builder::sqlite::common::sqlite_pragma_method` (in Nightly builds, run with -Z macro-backtrace for more info)

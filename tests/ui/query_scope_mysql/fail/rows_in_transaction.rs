@@ -1,4 +1,4 @@
-use drizzle::core::expr::{count, eq};
+use drizzle::core::expr::count;
 use drizzle::mysql::TransactionConfig;
 use drizzle::mysql::mysql_sync::Drizzle;
 use drizzle::mysql::prelude::*;
@@ -38,11 +38,6 @@ fn check(mut db: Drizzle<mysql::Conn, Schema>, Schema { users, posts }: Schema) 
         tx.select((users.name, count(())))
             .from(users)
             .group_by(users.email)
-            .rows()?;
-        // `title` is NULL for a user without posts, but `rows` reads a `String`.
-        tx.select((users.name, posts.title))
-            .from(users)
-            .left_join((posts, eq(posts.author_id, users.id)))
             .rows()?;
         Ok(())
     });

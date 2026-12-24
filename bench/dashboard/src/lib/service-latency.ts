@@ -6,8 +6,8 @@ import type { LatencyUnderLoad, Summary, SustainedStep } from './types';
  *
  * Two numbers on this site are latency and they mean different things:
  *
- *   - **latency at sustained load** — read at the highest rung of the ramp where the target still
- *     served the load it was offered. This measures the target.
+ *   - **latency at sustained load** — read at the ramp's second rung, the same offered load for every
+ *     target, chosen low enough that a healthy target still keeps up. This measures the target.
  *   - **whole-ramp latency** (`primary.latency`) — every counted hold plateau's raw samples merged
  *     into one percentile. Past a target's throughput ceiling each further second of the ramp adds
  *     `VUs / throughput` of queueing, so this ranks targets by how far the ramp overshot them. It is

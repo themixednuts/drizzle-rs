@@ -2,20 +2,12 @@
 //! macro `create_statements` DDL must run as-is in a non-`public` schema.
 //!
 //! The second push's plan is computed the way `push` computes it, from an
-//! introspection scoped to the test's schema (the driver's own scoped
-//! introspection is private).
+//! introspection scoped to the test's schema.
 
 #![cfg(feature = "postgres-sync")]
 
 use drizzle::postgres::prelude::*;
 use drizzle_migrations::Schema as _;
-use drizzle_migrations::postgres::PostgresSnapshot;
-use drizzle_migrations::postgres::ddl::Schema as PgSchema;
-use drizzle_migrations::postgres::introspect::{
-    RawCheckInfo, RawColumnInfo, RawEnumInfo, RawForeignKeyInfo, RawIndexInfo, RawIntrospection,
-    RawPolicyInfo, RawPrimaryKeyInfo, RawSequenceInfo, RawTableInfo, RawUniqueInfo, RawViewInfo,
-    action_code_to_string, assemble_ddl, parse_index_columns, queries,
-};
 use drizzle_migrations::schema::Snapshot;
 
 const PUSH_SCHEMA: &str = "push_roundtrip_test";
@@ -94,204 +86,9 @@ struct PushRoundtripSchema {
     policy: PushRoundtripPolicy,
 }
 
-/// The live schema `push` compares against, scoped to `schema`.
-fn introspect_schema(client: &mut postgres::Client, schema: &str) -> PostgresSnapshot {
-    let schemas = vec![schema.to_string()];
-    let in_scope = |name: &String| name == schema;
-
-    let tables = client
-        .query(queries::TABLES_QUERY, &[])
-        .expect("tables")
-        .into_iter()
-        .map(|row| RawTableInfo {
-            schema: row.get(0),
-            name: row.get(1),
-            is_rls_enabled: row.get(2),
-            is_unlogged: row.get(3),
-            is_temporary: row.get(4),
-            tablespace: row.get(5),
-            comment: row.get(6),
-        })
-        .filter(|t| in_scope(&t.schema))
-        .collect();
-    let columns = client
-        .query(queries::COLUMNS_QUERY, &[])
-        .expect("columns")
-        .into_iter()
-        .map(|row| RawColumnInfo {
-            schema: row.get(0),
-            table: row.get(1),
-            name: row.get(2),
-            column_type: row.get(3),
-            type_schema: row.get(4),
-            not_null: row.get(5),
-            default_value: row.get(6),
-            is_identity: row.get(7),
-            identity_type: row.get(8),
-            is_generated: row.get(9),
-            generated_expression: row.get(10),
-            generated_stored: row.get(11),
-            dimensions: row.get(12),
-            comment: row.get(13),
-            ordinal_position: row.get(14),
-        })
-        .filter(|c| in_scope(&c.schema))
-        .collect();
-    let enums = client
-        .query(queries::ENUMS_QUERY, &[])
-        .expect("enums")
-        .into_iter()
-        .map(|row| RawEnumInfo {
-            schema: row.get(0),
-            name: row.get(1),
-            values: row.get(2),
-        })
-        .filter(|e| in_scope(&e.schema))
-        .collect();
-    let sequences = client
-        .query(queries::SEQUENCES_QUERY, &[])
-        .expect("sequences")
-        .into_iter()
-        .map(|row| RawSequenceInfo {
-            schema: row.get(0),
-            name: row.get(1),
-            data_type: row.get(2),
-            start_value: row.get(3),
-            min_value: row.get(4),
-            max_value: row.get(5),
-            increment: row.get(6),
-            cycle: row.get(7),
-            cache_value: row.get(8),
-            owned_by: row.get(9),
-        })
-        .filter(|s| in_scope(&s.schema))
-        .collect();
-    let views = client
-        .query(queries::VIEWS_QUERY, &[&Some(&schemas)])
-        .expect("views")
-        .into_iter()
-        .map(|row| RawViewInfo {
-            schema: row.get(0),
-            name: row.get(1),
-            definition: row.get(2),
-            is_materialized: row.get(3),
-        })
-        .collect();
-    let indexes = client
-        .query(queries::INDEXES_QUERY_FILTERED, &[&schemas])
-        .expect("indexes")
-        .into_iter()
-        .map(|row| RawIndexInfo {
-            schema: row.get(0),
-            table: row.get(1),
-            name: row.get(2),
-            is_unique: row.get(3),
-            is_primary: row.get(4),
-            method: row.get(5),
-            columns: parse_index_columns(row.get(6)),
-            where_clause: row.get(7),
-            concurrent: false,
-        })
-        .collect();
-    let foreign_keys = client
-        .query(queries::FOREIGN_KEYS_QUERY, &[])
-        .expect("fks")
-        .into_iter()
-        .map(|row| RawForeignKeyInfo {
-            schema: row.get(0),
-            table: row.get(1),
-            name: row.get(2),
-            columns: row.get(3),
-            schema_to: row.get(4),
-            table_to: row.get(5),
-            columns_to: row.get(6),
-            on_update: action_code_to_string(&row.get::<_, String>(7)),
-            on_delete: action_code_to_string(&row.get::<_, String>(8)),
-            deferrable: row.get(9),
-            initially_deferred: row.get(10),
-        })
-        .filter(|f| in_scope(&f.schema))
-        .collect();
-    let primary_keys = client
-        .query(queries::PRIMARY_KEYS_QUERY, &[])
-        .expect("pks")
-        .into_iter()
-        .map(|row| RawPrimaryKeyInfo {
-            schema: row.get(0),
-            table: row.get(1),
-            name: row.get(2),
-            columns: row.get(3),
-        })
-        .filter(|p| in_scope(&p.schema))
-        .collect();
-    let unique_constraints = client
-        .query(queries::UNIQUES_QUERY, &[])
-        .expect("uniques")
-        .into_iter()
-        .map(|row| RawUniqueInfo {
-            schema: row.get(0),
-            table: row.get(1),
-            name: row.get(2),
-            columns: row.get(3),
-            nulls_not_distinct: row.get(4),
-            deferrable: row.get(5),
-            initially_deferred: row.get(6),
-        })
-        .filter(|u| in_scope(&u.schema))
-        .collect();
-    let check_constraints = client
-        .query(queries::CHECKS_QUERY_FILTERED, &[&schemas])
-        .expect("checks")
-        .into_iter()
-        .map(|row| RawCheckInfo {
-            schema: row.get(0),
-            table: row.get(1),
-            name: row.get(2),
-            expression: row.get(3),
-        })
-        .collect();
-    let policies = client
-        .query(queries::POLICIES_QUERY, &[])
-        .expect("policies")
-        .into_iter()
-        .map(|row| RawPolicyInfo {
-            schema: row.get(0),
-            table: row.get(1),
-            name: row.get(2),
-            as_clause: row.get(3),
-            for_clause: row.get(4),
-            to: row.get(5),
-            using: row.get(6),
-            with_check: row.get(7),
-        })
-        .filter(|p| in_scope(&p.schema))
-        .collect();
-
-    let ddl = assemble_ddl(RawIntrospection {
-        schemas: vec![PgSchema::new(schema.to_string())],
-        tables,
-        columns,
-        enums,
-        sequences,
-        views,
-        indexes,
-        foreign_keys,
-        primary_keys,
-        unique_constraints,
-        check_constraints,
-        roles: Vec::new(),
-        policies,
-    });
-    let mut snapshot = PostgresSnapshot::new();
-    for entity in ddl.to_entities() {
-        snapshot.add_entity(entity);
-    }
-    snapshot
-}
-
 #[test]
 fn postgres_sync_second_push_of_a_macro_schema_plans_nothing() {
-    let (mut db, schema) = crate::common::helpers::postgres_sync_setup::setup_empty_named_db(
+    let (db, schema) = crate::common::helpers::postgres_sync_setup::setup_empty_named_db(
         PUSH_SCHEMA,
         PushRoundtripSchema::default(),
     );
@@ -301,7 +98,11 @@ fn postgres_sync_second_push_of_a_macro_schema_plans_nothing() {
     let Snapshot::Postgres(desired) = schema.to_snapshot() else {
         panic!("expected a PostgreSQL snapshot");
     };
-    let live = introspect_schema(db.conn_mut(), PUSH_SCHEMA).prepare_for_push(&desired);
+    let Snapshot::Postgres(live) = db.introspect_schemas(&[PUSH_SCHEMA]).expect("introspect")
+    else {
+        panic!("expected a PostgreSQL snapshot");
+    };
+    let live = live.prepare_for_push(&desired);
     let plan = drizzle_migrations::diff(&Snapshot::Postgres(live), &Snapshot::Postgres(desired))
         .expect("diff");
     assert!(
@@ -425,7 +226,7 @@ struct PushAuditSchema {
 
 #[test]
 fn postgres_sync_second_push_of_mixed_case_quoted_schema_plans_nothing() {
-    let (mut db, schema) = crate::common::helpers::postgres_sync_setup::setup_empty_named_db(
+    let (db, schema) = crate::common::helpers::postgres_sync_setup::setup_empty_named_db(
         AUDIT_SCHEMA,
         PushAuditSchema::default(),
     );
@@ -435,7 +236,11 @@ fn postgres_sync_second_push_of_mixed_case_quoted_schema_plans_nothing() {
     let Snapshot::Postgres(desired) = schema.to_snapshot() else {
         panic!("expected a PostgreSQL snapshot");
     };
-    let live = introspect_schema(db.conn_mut(), AUDIT_SCHEMA).prepare_for_push(&desired);
+    let Snapshot::Postgres(live) = db.introspect_schemas(&[AUDIT_SCHEMA]).expect("introspect")
+    else {
+        panic!("expected a PostgreSQL snapshot");
+    };
+    let live = live.prepare_for_push(&desired);
     let plan = drizzle_migrations::diff(&Snapshot::Postgres(live), &Snapshot::Postgres(desired))
         .expect("diff");
     assert!(
@@ -507,7 +312,13 @@ fn postgres_sync_push_keeps_timestamp_and_time_precision() {
     let Snapshot::Postgres(desired) = schema.to_snapshot() else {
         panic!("expected a PostgreSQL snapshot");
     };
-    let live = introspect_schema(db.conn_mut(), PRECISION_SCHEMA).prepare_for_push(&desired);
+    let Snapshot::Postgres(live) = db
+        .introspect_schemas(&[PRECISION_SCHEMA])
+        .expect("introspect")
+    else {
+        panic!("expected a PostgreSQL snapshot");
+    };
+    let live = live.prepare_for_push(&desired);
     let plan = drizzle_migrations::diff(&Snapshot::Postgres(live), &Snapshot::Postgres(desired))
         .expect("diff");
     assert!(

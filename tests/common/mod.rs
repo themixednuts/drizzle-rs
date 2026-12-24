@@ -19,6 +19,7 @@ pub mod errors;
 pub mod expressions;
 pub mod foreign_keys;
 pub mod get_rows;
+pub mod group_by;
 pub mod helpers;
 #[cfg(feature = "serde")]
 pub mod json;

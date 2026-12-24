@@ -51,8 +51,6 @@ pub enum TypeCategory {
     Uuid,
     /// `serde_json::Value` - JSON type
     Json,
-    /// Any type with enum flag
-    Enum,
     /// `i16`
     I16,
     /// `i32`
@@ -302,7 +300,6 @@ impl TypeCategory {
             TypeCategory::BitVec => None,
 
             // Enums handled separately
-            Self::Enum => None,
             Self::Unknown => None,
         }
     }
@@ -1794,23 +1791,6 @@ impl FieldInfo {
 }
 
 impl FieldInfo {
-    /// Get the category of this field's type for code generation decisions.
-    ///
-    /// This provides a single source of truth for type handling, eliminating
-    /// scattered string matching throughout the codebase.
-    pub(crate) fn type_category(&self) -> TypeCategory {
-        // Special flags take precedence
-        if self.is_json {
-            return TypeCategory::Json;
-        }
-        if self.is_enum || self.is_pgenum {
-            return TypeCategory::Enum;
-        }
-
-        // Detect from the base type string
-        TypeCategory::from_type(&self.field_type)
-    }
-
     /// Whether the field is a `json`/`jsonb` column whose payload is not
     /// `serde_json::Value` (spelled with its path). Such columns convert
     /// through `drizzle::core::Json<Payload>`, so the table macro never
@@ -1827,17 +1807,6 @@ impl FieldInfo {
             quote!(::std::option::Option<drizzle::core::Json<#base_type>>)
         } else {
             quote!(drizzle::core::Json<#base_type>)
-        }
-    }
-
-    /// Insert-model value for a JSON payload expression. The column's SQL
-    /// type marker selects `json` or `jsonb`.
-    pub(crate) fn json_insert_value(&self, value: &TokenStream) -> TokenStream {
-        let sql_type = self.sql_type_marker();
-        quote! {
-            drizzle::postgres::values::PostgresInsertValue::json::<#sql_type>(
-                drizzle::core::Json(#value)
-            )
         }
     }
 

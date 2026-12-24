@@ -8,7 +8,7 @@
 //! column in a `#[SQLiteTable]`.
 
 use crate::prelude::*;
-use crate::values::{OwnedSQLiteValue, SQLiteValue, SQLiteValueRef};
+use crate::values::{SQLiteValue, SQLiteValueRef};
 use drizzle_core::conv::{checked_float_to_int, parse_bool_text, parse_number_text};
 use drizzle_core::error::DrizzleError;
 
@@ -131,7 +131,7 @@ pub trait DrizzleSQLiteColumn: Sized {
     /// The default calls [`encode`](Self::encode) and copies the result.
     /// Override it when the type can move its string or byte buffer into the
     /// value instead.
-    fn encode_owned(self) -> OwnedSQLiteValue {
+    fn encode_owned(self) -> SQLiteValue<'static> {
         self.encode().into_owned()
     }
 
@@ -148,7 +148,6 @@ pub trait DrizzleSQLiteColumn: Sized {
     #[cfg(feature = "query")]
     fn decode_json(value: &serde_json::Value) -> Result<Self, DrizzleError> {
         let value = decode_projected_sqlite_value(value)?;
-        let value = value.as_value();
         Self::decode(value.as_ref())
     }
 }
@@ -159,7 +158,7 @@ pub trait DrizzleSQLiteColumn: Sized {
 /// `{"$drizzle_storage": <typeof(column)>, "$drizzle_value": <value>}`, with
 /// BLOBs as hex strings. Keeping the storage class means a TEXT cell in a
 /// BLOB column decodes as TEXT, rather than being read as hex bytes. JSON
-/// `null` decodes as [`OwnedSQLiteValue::Null`].
+/// `null` decodes as [`SQLiteValue::Null`].
 ///
 /// # Errors
 ///
@@ -171,19 +170,19 @@ pub trait DrizzleSQLiteColumn: Sized {
 ///
 /// ```
 /// use drizzle_sqlite::traits::decode_projected_sqlite_value;
-/// use drizzle_sqlite::values::OwnedSQLiteValue;
+/// use drizzle_sqlite::values::SQLiteValue;
 ///
 /// let cell = serde_json::json!({"$drizzle_storage": "blob", "$drizzle_value": "00ff"});
 /// let value = decode_projected_sqlite_value(&cell).unwrap();
-/// assert_eq!(value, OwnedSQLiteValue::Blob(vec![0x00, 0xff].into_boxed_slice()));
+/// assert_eq!(value, SQLiteValue::from(vec![0x00, 0xff]));
 /// assert!(decode_projected_sqlite_value(&serde_json::json!("00ff")).is_err());
 /// ```
 #[cfg(feature = "query")]
 pub fn decode_projected_sqlite_value(
     value: &serde_json::Value,
-) -> Result<OwnedSQLiteValue, DrizzleError> {
+) -> Result<SQLiteValue<'static>, DrizzleError> {
     if value.is_null() {
-        return Ok(OwnedSQLiteValue::Null);
+        return Ok(SQLiteValue::Null);
     }
 
     let object = value.as_object().ok_or_else(|| {
@@ -200,20 +199,15 @@ pub fn decode_projected_sqlite_value(
     })?;
 
     match storage {
-        "integer" => value
-            .as_i64()
-            .map(OwnedSQLiteValue::Integer)
-            .ok_or_else(|| {
-                DrizzleError::ConversionError(
-                    "SQLite INTEGER query value is not a JSON integer".into(),
-                )
-            }),
-        "real" => value.as_f64().map(OwnedSQLiteValue::Real).ok_or_else(|| {
+        "integer" => value.as_i64().map(SQLiteValue::Integer).ok_or_else(|| {
+            DrizzleError::ConversionError("SQLite INTEGER query value is not a JSON integer".into())
+        }),
+        "real" => value.as_f64().map(SQLiteValue::Real).ok_or_else(|| {
             DrizzleError::ConversionError("SQLite REAL query value is not a JSON number".into())
         }),
         "text" => value
             .as_str()
-            .map(|value| OwnedSQLiteValue::Text(value.to_owned()))
+            .map(|value| SQLiteValue::from(value.to_owned()))
             .ok_or_else(|| {
                 DrizzleError::ConversionError("SQLite TEXT query value is not a JSON string".into())
             }),
@@ -223,7 +217,7 @@ pub fn decode_projected_sqlite_value(
                 DrizzleError::ConversionError("SQLite BLOB query value is not a hex string".into())
             })
             .and_then(decode_projected_blob)
-            .map(|value| OwnedSQLiteValue::Blob(value.into_boxed_slice())),
+            .map(SQLiteValue::from),
         other => Err(DrizzleError::ConversionError(
             format!("unknown SQLite query storage class `{other}`").into(),
         )),
@@ -285,7 +279,7 @@ where
     T: DrizzleSQLiteColumn,
 {
     fn from(value: T) -> Self {
-        value.encode_owned().into()
+        value.encode_owned()
     }
 }
 
@@ -402,8 +396,9 @@ where
 
 /// A driver row whose columns can be read by position.
 ///
-/// Implemented for `rusqlite::Row`, `libsql::Row` and `turso::Row` when the
-/// matching feature is enabled.
+/// Implemented for [`SQLiteRow`](crate::row::SQLiteRow), and for
+/// `rusqlite::Row`, `libsql::Row` and `turso::Row` when the matching feature
+/// is enabled.
 pub trait DrizzleRowByIndex {
     /// Reads and decodes the column at `idx` (0-based).
     ///
@@ -416,8 +411,8 @@ pub trait DrizzleRowByIndex {
 
 /// A driver row whose columns can also be read by name.
 ///
-/// Implemented for `rusqlite::Row` and `libsql::Row` when the matching
-/// feature is enabled.
+/// Implemented for [`SQLiteRow`](crate::row::SQLiteRow), and for
+/// `rusqlite::Row` and `libsql::Row` when the matching feature is enabled.
 pub trait DrizzleRowByName: DrizzleRowByIndex {
     /// Reads and decodes the column called `name`.
     ///

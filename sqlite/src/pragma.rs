@@ -25,7 +25,7 @@
 //! connection you open.
 //!
 //! [`Pragma`] also lists deprecated and debugging PRAGMAs. It renders to SQL,
-//! and `db.pragma(..)` returns its rows as [`PragmaRow`]s.
+//! and `db.pragma(..)` returns its rows as [`SQLiteRow`]s.
 //!
 //! See the [SQLite PRAGMA documentation](https://sqlite.org/pragma.html).
 //!
@@ -54,7 +54,8 @@ pub use inspect::*;
 pub use setting::*;
 
 use crate::prelude::*;
-use crate::values::{OwnedSQLiteValue, SQLiteValue, SQLiteValueRef};
+use crate::row::SQLiteRow;
+use crate::values::SQLiteValue;
 use drizzle_core::error::DrizzleError;
 use drizzle_core::{SQL, ToSQL};
 
@@ -66,113 +67,6 @@ fn quote_name(name: &str) -> String {
 /// Quotes a text value.
 fn quote_text(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
-}
-
-/// One undecoded row returned by a [`Pragma`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct PragmaRow(Vec<OwnedSQLiteValue>);
-
-impl PragmaRow {
-    /// The row's values, in column order.
-    #[must_use]
-    pub fn values(&self) -> &[OwnedSQLiteValue] {
-        &self.0
-    }
-}
-
-fn value_ref(value: &OwnedSQLiteValue) -> SQLiteValueRef<'_> {
-    match value {
-        OwnedSQLiteValue::Integer(value) => SQLiteValueRef::Integer(*value),
-        OwnedSQLiteValue::Real(value) => SQLiteValueRef::Real(*value),
-        OwnedSQLiteValue::Text(value) => SQLiteValueRef::Text(value),
-        OwnedSQLiteValue::Blob(value) => SQLiteValueRef::Blob(value),
-        OwnedSQLiteValue::Null => SQLiteValueRef::Null,
-    }
-}
-
-#[cfg(feature = "rusqlite")]
-impl TryFrom<&rusqlite::Row<'_>> for PragmaRow {
-    type Error = DrizzleError;
-
-    fn try_from(row: &rusqlite::Row<'_>) -> Result<Self, DrizzleError> {
-        (0..row.as_ref().column_count())
-            .map(|index| Ok(row.get_ref(index)?.into()))
-            .collect::<Result<_, _>>()
-            .map(Self)
-    }
-}
-
-/// libsql and turso have the same row API and the same `Value` variants.
-#[cfg(any(feature = "libsql", feature = "turso"))]
-macro_rules! pragma_row_from {
-    ($driver:ident) => {
-        impl TryFrom<&$driver::Row> for PragmaRow {
-            type Error = DrizzleError;
-
-            fn try_from(row: &$driver::Row) -> Result<Self, DrizzleError> {
-                (0..row.column_count())
-                    .map(|index| {
-                        Ok(match row.get_value(index)? {
-                            $driver::Value::Integer(value) => OwnedSQLiteValue::Integer(value),
-                            $driver::Value::Real(value) => OwnedSQLiteValue::Real(value),
-                            $driver::Value::Text(value) => OwnedSQLiteValue::Text(value),
-                            $driver::Value::Blob(value) => OwnedSQLiteValue::Blob(value.into()),
-                            $driver::Value::Null => OwnedSQLiteValue::Null,
-                        })
-                    })
-                    .collect::<Result<_, _>>()
-                    .map(Self)
-            }
-        }
-    };
-}
-
-#[cfg(feature = "libsql")]
-pragma_row_from!(libsql);
-#[cfg(feature = "turso")]
-pragma_row_from!(turso);
-
-/// The Cloudflare drivers return each row as an object with its columns in
-/// order.
-#[cfg(feature = "serde")]
-impl<'de> serde::Deserialize<'de> for PragmaRow {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        use serde::de::{Error, IgnoredAny, MapAccess, Visitor};
-
-        struct Columns;
-
-        impl<'de> Visitor<'de> for Columns {
-            type Value = PragmaRow;
-
-            fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                f.write_str("a row keyed by column name")
-            }
-
-            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<PragmaRow, M::Error> {
-                let mut values = Vec::new();
-                while let Some((_, value)) = map.next_entry::<IgnoredAny, serde_json::Value>()? {
-                    values.push(match value {
-                        serde_json::Value::Null => OwnedSQLiteValue::Null,
-                        serde_json::Value::Bool(value) => OwnedSQLiteValue::Integer(value.into()),
-                        serde_json::Value::String(value) => OwnedSQLiteValue::Text(value),
-                        serde_json::Value::Number(number) => {
-                            match (number.as_i64(), number.as_f64()) {
-                                (Some(value), _) => OwnedSQLiteValue::Integer(value),
-                                (None, Some(value)) => OwnedSQLiteValue::Real(value),
-                                (None, None) => {
-                                    return Err(M::Error::custom("number out of range"));
-                                }
-                            }
-                        }
-                        _ => return Err(M::Error::custom("unexpected value in a PRAGMA row")),
-                    });
-                }
-                Ok(PragmaRow(values))
-            }
-        }
-
-        deserializer.deserialize_map(Columns)
-    }
 }
 
 /// Auto-vacuum modes for `SQLite` databases
@@ -1424,13 +1318,13 @@ impl Sealed for Pragma {}
 /// Returns the rows undecoded; the typed constants and functions of this
 /// module decode them.
 impl PragmaStatement for Pragma {
-    type Output = Vec<PragmaRow>;
+    type Output = Vec<SQLiteRow>;
 
     fn query_sql(&self) -> String {
         self.to_sql().sql()
     }
 
-    fn decode(&self, rows: Vec<PragmaRow>) -> Result<Vec<PragmaRow>, DrizzleError> {
+    fn decode(&self, rows: Vec<SQLiteRow>) -> Result<Vec<SQLiteRow>, DrizzleError> {
         Ok(rows)
     }
 }
@@ -1542,22 +1436,5 @@ mod tests {
             Pragma::encoding(Encoding::Utf8).to_sql().sql(),
             Pragma::Encoding(Encoding::Utf8).to_sql().sql()
         );
-    }
-
-    /// Cloudflare returns rows as objects; PRAGMA rows are read by position.
-    #[cfg(feature = "serde")]
-    #[test]
-    fn object_rows_keep_their_column_order() {
-        let rows: Vec<PragmaRow> = serde_json::from_str(
-            r#"[{"cid":0,"name":"id","type":"INTEGER","notnull":1,"dflt_value":null,"pk":1}]"#,
-        )
-        .unwrap();
-        let columns = table_info("users").decode(rows).unwrap();
-        assert_eq!((columns[0].position, &*columns[0].name), (0, "id"));
-        assert_eq!(
-            (columns[0].not_null, columns[0].primary_key),
-            (true, Some(1))
-        );
-        assert_eq!(columns[0].default, None);
     }
 }

@@ -259,6 +259,7 @@ where
     type ValueType = <Nullable as crate::row::WrapNullable<
         <SQLType as crate::row::SQLTypeToRust<D>>::RustType,
     >>::Output;
+    type OrNull = Option<<SQLType as crate::row::SQLTypeToRust<D>>::RustType>;
 }
 
 impl<Lhs, Rhs, Op, D, SQLType, Nullable> crate::row::IntoSelectTarget
@@ -333,6 +334,7 @@ where
     type ValueType = <Nullable as crate::row::WrapNullable<
         <SQLType as crate::row::SQLTypeToRust<D>>::RustType,
     >>::Output;
+    type OrNull = Option<<SQLType as crate::row::SQLTypeToRust<D>>::RustType>;
 }
 
 impl<T, D, SQLType, Nullable> crate::row::IntoSelectTarget for ColumnNeg<T, D, SQLType, Nullable> {

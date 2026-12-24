@@ -16,17 +16,28 @@ help: the trait `drizzle::core::scope::FindTable<Table>` is implemented for `Con
    | |     <Head::Key as IsTable<Table>>::Out: FoundOr<Head::Nullable, Tail, Table>,
    | |_____________________________________________________________________________^
    = note: required for `False` to implement `drizzle::core::scope::FoundOr<drizzle::core::expr::NonNull, Nil, Posts>`
-   = note: required for `Scoped<SelectCols<(Name, posts::Title)>, Cons<Users, Nil>>` to implement `MarkerColumnCountValid<Row, (std::string::String, std::string::String), (std::string::String, std::string::String), ((), (ScopeFound, (ScopeFound, ())))>`
-   = note: required for `Scoped<SelectCols<(Name, posts::Title)>, Cons<Users, Nil>>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row, (std::string::String, std::string::String), (std::string::String, std::string::String), (), (((), (ScopeFound, (ScopeFound, ()))), ())>`
-note: required by a bound in `drizzle::transaction::postgres::postgres_sync::<impl drizzle::builder::postgres::common::DrizzleBuilder<'tx, &'tx Transaction<'_, S>, S, QueryBuilder<'q, Schema, State, Table, Mk, Rw, Grouped>, State>>::rows`
-  --> src/transaction/postgres/postgres_sync/mod.rs
+   = note: required for `Scoped<SelectCols<(Name, posts::Title)>, Cons<Users, Nil>>` to implement `drizzle_core::row::InferRow<(std::string::String, std::string::String), (((), (ScopeFound, (ScopeFound, ()))), ())>`
+note: required by a bound in `drizzle::transaction::postgres::postgres_sync::<impl drizzle::builder::postgres::common::DrizzleBuilder<'_, &Transaction<'_, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::rows`
+  --> src/builder/run.rs
    |
-   | impl<'tx, 'q, S, Schema, State, Table, Mk, Rw, Grouped>
+   |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
 ...
-   |     pub fn rows<Proof>(self) -> drizzle_core::error::Result<Rows<Rw>>
-...
-   |         for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::postgres::Row, Rw, Rw, Grouped, Proof>,
-   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::transaction::postgres::postgres_sync::<impl DrizzleBuilder<'tx, &Transaction<'_, S>, S, QueryBuilder<'q, Schema, State, Table, Mk, Rw, Grouped>, State>>::rows`
+   |               pub $($async)? fn rows<R, Proof>(self) -> drizzle_core::error::Result<Rows<R>>
+   |               where
+   |                   Mk: drizzle_core::row::InferRow<Rw, Proof, Row = R>,
+   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::transaction::postgres::postgres_sync::<impl DrizzleBuilder<'_, &Transaction<'_, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::rows`
+   |
+  ::: src/transaction/postgres/postgres_sync/mod.rs
+   |
+   | / crate::builder::run::query_methods! {
+   | |     impl[] TransactionBuilder<'_, '_>, for<'r> &'r Row;
+   | |     execute;
+   | |     all;
+...  |
+   | |     get;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::builder::run::query_methods` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `Name` is selected next to an aggregate but is not grouped
   --> tests/ui/query_scope_postgres/fail/rows_in_transaction.rs:39:14
@@ -34,68 +45,33 @@ error[E0277]: `Name` is selected next to an aggregate but is not grouped
 39 |             .rows()?;
    |              ^^^^ this query mixes aggregated and ungrouped columns
    |
-help: the trait `drizzle_core::row::SingleColGroupCheck<Cons<Email, Nil>, _>` is not implemented for `Name`
+help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<Nil, Cons<Email, Nil>>, _>` is not implemented for `Name`
   --> tests/ui/query_scope_postgres/fail/rows_in_transaction.rs:6:1
    |
  6 | #[PostgresTable]
    | ^^^^^^^^^^^^^^^^
    = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
-   = note: required for `(Name, SQLExpr<'_, drizzle::postgres::prelude::PostgresValue<'_>, Int8, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)` to implement `drizzle_core::row::ScalarColumnsIn<Cons<Email, Nil>, (_, drizzle_core::row::AggSkip)>`
-   = note: required for `Scoped<SelectCols<(Name, SQLExpr<'_, drizzle::postgres::prelude::PostgresValue<'_>, Int8, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users>>)>` to implement `drizzle_core::row::MarkerAggValidFor<Cons<Email, Nil>, (_, drizzle_core::row::AggSkip)>`
-   = note: required for `Scoped<SelectCols<(Name, SQLExpr<'_, drizzle::postgres::prelude::PostgresValue<'_>, Int8, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row, (std::string::String, i64), (std::string::String, i64), Cons<Email, Nil>, ((((), ScopeFound), (ScopeFound, (((), ()), ()))), (_, drizzle_core::row::AggSkip))>`
-note: required by a bound in `drizzle::transaction::postgres::postgres_sync::<impl drizzle::builder::postgres::common::DrizzleBuilder<'tx, &'tx Transaction<'_, S>, S, QueryBuilder<'q, Schema, State, Table, Mk, Rw, Grouped>, State>>::rows`
-  --> src/transaction/postgres/postgres_sync/mod.rs
+   = note: required for `(Name, SQLExpr<'_, drizzle::postgres::prelude::PostgresValue<'_>, Int8, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<Nil, Cons<Email, Nil>>, (_, (drizzle_core::row::group::AggSkip,))>`
+   = note: required for `Scoped<SelectCols<(Name, SQLExpr<'_, drizzle::postgres::prelude::PostgresValue<'_>, Int8, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users, Email>>)>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Nil, Cons<Email, Nil>>, (_, (drizzle_core::row::group::AggSkip,))>`
+   = note: required for `Scoped<SelectCols<(Name, SQLExpr<'_, drizzle::postgres::prelude::PostgresValue<'_>, Int8, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users, Email>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row, (std::string::String, i64), (std::string::String, i64), GroupedBy<Nil, Cons<Email, Nil>>, ((((), ScopeFound), (ScopeFound, (((), ()), ()))), (_, (drizzle_core::row::group::AggSkip,)))>`
+note: required by a bound in `drizzle::transaction::postgres::postgres_sync::<impl drizzle::builder::postgres::common::DrizzleBuilder<'_, &Transaction<'_, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::rows`
+  --> src/builder/run.rs
    |
-   | impl<'tx, 'q, S, Schema, State, Table, Mk, Rw, Grouped>
+   |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
 ...
-   |     pub fn rows<Proof>(self) -> drizzle_core::error::Result<Rows<Rw>>
+   |               pub $($async)? fn rows<R, Proof>(self) -> drizzle_core::error::Result<Rows<R>>
 ...
-   |         for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::postgres::Row, Rw, Rw, Grouped, Proof>,
-   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::transaction::postgres::postgres_sync::<impl DrizzleBuilder<'tx, &Transaction<'_, S>, S, QueryBuilder<'q, Schema, State, Table, Mk, Rw, Grouped>, State>>::rows`
-   = note: this error originates in the attribute macro `PostgresTable` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0277]: selected column decodes as `drizzle::core::MaybeNull<std::string::String>`, but the decode target uses `std::string::String`
-  --> tests/ui/query_scope_postgres/fail/rows_in_transaction.rs:44:14
+   |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::transaction::postgres::postgres_sync::<impl DrizzleBuilder<'_, &Transaction<'_, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::rows`
    |
-44 |             .rows()?;
-   |              ^^^^ the decode target does not match the selected columns
+  ::: src/transaction/postgres/postgres_sync/mod.rs
    |
-   = help: the trait `drizzle_core::row::ColumnTypeCompatible<Row, drizzle::core::MaybeNull<std::string::String>, std::string::String>` is not implemented for `()`
-   = note: a selected `MaybeNull<T>` can be NULL (an outer join or a nullable operand) and must be decoded as `Option<T>`
-   = help: `()` implements trait `drizzle_core::row::ColumnTypeCompatible<Row, Expected, Actual>`:
-             drizzle_core::row::ColumnTypeCompatible<Row, T, T>
-             drizzle_core::row::ColumnTypeCompatible<Row, drizzle::core::MaybeNull<Expected>, std::option::Option<Actual>>
-             drizzle_core::row::ColumnTypeCompatible<Row, i64, bool>
-             drizzle_core::row::ColumnTypeCompatible<Row, i64, i16>
-             drizzle_core::row::ColumnTypeCompatible<Row, i64, i32>
-             drizzle_core::row::ColumnTypeCompatible<Row, i64, i8>
-             drizzle_core::row::ColumnTypeCompatible<Row, i64, isize>
-             drizzle_core::row::ColumnTypeCompatible<Row, i64, u16>
-             drizzle_core::row::ColumnTypeCompatible<Row, i64, u32>
-             drizzle_core::row::ColumnTypeCompatible<Row, i64, u64>
-             drizzle_core::row::ColumnTypeCompatible<Row, i64, u8>
-             drizzle_core::row::ColumnTypeCompatible<Row, i64, usize>
-             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<bool>>
-             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<i16>>
-             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<i32>>
-             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<i8>>
-             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<isize>>
-             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<u16>>
-             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<u32>>
-             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<u64>>
-             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<u8>>
-             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<usize>>
-   = note: required for `Cons<drizzle::core::MaybeNull<std::string::String>, Nil>` to implement `drizzle_core::row::TypeListCompatible<Row, Cons<std::string::String, Nil>>`
-   = note: 1 redundant requirement hidden
-   = note: required for `Cons<std::string::String, Cons<drizzle::core::MaybeNull<std::string::String>, Nil>>` to implement `drizzle_core::row::TypeListCompatible<Row, Cons<std::string::String, Cons<std::string::String, Nil>>>`
-   = note: required for `Scoped<SelectCols<(Name, posts::Title)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::expr::NonNull, Src<Posts>), (drizzle::core::expr::NonNull, Src<Users>))>)>` to implement `MarkerColumnCountValid<Row, (std::string::String, std::string::String), (std::string::String, std::string::String), ((((), ()), (((), ScopeFound), ((), ScopeFound))), (ScopeFound, (ScopeFound, ())))>`
-   = note: required for `Scoped<SelectCols<(Name, posts::Title)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::expr::NonNull, Src<Posts>), (drizzle::core::expr::NonNull, Src<Users>))>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row, (std::string::String, std::string::String), (std::string::String, std::string::String), (), (((((), ()), (((), ScopeFound), ((), ScopeFound))), (ScopeFound, (ScopeFound, ()))), ())>`
-note: required by a bound in `drizzle::transaction::postgres::postgres_sync::<impl drizzle::builder::postgres::common::DrizzleBuilder<'tx, &'tx Transaction<'_, S>, S, QueryBuilder<'q, Schema, State, Table, Mk, Rw, Grouped>, State>>::rows`
-  --> src/transaction/postgres/postgres_sync/mod.rs
-   |
-   | impl<'tx, 'q, S, Schema, State, Table, Mk, Rw, Grouped>
-...
-   |     pub fn rows<Proof>(self) -> drizzle_core::error::Result<Rows<Rw>>
-...
-   |         for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::postgres::Row, Rw, Rw, Grouped, Proof>,
-   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::transaction::postgres::postgres_sync::<impl DrizzleBuilder<'tx, &Transaction<'_, S>, S, QueryBuilder<'q, Schema, State, Table, Mk, Rw, Grouped>, State>>::rows`
+   | / crate::builder::run::query_methods! {
+   | |     impl[] TransactionBuilder<'_, '_>, for<'r> &'r Row;
+   | |     execute;
+   | |     all;
+...  |
+   | |     get;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the attribute macro `PostgresTable` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

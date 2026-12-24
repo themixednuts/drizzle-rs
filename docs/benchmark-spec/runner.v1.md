@@ -832,8 +832,8 @@ A `plan` job resolves `class`, `workload` and the paced trial count once from
 the event and passes them to every benchmark job. The jobs are family
 *groups*, not one job per family and not one job per OS: GitHub hard-cancels
 any job at 360 minutes, and the paced ladder alone is ~6.9 measured minutes
-per target-trial, so a single job running Linux's 27 targets at even one trial
-is ~187 minutes of pure ramp — "everything in one job" cannot exist at this
+per target-trial, so a single job running Linux's 28 targets at even one trial
+is ~193 minutes of pure ramp — "everything in one job" cannot exist at this
 ladder. The shipped grouping (three paced Linux groups, two paced desktop
 groups per OS, one saturation job per OS) is the smallest set that fits a
 padded time model the `plan` job re-checks on every run, failing in five
@@ -854,27 +854,33 @@ resolution:
 | `full` | yes | `publish` | `workload.throughput.v1.json` |
 | `single` | no | `full` | `workload.single-throughput.v1.json` |
 | `single` | yes | `publish` | `workload.single-throughput.v1.json` |
-| `saturation` | no | `small` | `workload.saturation-preview.v1.json` |
+| `saturation` | no | `full` | `workload.saturation.v1.json` |
 | `saturation` | yes | `publish` | `workload.saturation.v1.json` |
 
-The saturation rows are the intended wiring for the capacity suite; the specs and
-runner support exist, and `runners.yml` picks them up when the `saturation` size
-is added to the dispatch input. They are a second suite, not a replacement: they
-produce `summary.saturation` (peak throughput under an SLO, §6c) while the paced
+The table covers the paced jobs. The `-all` jobs run `workload.saturation.v1.json`
+whatever the size, except under `preview`, where they run
+`workload.saturation-preview.v1.json`. Saturation is a second suite, not a
+replacement: it produces `summary.saturation` (peak throughput under an SLO, §6c) while the paced
 rows produce `summary.primary` (throughput at fixed load). A family needs both to
 be described completely, and their headlines are reported separately.
 
-A run is publish-class on pushes to `main` and tags, on the weekly schedule, and
-on a manual dispatch from `main` with `publish_to_r2` set.
+The workflow runs only by dispatch: the release workflow starts one publish-class
+run per release, and a manual run is publish-class when `publish_to_r2` is set on
+`main` or a version tag.
 
 ### 13.2 Nothing compiles during measurement
 
-Each job builds `bench-runner` with `--release` once, exports the resulting path
+Each job builds `bench-runner` with `--release` before it measures, exports the resulting path
 as `BENCH_RUNNER_BIN`, and drives the run through that binary rather than
 `cargo run`. Families whose specs spawn external Rust targets
 (`bench/targets/rust-pg-orms`, `bench/targets/toasty`,
 `bench/targets/spacetime-native-rs`) build those manifests with `--release` in
 the same step.
+
+libSQL is the one family with a build of its own, in every job. libSQL's C
+library and rusqlite's both define the `sqlite3_*` symbols and the linker keeps
+one copy, so a runner built with the `libsql` feature would measure the rusqlite
+family on libSQL's fork of SQLite.
 
 This matters because `server.cmd` runs once per target per trial. A `cargo run`
 there performs a freshness check and takes the build lock inside the measurement

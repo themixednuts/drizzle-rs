@@ -127,10 +127,10 @@
 									{/if}
 									<Th
 										numeric
-										hint="Each row against drizzle-rs. Positive means this library is better on the selected category, whichever direction better runs for it."
+										hint="Each row against the section's drizzle baseline: drizzle-rs, or drizzle-orm where the section has no drizzle-rs target. Positive means this library is better on the selected category, whichever direction better runs for it."
 										class="w-24"
 									>
-										vs drizzle-rs
+										vs drizzle
 									</Th>
 									<Th class="w-52">box-and-whisker</Th>
 								</Table.Row>

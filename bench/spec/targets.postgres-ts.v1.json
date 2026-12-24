@@ -10,7 +10,7 @@
     "lang": "ts",
     "runtime": {
       "name": "bun",
-      "ver": "1.3.9"
+      "ver": "1.4.5"
     },
     "orm": {
       "name": "none",
@@ -18,7 +18,7 @@
     },
     "driver": {
       "name": "bun:sql",
-      "ver": "1.3.9"
+      "ver": "1.4.5"
     },
     "proc": {
       "mode": "single",
@@ -74,15 +74,15 @@
     "lang": "ts",
     "runtime": {
       "name": "bun",
-      "ver": "1.3.9"
+      "ver": "1.4.5"
     },
     "orm": {
       "name": "drizzle-orm",
-      "ver": "1.0.0-rc.4"
+      "ver": "1.0.0-rc.6"
     },
     "driver": {
       "name": "bun:sql",
-      "ver": "1.3.9"
+      "ver": "1.4.5"
     },
     "proc": {
       "mode": "single",
@@ -137,15 +137,15 @@
     "lang": "ts",
     "runtime": {
       "name": "bun",
-      "ver": "1.3.9"
+      "ver": "1.4.5"
     },
     "orm": {
       "name": "prisma",
-      "ver": "7.9.1"
+      "ver": "7.10.1"
     },
     "driver": {
       "name": "@prisma/adapter-pg",
-      "ver": "7.9.1"
+      "ver": "7.10.1"
     },
     "proc": {
       "mode": "single",
@@ -159,7 +159,7 @@
     "db": {
       "profile": "postgres",
       "hash": "sha256:7bd4286ec47f86445e5ef9f6cc6357a27974cb8313766444fa5cbeff8eb83d43",
-      "prepared": false
+      "prepared": true
     },
     "wire": {
       "format": "json"
@@ -188,6 +188,6 @@
     "load": {
       "cmd": ["$BENCH_RUNNER_BIN", "load"]
     },
-    "sql_variant": "orm-idiomatic relation load + JS aggregate"
+    "sql_variant": "Prisma client queries; relations load with Prisma's default strategy (one query per relation) and /orders-with-details is summed in JavaScript. The pg adapter is given a statement-name generator, because it leaves statements unprepared by default"
   }
 ]

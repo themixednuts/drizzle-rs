@@ -163,6 +163,8 @@ pub(crate) type CountSelect<'q, Schema, Source> = drizzle_mysql::builder::Select
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 pub(crate) mod driver_common;
+#[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
+pub(crate) mod run;
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 mod introspect;

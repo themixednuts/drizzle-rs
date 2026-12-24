@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { harnessRows, mergeHarness } from './harness';
-import { baselinesByFamily } from './leaderboard';
+import { groupTargets } from './leaderboard';
 import { parseRankingSort } from './ranking';
 import { familyLabel, targetFamily } from './target-display';
 import { anyMeasured, buildCurve, capacity, compareCapacity, readSaturation } from './saturation';
-import type { HarnessFamily, SaturationDoc, SaturationStep, Summary, TargetMeta } from './types';
+import type {
+	HarnessFamily,
+	SaturationDoc,
+	SaturationSlo,
+	SaturationStep,
+	Summary,
+	TargetMeta,
+} from './types';
 
 /**
  * The rules that make the capacity number honest.
@@ -15,7 +22,7 @@ import type { HarnessFamily, SaturationDoc, SaturationStep, Summary, TargetMeta 
  * a screenshot; all of them are wrong on every row.
  */
 
-const SLO = { metric: 'p99', ms: 50 };
+const SLO: SaturationSlo = { metric: 'p99', ms: 50 };
 
 /**
  * `p99` is a shorthand: these tests are about which step wins, so spelling a whole percentile set
@@ -351,7 +358,9 @@ describe('comparison groups', () => {
 				runner_os: 'linux',
 			},
 		];
-		const baselines = baselinesByFamily(rows);
+		const baselines = new Map(
+			groupTargets(rows, () => 0).map((group) => [group.key, group.baseline]),
+		);
 		// The Bun group's reference is the drizzle target on its own runtime — not drizzle-rs, which
 		// differs by language and concurrency model before it differs by library.
 		expect(baselines.get('sqlite-ts')?.target_id).toBe('drizzle-orm-sqlite');

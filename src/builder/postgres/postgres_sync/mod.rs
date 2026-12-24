@@ -122,7 +122,7 @@ use std::sync::OnceLock;
 
 use drizzle_core::error::{DrizzleError, QueryContext, ResultExt};
 use drizzle_core::prepared::prepare_render;
-use drizzle_core::traits::ToSQL;
+use drizzle_migrations::postgres::catalog;
 use drizzle_postgres::builder::{DeleteInitial, InsertInitial, SelectInitial, UpdateInitial};
 use drizzle_postgres::traits::PostgresTable;
 use postgres::{Client, IsolationLevel as DriverIsolationLevel, Row, Statement};
@@ -137,7 +137,9 @@ use smallvec::SmallVec;
 
 use crate::builder::postgres::bulk::{self, BulkInsertOptions};
 use crate::builder::postgres::common;
+use crate::builder::postgres::migration;
 use crate::builder::postgres::rows::DecodeRows;
+use crate::builder::postgres::run::blocking as run;
 use crate::transaction::savepoint::sync_transaction;
 
 /// A query attached to a [`Drizzle`] handle, ready to run with `.execute()`,
@@ -280,43 +282,12 @@ impl<Schema> Drizzle<Schema> {
         self
     }
 
-    /// Registers the client, with its pooler mode, for the statement cache
-    /// and the prepared statements run on it.
-    /// Borrows the client while a statement runs.
+    /// Borrows the client while a statement runs, registered with its pooler
+    /// mode for the statement cache and the prepared statements run on it.
     fn registered_client(&self) -> RefMut<'_, Client> {
         let client = self.client.borrow_mut();
         prepared::register_client(&client, self.client_id(), self.pooler);
         client
-    }
-
-    /// Runs the statement and returns the number of rows it changed.
-    fn run_execute(
-        &self,
-        sql: &str,
-        params: &[&PostgresValue<'_>],
-    ) -> Result<u64, postgres::Error> {
-        let statement_cache = self.statement_cache();
-        statement_cache.execute(&mut self.registered_client(), sql, params)
-    }
-
-    /// Runs the query and returns its rows.
-    fn run_query(
-        &self,
-        sql: &str,
-        params: &[&PostgresValue<'_>],
-    ) -> Result<Vec<Row>, postgres::Error> {
-        let statement_cache = self.statement_cache();
-        statement_cache.query(&mut self.registered_client(), sql, params)
-    }
-
-    /// Runs the query and returns its row, failing on more than one.
-    fn run_query_opt(
-        &self,
-        sql: &str,
-        params: &[&PostgresValue<'_>],
-    ) -> Result<Option<Row>, postgres::Error> {
-        let statement_cache = self.statement_cache();
-        statement_cache.query_opt(&mut self.registered_client(), sql, params)
     }
 
     /// Borrows the wrapped client, for calls drizzle does not cover.
@@ -347,122 +318,18 @@ impl<Schema> Drizzle<Schema> {
 
     postgres_builder_constructors!();
 
-    /// Runs any SQL value, such as a raw [`sql!`](crate::sql) fragment, and
-    /// returns the number of rows it changed.
-    ///
-    /// Prefer the builder's own `.execute()`. This method takes anything that
-    /// renders to SQL, so it skips the builder's compile-time checks.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the server rejects the statement or the
-    /// connection fails. The error carries the SQL and its parameters, as the
-    /// builder's do ([`DrizzleError::QueryFailed`](drizzle_core::error::DrizzleError::QueryFailed)).
-    pub fn execute<'a, T>(&'a self, query: T) -> drizzle_core::error::Result<u64>
-    where
-        T: ToSQL<'a, PostgresValue<'a>>,
-    {
-        #[cfg(feature = "profiling")]
-        drizzle_core::drizzle_profile_scope!("postgres.sync", "drizzle.execute");
-        let query = query.to_sql();
-        #[cfg(feature = "profiling")]
-        drizzle_core::drizzle_profile_scope!("postgres.sync", "drizzle.execute.build");
-        let (sql, params) = query.build();
-        drizzle_core::drizzle_trace_query!(&sql, params.len());
-
-        #[cfg(feature = "profiling")]
-        drizzle_core::drizzle_profile_scope!("postgres.sync", "drizzle.execute.db");
-        self.run_execute(&sql, &params)
-            .with_query(|| QueryContext::new(&sql, &params))
+    crate::builder::run::statement_methods! {
+        PostgresValue, for<'r> &'r Row;
+        execute;
+        all;
+        /// Every row is fetched before this returns, and decoded when it is read.
+        rows;
+        /// The query must not return more than one row; add `.limit(1)` if it
+        /// could.
+        get;
     }
 
     crate::builder::postgres::common::postgres_setting_method!(handle [], blocking);
-
-    /// Runs any SQL value and collects its rows into `C` (for example
-    /// `Vec<R>`).
-    ///
-    /// Each row is decoded with `R: TryFrom<&Row>`, which the generated
-    /// `Select*` models and `PostgresFromRow` types implement. Prefer the
-    /// builder's own `.all()`: this method skips its compile-time scope and
-    /// `NULL` checks.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails or a row cannot be decoded into
-    /// `R`.
-    pub fn all<'a, T, R, C>(&'a self, query: T) -> drizzle_core::error::Result<C>
-    where
-        R: for<'r> TryFrom<&'r Row>,
-        for<'r> <R as TryFrom<&'r Row>>::Error: Into<drizzle_core::error::DrizzleError>,
-        T: ToSQL<'a, PostgresValue<'a>>,
-        C: std::iter::FromIterator<R>,
-    {
-        self.rows(query)?
-            .collect::<drizzle_core::error::Result<C>>()
-    }
-
-    /// Runs any SQL value and returns its rows, decoded into `R` as you
-    /// iterate.
-    ///
-    /// Every row is fetched before this returns. Like [`all`](Self::all),
-    /// this skips the builder's compile-time checks.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails. Decoding errors surface per row.
-    pub fn rows<'a, T, R>(&'a self, query: T) -> drizzle_core::error::Result<Rows<R>>
-    where
-        R: for<'r> TryFrom<&'r Row>,
-        for<'r> <R as TryFrom<&'r Row>>::Error: Into<drizzle_core::error::DrizzleError>,
-        T: ToSQL<'a, PostgresValue<'a>>,
-    {
-        #[cfg(feature = "profiling")]
-        drizzle_core::drizzle_profile_scope!("postgres.sync", "drizzle.all");
-        let sql = query.to_sql();
-        #[cfg(feature = "profiling")]
-        drizzle_core::drizzle_profile_scope!("postgres.sync", "drizzle.all.build");
-        let (sql_str, params) = sql.build();
-        drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-
-        let rows = self
-            .run_query(&sql_str, &params)
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-
-        Ok(Rows::new(rows, |row| R::try_from(row).map_err(Into::into)))
-    }
-
-    /// Runs any SQL value and decodes its single row into `R`.
-    ///
-    /// Like [`all`](Self::all), this skips the builder's compile-time checks.
-    ///
-    /// Returns `None` when no row matches.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query returns several rows,
-    /// when it fails, or when the row cannot be
-    /// decoded into `R`.
-    pub fn get<'a, T, R>(&'a self, query: T) -> drizzle_core::error::Result<Option<R>>
-    where
-        R: for<'r> TryFrom<&'r Row>,
-        for<'r> <R as TryFrom<&'r Row>>::Error: Into<drizzle_core::error::DrizzleError>,
-        T: ToSQL<'a, PostgresValue<'a>>,
-    {
-        #[cfg(feature = "profiling")]
-        drizzle_core::drizzle_profile_scope!("postgres.sync", "drizzle.get");
-        let sql = query.to_sql();
-        #[cfg(feature = "profiling")]
-        drizzle_core::drizzle_profile_scope!("postgres.sync", "drizzle.get.build");
-        let (sql_str, params) = sql.build();
-        drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-
-        let row = self
-            .run_query_opt(&sql_str, &params)
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-
-        row.map(|row| R::try_from(&row).map_err(Into::into))
-            .transpose()
-    }
 
     /// Starts a relational query on `table` (requires the `query` feature).
     ///
@@ -773,10 +640,7 @@ impl<Schema> Drizzle<Schema> {
             let mut applied = repair_dirty_migrations(client, &set, repair)?;
 
             let rows = client.query(&set.applied_names_sql(), &[])?;
-            let applied_names = rows
-                .iter()
-                .map(|row| row.try_get::<_, String>(0))
-                .collect::<Result<Vec<_>, postgres::Error>>()?;
+            let applied_names = migration::names(&rows)?;
             let pending: Vec<_> = set.pending(&applied_names).collect();
 
             if pending.is_empty() {
@@ -805,7 +669,7 @@ impl<Schema> Drizzle<Schema> {
                                 let _ = client
                                     .execute(&set.clear_migration_started_sql(migration), &[]);
                             }
-                            return Err(migration_statement_err(migration, statement, &error));
+                            return Err(migration::statement_error(migration, statement, &error));
                         }
                         executed += 1;
                     }
@@ -818,7 +682,7 @@ impl<Schema> Drizzle<Schema> {
                             // Simple-query protocol: a breakpoint chunk runs
                             // whole, even when it holds several statements.
                             tx.batch_execute(statement).map_err(|error| {
-                                migration_statement_err(migration, statement, &error)
+                                migration::statement_error(migration, statement, &error)
                             })?;
                         }
                     }
@@ -851,479 +715,43 @@ fn ensure_postgres_migration_table(
 
     let schema = set.schema_name().unwrap_or("public");
     let rows = client.query(
-        "SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2",
+        migration::TRACKING_COLUMNS_QUERY,
         &[&schema, &set.table_name()],
     )?;
-    let column_names = rows
-        .iter()
-        .map(|row| row.try_get::<_, String>(0))
-        .collect::<Result<Vec<_>, postgres::Error>>()?;
-    // Check each column: an earlier, non-transactional upgrade may have
-    // added `name` and died before adding `applied_at`.
-    let has_name = column_names.iter().any(|column| column == "name");
-    let has_applied_at = column_names.iter().any(|column| column == "applied_at");
-    if has_name && has_applied_at {
+    let columns = migration::TrackingColumns::read(&rows)?;
+    if columns.is_current() {
         return Ok(());
     }
 
-    let rows = client.query(
-        &format!(
-            "SELECT id::bigint, hash, created_at FROM {} ORDER BY id ASC",
-            set.table_ident_sql()
-        ),
-        &[],
-    )?;
-    let applied = rows
-        .iter()
-        .map(|row| {
-            Ok(drizzle_migrations::AppliedMigrationMetadata {
-                id: row.try_get::<_, Option<i64>>(0).ok().flatten(),
-                hash: row.try_get::<_, String>(1)?,
-                created_at: row.try_get::<_, i64>(2)?,
-            })
-        })
-        .collect::<Result<Vec<_>, postgres::Error>>()?;
-
-    let matched = drizzle_migrations::match_applied_migration_metadata(set.all(), &applied)
-        .map_err(|e| drizzle_core::error::DrizzleError::Other(e.to_string().into()))?;
-
-    // One simple-query batch runs as a single implicit transaction, so the
-    // column additions and backfills land together or not at all.
-    let upgrade = set
-        .tracking_upgrade_sql(has_name, has_applied_at, &matched)
-        .join(";\n");
-    client
-        .batch_execute(&upgrade)
-        .map_err(|e| pg_sync_err("failed to upgrade the migrations tracking table", &e))?;
-
-    Ok(())
+    let rows = client.query(&migration::legacy_rows_sql(set), &[])?;
+    let upgrade = columns.upgrade_sql(set, &rows)?;
+    client.batch_execute(&upgrade).map_err(|error| {
+        migration::server_error("failed to upgrade the migrations tracking table", &error)
+    })
 }
 
-/// Read the live PostgreSQL catalogs into a repair [`Catalog`](drizzle_migrations::repair::Catalog).
-fn introspect_catalog(
-    client: &mut postgres::Client,
-) -> drizzle_core::error::Result<drizzle_migrations::repair::Catalog> {
-    use drizzle_migrations::repair::postgres as pg;
-
-    let two = |client: &mut postgres::Client,
-               sql: &str|
-     -> Result<Vec<(String, String)>, postgres::Error> {
-        Ok(client
-            .query(sql, &[])?
-            .iter()
-            .map(|row| (row.get::<_, String>(0), row.get::<_, String>(1)))
-            .collect())
-    };
-    let three = |client: &mut postgres::Client,
-                 sql: &str|
-     -> Result<Vec<(String, String, String)>, postgres::Error> {
-        Ok(client
-            .query(sql, &[])?
-            .iter()
-            .map(|row| {
-                (
-                    row.get::<_, String>(0),
-                    row.get::<_, String>(1),
-                    row.get::<_, String>(2),
-                )
-            })
-            .collect())
-    };
-
-    let indexes = client
-        .query(pg::INDEXES_QUERY, &[])?
-        .iter()
-        .map(|row| {
-            (
-                row.get::<_, String>(0),
-                row.get::<_, String>(1),
-                row.get::<_, bool>(2),
-            )
-        })
-        .collect::<Vec<_>>();
-
-    let tables = two(client, pg::TABLES_QUERY)?;
-    let columns = three(client, pg::COLUMNS_QUERY)?;
-    let views = two(client, pg::VIEWS_QUERY)?;
-    let index_columns = three(client, pg::INDEX_COLUMNS_QUERY)?;
-    let enums = three(client, pg::ENUMS_QUERY)?;
-
-    Ok(pg::catalog(
-        &tables,
-        &columns,
-        &views,
-        &indexes,
-        &index_columns,
-        &enums,
-    ))
-}
-
-/// Reject or reconcile interrupted migrations. Returns the repaired tags.
+/// Finishes interrupted migrations, or fails when there are some and `repair`
+/// is off. Returns the repaired tags.
 fn repair_dirty_migrations(
     client: &mut postgres::Client,
     set: &drizzle_migrations::Migrations,
     repair: bool,
 ) -> drizzle_core::error::Result<Vec<String>> {
-    let dirty = client
-        .query(&set.dirty_names_sql(), &[])?
-        .iter()
-        .map(|row| row.try_get::<_, String>(0))
-        .collect::<Result<Vec<_>, postgres::Error>>()?;
-
-    if dirty.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let migrator_error =
-        |error: drizzle_migrations::MigratorError| DrizzleError::Other(error.to_string().into());
-
-    if !repair {
-        return Err(migrator_error(
-            set.interrupted_migration_error(&dirty)
-                .expect("dirty list is non-empty"),
-        ));
-    }
-
-    let table_ident = set.table_ident_sql();
-    let dirty_migrations = set
-        .resolve_dirty_migrations(&dirty)
-        .map_err(migrator_error)?
-        .into_iter()
-        .cloned()
-        .collect::<Vec<_>>();
-
+    let dirty = client.query(&set.dirty_names_sql(), &[])?;
     let mut repaired = Vec::new();
-    for migration in &dirty_migrations {
-        let catalog = introspect_catalog(client)?;
-        let plan = drizzle_migrations::repair::plan(
-            drizzle_types::Dialect::PostgreSQL,
-            migration,
-            &catalog,
-        );
-        for statement in plan.into_executable(&table_ident).map_err(migrator_error)? {
+    for migration in migration::interrupted(set, &dirty, repair)? {
+        let mut live = drizzle_migrations::repair::postgres::CatalogRows::default();
+        for query in &catalog::REPAIR_QUERIES {
+            let rows = client.query(query.sql, &[])?;
+            query.read(&rows, &mut live)?;
+        }
+        for statement in migration::repair_statements(set, &migration, &live)? {
             client.execute(statement.as_str(), &[])?;
         }
-        client.execute(&set.record_migration_finished_sql(migration), &[])?;
+        client.execute(&set.record_migration_finished_sql(&migration), &[])?;
         repaired.push(migration.tag().to_string());
     }
-
     Ok(repaired)
-}
-
-/// Error for a failed migration statement, carrying the server's message
-/// (the bare `postgres::Error` only displays `db error`).
-fn migration_statement_err(
-    migration: &drizzle_migrations::Migration,
-    statement: &str,
-    error: &postgres::Error,
-) -> DrizzleError {
-    pg_sync_err(
-        &format!(
-            "migration `{}` failed\n  statement: {}\n  error",
-            migration.tag(),
-            statement.trim()
-        ),
-        error,
-    )
-}
-
-fn pg_sync_err(msg: &str, e: &postgres::Error) -> DrizzleError {
-    // `postgres::Error`'s Display is just "db error"; the server's actual
-    // message lives in the DbError source. Its DETAIL line is left out: for
-    // a constraint violation it holds the row's values.
-    match e.as_db_error() {
-        Some(db) => {
-            DrizzleError::Other(format!("{msg}: {} ({})", db.message(), db.code().code()).into())
-        }
-        None => DrizzleError::Other(format!("{msg}: {e}").into()),
-    }
-}
-
-fn pg_sync_query_schemas(
-    client: &mut postgres::Client,
-) -> drizzle_core::error::Result<Vec<drizzle_migrations::postgres::ddl::Schema>> {
-    use drizzle_migrations::postgres::ddl::Schema as PgSchema;
-    use drizzle_migrations::postgres::introspect::queries;
-
-    Ok(client
-        .query(queries::SCHEMAS_QUERY, &[])
-        .map_err(|e| pg_sync_err("Failed to query schemas", &e))?
-        .into_iter()
-        .map(|row| PgSchema::new(row.get::<_, String>(0)))
-        .collect())
-}
-
-fn pg_sync_query_tables(
-    client: &mut postgres::Client,
-) -> drizzle_core::error::Result<Vec<drizzle_migrations::postgres::introspect::RawTableInfo>> {
-    use drizzle_migrations::postgres::introspect::{RawTableInfo, queries};
-
-    Ok(client
-        .query(queries::TABLES_QUERY, &[])
-        .map_err(|e| pg_sync_err("Failed to query tables", &e))?
-        .into_iter()
-        .map(|row| RawTableInfo {
-            schema: row.get(0),
-            name: row.get(1),
-            is_rls_enabled: row.get(2),
-            is_unlogged: row.get(3),
-            is_temporary: row.get(4),
-            tablespace: row.get(5),
-            comment: row.get(6),
-        })
-        .collect())
-}
-
-fn pg_sync_query_columns(
-    client: &mut postgres::Client,
-) -> drizzle_core::error::Result<Vec<drizzle_migrations::postgres::introspect::RawColumnInfo>> {
-    use drizzle_migrations::postgres::introspect::{RawColumnInfo, queries};
-
-    Ok(client
-        .query(queries::COLUMNS_QUERY, &[])
-        .map_err(|e| pg_sync_err("Failed to query columns", &e))?
-        .into_iter()
-        .map(|row| RawColumnInfo {
-            schema: row.get(0),
-            table: row.get(1),
-            name: row.get(2),
-            column_type: row.get(3),
-            type_schema: row.get(4),
-            not_null: row.get(5),
-            default_value: row.get(6),
-            is_identity: row.get(7),
-            identity_type: row.get(8),
-            is_generated: row.get(9),
-            generated_expression: row.get(10),
-            generated_stored: row.get(11),
-            dimensions: row.get(12),
-            comment: row.get(13),
-            ordinal_position: row.get(14),
-        })
-        .collect())
-}
-
-fn pg_sync_query_enums(
-    client: &mut postgres::Client,
-) -> drizzle_core::error::Result<Vec<drizzle_migrations::postgres::introspect::RawEnumInfo>> {
-    use drizzle_migrations::postgres::introspect::{RawEnumInfo, queries};
-
-    Ok(client
-        .query(queries::ENUMS_QUERY, &[])
-        .map_err(|e| pg_sync_err("Failed to query enums", &e))?
-        .into_iter()
-        .map(|row| RawEnumInfo {
-            schema: row.get(0),
-            name: row.get(1),
-            values: row.get(2),
-        })
-        .collect())
-}
-
-fn pg_sync_query_sequences(
-    client: &mut postgres::Client,
-) -> drizzle_core::error::Result<Vec<drizzle_migrations::postgres::introspect::RawSequenceInfo>> {
-    use drizzle_migrations::postgres::introspect::{RawSequenceInfo, queries};
-
-    Ok(client
-        .query(queries::SEQUENCES_QUERY, &[])
-        .map_err(|e| pg_sync_err("Failed to query sequences", &e))?
-        .into_iter()
-        .map(|row| RawSequenceInfo {
-            schema: row.get(0),
-            name: row.get(1),
-            data_type: row.get(2),
-            start_value: row.get(3),
-            min_value: row.get(4),
-            max_value: row.get(5),
-            increment: row.get(6),
-            cycle: row.get(7),
-            cache_value: row.get(8),
-            owned_by: row.get(9),
-        })
-        .collect())
-}
-
-fn pg_sync_query_views(
-    client: &mut postgres::Client,
-    schema_filter: Option<&[String]>,
-) -> drizzle_core::error::Result<Vec<drizzle_migrations::postgres::introspect::RawViewInfo>> {
-    use drizzle_migrations::postgres::introspect::{RawViewInfo, queries};
-
-    Ok(client
-        .query(queries::VIEWS_QUERY, &[&schema_filter])
-        .map_err(|e| pg_sync_err("Failed to query views", &e))?
-        .into_iter()
-        .map(|row| RawViewInfo {
-            schema: row.get(0),
-            name: row.get(1),
-            definition: row.get(2),
-            is_materialized: row.get(3),
-        })
-        .collect())
-}
-
-fn pg_sync_query_indexes(
-    client: &mut postgres::Client,
-    schema_filter: Option<&[String]>,
-) -> drizzle_core::error::Result<Vec<drizzle_migrations::postgres::introspect::RawIndexInfo>> {
-    use drizzle_migrations::postgres::introspect::{RawIndexInfo, parse_index_columns, queries};
-
-    let rows = if let Some(schemas) = schema_filter {
-        client
-            .query(queries::INDEXES_QUERY_FILTERED, &[&schemas])
-            .map_err(|e| pg_sync_err("Failed to query indexes", &e))?
-    } else {
-        client
-            .query(queries::INDEXES_QUERY, &[])
-            .map_err(|e| pg_sync_err("Failed to query indexes", &e))?
-    };
-    Ok(rows
-        .into_iter()
-        .map(|row| RawIndexInfo {
-            schema: row.get(0),
-            table: row.get(1),
-            name: row.get(2),
-            is_unique: row.get(3),
-            is_primary: row.get(4),
-            method: row.get(5),
-            columns: parse_index_columns(row.get(6)),
-            where_clause: row.get(7),
-            concurrent: false,
-        })
-        .collect())
-}
-
-fn pg_sync_query_foreign_keys(
-    client: &mut postgres::Client,
-) -> drizzle_core::error::Result<Vec<drizzle_migrations::postgres::introspect::RawForeignKeyInfo>> {
-    use drizzle_migrations::postgres::introspect::{
-        RawForeignKeyInfo, action_code_to_string, queries,
-    };
-
-    Ok(client
-        .query(queries::FOREIGN_KEYS_QUERY, &[])
-        .map_err(|e| pg_sync_err("Failed to query foreign keys", &e))?
-        .into_iter()
-        .map(|row| RawForeignKeyInfo {
-            schema: row.get(0),
-            table: row.get(1),
-            name: row.get(2),
-            columns: row.get(3),
-            schema_to: row.get(4),
-            table_to: row.get(5),
-            columns_to: row.get(6),
-            on_update: action_code_to_string(&row.get::<_, String>(7)),
-            on_delete: action_code_to_string(&row.get::<_, String>(8)),
-            deferrable: row.get(9),
-            initially_deferred: row.get(10),
-        })
-        .collect())
-}
-
-fn pg_sync_query_primary_keys(
-    client: &mut postgres::Client,
-) -> drizzle_core::error::Result<Vec<drizzle_migrations::postgres::introspect::RawPrimaryKeyInfo>> {
-    use drizzle_migrations::postgres::introspect::{RawPrimaryKeyInfo, queries};
-
-    Ok(client
-        .query(queries::PRIMARY_KEYS_QUERY, &[])
-        .map_err(|e| pg_sync_err("Failed to query primary keys", &e))?
-        .into_iter()
-        .map(|row| RawPrimaryKeyInfo {
-            schema: row.get(0),
-            table: row.get(1),
-            name: row.get(2),
-            columns: row.get(3),
-        })
-        .collect())
-}
-
-fn pg_sync_query_uniques(
-    client: &mut postgres::Client,
-) -> drizzle_core::error::Result<Vec<drizzle_migrations::postgres::introspect::RawUniqueInfo>> {
-    use drizzle_migrations::postgres::introspect::{RawUniqueInfo, queries};
-
-    Ok(client
-        .query(queries::UNIQUES_QUERY, &[])
-        .map_err(|e| pg_sync_err("Failed to query unique constraints", &e))?
-        .into_iter()
-        .map(|row| RawUniqueInfo {
-            schema: row.get(0),
-            table: row.get(1),
-            name: row.get(2),
-            columns: row.get(3),
-            nulls_not_distinct: row.get(4),
-            deferrable: row.get(5),
-            initially_deferred: row.get(6),
-        })
-        .collect())
-}
-
-fn pg_sync_query_checks(
-    client: &mut postgres::Client,
-    schema_filter: Option<&[String]>,
-) -> drizzle_core::error::Result<Vec<drizzle_migrations::postgres::introspect::RawCheckInfo>> {
-    use drizzle_migrations::postgres::introspect::{RawCheckInfo, queries};
-
-    let rows = if let Some(schemas) = schema_filter {
-        client
-            .query(queries::CHECKS_QUERY_FILTERED, &[&schemas])
-            .map_err(|e| pg_sync_err("Failed to query check constraints", &e))?
-    } else {
-        client
-            .query(queries::CHECKS_QUERY, &[])
-            .map_err(|e| pg_sync_err("Failed to query check constraints", &e))?
-    };
-    Ok(rows
-        .into_iter()
-        .map(|row| RawCheckInfo {
-            schema: row.get(0),
-            table: row.get(1),
-            name: row.get(2),
-            expression: row.get(3),
-        })
-        .collect())
-}
-
-fn pg_sync_query_roles(
-    client: &mut postgres::Client,
-) -> drizzle_core::error::Result<Vec<drizzle_migrations::postgres::introspect::RawRoleInfo>> {
-    use drizzle_migrations::postgres::introspect::{RawRoleInfo, queries};
-
-    Ok(client
-        .query(queries::ROLES_QUERY, &[])
-        .map_err(|e| pg_sync_err("Failed to query roles", &e))?
-        .into_iter()
-        .map(|row| RawRoleInfo {
-            name: row.get(0),
-            create_db: row.get(1),
-            create_role: row.get(2),
-            inherit: row.get(3),
-        })
-        .collect())
-}
-
-fn pg_sync_query_policies(
-    client: &mut postgres::Client,
-) -> drizzle_core::error::Result<Vec<drizzle_migrations::postgres::introspect::RawPolicyInfo>> {
-    use drizzle_migrations::postgres::introspect::{RawPolicyInfo, queries};
-
-    Ok(client
-        .query(queries::POLICIES_QUERY, &[])
-        .map_err(|e| pg_sync_err("Failed to query policies", &e))?
-        .into_iter()
-        .map(|row| RawPolicyInfo {
-            schema: row.get(0),
-            table: row.get(1),
-            name: row.get(2),
-            as_clause: row.get(3),
-            for_clause: row.get(4),
-            to: row.get(5),
-            using: row.get(6),
-            with_check: row.get(7),
-        })
-        .collect())
 }
 
 impl<Schema> Drizzle<Schema> {
@@ -1369,62 +797,34 @@ impl<Schema> Drizzle<Schema> {
         })
     }
 
-    /// Inner introspection with optional schema filter.
+    /// Introspects `schemas`, or every accessible schema.
     ///
-    /// When `schema_filter` is `Some`, queries that use `pg_get_indexdef()` or
-    /// `pg_get_expr()` are scoped to those schemas.  These functions call
-    /// `relation_open()` which is not MVCC-protected and can fail when
-    /// concurrent DDL drops objects in other schemas.
+    /// The schemas limit the queries that open relations by name or OID: see
+    /// [`catalog::QUERIES`].
     fn introspect_impl(
         &self,
-        schema_filter: Option<&[String]>,
+        schemas: Option<&[String]>,
     ) -> drizzle_core::error::Result<drizzle_migrations::schema::Snapshot> {
-        use drizzle_migrations::postgres::ddl::Schema as PgSchema;
-        use drizzle_migrations::postgres::introspect::{RawIntrospection, assemble_ddl};
-
         let mut client = self.client.borrow_mut();
-        let schemas: Vec<PgSchema> = pg_sync_query_schemas(&mut client)?;
-        let accessible_schema_names = schemas
+        let mut raw = drizzle_migrations::postgres::introspect::RawIntrospection::default();
+        let rows = client
+            .query(catalog::SCHEMAS.sql, &[])
+            .map_err(|error| migration::catalog_error(&catalog::SCHEMAS, &error))?;
+        catalog::SCHEMAS.read(&rows, &mut raw)?;
+
+        let accessible: Vec<String> = raw
+            .schemas
             .iter()
             .map(|schema| schema.name().to_string())
-            .collect::<Vec<_>>();
-        let effective_schema_filter = schema_filter.or(Some(accessible_schema_names.as_slice()));
-        let raw_tables = pg_sync_query_tables(&mut client)?;
-        let raw_columns = pg_sync_query_columns(&mut client)?;
-        let raw_enums = pg_sync_query_enums(&mut client)?;
-        let raw_sequences = pg_sync_query_sequences(&mut client)?;
-        let raw_views = pg_sync_query_views(&mut client, effective_schema_filter)?;
-        let raw_indexes = pg_sync_query_indexes(&mut client, effective_schema_filter)?;
-        let raw_fks = pg_sync_query_foreign_keys(&mut client)?;
-        let raw_primary_keys = pg_sync_query_primary_keys(&mut client)?;
-        let raw_uniques = pg_sync_query_uniques(&mut client)?;
-        let raw_checks = pg_sync_query_checks(&mut client, effective_schema_filter)?;
-        let raw_roles = pg_sync_query_roles(&mut client)?;
-        let raw_policies = pg_sync_query_policies(&mut client)?;
-
-        let ddl = assemble_ddl(RawIntrospection {
-            schemas,
-            tables: raw_tables,
-            columns: raw_columns,
-            enums: raw_enums,
-            sequences: raw_sequences,
-            views: raw_views,
-            indexes: raw_indexes,
-            foreign_keys: raw_fks,
-            primary_keys: raw_primary_keys,
-            unique_constraints: raw_uniques,
-            check_constraints: raw_checks,
-            roles: raw_roles,
-            policies: raw_policies,
-        });
-
-        // Build snapshot
-        let mut snap = drizzle_migrations::postgres::PostgresSnapshot::new();
-        for entity in ddl.to_entities() {
-            snap.add_entity(entity);
+            .collect();
+        let schemas = schemas.unwrap_or(&accessible);
+        for query in &catalog::QUERIES {
+            let rows = client
+                .query(query.sql, &query.params(&schemas))
+                .map_err(|error| migration::catalog_error(query, &error))?;
+            query.read(&rows, &mut raw)?;
         }
-
-        Ok(drizzle_migrations::schema::Snapshot::Postgres(snap))
+        Ok(migration::snapshot(raw))
     }
 
     /// Changes the live database to match `schema`, without migration files.
@@ -1513,185 +913,62 @@ impl<Schema> Drizzle<Schema> {
     }
 }
 
-impl<S, Schema, State, Table, Mk, Rw, Grouped>
-    DrizzleBuilder<'_, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>
-{
-    /// Runs the statement and returns the number of rows it changed.
-    ///
-    /// Use it for `INSERT`, `UPDATE`, and `DELETE`. With a `RETURNING`
-    /// clause, the returned rows are counted, not decoded (use
-    /// [`all`](Self::all) to read them).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the server rejects the statement, for example on
-    /// a constraint violation. The error carries the SQL and its parameters
-    /// ([`DrizzleError::QueryFailed`](drizzle_core::error::DrizzleError::QueryFailed)).
-    pub fn execute(self) -> drizzle_core::error::Result<u64>
-    where
-        State: builder::ExecutableState,
-    {
-        #[cfg(feature = "profiling")]
-        drizzle_core::drizzle_profile_scope!("postgres.sync", "builder.execute");
-        let (sql_str, params) = self.builder.sql.build();
-        drizzle_core::drizzle_trace_query!(&sql_str, params.len());
+impl<Schema> run::Runner for Drizzle<Schema> {
+    type Row = Row;
 
+    fn run_execute(
+        &self,
+        sql: &str,
+        params: &[&PostgresValue<'_>],
+    ) -> drizzle_core::error::Result<u64> {
         #[cfg(feature = "profiling")]
-        drizzle_core::drizzle_profile_scope!("postgres.sync", "builder.execute.db");
-        self.runner
-            .run_execute(&sql_str, &params)
-            .with_query(|| QueryContext::new(&sql_str, &params))
+        drizzle_core::drizzle_profile_scope!("postgres.sync", "execute");
+        let statement_cache = self.statement_cache();
+        statement_cache
+            .execute(&mut self.registered_client(), sql, params)
+            .with_query(|| QueryContext::new(sql, params))
     }
 
-    /// Runs the query and decodes every row into `R`.
-    ///
-    /// `R` is usually the generated `Select*` model (for `select(())`), a
-    /// tuple matching the selected columns, or a type deriving
-    /// `PostgresFromRow`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails or a row cannot be decoded into
-    /// `R`. Query errors carry the SQL and its parameters
-    /// ([`DrizzleError::QueryFailed`](drizzle_core::error::DrizzleError::QueryFailed)).
-    ///
-    /// # Compile-time checks
-    ///
-    /// The call does not compile unless:
-    ///
-    /// - every column the query reads (in `SELECT`, `WHERE`, `ORDER BY`, ...)
-    ///   belongs to a table in its `FROM`/`JOIN` list;
-    /// - `R` matches the selection: one field per selected column, with a
-    ///   compatible type, and `Option<T>` wherever the value can be `NULL`
-    ///   (a nullable column, or any column of an outer-joined table);
-    /// - with `GROUP BY`, or next to an aggregate, each plain column in a
-    ///   selected tuple is grouped;
-    /// - a raw `sql!` selection carries an explicit result type.
-    pub fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
-    where
-        State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::postgres::Row, Rw, R, Grouped, Proof>,
-    {
+    fn run_query(
+        &self,
+        sql: &str,
+        params: &[&PostgresValue<'_>],
+    ) -> drizzle_core::error::Result<Vec<Row>> {
         #[cfg(feature = "profiling")]
-        drizzle_core::drizzle_profile_scope!("postgres.sync", "builder.all");
-        let (sql_str, params) = self.builder.sql.build();
-        drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-
-        let rows = self
-            .runner
-            .run_query(&sql_str, &params)
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-        let mut decoded = Vec::with_capacity(rows.len());
-        for row in &rows {
-            decoded.push(<Mk as drizzle_core::row::DecodeSelectedRef<
-                &::postgres::Row,
-                R,
-            >>::decode(row)?);
-        }
-        Ok(decoded)
+        drizzle_core::drizzle_profile_scope!("postgres.sync", "query");
+        let statement_cache = self.statement_cache();
+        statement_cache
+            .query(&mut self.registered_client(), sql, params)
+            .with_query(|| QueryContext::new(sql, params))
     }
 
-    /// Runs the query and returns its rows, decoded into the row type the
-    /// query infers from its selection.
-    ///
-    /// Unlike [`all`](Self::all), you do not pick the row type: `select(())`
-    /// yields the table's `Select*` model and a column tuple yields a tuple.
-    /// Every row is fetched before this returns; each is decoded as you
-    /// iterate.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query fails. Decoding errors surface per row.
-    ///
-    /// # Compile-time checks
-    ///
-    /// The same scope and grouping checks as [`all`](Self::all).
-    pub fn rows<Proof>(self) -> drizzle_core::error::Result<Rows<Rw>>
-    where
-        State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::postgres::Row, Rw, Rw, Grouped, Proof>,
-    {
+    fn run_query_opt(
+        &self,
+        sql: &str,
+        params: &[&PostgresValue<'_>],
+    ) -> drizzle_core::error::Result<Option<Row>> {
         #[cfg(feature = "profiling")]
-        drizzle_core::drizzle_profile_scope!("postgres.sync", "builder.rows");
-        let (sql_str, params) = self.builder.sql.build();
-        drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-
-        let rows = self
-            .runner
-            .run_query(&sql_str, &params)
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-
-        Ok(Rows::new(rows, |row| {
-            <Mk as drizzle_core::row::DecodeSelectedRef<&Row, Rw>>::decode(row)
-        }))
+        drizzle_core::drizzle_profile_scope!("postgres.sync", "query_opt");
+        let statement_cache = self.statement_cache();
+        statement_cache
+            .query_opt(&mut self.registered_client(), sql, params)
+            .with_query(|| QueryContext::new(sql, params))
     }
+}
 
-    /// Runs the query and decodes its single row into `R`.
-    ///
+crate::builder::run::query_methods! {
+    impl[] DrizzleBuilder<'_>, for<'r> &'r Row;
+    execute;
+    all;
+    /// Every row is fetched before this returns, and decoded when it is read.
+    rows;
     /// The query must not return more than one row; add `.limit(1)` if it
     /// could.
-    ///
-    /// Returns `None` when no row matches. A query that always returns one
-    /// row (only aggregates, with no GROUP BY, HAVING, ORDER BY, LIMIT, OFFSET
-    /// or set operation) returns the row itself, and fails with
-    /// [`DrizzleError::NotFound`](drizzle_core::error::DrizzleError::NotFound)
-    /// if the database returns none.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the query returns more than one row,
-    /// when it fails, or when the row
-    /// cannot be decoded into `R`.
-    ///
-    /// # Compile-time checks
-    ///
-    /// The same scope, `NULL`, and grouping checks as [`all`](Self::all).
-    pub fn get<R, Proof>(
-        self,
-    ) -> drizzle_core::error::Result<drizzle_core::row::GetRow<Mk, Grouped, State, R>>
-    where
-        Mk: drizzle_core::row::QueryRows<Grouped, State>,
-        State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::postgres::Row, Rw, R, Grouped, Proof>,
-    {
-        #[cfg(feature = "profiling")]
-        drizzle_core::drizzle_profile_scope!("postgres.sync", "builder.get");
-        let (sql_str, params) = self.builder.sql.build();
-        drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-
-        let row = self
-            .runner
-            .run_query_opt(&sql_str, &params)
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-        let row = row
-            .map(|row| {
-                <Mk as drizzle_core::row::DecodeSelectedRef<&::postgres::Row, R>>::decode(&row)
-            })
-            .transpose()?;
-        drizzle_core::row::first_row::<Mk, Grouped, State, R>(row)
-    }
+    get;
 }
 
 #[cfg(feature = "query")]
 use crate::builder::relational::{DecodeRow, Loaded};
-
-#[cfg(feature = "query")]
-impl<Schema> Drizzle<Schema> {
-    /// Runs a rendered relational query and maps its rows through `decode`.
-    pub(crate) fn load_relational<R>(
-        &self,
-        query: drizzle_core::sql::SQL<'_, PostgresValue<'_>>,
-        decode: impl FnMut(&Row) -> drizzle_core::error::Result<R>,
-    ) -> drizzle_core::error::Result<Vec<R>> {
-        let (sql, bind_params) = query.build();
-        drizzle_core::drizzle_trace_query!(&sql, bind_params.len());
-
-        let rows = self
-            .run_query(&sql, &bind_params)
-            .with_query(|| QueryContext::new(&sql, &bind_params))?;
-        rows.iter().map(decode).collect()
-    }
-}
 
 #[cfg(feature = "query")]
 crate::builder::relational::relational_finders! {
@@ -1699,7 +976,7 @@ crate::builder::relational::relational_finders! {
 }
 
 #[cfg(feature = "query")]
-impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, Client, T, Rels, Cols> {
+impl<T, Rels, Cols> common::DrizzlePreparedQuery<'_, Client, T, Rels, Cols> {
     /// Runs the prepared relational query with `params` bound and returns
     /// every root row with its loaded relations.
     ///
@@ -1707,10 +984,10 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, Client, T, Rels, Cols> 
     ///
     /// Returns an error when a placeholder is missing or unknown, when the
     /// query fails, or when a row cannot be decoded.
-    pub fn find_many<const N: usize>(
-        &self,
+    pub fn find_many<'b, const N: usize>(
+        &'b self,
         client: &mut Client,
-        params: [drizzle_core::param::ParamBind<'a, PostgresValue<'a>>; N],
+        params: [drizzle_core::param::ParamBind<'b, PostgresValue<'b>>; N],
     ) -> drizzle_core::error::Result<Vec<Loaded<T, Rels, Cols>>>
     where
         T: drizzle_core::query::QueryTable,
@@ -1718,8 +995,7 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, Client, T, Rels, Cols> 
         Rels: drizzle_core::query::BuildRow<Cols::Model>,
         Rels::Store: drizzle_core::query::DeserializeStore,
     {
-        let (sql, bound_params) = self.inner.bind(params)?;
-        let params: SmallVec<[PostgresValue<'a>; 8]> = bound_params.collect();
+        let (sql, params) = self.inner.bind(params)?;
         let param_refs: SmallVec<[&PostgresValue<'_>; 8]> = params.iter().collect();
         let rows = prepared::query_uncached(client, sql, &param_refs)?;
         rows.iter().map(Cols::decode::<Rels>).collect()
@@ -1735,10 +1011,10 @@ impl<'a, T, Rels, Cols> common::DrizzlePreparedQuery<'a, Client, T, Rels, Cols> 
     ///
     /// Returns an error when a placeholder is missing or unknown, when the
     /// query fails, or when a row cannot be decoded.
-    pub fn find_first<const N: usize>(
-        &self,
+    pub fn find_first<'b, const N: usize>(
+        &'b self,
         client: &mut Client,
-        params: [drizzle_core::param::ParamBind<'a, PostgresValue<'a>>; N],
+        params: [drizzle_core::param::ParamBind<'b, PostgresValue<'b>>; N],
     ) -> drizzle_core::error::Result<Option<Loaded<T, Rels, Cols>>>
     where
         T: drizzle_core::query::QueryTable,

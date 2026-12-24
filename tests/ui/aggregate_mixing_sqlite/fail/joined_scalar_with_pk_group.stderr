@@ -4,39 +4,49 @@ error[E0277]: `post::Title` is selected next to an aggregate but is not grouped
 45 |         .all();
    |          ^^^ this query mixes aggregated and ungrouped columns
    |
-help: the trait `drizzle_core::row::SingleColGroupCheck<PkGroup<User>, _>` is not implemented for `post::Title`
+help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<Cons<User, Nil>>, _>` is not implemented for `post::Title`
   --> tests/ui/aggregate_mixing_sqlite/fail/joined_scalar_with_pk_group.rs:12:1
    |
 12 | #[SQLiteTable]
    | ^^^^^^^^^^^^^^
    = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
-   = note: required for `(post::Title, AliasedExpr<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>>)` to implement `drizzle_core::row::ScalarColumnsIn<PkGroup<User>, (_, drizzle_core::row::AggSkip)>`
+   = note: required for `(post::Title, AliasedExpr<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>>)` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<Cons<User, Nil>>, (_, (drizzle_core::row::group::AggSkip,))>`
    = note: 1 redundant requirement hidden
-   = note: required for `(user::Name, post::Title, AliasedExpr<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>>)` to implement `drizzle_core::row::ScalarColumnsIn<PkGroup<User>, (drizzle_core::row::PkDependent, (_, drizzle_core::row::AggSkip))>`
-   = note: required for `Scoped<SelectCols<(user::Name, post::Title, AliasedExpr<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>>)>, Cons<OuterJoined<Post>, Cons<User, Nil>>, ((((), ()), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, ((drizzle::core::expr::NonNull, Src<User>), (drizzle::core::expr::NonNull, Src<Post>))>), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, Src<User>>)>` to implement `drizzle_core::row::MarkerAggValidFor<PkGroup<User>, (drizzle_core::row::PkDependent, (_, drizzle_core::row::AggSkip))>`
-   = note: required for `Scoped<SelectCols<(user::Name, post::Title, AliasedExpr<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>>)>, Cons<OuterJoined<Post>, Cons<User, Nil>>, ((((), ()), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, ((drizzle::core::expr::NonNull, Src<User>), (drizzle::core::expr::NonNull, Src<Post>))>), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, Src<User>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (std::string::String, std::string::String, i64), _, PkGroup<User>, ((((((), ()), (((), ScopeFound), ((), ScopeFound))), ScopeFound), (ScopeFound, (ScopeFound, (((), ()), ())))), (drizzle_core::row::PkDependent, (_, drizzle_core::row::AggSkip)))>`
+   = note: required for `(user::Name, post::Title, AliasedExpr<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>>)` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<Cons<User, Nil>>, (drizzle_core::row::group::ScalarCheck<()>, (_, (drizzle_core::row::group::AggSkip,)))>`
+   = note: required for `Scoped<SelectCols<(user::Name, post::Title, AliasedExpr<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>>)>, Cons<OuterJoined<Post>, Cons<User, Nil>>, ((((), ()), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, ((drizzle::core::expr::NonNull, Src<User, user::Id>), (drizzle::core::expr::NonNull, Src<Post, UserId>))>), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, Src<User, user::Id>>)>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Cons<User, Nil>>, (drizzle_core::row::group::ScalarCheck<()>, (_, (drizzle_core::row::group::AggSkip,)))>`
+   = note: required for `Scoped<SelectCols<(user::Name, post::Title, AliasedExpr<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>>)>, Cons<OuterJoined<Post>, Cons<User, Nil>>, ((((), ()), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, ((drizzle::core::expr::NonNull, Src<User, user::Id>), (drizzle::core::expr::NonNull, Src<Post, UserId>))>), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, Src<User, user::Id>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (std::string::String, std::string::String, i64), _, GroupedBy<Cons<User, Nil>>, ((((((), ()), (((), ScopeFound), ((), ScopeFound))), ScopeFound), (ScopeFound, (ScopeFound, (((), ()), ())))), (drizzle_core::row::group::ScalarCheck<()>, (_, (drizzle_core::row::group::AggSkip,))))>`
 note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, drizzle::builder::sqlite::common::Drizzle<Connection, S>, S, drizzle::sqlite::builder::QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
-  --> src/builder/sqlite/rusqlite/mod.rs
+  --> src/builder/run.rs
    |
-   | impl<S, Schema, State, Table, Mk, Rw, Grouped>
+   |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
 ...
-   |     pub fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
+   |               pub $($async)? fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
 ...
-   |         for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::rusqlite::Row<'r>, Rw, R, Grouped, Proof>,
-   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
-   = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+   |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |
+  ::: src/builder/sqlite/rusqlite/mod.rs
+   |
+   | / crate::builder::run::query_methods! {
+   | |     impl[] DrizzleBuilder<'_>, for<'r> &'r ::rusqlite::Row<'r>;
+   | |     /// # Examples
+   | |     ///
+...  |
+   | |     get;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the attribute macro `SQLiteTable` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: selected column decodes as `drizzle::core::MaybeNull<std::string::String>`, but the decode target uses `std::string::String`
+error[E0277]: selected column decodes as `std::option::Option<std::string::String>`, but the decode target uses `std::string::String`
   --> tests/ui/aggregate_mixing_sqlite/fail/joined_scalar_with_pk_group.rs:45:10
    |
 45 |         .all();
    |          ^^^ the decode target does not match the selected columns
    |
-   = help: the trait `for<'r> drizzle_core::row::ColumnTypeCompatible<Row<'r>, drizzle::core::MaybeNull<std::string::String>, std::string::String>` is not implemented for `()`
-   = note: a selected `MaybeNull<T>` can be NULL (an outer join or a nullable operand) and must be decoded as `Option<T>`
+   = help: the trait `for<'r> drizzle_core::row::ColumnTypeCompatible<Row<'r>, std::option::Option<std::string::String>, std::string::String>` is not implemented for `()`
+   = note: a column that an outer join or a nullable operand can make NULL decodes as an `Option`
    = help: `()` implements trait `drizzle_core::row::ColumnTypeCompatible<Row, Expected, Actual>`:
              drizzle_core::row::ColumnTypeCompatible<Row, T, T>
-             drizzle_core::row::ColumnTypeCompatible<Row, drizzle::core::MaybeNull<Expected>, std::option::Option<Actual>>
              drizzle_core::row::ColumnTypeCompatible<Row, i64, bool>
              drizzle_core::row::ColumnTypeCompatible<Row, i64, i16>
              drizzle_core::row::ColumnTypeCompatible<Row, i64, i32>
@@ -57,17 +67,29 @@ error[E0277]: selected column decodes as `drizzle::core::MaybeNull<std::string::
              drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<u64>>
              drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<u8>>
              drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<usize>>
-   = note: required for `Cons<drizzle::core::MaybeNull<std::string::String>, Cons<i64, Nil>>` to implement `for<'r> drizzle_core::row::TypeListCompatible<Row<'r>, Cons<std::string::String, Cons<i64, Nil>>>`
+   = note: required for `Cons<std::option::Option<std::string::String>, Cons<i64, Nil>>` to implement `for<'r> drizzle_core::row::TypeListCompatible<Row<'r>, Cons<std::string::String, Cons<i64, Nil>>>`
    = note: 1 redundant requirement hidden
-   = note: required for `Cons<std::string::String, Cons<drizzle::core::MaybeNull<std::string::String>, Cons<i64, Nil>>>` to implement `for<'r> drizzle_core::row::TypeListCompatible<Row<'r>, Cons<std::string::String, Cons<std::string::String, Cons<i64, Nil>>>>`
-   = note: required for `Scoped<SelectCols<(user::Name, post::Title, AliasedExpr<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>>)>, Cons<OuterJoined<Post>, Cons<User, Nil>>, ((((), ()), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, ((drizzle::core::expr::NonNull, Src<User>), (drizzle::core::expr::NonNull, Src<Post>))>), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, Src<User>>)>` to implement `for<'r> MarkerColumnCountValid<Row<'r>, (std::string::String, std::string::String, i64), BadRow, (((((), ()), (((), ScopeFound), ((), ScopeFound))), ScopeFound), (ScopeFound, (ScopeFound, (((), ()), ()))))>`
-   = note: required for `Scoped<SelectCols<(user::Name, post::Title, AliasedExpr<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>>)>, Cons<OuterJoined<Post>, Cons<User, Nil>>, ((((), ()), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, ((drizzle::core::expr::NonNull, Src<User>), (drizzle::core::expr::NonNull, Src<Post>))>), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, Src<User>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (std::string::String, std::string::String, i64), BadRow, PkGroup<User>, ((((((), ()), (((), ScopeFound), ((), ScopeFound))), ScopeFound), (ScopeFound, (ScopeFound, (((), ()), ())))), (drizzle_core::row::PkDependent, (_, drizzle_core::row::AggSkip)))>`
+   = note: required for `Cons<std::string::String, Cons<std::option::Option<std::string::String>, Cons<i64, Nil>>>` to implement `for<'r> drizzle_core::row::TypeListCompatible<Row<'r>, Cons<std::string::String, Cons<std::string::String, Cons<i64, Nil>>>>`
+   = note: required for `Scoped<SelectCols<(user::Name, post::Title, AliasedExpr<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>>)>, Cons<OuterJoined<Post>, Cons<User, Nil>>, ((((), ()), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, ((drizzle::core::expr::NonNull, Src<User, user::Id>), (drizzle::core::expr::NonNull, Src<Post, UserId>))>), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, Src<User, user::Id>>)>` to implement `for<'r> MarkerColumnCountValid<Row<'r>, (std::string::String, std::string::String, i64), BadRow, (((((), ()), (((), ScopeFound), ((), ScopeFound))), ScopeFound), (ScopeFound, (ScopeFound, (((), ()), ()))))>`
+   = note: required for `Scoped<SelectCols<(user::Name, post::Title, AliasedExpr<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>>)>, Cons<OuterJoined<Post>, Cons<User, Nil>>, ((((), ()), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, ((drizzle::core::expr::NonNull, Src<User, user::Id>), (drizzle::core::expr::NonNull, Src<Post, UserId>))>), At<Cons<OuterJoined<Post>, Cons<User, Nil>>, Src<User, user::Id>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (std::string::String, std::string::String, i64), BadRow, GroupedBy<Cons<User, Nil>>, ((((((), ()), (((), ScopeFound), ((), ScopeFound))), ScopeFound), (ScopeFound, (ScopeFound, (((), ()), ())))), (drizzle_core::row::group::ScalarCheck<()>, (_, (drizzle_core::row::group::AggSkip,))))>`
 note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, drizzle::builder::sqlite::common::Drizzle<Connection, S>, S, drizzle::sqlite::builder::QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
-  --> src/builder/sqlite/rusqlite/mod.rs
+  --> src/builder/run.rs
    |
-   | impl<S, Schema, State, Table, Mk, Rw, Grouped>
+   |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
 ...
-   |     pub fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
+   |               pub $($async)? fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
 ...
-   |         for<'r> Mk: drizzle_core::row::DecodeQuery<&'r ::rusqlite::Row<'r>, Rw, R, Grouped, Proof>,
-   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |
+  ::: src/builder/sqlite/rusqlite/mod.rs
+   |
+   | / crate::builder::run::query_methods! {
+   | |     impl[] DrizzleBuilder<'_>, for<'r> &'r ::rusqlite::Row<'r>;
+   | |     /// # Examples
+   | |     ///
+...  |
+   | |     get;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::builder::run::query_methods` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

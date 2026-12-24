@@ -91,7 +91,7 @@ export class ComparePageState {
 	}
 
 	/**
-	 * Same rule as the overview: rank inside a database family, never across families, and keep
+	 * Same rule as the overview: rank inside a comparison group, never across groups, and keep
 	 * in-process-cache targets in their own unranked section.
 	 */
 	sections: CompareSection[] = $derived.by(() => {
@@ -102,7 +102,6 @@ export class ComparePageState {
 
 		return groupTargets(items, () => 0).map((group) => {
 			const baseline = group.baseline;
-			const baselineValue = baseline?.sort_value ?? null;
 			const rows = group.rows.map((item, index): CompareRow => {
 				const isBaseline = item === baseline;
 				return {
@@ -110,7 +109,7 @@ export class ComparePageState {
 					item,
 					rank: group.ranked ? index + 1 : null,
 					isBaseline,
-					...this.#delta(item, baselineValue, isBaseline, higherIsBetter),
+					...this.#delta(item, baseline, isBaseline, higherIsBetter),
 				};
 			});
 
@@ -131,15 +130,15 @@ export class ComparePageState {
 
 	#delta(
 		item: TargetCompareItem,
-		baselineValue: number | null,
+		baseline: TargetCompareItem | null,
 		isBaseline: boolean,
 		higherIsBetter: boolean,
 	): { deltaText: string; deltaDirection: DeltaDirection; deltaTitle: string } {
-		if (baselineValue === null) {
+		if (baseline === null) {
 			return {
 				deltaText: '-',
 				deltaDirection: 'flat',
-				deltaTitle: 'no drizzle target in this database family to compare against',
+				deltaTitle: 'no drizzle target in this comparison group to compare against',
 			};
 		}
 		if (isBaseline) {
@@ -150,10 +149,10 @@ export class ComparePageState {
 			};
 		}
 
-		// The sign belongs to this row: positive means this library beats drizzle-rs on the selected
-		// category. `rowDelta` flips the subtraction for lower-is-better categories so that stays
+		// The sign belongs to this row: positive means this library beats the baseline on the
+		// selected category. `rowDelta` flips the subtraction for lower-is-better categories so that stays
 		// true for latency and cpu as well as throughput.
-		const delta = rowDelta(item.sort_value, baselineValue, higherIsBetter);
+		const delta = rowDelta(item.sort_value, baseline.sort_value, higherIsBetter);
 		if (delta === null) {
 			return { deltaText: '-', deltaDirection: 'flat', deltaTitle: 'not comparable' };
 		}
@@ -163,7 +162,7 @@ export class ComparePageState {
 		return {
 			deltaText: `${delta >= 0 ? '+' : ''}${(delta * 100).toFixed(1)}%`,
 			deltaDirection: deltaDirection(delta),
-			deltaTitle: `${deltaSentence(delta, 'This library', 'drizzle-rs', words)} on ${this.categoryLabel}`,
+			deltaTitle: `${deltaSentence(delta, 'This library', baseline.target_id, words)} on ${this.categoryLabel}`,
 		};
 	}
 

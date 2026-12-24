@@ -20,7 +20,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! drizzle = { version = "0.2", features = ["rusqlite"] }
+//! drizzle = { version = "0.6", features = ["rusqlite"] }
 //! rusqlite = { version = "0.39", features = ["bundled"] }
 //! ```
 //!
@@ -266,10 +266,11 @@
 //!   or `.rows()`.
 //! - **NULL.** A column that can be `NULL` (an `Option<T>` field, or any column
 //!   of a table brought in by `LEFT`, `RIGHT`, or `FULL JOIN`) must be decoded
-//!   into `Option<T>`.
-//! - **Grouping.** With `GROUP BY`, each column in a selected tuple must be
-//!   grouped (or belong to a table grouped by its primary key) or sit inside
-//!   an aggregate such as `count`.
+//!   into `Option<T>`, and `.rows()` decodes it so by itself.
+//! - **Grouping.** With `GROUP BY`, each selected column must be grouped (or
+//!   belong to a table grouped by its primary key) or sit inside an aggregate
+//!   such as `count`. This covers `SELECT *`, custom row types and columns
+//!   inside an expression.
 //!
 //! Reading `posts` without joining it is rejected:
 //!
@@ -474,7 +475,7 @@ pub mod core {
 
     /// Prepared statement types.
     #[doc(inline)]
-    pub use drizzle_core::prepared::{OwnedPreparedStatement, PreparedStatement};
+    pub use drizzle_core::prepared::PreparedStatement;
 
     /// SQL type markers used by expressions.
     #[doc(inline)]
@@ -494,9 +495,7 @@ pub mod core {
     #[doc(hidden)]
     pub use drizzle_core::AnyNullProbe;
     #[doc(hidden)]
-    pub use drizzle_core::{
-        InsertColumn, InsertSelectAllColumns, InsertSelectTable, MaybeNull, ProjectionIn,
-    };
+    pub use drizzle_core::{InsertColumn, InsertSelectAllColumns, InsertSelectTable, ProjectionIn};
 
     /// Type-level query scope: which sources a query reads, and how outer
     /// joins make them nullable.
@@ -552,11 +551,11 @@ pub mod core {
     /// Row inference types and traits.
     #[doc(inline)]
     pub use drizzle_core::row::{
-        DecodeSelectedRef, ExprValueType, FromDrizzleRow, GroupByIdentity, HasSelectModel,
-        IntoGroupBy, IntoSelectTarget, JoinedStarRow, LeftLateralSelection, MarkerColumnCountValid,
-        MarkerScopeValidFor, NullProbeRow, OuterJoined, PkGroup, ResolveRow, RowColumnList,
-        SQLTypeToRust, Scoped, SelectAs, SelectAsFrom, SelectCols, SelectExpr, SelectStar,
-        WrapNullable,
+        DecodeSelectedRef, ExprValueType, FromDrizzleRow, GroupByIdentity, GroupedBy,
+        HasSelectModel, IntoGroupBy, IntoSelectTarget, JoinedStarRow, LeftLateralSelection,
+        MarkerColumnCountValid, MarkerScopeValidFor, NullProbeRow, OuterJoined, ResolveRow,
+        RowColumnList, SQLTypeToRust, Scoped, SelectAs, SelectAsFrom, SelectCols, SelectExpr,
+        SelectStar, WrapNullable,
     };
     #[doc(inline)]
     pub use drizzle_core::scope::{
@@ -575,7 +574,7 @@ pub mod sqlite {
     #[doc(inline)]
     pub use drizzle_sqlite::{
         SQLiteTransactionType, TransactionConfig, attrs, builder, common, connection, expr,
-        helpers, pragma, traits, types, values,
+        helpers, pragma, row, traits, types, values,
     };
 
     /// Blocking SQLite driver over a [`rusqlite::Connection`](::rusqlite::Connection).
@@ -648,13 +647,13 @@ pub mod sqlite {
     /// `SQLite` prelude for schema declarations.
     pub mod prelude {
         // Core types and traits
+        pub use crate::core::PreparedStatement;
         pub use crate::core::ToSQL;
         pub use crate::core::{Joinable, Relation, SchemaHasTable};
         pub use crate::core::{
             OrderBy, Param, ParamBind, ParamSet, Placeholder, SQL, SQLChunk, Token,
             TypedPlaceholder, asc, desc,
         };
-        pub use crate::core::{OwnedPreparedStatement, PreparedStatement};
         pub use drizzle_core::tag;
         pub use drizzle_core::traits::*;
         // SQLite macros
@@ -667,7 +666,7 @@ pub mod sqlite {
         pub use drizzle_sqlite::common::SQLiteSchemaType;
         pub use drizzle_sqlite::traits::{DrizzleSQLiteColumn, SQLiteColumn, SQLiteTable};
         pub use drizzle_sqlite::values::{
-            OwnedSQLiteValue, SQLiteInsertValue, SQLiteUpdateValue, SQLiteValue, SQLiteValueRef,
+            SQLiteInsertValue, SQLiteUpdateValue, SQLiteValue, SQLiteValueRef,
         };
     }
 }
@@ -774,13 +773,13 @@ pub mod postgres {
     /// `PostgreSQL` prelude for schema declarations.
     pub mod prelude {
         // Core types and traits
+        pub use crate::core::PreparedStatement;
         pub use crate::core::ToSQL;
         pub use crate::core::{Joinable, Relation, SchemaHasTable};
         pub use crate::core::{
             OrderBy, Param, ParamBind, ParamSet, Placeholder, SQL, SQLChunk, Token,
             TypedPlaceholder, asc, desc,
         };
-        pub use crate::core::{OwnedPreparedStatement, PreparedStatement};
         pub use drizzle_core::tag;
         pub use drizzle_core::traits::*;
         // PostgreSQL macros
@@ -793,7 +792,7 @@ pub mod postgres {
         pub use drizzle_postgres::common::PostgresSchemaType;
         pub use drizzle_postgres::traits::{DrizzlePostgresColumn, PostgresColumn, PostgresTable};
         pub use drizzle_postgres::values::{
-            OwnedPostgresValue, PostgresInsertValue, PostgresUpdateValue, PostgresValue,
+            PostgresInsertValue, PostgresUpdateValue, PostgresValue,
         };
         pub use drizzle_postgres::{AccessMode, IsolationLevel, SnapshotId, TransactionConfig};
     }
@@ -821,7 +820,7 @@ pub mod postgres {
 /// ```
 /// use drizzle::ddl::mysql::{MySQLType, MySQLTypeCategory};
 /// use drizzle::mysql::{
-///     MySQLDialect, MySQLMutationResult, MySQLValue, OwnedMySQLValue, TransactionConfig,
+///     MySQLDialect, MySQLMutationResult, MySQLValue, TransactionConfig,
 /// };
 /// ```
 ///
@@ -838,7 +837,7 @@ pub mod mysql {
         MySQLEnum, MySQLFromRow, MySQLIndex, MySQLSchema, MySQLTable, MySQLView,
     };
     #[doc(inline)]
-    pub use drizzle_mysql::values::{MySQLValue, OwnedMySQLValue};
+    pub use drizzle_mysql::values::MySQLValue;
     #[doc(inline)]
     pub use drizzle_mysql::{
         AccessMode, IndexKeyPart, IndexOrder, IsolationLevel, MySQLDialect, MySQLMutationResult,
@@ -878,13 +877,13 @@ pub mod mysql {
     /// `MySQL` prelude for schema declarations.
     pub mod prelude {
         // Core types and traits
+        pub use crate::core::PreparedStatement;
         pub use crate::core::ToSQL;
         pub use crate::core::{Joinable, Relation, SchemaHasTable};
         pub use crate::core::{
             OrderBy, Param, ParamBind, ParamSet, Placeholder, SQL, SQLChunk, Token,
             TypedPlaceholder,
         };
-        pub use crate::core::{OwnedPreparedStatement, PreparedStatement};
         pub use drizzle_core::tag;
         pub use drizzle_core::traits::*;
         pub use drizzle_mysql::helpers::{MySQLIndexHintExt, asc, desc, output_alias};
@@ -900,9 +899,7 @@ pub mod mysql {
         pub use drizzle_mysql::traits::{
             DrizzleMySQLColumn, MySQLColumn, MySQLEnum, MySQLIndexColumn, MySQLTable,
         };
-        pub use drizzle_mysql::values::{
-            MySQLInsertValue, MySQLUpdateValue, MySQLValue, OwnedMySQLValue,
-        };
+        pub use drizzle_mysql::values::{MySQLInsertValue, MySQLUpdateValue, MySQLValue};
         pub use drizzle_mysql::{AccessMode, IsolationLevel, TransactionConfig};
         pub use drizzle_mysql::{
             IndexKeyPart, IndexOrder, MySQLIndexAlgorithm, MySQLIndexLock, MySQLIndexMethod,

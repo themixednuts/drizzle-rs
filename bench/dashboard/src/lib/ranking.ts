@@ -46,7 +46,7 @@ export const SORT_LABELS: Record<RankingSort, { label: string; title: string }> 
 	capacity: {
 		label: 'peak throughput',
 		title:
-			'Highest sustained request rate that still met the latency objective, from the unpaced saturation ramp. Rows without a measured peak sort below every row that has one.',
+			'Highest sustained request rate that still met the latency objective, from the unpaced saturation ramp. A lower bound sorts on its floor; rows with no figure sort last.',
 	},
 	throughput: {
 		label: 'throughput at fixed load',

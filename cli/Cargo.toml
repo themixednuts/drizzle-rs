@@ -93,6 +93,7 @@ turso = ["dep:libsql", "dep:tokio", "drizzle-seed/sqlite"]
 # code. `postgres-sync` stays as the feature behind `driver = "postgres-sync"`.
 postgres-sync = ["tokio-postgres"]
 tokio-postgres = [
+  "drizzle-migrations/tokio-postgres",
   "drizzle-seed/postgres",
   "dep:tokio-postgres",
   # The workspace dep leaves `runtime` off so wasm targets can use

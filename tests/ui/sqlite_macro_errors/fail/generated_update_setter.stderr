@@ -1,0 +1,14 @@
+error[E0599]: no method named `with_doubled` found for struct `UpdateOrders<'a, S>` in the current scope
+  --> tests/ui/sqlite_macro_errors/fail/generated_update_setter.rs:14:51
+   |
+ 3 | #[SQLiteTable]
+   | -------------- method `with_doubled` not found for this struct
+...
+14 |     let _ = UpdateOrders::default().with_cents(1).with_doubled(2);
+   |                                                   ^^^^^^^^^^^^
+   |
+help: there is a method `with_id` with a similar name
+   |
+14 -     let _ = UpdateOrders::default().with_cents(1).with_doubled(2);
+14 +     let _ = UpdateOrders::default().with_cents(1).with_id(2);
+   |

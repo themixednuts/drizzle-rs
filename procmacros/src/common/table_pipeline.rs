@@ -78,11 +78,3 @@ where
     }
     Ok(count)
 }
-
-/// Build a required-fields pattern for insert model const generics.
-pub fn required_fields_pattern<T, F>(field_infos: &[T], mut is_optional: F) -> Vec<bool>
-where
-    F: FnMut(&T) -> bool,
-{
-    field_infos.iter().map(|info| !is_optional(info)).collect()
-}

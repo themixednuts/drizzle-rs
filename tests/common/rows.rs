@@ -160,6 +160,19 @@ macro_rules! shared_rows_suite {
                     ]
                 );
 
+                // A column of the nullable side decodes as an `Option`.
+                let columns = result!(
+                    db.select((rows.id, notes.text))
+                        .from(rows)
+                        .left_join((notes, eq(notes.row_id, rows.id)))
+                        .order_by(asc(rows.id))
+                        .rows()
+                )?;
+                assert_eq!(
+                    collect_rows!(columns)?,
+                    [(1, Some("hello".to_owned())), (2, None)]
+                );
+
                 result!(db.transaction($transaction_config, |tx| {
                     let tuples = result!(
                         tx.select((rows.id, notes.text))
@@ -168,6 +181,14 @@ macro_rules! shared_rows_suite {
                             .rows()
                     )?;
                     assert_eq!(collect_rows!(tuples)?, [(1, "hello".to_owned())]);
+                    let columns = result!(
+                        tx.select((rows.id, notes.id))
+                            .from(notes)
+                            .right_join((rows, eq(notes.row_id, rows.id)))
+                            .order_by(asc(rows.id))
+                            .rows()
+                    )?;
+                    assert_eq!(collect_rows!(columns)?, [(1, Some(10)), (2, None)]);
 
                     let joined = result!(
                         tx.select(())

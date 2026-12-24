@@ -1,7 +1,8 @@
+use crate::common::index::{self, Index};
 use crate::paths::{core as core_paths, ddl::postgres as ddl_paths, postgres as postgres_paths};
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{DeriveInput, Error, Expr, ExprPath, Ident, Meta, Result, Token, Type, parse::Parse};
+use syn::{DeriveInput, Error, Expr, Ident, Meta, Result, Token, parse::Parse};
 
 /// Attributes for the `PostgresIndex` attribute macro
 /// Syntax: #[`PostgresIndex`], #[PostgresIndex(name = "users_email_idx")], or
@@ -174,198 +175,56 @@ pub fn postgres_index_attr_macro(
     input: &DeriveInput,
 ) -> Result<TokenStream> {
     let struct_ident = &input.ident;
-    let struct_vis = &input.vis;
+    let (table_type, columns) = index::index_columns(input, "PostgresIndex")?;
 
-    // Get paths for fully-qualified types
-    let sql = core_paths::sql();
     let sql_schema = core_paths::sql_schema();
-    let sql_index = core_paths::sql_index();
-    let drizzle_index = core_paths::drizzle_index();
-    let schema_item_tables = core_paths::schema_item_tables();
-    let type_set_nil = core_paths::type_set_nil();
-    let to_sql = core_paths::to_sql();
-    let postgres_value = postgres_paths::postgres_value();
-    let postgres_schema_type = postgres_paths::postgres_schema_type();
-
-    // DDL type paths
+    let value = postgres_paths::postgres_value();
+    let schema_type = postgres_paths::postgres_schema_type();
     let index_def = ddl_paths::index_def();
     let index_column_def = ddl_paths::index_column_def();
     let postgres_item_ddl = ddl_paths::postgres_item_ddl();
+    let const_format = crate::common::paths::const_format();
 
-    // Extract columns from tuple struct fields: struct UserEmailIdx(User::email);
-    let columns = match &input.data {
-        syn::Data::Struct(data_struct) => {
-            match &data_struct.fields {
-                syn::Fields::Unnamed(fields) => {
-                    fields
-                        .unnamed
-                        .iter()
-                        .map(|field| {
-                            // Convert Type to Expr
-                            match &field.ty {
-                                Type::Path(type_path) => Ok(Expr::Path(syn::ExprPath {
-                                    attrs: vec![],
-                                    qself: None,
-                                    path: type_path.path.clone(),
-                                })),
-                                _ => Err(Error::new_spanned(
-                                    field,
-                                    "Index columns must be table column references (e.g., Users::email)",
-                                )),
-                            }
-                        })
-                        .collect::<Result<Vec<_>>>()?
-                }
-                _ => {
-                    return Err(Error::new_spanned(
-                        input,
-                        "PostgresIndex must be applied to a tuple struct with column references",
-                    ));
-                }
-            }
-        }
-        _ => {
-            return Err(Error::new_spanned(
-                input,
-                "PostgresIndex can only be applied to tuple structs",
-            ));
-        }
-    };
-
-    // Parse column references (for index name generation)
-    let column_info = parse_column_references(&columns)?;
-
-    // Extract table type from first column
-    let table_type = if let Some(first_column) = columns.first() {
-        extract_table_from_column(first_column)?
-    } else {
-        return Err(Error::new_spanned(
-            struct_ident,
-            "Index must have at least one column",
-        ));
-    };
-
-    // Generate index name from struct name
     let index_name = attr
         .name
         .clone()
-        .unwrap_or_else(|| generate_index_name(struct_ident, &column_info));
-
-    // Build IndexColumnDef array for DDL using the column's NAME const
-    // Uses a const block to validate that the column path implements SQLSchema
-    // and extracts its NAME - this ensures we use the actual database column name
-    let column_defs: Vec<_> = columns
-        .iter()
-        .map(|col| {
-            quote! {
-                #index_column_def::new({
-                    // Const validation that the column implements SQLSchema
-                    const fn column_name<'a, C: #sql_schema<'a, &'static str, #postgres_value<'a>>>(_: &C) -> &'a str {
-                        C::NAME
-                    }
-                    column_name(&#col)
-                })
-            }
-        })
-        .collect();
-
+        .unwrap_or_else(|| derived_index_name(struct_ident));
     let column_names: Vec<_> = columns
         .iter()
-        .map(|col| {
-            quote! {
-                {
-                    const fn column_name<'a, C: #sql_schema<'a, &'static str, #postgres_value<'a>>>(_: &C) -> &'a str {
-                        C::NAME
-                    }
-                    column_name(&#col)
-                }
-            }
-        })
+        .map(|(_, column)| index::column_name(column, &value))
         .collect();
 
-    // Generate optional modifiers
-    let unique_modifier = if attr.unique {
-        quote! { .unique() }
-    } else {
-        quote! {}
-    };
-
-    let concurrent_modifier = if attr.concurrent {
-        quote! { .concurrently() }
-    } else {
-        quote! {}
-    };
-
-    let method_modifier = attr
-        .method
+    let unique_modifier = attr.unique.then(|| quote!(.unique()));
+    let concurrent_modifier = attr.concurrent.then(|| quote!(.concurrently()));
+    let method_modifier = attr.method.as_ref().map(|method| quote!(.method(#method)));
+    let where_modifier = attr
+        .where_clause
         .as_ref()
-        .map_or_else(|| quote! {}, |method| quote! { .method(#method) });
+        .map(|predicate| quote!(.where_clause(#predicate)));
 
-    let where_modifier = attr.where_clause.as_ref().map_or_else(
-        || quote! {},
-        |where_clause| quote! { .where_clause(#where_clause) },
-    );
-    let where_clause = attr.where_clause.as_ref().map_or_else(
-        || quote! { ::std::option::Option::None },
-        |predicate| quote! { ::std::option::Option::Some(#predicate) },
-    );
-
-    let is_unique = attr.unique;
-
-    // Build compile-time SQL using concatcp! to reference the table's schema and name
     let create_prefix = create_index_prefix(attr.unique, attr.concurrent, &index_name);
-    let dot_quote = "\".\"";
     let method_and_open = attr
         .method
         .as_ref()
         .map_or_else(|| "\"(".to_string(), |method| format!("\" USING {method}("));
-    let column_sql_parts: Vec<TokenStream> = columns
-        .iter()
-        .enumerate()
-        .map(|(i, col)| {
-            let prefix = if i > 0 { ", \"" } else { "\"" };
-            let suffix = "\"";
-            quote! {
-                #prefix,
-                {
-                    const fn column_name<'a, C: #sql_schema<'a, &'static str, #postgres_value<'a>>>(_: &C) -> &'a str {
-                        C::NAME
-                    }
-                    column_name(&#col)
-                },
-                #suffix
-            }
-        })
-        .collect();
-    let close = attr
-        .where_clause
-        .as_ref()
-        .map_or_else(|| ")".to_string(), |wc| format!(") WHERE {wc}"));
-    let const_format = crate::common::paths::const_format();
-    let const_sql = quote! {
-        #const_format::concatcp!(
-            #create_prefix,
-            <#table_type>::DDL_TABLE.schema,
-            #dot_quote,
-            <#table_type as #sql_schema<'_, #postgres_schema_type, #postgres_value<'_>>>::NAME,
-            #method_and_open,
-            #(#column_sql_parts,)*
-            #close
-        )
-    };
+    let column_list = index::quoted_column_list(&column_names);
+    let close = attr.where_clause.as_ref().map_or_else(
+        || ")".to_string(),
+        |predicate| format!(") WHERE {predicate}"),
+    );
 
-    // Generate the index struct and implementations
-    let table_name_scope = crate::common::generators::table_name_scope(&table_type);
-    let mut expanded = quote! {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-        #struct_vis struct #struct_ident;
-
-        impl #struct_ident {
+    let index = Index {
+        ident: struct_ident,
+        vis: &input.vis,
+        table: &table_type,
+        name: &index_name,
+        column_names: &column_names,
+        unique: attr.unique,
+        where_clause: attr.where_clause.as_deref(),
+        items: quote! {
             /// Const DDL column definitions for the index
-            pub const DDL_COLUMNS: &'static [#index_column_def] = &[#(#column_defs),*];
-
-            /// Column names for schema snapshot generation
-            pub const COLUMN_NAMES: &'static [&'static str] = &[#(#column_names),*];
+            pub const DDL_COLUMNS: &'static [#index_column_def] =
+                &[#(#index_column_def::new(#column_names)),*];
 
             /// Const DDL index definition - single source of truth
             pub const DDL_INDEX: #index_def = #index_def::new(
@@ -378,184 +237,46 @@ pub fn postgres_index_attr_macro(
             #concurrent_modifier
             #method_modifier
             #where_modifier;
-
-            pub const fn new() -> Self {
-                Self
-            }
-
-            /// Generate CREATE INDEX SQL using the DDL definition
-            pub fn create_index_sql() -> ::std::string::String {
-                Self::DDL_INDEX.into_index().create_index_sql()
-            }
-
-            /// Returns the DDL SQL for creating this index.
-            pub fn ddl_sql() -> &'static str {
-                <Self as #sql_schema<'_, #postgres_schema_type, #postgres_value<'_>>>::SQL
-            }
-        }
-
-        impl Default for #struct_ident {
-            fn default() -> Self {
-                Self::new()
-            }
-        }
-
-        impl<'a> #sql_index<'a, #postgres_schema_type, #postgres_value<'a>> for #struct_ident {
-            type Table = #table_type;
-        }
-
-        impl #drizzle_index for #struct_ident {
-            const INDEX_NAME: &'static str = #index_name;
-            const COLUMN_NAMES: &'static [&'static str] = Self::COLUMN_NAMES;
-            const IS_UNIQUE: bool = #is_unique;
-            const WHERE_CLAUSE: ::std::option::Option<&'static str> = #where_clause;
-
-            fn table_ref() -> &'static drizzle::core::TableRef {
-                &<#table_type as drizzle::core::DrizzleTable>::TABLE_REF
-            }
-        }
-
-        impl<'a> #sql_schema<'a, #postgres_schema_type, #postgres_value<'a>> for #struct_ident {
-            const NAME: &'static str = #index_name;
-            const TYPE: #postgres_schema_type = {
-                #[allow(non_upper_case_globals)]
-                static INDEX_INSTANCE: #struct_ident = #struct_ident::new();
-                #postgres_schema_type::Index(&INDEX_INSTANCE)
-            };
-            const SQL: &'static str = #const_sql;
-            const NAME_SCOPE: ::core::option::Option<(&'static str, &'static str)> =
-                match #table_name_scope {
-                    ::core::option::Option::Some((scope, _)) => {
-                        ::core::option::Option::Some((scope, #index_name))
-                    }
-                    ::core::option::Option::None => ::core::option::Option::None,
-                };
-        }
-
-        impl<'a> #to_sql<'a, #postgres_value<'a>> for #struct_ident {
-            fn to_sql(&self) -> #sql<'a, #postgres_value<'a>> {
-                #sql::raw(Self::create_index_sql())
-            }
-        }
-
-        impl #schema_item_tables for #struct_ident {
-            type Tables = #type_set_nil;
-        }
+        },
+        sql: quote! {
+            #const_format::concatcp!(
+                #create_prefix,
+                <#table_type>::DDL_TABLE.schema,
+                "\".\"",
+                <#table_type as #sql_schema<'static, #schema_type, #value<'static>>>::NAME,
+                #method_and_open,
+                #column_list
+                #close
+            )
+        },
+        create_sql: quote!(Self::DDL_INDEX.into_index().create_index_sql()),
+        name_scope: index::name_scope_of_table(&table_type, &index_name),
+        value,
+        schema_type,
+    };
+    let index_impls = index::generate_index(&index);
+    let conflict_target = index::unique_index_conflict_target(&index);
+    Ok(quote! {
+        #index_impls
+        #conflict_target
 
         // Snapshot DDL channel: exposes the full index definition (method /
         // where / concurrently) to `PostgresSchema::to_snapshot()`.
         impl #postgres_item_ddl for #struct_ident {
-            const SNAPSHOT_INDEX: ::std::option::Option<#index_def> =
-                ::std::option::Option::Some(Self::DDL_INDEX);
+            const SNAPSHOT_INDEX: ::core::option::Option<#index_def> =
+                ::core::option::Option::Some(Self::DDL_INDEX);
         }
-
-    };
-
-    // Generate ConflictTarget for unique indexes. CREATE UNIQUE INDEX does not
-    // create a PostgreSQL constraint addressable through ON CONSTRAINT.
-    if attr.unique {
-        let conflict_target = core_paths::conflict_target();
-        expanded.extend(quote! {
-            impl #conflict_target<#table_type> for #struct_ident {
-                fn conflict_columns(&self) -> &'static [&'static str] { Self::COLUMN_NAMES }
-                fn conflict_where_clause(&self) -> ::std::option::Option<&'static str> {
-                    <Self as #drizzle_index>::WHERE_CLAUSE
-                }
-            }
-        });
-    }
-
-    Ok(expanded)
+    })
 }
 
-/// Information about a column reference in an index
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-struct ColumnReference {
-    table_name: String,
-    column_name: String,
-}
-
-/// Parse column references from expressions
-fn parse_column_references(columns: &[Expr]) -> Result<Vec<ColumnReference>> {
-    let mut column_refs = Vec::new();
-
-    for column in columns {
-        if let Expr::Path(ExprPath { path, .. }) = column {
-            let segments: Vec<_> = path.segments.iter().collect();
-
-            if segments.len() < 2 {
-                return Err(Error::new_spanned(
-                    column,
-                    "Column references must be in the format Table::column",
-                ));
-            }
-
-            // `schema::Users::name`: the table is the segment before the column.
-            let table_name = segments[segments.len() - 2].ident.to_string();
-            let column_name = segments[segments.len() - 1].ident.to_string();
-
-            column_refs.push(ColumnReference {
-                table_name,
-                column_name,
-            });
-        } else {
-            return Err(Error::new_spanned(
-                column,
-                "Expected column reference in the format Table::column",
-            ));
-        }
-    }
-
-    Ok(column_refs)
-}
-
-/// Generate index name from struct name and columns
-fn generate_index_name(struct_ident: &Ident, _columns: &[ColumnReference]) -> String {
-    // Convert from CamelCase to snake_case
-    let struct_name = struct_ident.to_string();
-    let snake_case = heck::AsSnakeCase(struct_name).to_string();
-
-    // If the name already looks like an index name, use it as is
-    if snake_case.ends_with("_idx") || snake_case.ends_with("_index") {
-        snake_case
+/// The struct's name in snake case, with `_idx` added unless it already ends
+/// like the name of an index.
+fn derived_index_name(struct_ident: &Ident) -> String {
+    let name = heck::AsSnakeCase(struct_ident.to_string()).to_string();
+    if name.ends_with("_idx") || name.ends_with("_index") {
+        name
     } else {
-        // Otherwise append _idx
-        format!("{snake_case}_idx")
-    }
-}
-
-/// Extract table type from column expression (similar to `SQLite` implementation)
-fn extract_table_from_column(column: &Expr) -> Result<Type> {
-    if let Expr::Path(expr_path) = column {
-        let path = &expr_path.path;
-        if path.segments.len() >= 2 {
-            // The table is every segment but the column, so a qualified
-            // path (`schema::Users::name`) keeps its module path.
-            let segments = path
-                .segments
-                .iter()
-                .take(path.segments.len() - 1)
-                .cloned()
-                .collect();
-            Ok(Type::Path(syn::TypePath {
-                qself: None,
-                path: syn::Path {
-                    leading_colon: path.leading_colon,
-                    segments,
-                },
-            }))
-        } else {
-            Err(Error::new_spanned(
-                column,
-                "column must be in format Table::column",
-            ))
-        }
-    } else {
-        Err(Error::new_spanned(
-            column,
-            "Column must be a path expression",
-        ))
+        format!("{name}_idx")
     }
 }
 

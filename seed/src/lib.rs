@@ -206,7 +206,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
-use drizzle_core::{OwnedSQL, SQL, SQLChunk, Token, param::Param, traits::ToSQL};
+use drizzle_core::{SQL, SQLChunk, Token, traits::ToSQL};
 
 #[cfg(any(
     feature = "postgres",
@@ -235,13 +235,13 @@ pub use statement::MySQLResetStatement;
 pub use statement::MySQLSeedStatement;
 
 #[cfg(feature = "sqlite")]
-use drizzle_sqlite::values::{OwnedSQLiteValue, SQLiteValue};
+use drizzle_sqlite::values::SQLiteValue;
 
 #[cfg(feature = "postgres")]
-use drizzle_postgres::values::{OwnedPostgresValue, PostgresValue};
+use drizzle_postgres::values::PostgresValue;
 
 #[cfg(feature = "mysql")]
-use drizzle_mysql::values::{MySQLValue, OwnedMySQLValue};
+use drizzle_mysql::values::MySQLValue;
 
 #[cfg(all(feature = "postgres", feature = "chrono"))]
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
@@ -268,86 +268,26 @@ pub struct MySql;
 
 mod statement {
     #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
-    use super::{Cow, OwnedSQL, Param, SQL, SQLChunk, ToSQL};
+    use super::{Cow, SQL, SQLChunk, ToSQL};
 
     #[cfg(feature = "sqlite")]
-    use super::{OwnedSQLiteValue, SQLiteValue};
+    use super::SQLiteValue;
 
     #[cfg(feature = "postgres")]
-    use super::{OwnedPostgresValue, PostgresValue};
+    use super::PostgresValue;
 
     #[cfg(feature = "mysql")]
-    use super::{MySQLValue, OwnedMySQLValue};
+    use super::MySQLValue;
 
-    // Generic OwnedSQL → SQL conversion (borrowing)
+    /// Renders `statement` with every bound value written inline by `literal`.
     #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
-    fn convert_to_sql<'a, Owned, Borrowed>(owned: &OwnedSQL<Owned>) -> SQL<'a, Borrowed>
-    where
-        Owned: drizzle_core::SQLParam,
-        Borrowed: drizzle_core::SQLParam + From<Owned>,
-    {
-        let chunks = owned
-            .chunks
-            .iter()
-            .map(|chunk| match chunk {
-                drizzle_core::OwnedSQLChunk::Token(t) => SQLChunk::Token(*t),
-                drizzle_core::OwnedSQLChunk::Ident(s) => SQLChunk::Ident(Cow::Owned(s.to_string())),
-                drizzle_core::OwnedSQLChunk::Raw(s) => SQLChunk::Raw(Cow::Owned(s.to_string())),
-                drizzle_core::OwnedSQLChunk::Number(v) => SQLChunk::Number(*v),
-                drizzle_core::OwnedSQLChunk::Param(p) => SQLChunk::Param(Param {
-                    placeholder: p.placeholder,
-                    value: p
-                        .value
-                        .as_ref()
-                        .map(|v| Cow::Owned(Borrowed::from(v.clone()))),
-                }),
-                drizzle_core::OwnedSQLChunk::Table(t) => SQLChunk::Table(*t),
-                drizzle_core::OwnedSQLChunk::Column(c) => SQLChunk::Column(*c),
-            })
-            .collect();
-        SQL { chunks }
-    }
-
-    // Generic OwnedSQL → SQL conversion (consuming — avoids cloning values)
-    #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
-    fn convert_into_sql<'a, Owned, Borrowed>(owned: OwnedSQL<Owned>) -> SQL<'a, Borrowed>
-    where
-        Owned: drizzle_core::SQLParam,
-        Borrowed: drizzle_core::SQLParam + From<Owned>,
-    {
-        let chunks = owned
-            .chunks
-            .into_iter()
-            .map(|chunk| match chunk {
-                drizzle_core::OwnedSQLChunk::Token(t) => SQLChunk::Token(t),
-                drizzle_core::OwnedSQLChunk::Ident(s) => {
-                    SQLChunk::Ident(Cow::Owned(String::from(s)))
-                }
-                drizzle_core::OwnedSQLChunk::Raw(s) => SQLChunk::Raw(Cow::Owned(String::from(s))),
-                drizzle_core::OwnedSQLChunk::Number(v) => SQLChunk::Number(v),
-                drizzle_core::OwnedSQLChunk::Param(p) => SQLChunk::Param(Param {
-                    placeholder: p.placeholder,
-                    value: p.value.map(|v| Cow::Owned(Borrowed::from(v))),
-                }),
-                drizzle_core::OwnedSQLChunk::Table(t) => SQLChunk::Table(t),
-                drizzle_core::OwnedSQLChunk::Column(c) => SQLChunk::Column(c),
-            })
-            .collect();
-        SQL { chunks }
-    }
-
-    /// Renders `owned` with every bound value written inline by `literal`.
-    #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
-    fn inline_sql<Owned>(
-        owned: &OwnedSQL<Owned>,
-        literal: fn(&Owned) -> Result<String, crate::literal::LiteralError>,
-    ) -> Result<String, crate::SeedError>
-    where
-        Owned: drizzle_core::SQLParam,
-    {
-        let mut sql: SQL<'_, Owned> = convert_to_sql(owned);
-        for (chunk, source) in sql.chunks.iter_mut().zip(owned.chunks.iter()) {
-            if let drizzle_core::OwnedSQLChunk::Param(param) = source {
+    fn inline_sql<V: drizzle_core::SQLParam>(
+        statement: &SQL<'static, V>,
+        literal: fn(&V) -> Result<String, crate::literal::LiteralError>,
+    ) -> Result<String, crate::SeedError> {
+        let mut sql = statement.clone();
+        for chunk in &mut sql.chunks {
+            if let SQLChunk::Param(param) = chunk {
                 let value = param
                     .value
                     .as_ref()
@@ -359,11 +299,11 @@ mod statement {
                 *chunk = SQLChunk::Raw(Cow::Owned(text));
             }
         }
-        Ok(sql.build().0)
+        Ok(sql.sql())
     }
 
     macro_rules! seed_statement {
-        ($name:ident, $owned:ty, $borrowed:ty, $feature:literal, $literal:path) => {
+        ($name:ident, $value:ident, $feature:literal, $literal:path) => {
             #[cfg(feature = $feature)]
             #[derive(Debug, Clone)]
             /// One SQL statement produced by [`SeedConfig`](crate::SeedConfig),
@@ -372,7 +312,7 @@ mod statement {
             /// Inspect it with [`sql`](Self::sql) or [`build`](Self::build),
             /// or pass it to the matching drizzle driver to execute it.
             pub struct $name {
-                pub(crate) inner: OwnedSQL<$owned>,
+                pub(crate) inner: SQL<'static, $value<'static>>,
                 pub(crate) table: &'static str,
                 pub(crate) rows: usize,
             }
@@ -395,13 +335,12 @@ mod statement {
 
                 /// Returns the SQL text, with placeholders for bound values.
                 pub fn sql(&self) -> String {
-                    self.inner.to_sql().build().0
+                    self.inner.sql()
                 }
 
                 /// Returns the SQL text and the values bound to its placeholders.
-                pub fn build(&self) -> (String, Vec<$owned>) {
-                    let sql = self.inner.to_sql();
-                    let (text, params) = sql.build();
+                pub fn build(&self) -> (String, Vec<$value<'static>>) {
+                    let (text, params) = self.inner.build();
                     (text, params.into_iter().cloned().collect())
                 }
 
@@ -431,13 +370,13 @@ mod statement {
             }
 
             #[cfg(feature = $feature)]
-            impl<'a> ToSQL<'a, $borrowed> for $name {
-                fn to_sql(&self) -> SQL<'a, $borrowed> {
-                    convert_to_sql(&self.inner)
+            impl<'a> ToSQL<'a, $value<'a>> for $name {
+                fn to_sql(&self) -> SQL<'a, $value<'a>> {
+                    self.inner.clone().into_owned()
                 }
 
-                fn into_sql(self) -> SQL<'a, $borrowed> {
-                    convert_into_sql(self.inner)
+                fn into_sql(self) -> SQL<'a, $value<'a>> {
+                    self.inner.into_owned()
                 }
             }
         };
@@ -445,43 +384,37 @@ mod statement {
 
     seed_statement!(
         SQLiteSeedStatement,
-        OwnedSQLiteValue,
-        SQLiteValue<'a>,
+        SQLiteValue,
         "sqlite",
         crate::literal::sqlite
     );
     seed_statement!(
         SQLiteResetStatement,
-        OwnedSQLiteValue,
-        SQLiteValue<'a>,
+        SQLiteValue,
         "sqlite",
         crate::literal::sqlite
     );
     seed_statement!(
         PostgresSeedStatement,
-        OwnedPostgresValue,
-        PostgresValue<'a>,
+        PostgresValue,
         "postgres",
         crate::literal::postgres
     );
     seed_statement!(
         PostgresResetStatement,
-        OwnedPostgresValue,
-        PostgresValue<'a>,
+        PostgresValue,
         "postgres",
         crate::literal::postgres
     );
     seed_statement!(
         MySQLSeedStatement,
-        OwnedMySQLValue,
-        MySQLValue<'a>,
+        MySQLValue,
         "mysql",
         crate::literal::mysql
     );
     seed_statement!(
         MySQLResetStatement,
-        OwnedMySQLValue,
-        MySQLValue<'a>,
+        MySQLValue,
         "mysql",
         crate::literal::mysql
     );
@@ -1410,9 +1343,9 @@ fn batch_ranges_by_param_limit(
     feature = "mysql",
     all(test, any(feature = "sqlite", feature = "postgres"))
 ))]
-fn build_insert_sql<V>(table: &TableRef, rows: &[Vec<SQL<'static, V>>]) -> OwnedSQL<V>
+fn build_insert_sql<V>(table: &TableRef, rows: &[Vec<SQL<'static, V>>]) -> SQL<'static, V>
 where
-    V: drizzle_core::SQLParam + Clone + ToOwned<Owned = V> + 'static,
+    V: drizzle_core::SQLParam,
 {
     build_insert_sql_with(table, rows, false)
 }
@@ -1424,9 +1357,9 @@ fn build_insert_sql_with<V>(
     table: &TableRef,
     rows: &[Vec<SQL<'static, V>>],
     overriding_system_value: bool,
-) -> OwnedSQL<V>
+) -> SQL<'static, V>
 where
-    V: drizzle_core::SQLParam + Clone + ToOwned<Owned = V> + 'static,
+    V: drizzle_core::SQLParam,
 {
     let columns: Vec<usize> = table
         .columns
@@ -1446,9 +1379,9 @@ fn build_insert_sql_columns<V>(
     columns: &[usize],
     rows: &[Vec<SQL<'static, V>>],
     overriding_system_value: bool,
-) -> OwnedSQL<V>
+) -> SQL<'static, V>
 where
-    V: drizzle_core::SQLParam + Clone + ToOwned<Owned = V> + 'static,
+    V: drizzle_core::SQLParam,
 {
     let column_idents = SQL::join(
         columns
@@ -1479,24 +1412,23 @@ where
         values_sql = values_sql.append(row_sql.parens());
     }
 
-    sql.append(values_sql).into_owned()
+    sql.append(values_sql)
 }
 
 #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
-fn build_delete_sql<V>(table: &TableRef) -> OwnedSQL<V>
+fn build_delete_sql<V>(table: &TableRef) -> SQL<'static, V>
 where
-    V: drizzle_core::SQLParam + Clone + ToOwned<Owned = V> + 'static,
+    V: drizzle_core::SQLParam,
 {
     SQL::<'static, V>::token(Token::DELETE)
         .push(Token::FROM)
         .append(SQL::table(statement_table(table)))
-        .into_owned()
 }
 
 #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
-fn build_reset_sql<V>(tables: &[&TableRef]) -> Vec<(&'static str, OwnedSQL<V>)>
+fn build_reset_sql<V>(tables: &[&TableRef]) -> Vec<(&'static str, SQL<'static, V>)>
 where
-    V: drizzle_core::SQLParam + Clone + ToOwned<Owned = V> + 'static,
+    V: drizzle_core::SQLParam,
 {
     let mut statements = Vec::new();
     for table in tables {
@@ -1515,8 +1447,7 @@ where
                 SQL::<'static, V>::token(Token::UPDATE)
                     .append(SQL::table(statement_table(table)))
                     .push(Token::SET)
-                    .append(assignments)
-                    .into_owned(),
+                    .append(assignments),
             ));
         }
         statements.push((table.name, build_delete_sql(table)));
@@ -1525,26 +1456,23 @@ where
 }
 
 #[cfg(feature = "mysql")]
-fn build_mysql_auto_increment_reset_sql(table: &TableRef) -> OwnedSQL<OwnedMySQLValue> {
-    SQL::<'static, OwnedMySQLValue>::token(Token::ALTER)
+fn build_mysql_auto_increment_reset_sql(table: &TableRef) -> SQL<'static, MySQLValue<'static>> {
+    SQL::<'static, MySQLValue<'static>>::token(Token::ALTER)
         .push(Token::TABLE)
         .append(SQL::table(statement_table(table)))
         .append(SQL::raw(" AUTO_INCREMENT = 1"))
-        .into_owned()
 }
 
 #[cfg(feature = "sqlite")]
-fn seed_value_to_sqlite_sql(value: &SeedValue) -> SQL<'static, OwnedSQLiteValue> {
+fn seed_value_to_sqlite_sql(value: &SeedValue) -> SQL<'static, SQLiteValue<'static>> {
     match value {
         SeedValue::Default => SQL::token(Token::DEFAULT),
-        SeedValue::Null => SQL::param(Cow::Owned(OwnedSQLiteValue::Null)),
-        SeedValue::Integer(v) => SQL::param(Cow::Owned(OwnedSQLiteValue::Integer(*v))),
-        SeedValue::Float(v) => SQL::param(Cow::Owned(OwnedSQLiteValue::Real(*v))),
-        SeedValue::Text(v) => SQL::param(Cow::Owned(OwnedSQLiteValue::Text(v.clone()))),
-        SeedValue::Bool(v) => SQL::param(Cow::Owned(OwnedSQLiteValue::Integer(i64::from(*v)))),
-        SeedValue::Blob(v) => SQL::param(Cow::Owned(OwnedSQLiteValue::Blob(
-            v.clone().into_boxed_slice(),
-        ))),
+        SeedValue::Null => SQL::param(SQLiteValue::Null),
+        SeedValue::Integer(v) => SQL::param(SQLiteValue::Integer(*v)),
+        SeedValue::Float(v) => SQL::param(SQLiteValue::Real(*v)),
+        SeedValue::Text(v) => SQL::param(SQLiteValue::from(v.clone())),
+        SeedValue::Bool(v) => SQL::param(SQLiteValue::Integer(i64::from(*v))),
+        SeedValue::Blob(v) => SQL::param(SQLiteValue::from(v.clone())),
         SeedValue::CurrentTime => SQL::raw("CURRENT_TIMESTAMP"),
     }
 }
@@ -1582,17 +1510,16 @@ fn build_sqlite_statements(chunk: &GeneratedChunk<'_>, out: &mut Vec<SQLiteSeedS
         if columns.is_empty() {
             for _ in run {
                 out.push(SQLiteSeedStatement {
-                    inner: SQL::<'static, OwnedSQLiteValue>::token(Token::INSERT)
+                    inner: SQL::<'static, SQLiteValue<'static>>::token(Token::INSERT)
                         .push(Token::INTO)
                         .append(SQL::table(statement_table(chunk.table)))
-                        .append(SQL::raw("DEFAULT VALUES"))
-                        .into_owned(),
+                        .append(SQL::raw("DEFAULT VALUES")),
                     table: chunk.table.name,
                     rows: 1,
                 });
             }
         } else {
-            let rows: Vec<Vec<SQL<'static, OwnedSQLiteValue>>> = run
+            let rows: Vec<Vec<SQL<'static, SQLiteValue<'static>>>> = run
                 .iter()
                 .map(|row| row.iter().map(seed_value_to_sqlite_sql).collect())
                 .collect();
@@ -1610,10 +1537,10 @@ fn build_sqlite_statements(chunk: &GeneratedChunk<'_>, out: &mut Vec<SQLiteSeedS
 fn seed_value_to_postgres_sql(
     value: &SeedValue,
     col: &ColumnRef,
-) -> SQL<'static, OwnedPostgresValue> {
+) -> SQL<'static, PostgresValue<'static>> {
     match value {
         SeedValue::Default => SQL::token(Token::DEFAULT),
-        SeedValue::Null => SQL::param(Cow::Owned(OwnedPostgresValue::Null)),
+        SeedValue::Null => SQL::param(PostgresValue::Null),
         SeedValue::Integer(v) => {
             // Match whole type names: substring checks would send BIGINT,
             // INT8 and BIGSERIAL (which contain "INT" or "SERIAL") as int4.
@@ -1621,29 +1548,29 @@ fn seed_value_to_postgres_sql(
                 "SMALLINT" | "INT2" | "SMALLSERIAL" | "SERIAL2" => {
                     let clamped = (*v).clamp(i64::from(i16::MIN), i64::from(i16::MAX));
                     // Clamp guarantees the value fits in i16, so try_from cannot fail.
-                    OwnedPostgresValue::Smallint(i16::try_from(clamped).unwrap_or(0))
+                    PostgresValue::Smallint(i16::try_from(clamped).unwrap_or(0))
                 }
                 "INTEGER" | "INT" | "INT4" | "SERIAL" | "SERIAL4" => {
                     let clamped = (*v).clamp(i64::from(i32::MIN), i64::from(i32::MAX));
                     // Clamp guarantees the value fits in i32, so try_from cannot fail.
-                    OwnedPostgresValue::Integer(i32::try_from(clamped).unwrap_or(0))
+                    PostgresValue::Integer(i32::try_from(clamped).unwrap_or(0))
                 }
-                _ => OwnedPostgresValue::Bigint(*v),
+                _ => PostgresValue::Bigint(*v),
             };
-            SQL::param(Cow::Owned(owned))
+            SQL::param(owned)
         }
-        SeedValue::Float(v) => SQL::param(Cow::Owned(OwnedPostgresValue::DoublePrecision(*v))),
+        SeedValue::Float(v) => SQL::param(PostgresValue::DoublePrecision(*v)),
         SeedValue::Text(v) => {
             #[cfg(feature = "chrono")]
             if let Some(value) = text_to_typed_postgres_value(v, col) {
-                return SQL::param(Cow::Owned(value));
+                return SQL::param(value);
             }
             #[cfg(feature = "jiff")]
             if let Some(value) = text_to_jiff_postgres_value(v, col) {
-                return SQL::param(Cow::Owned(value));
+                return SQL::param(value);
             }
 
-            let param = SQL::param(Cow::Owned(OwnedPostgresValue::Text(v.clone())));
+            let param = SQL::param(PostgresValue::from(v.clone()));
             // Parameters are sent with their own type, and PostgreSQL does
             // not convert `text` to `uuid`, `jsonb`, an enum, an array, ...
             // on its own. Cast to the column type, which parses the text.
@@ -1654,8 +1581,8 @@ fn seed_value_to_postgres_sql(
                 None => param,
             }
         }
-        SeedValue::Bool(v) => SQL::param(Cow::Owned(OwnedPostgresValue::Boolean(*v))),
-        SeedValue::Blob(v) => SQL::param(Cow::Owned(OwnedPostgresValue::Bytea(v.clone()))),
+        SeedValue::Bool(v) => SQL::param(PostgresValue::Boolean(*v)),
+        SeedValue::Blob(v) => SQL::param(PostgresValue::from(v.clone())),
         SeedValue::CurrentTime => SQL::raw("now()"),
     }
 }
@@ -1700,28 +1627,28 @@ fn normalize_pg_type(sql_type: &str) -> String {
 }
 
 #[cfg(all(feature = "postgres", feature = "chrono"))]
-fn text_to_typed_postgres_value(value: &str, col: &ColumnRef) -> Option<OwnedPostgresValue> {
+fn text_to_typed_postgres_value(value: &str, col: &ColumnRef) -> Option<PostgresValue<'static>> {
     let ty = normalize_pg_type(col.sql_type);
 
     if ty.contains("DATE") && !ty.contains("TIME") {
         return NaiveDate::parse_from_str(value, "%Y-%m-%d")
             .ok()
-            .map(OwnedPostgresValue::Date);
+            .map(PostgresValue::Date);
     }
 
     if ty.contains("TIMESTAMP") {
         let timestamp = NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S").ok()?;
         if ty.contains("TIME ZONE") || ty.contains("TIMESTAMPTZ") {
             let utc = DateTime::<Utc>::from_naive_utc_and_offset(timestamp, Utc);
-            return Some(OwnedPostgresValue::TimestampTz(utc.fixed_offset()));
+            return Some(PostgresValue::TimestampTz(utc.fixed_offset()));
         }
-        return Some(OwnedPostgresValue::Timestamp(timestamp));
+        return Some(PostgresValue::Timestamp(timestamp));
     }
 
     if ty == "TIME" || ty.starts_with("TIME(") || ty.starts_with("TIME ") {
         return NaiveTime::parse_from_str(value, "%H:%M:%S")
             .ok()
-            .map(OwnedPostgresValue::Time);
+            .map(PostgresValue::Time);
     }
 
     None
@@ -1730,11 +1657,11 @@ fn text_to_typed_postgres_value(value: &str, col: &ColumnRef) -> Option<OwnedPos
 /// [`text_to_typed_postgres_value`] with jiff values, for builds without
 /// chrono.
 #[cfg(all(feature = "postgres", feature = "jiff"))]
-fn text_to_jiff_postgres_value(value: &str, col: &ColumnRef) -> Option<OwnedPostgresValue> {
+fn text_to_jiff_postgres_value(value: &str, col: &ColumnRef) -> Option<PostgresValue<'static>> {
     let ty = normalize_pg_type(col.sql_type);
 
     if ty.contains("DATE") && !ty.contains("TIME") {
-        return value.parse().ok().map(OwnedPostgresValue::JiffDate);
+        return value.parse().ok().map(PostgresValue::JiffDate);
     }
 
     if ty.contains("TIMESTAMP") {
@@ -1743,13 +1670,13 @@ fn text_to_jiff_postgres_value(value: &str, col: &ColumnRef) -> Option<OwnedPost
             return jiff::tz::Offset::UTC
                 .to_timestamp(timestamp)
                 .ok()
-                .map(OwnedPostgresValue::JiffTimestamp);
+                .map(PostgresValue::JiffTimestamp);
         }
-        return Some(OwnedPostgresValue::JiffDateTime(timestamp));
+        return Some(PostgresValue::JiffDateTime(timestamp));
     }
 
     if ty == "TIME" || ty.starts_with("TIME(") || ty.starts_with("TIME ") {
-        return value.parse().ok().map(OwnedPostgresValue::JiffTime);
+        return value.parse().ok().map(PostgresValue::JiffTime);
     }
 
     None
@@ -1758,7 +1685,7 @@ fn text_to_jiff_postgres_value(value: &str, col: &ColumnRef) -> Option<OwnedPost
 #[cfg(feature = "postgres")]
 fn build_postgres_statement(chunk: &GeneratedChunk<'_>) -> PostgresSeedStatement {
     let columns = chunk.table.columns;
-    let rows: Vec<Vec<SQL<'static, OwnedPostgresValue>>> = chunk
+    let rows: Vec<Vec<SQL<'static, PostgresValue<'static>>>> = chunk
         .rows
         .iter()
         .map(|row| {
@@ -1828,22 +1755,19 @@ fn build_postgres_sequence_sync(chunks: &[&GeneratedChunk<'_>]) -> Vec<PostgresS
                 })
         })
         .map(|(_, column)| {
-            let sql =
-                SQL::<'static, OwnedPostgresValue>::raw("SELECT setval(pg_get_serial_sequence(")
-                    .append(SQL::param(Cow::Owned(OwnedPostgresValue::Text(
-                        qualified_table.clone(),
-                    ))))
-                    .push(Token::COMMA)
-                    .append(SQL::param(Cow::Owned(OwnedPostgresValue::Text(
-                        column.name.to_string(),
-                    ))))
-                    .append(SQL::raw("), (SELECT MAX("))
-                    .append(SQL::ident(column.name.to_string()))
-                    .append(SQL::raw(") FROM"))
-                    .append(SQL::table(statement_table(table)))
-                    .append(SQL::raw("))"));
+            let sql = SQL::<'static, PostgresValue<'static>>::raw(
+                "SELECT setval(pg_get_serial_sequence(",
+            )
+            .append(SQL::param(PostgresValue::from(qualified_table.clone())))
+            .push(Token::COMMA)
+            .append(SQL::param(PostgresValue::from(column.name.to_string())))
+            .append(SQL::raw("), (SELECT MAX("))
+            .append(SQL::ident(column.name.to_string()))
+            .append(SQL::raw(") FROM"))
+            .append(SQL::table(statement_table(table)))
+            .append(SQL::raw("))"));
             PostgresSeedStatement {
-                inner: sql.into_owned(),
+                inner: sql,
                 table: table.name,
                 rows: 0,
             }
@@ -1951,11 +1875,11 @@ mod tests {
     use super::*;
 
     #[cfg(feature = "sqlite")]
-    type SeedTestValue = OwnedSQLiteValue;
+    type SeedTestValue = SQLiteValue<'static>;
     #[cfg(all(not(feature = "sqlite"), feature = "postgres"))]
-    type SeedTestValue = OwnedPostgresValue;
+    type SeedTestValue = PostgresValue<'static>;
     #[cfg(all(not(feature = "sqlite"), not(feature = "postgres"), feature = "mysql"))]
-    type SeedTestValue = OwnedMySQLValue;
+    type SeedTestValue = MySQLValue<'static>;
 
     #[test]
     fn arc_generator_delegation() {
@@ -2183,7 +2107,7 @@ mod tests {
         let sql = seed_value_to_postgres_sql(&SeedValue::Text("2024-03-09".to_string()), &col);
         let (_, params) = sql.build();
 
-        assert!(matches!(params[0], OwnedPostgresValue::Date(_)));
+        assert!(matches!(params[0], PostgresValue::Date(_)));
     }
 
     // chrono's values win when both crates are enabled.
@@ -2227,11 +2151,11 @@ mod tests {
         let time = bound("12:30:00", "TIME");
         let local = bound("2024-03-09 12:30:00", "TIMESTAMP");
         let instant = bound("2024-03-09 12:30:00", "TIMESTAMP WITH TIME ZONE");
-        assert!(matches!(date, OwnedPostgresValue::JiffDate(_)));
-        assert!(matches!(time, OwnedPostgresValue::JiffTime(_)));
-        assert!(matches!(local, OwnedPostgresValue::JiffDateTime(_)));
+        assert!(matches!(date, PostgresValue::JiffDate(_)));
+        assert!(matches!(time, PostgresValue::JiffTime(_)));
+        assert!(matches!(local, PostgresValue::JiffDateTime(_)));
         assert!(
-            matches!(instant, OwnedPostgresValue::JiffTimestamp(at) if at.to_string() == "2024-03-09T12:30:00Z")
+            matches!(instant, PostgresValue::JiffTimestamp(at) if at.to_string() == "2024-03-09T12:30:00Z")
         );
         assert_eq!(
             crate::literal::postgres(&instant).expect("literal"),
@@ -2244,7 +2168,7 @@ mod tests {
     fn postgres_integers_bind_at_the_column_width() {
         use drizzle_core::{ColumnDialect, ColumnFlags};
 
-        fn bind(sql_type: &'static str, value: i64) -> OwnedPostgresValue {
+        fn bind(sql_type: &'static str, value: i64) -> PostgresValue<'static> {
             let col = ColumnRef {
                 table: "t",
                 name: "c",
@@ -2272,13 +2196,13 @@ mod tests {
 
         let big = i64::from(i32::MAX) + 1;
         for ty in ["BIGINT", "bigint", "INT8", "BIGSERIAL", "SERIAL8"] {
-            assert_eq!(bind(ty, big), OwnedPostgresValue::Bigint(big), "{ty}");
+            assert_eq!(bind(ty, big), PostgresValue::Bigint(big), "{ty}");
         }
         for ty in ["INTEGER", "int", "INT4", "SERIAL", "SERIAL4"] {
-            assert_eq!(bind(ty, 7), OwnedPostgresValue::Integer(7), "{ty}");
+            assert_eq!(bind(ty, 7), PostgresValue::Integer(7), "{ty}");
         }
         for ty in ["SMALLINT", "INT2", "SMALLSERIAL", "SERIAL2"] {
-            assert_eq!(bind(ty, 7), OwnedPostgresValue::Smallint(7), "{ty}");
+            assert_eq!(bind(ty, 7), PostgresValue::Smallint(7), "{ty}");
         }
     }
 

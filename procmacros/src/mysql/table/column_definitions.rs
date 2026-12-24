@@ -12,30 +12,6 @@ use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
 use syn::Result;
 
-/// Generate a const that references the original marker tokens from the attribute.
-///
-/// This creates a hidden const that uses the exact tokens from `#[column(primary, unique)]`,
-/// enabling rust-analyzer to resolve them and provide hover documentation.
-fn generate_marker_const(info: &FieldInfo, _zst_ident: &TokenStream) -> TokenStream {
-    if info.marker_exprs.is_empty() {
-        return TokenStream::new();
-    }
-
-    let field_name = info.ident.to_string().to_uppercase();
-    let marker_const_name = format_ident!("_ATTR_MARKERS_{}", field_name);
-    let markers = &info.marker_exprs;
-
-    quote! {
-        /// Hidden const that references the original attribute markers.
-        /// This enables IDE hover documentation for `#[column(...)]` attributes.
-        #[doc(hidden)]
-        #[allow(dead_code, non_upper_case_globals)]
-        const #marker_const_name: () = {
-            #( let _ = #markers; )*
-        };
-    }
-}
-
 pub(super) fn generate_custom_comparison_operand_impls(
     info: &FieldInfo,
     zst_ident: &impl ToTokens,
@@ -66,7 +42,7 @@ pub(super) fn generate_custom_comparison_operand_impls(
 
             fn into_comparison_sql(self) -> drizzle::core::SQL<'a, #mysql_value<'a>> {
                 let value: #mysql_value<'a> =
-                    <#value_type as #drizzle_mysql_column>::encode_owned(self).into();
+                    <#value_type as #drizzle_mysql_column>::encode_owned(self);
                 drizzle::core::SQL::param(value)
             }
         }
@@ -140,16 +116,10 @@ pub fn generate_column_definitions(
         let default_fn_body = info.default_fn.as_ref().map_or_else(
             || quote! { ::std::option::Option::None::<fn() -> Self::Type> },
             |func| {
-                if !info.is_json_payload() {
-                    quote! { ::std::option::Option::Some(#func) }
-                } else if info.is_nullable {
-                    quote! {
-                        ::std::option::Option::Some(|| {
-                            ::std::option::Option::map((#func)(), drizzle::core::Json)
-                        })
-                    }
+                if info.is_json_payload() {
+                    crate::common::generators::json_default_fn(func, info.is_nullable)
                 } else {
-                    quote! { ::std::option::Option::Some(|| drizzle::core::Json((#func)())) }
+                    quote! { ::std::option::Option::Some(#func) }
                 }
             },
         );
@@ -157,6 +127,11 @@ pub fn generate_column_definitions(
         // that is what they bind and decode through, and it lets a JSON
         // column be selected on its own without any impl on the payload.
         let decoded_value_type = info.decoded_value_type();
+        let decoded_or_null = if info.is_nullable {
+            decoded_value_type.clone()
+        } else {
+            quote! { ::core::option::Option<#decoded_value_type> }
+        };
 
         let sql_def = info.sql_definition_expr();
 
@@ -361,7 +336,11 @@ pub fn generate_column_definitions(
         let to_sql_impl = generate_to_sql(&zst_ident, &to_sql_body);
 
         // Generate marker const using original tokens for IDE documentation
-        let marker_const = generate_marker_const(info, &zst_ident);
+        let marker_const = crate::common::generators::attr_markers(
+            "",
+            &info.ident.to_string().to_uppercase(),
+            &info.marker_exprs,
+        );
 
         let column_membership_impl = quote! {
             impl #column_of<#struct_ident> for #zst_ident {}
@@ -379,14 +358,18 @@ pub fn generate_column_definitions(
             quote! {}
         };
 
-        // Grouping by a table's sole primary key functionally determines the
-        // whole row (SQL:1999), so `.group_by(table.pk)` produces the
-        // `PkGroup` marker, which lets any scalar column of the table appear
-        // in SELECT. Composite-PK members keep exact-list semantics.
-        let group_by_columns_ty = if info.constraint.is_inline_primary() {
-            quote! { drizzle::core::PkGroup<#struct_ident> }
+        // Grouping by a table's sole primary key determines the whole row
+        // (SQL:1999), so it groups the table and any of its columns may be
+        // selected. A member of a composite key groups only itself.
+        let grouped_ty = if info.constraint.is_inline_primary() {
+            quote! { drizzle::core::GroupedBy<drizzle::core::Cons<#struct_ident, drizzle::core::Nil>> }
         } else {
-            quote! { drizzle::core::Cons<#zst_ident, drizzle::core::Nil> }
+            quote! {
+                drizzle::core::GroupedBy<
+                    drizzle::core::Nil,
+                    drizzle::core::Cons<#zst_ident, drizzle::core::Nil>,
+                >
+            }
         };
 
         let column_code = quote! {
@@ -413,6 +396,7 @@ pub fn generate_column_definitions(
             #column_not_null_impl
             impl #expr_value_type for #zst_ident {
                 type ValueType = #decoded_value_type;
+                type OrNull = #decoded_or_null;
             }
             impl #into_select_target for #zst_ident {
                 type Marker = #select_cols<(#zst_ident,)>;
@@ -425,7 +409,7 @@ pub fn generate_column_definitions(
             }
             #to_sql_impl
             impl<'a> drizzle::core::IntoGroupBy<'a, #mysql_value<'a>> for #zst_ident {
-                type Columns = #group_by_columns_ty;
+                type Grouped = #grouped_ty;
             }
             #expr_impl
             #custom_comparison_operand_impls

@@ -1,6 +1,6 @@
 use crate::SQLConstraintKind;
 use crate::prelude::*;
-use crate::{Dialect, Param, Placeholder, SQLParam, sql::tokens::Token};
+use crate::{BorrowedParam, Dialect, Param, Placeholder, SQLParam, sql::tokens::Token};
 
 // ==================== Dialect enums ====================
 
@@ -670,6 +670,23 @@ impl<'a, V: SQLParam> SQLChunk<'a, V> {
             | SQLChunk::Param(_)
             | SQLChunk::Table(_)
             | SQLChunk::Column(_) => true,
+        }
+    }
+}
+
+impl<V: BorrowedParam> SQLChunk<'_, V> {
+    /// Copies the text or value the chunk borrows, giving a chunk valid for
+    /// any lifetime, `'static` included.
+    #[must_use]
+    pub fn into_owned<'b>(self) -> SQLChunk<'b, V::At<'b>> {
+        match self {
+            Self::Token(token) => SQLChunk::Token(token),
+            Self::Ident(name) => SQLChunk::Ident(Cow::Owned(name.into_owned())),
+            Self::Raw(text) => SQLChunk::Raw(Cow::Owned(text.into_owned())),
+            Self::Number(value) => SQLChunk::Number(value),
+            Self::Param(param) => SQLChunk::Param(param.into_owned()),
+            Self::Table(table) => SQLChunk::Table(table),
+            Self::Column(column) => SQLChunk::Column(column),
         }
     }
 }

@@ -21,19 +21,10 @@ use crate::common::{
 };
 use drizzle_types::{
     Dialect,
-    mysql::{MySQLType, TypeCategory as MySQLRustTypeCategory},
+    mysql::{MySQLType, TypeCategory},
 };
 
 use super::escape_string as escape_mysql_string;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TypeCategory {
-    String,
-    Blob,
-    Enum,
-    Set,
-    Other,
-}
 
 #[derive(Debug, Clone)]
 pub enum MySQLDefault {
@@ -66,7 +57,6 @@ pub struct FieldInfo {
     pub sql_definition: String,
     pub is_nullable: bool,
     pub is_enum: bool,
-    pub is_set: bool,
     pub has_explicit_type: bool,
     pub is_custom_type: bool,
     pub is_auto_increment: bool,
@@ -187,9 +177,8 @@ impl FieldInfo {
             ));
         }
         let rust_category = mysql_rust_category(&base_type);
-        let is_custom_type = matches!(rust_category, MySQLRustTypeCategory::Unknown)
-            && !parsed.is_enum
-            && !parsed.is_set;
+        let is_custom_type =
+            matches!(rust_category, TypeCategory::Unknown) && !parsed.is_enum && !parsed.is_set;
         let has_explicit_type = parsed.explicit_type.is_some();
 
         let column_type = if parsed.is_enum {
@@ -330,7 +319,6 @@ impl FieldInfo {
             sql_definition,
             is_nullable,
             is_enum: parsed.is_enum,
-            is_set: parsed.is_set,
             has_explicit_type,
             is_custom_type,
             is_auto_increment: parsed.is_auto_increment,
@@ -359,20 +347,6 @@ impl FieldInfo {
     #[inline]
     pub fn is_unique(&self) -> bool {
         self.constraint.is_inline_unique()
-    }
-
-    pub fn type_category(&self) -> TypeCategory {
-        if self.is_enum {
-            TypeCategory::Enum
-        } else if self.is_set {
-            TypeCategory::Set
-        } else {
-            match mysql_rust_category(&self.base_type) {
-                MySQLRustTypeCategory::String => TypeCategory::String,
-                MySQLRustTypeCategory::Blob => TypeCategory::Blob,
-                _ => TypeCategory::Other,
-            }
-        }
     }
 
     /// Whether the field is a `JSON` column whose payload is not
@@ -821,106 +795,104 @@ fn validate_type_args(field: &Field, ty: &MySQLType, args: &[u16]) -> Result<()>
         .map_or(Ok(()), |message| Err(Error::new_spanned(field, message)))
 }
 
-fn mysql_rust_category(ty: &Type) -> MySQLRustTypeCategory {
+fn mysql_rust_category(ty: &Type) -> TypeCategory {
     if type_is_array_u8(ty) {
-        MySQLRustTypeCategory::ByteArray
+        TypeCategory::ByteArray
     } else if type_is_array_char(ty) {
-        MySQLRustTypeCategory::CharArray
+        TypeCategory::CharArray
     } else if type_is_array_string(ty) {
-        MySQLRustTypeCategory::ArrayString
+        TypeCategory::ArrayString
     } else if type_is_arrayvec_u8(ty) {
-        MySQLRustTypeCategory::ArrayVec
+        TypeCategory::ArrayVec
     } else if type_is_uuid(ty) {
-        MySQLRustTypeCategory::Uuid
+        TypeCategory::Uuid
     } else if type_is_json_value(ty) {
-        MySQLRustTypeCategory::Json
+        TypeCategory::Json
     } else if type_is_naive_datetime(ty) {
-        MySQLRustTypeCategory::NaiveDateTime
+        TypeCategory::NaiveDateTime
     } else if type_is_naive_date(ty) {
-        MySQLRustTypeCategory::NaiveDate
+        TypeCategory::NaiveDate
     } else if type_is_naive_time(ty) {
-        MySQLRustTypeCategory::NaiveTime
+        TypeCategory::NaiveTime
     } else if type_is_datetime_tz(ty) {
-        MySQLRustTypeCategory::DateTimeTz
+        TypeCategory::DateTimeTz
     } else if type_is_primitive_date_time(ty) {
-        MySQLRustTypeCategory::TimePrimitiveDateTime
+        TypeCategory::TimePrimitiveDateTime
     } else if type_is_offset_datetime(ty) {
-        MySQLRustTypeCategory::TimeOffsetDateTime
+        TypeCategory::TimeOffsetDateTime
     } else if type_is_time_date(ty) {
-        MySQLRustTypeCategory::TimeDate
+        TypeCategory::TimeDate
     } else if type_is_time_time(ty) {
-        MySQLRustTypeCategory::TimeTime
+        TypeCategory::TimeTime
     } else if type_is_string_like(ty) {
-        MySQLRustTypeCategory::String
+        TypeCategory::String
     } else if type_is_vec_u8(ty) {
-        MySQLRustTypeCategory::Blob
+        TypeCategory::Blob
     } else if type_is_bool(ty) {
-        MySQLRustTypeCategory::Bool
+        TypeCategory::Bool
     } else if type_is_float(ty, "f32") {
-        MySQLRustTypeCategory::F32
+        TypeCategory::F32
     } else if type_is_float(ty, "f64") {
-        MySQLRustTypeCategory::F64
+        TypeCategory::F64
     } else if cfg!(feature = "rust-decimal") && type_is_int(ty, "Decimal") {
-        MySQLRustTypeCategory::Decimal
+        TypeCategory::Decimal
     } else if type_is_int(ty, "i8") {
-        MySQLRustTypeCategory::I8
+        TypeCategory::I8
     } else if type_is_int(ty, "i16") {
-        MySQLRustTypeCategory::I16
+        TypeCategory::I16
     } else if type_is_int(ty, "i32") {
-        MySQLRustTypeCategory::I32
+        TypeCategory::I32
     } else if type_is_int(ty, "i64") {
-        MySQLRustTypeCategory::I64
+        TypeCategory::I64
     } else if type_is_int(ty, "isize") {
-        MySQLRustTypeCategory::Isize
+        TypeCategory::Isize
     } else if type_is_int(ty, "u8") {
-        MySQLRustTypeCategory::U8
+        TypeCategory::U8
     } else if type_is_int(ty, "u16") {
-        MySQLRustTypeCategory::U16
+        TypeCategory::U16
     } else if type_is_int(ty, "u32") {
-        MySQLRustTypeCategory::U32
+        TypeCategory::U32
     } else if type_is_int(ty, "u64") {
-        MySQLRustTypeCategory::U64
+        TypeCategory::U64
     } else if type_is_int(ty, "usize") {
-        MySQLRustTypeCategory::Usize
+        TypeCategory::Usize
     } else {
-        MySQLRustTypeCategory::Unknown
+        TypeCategory::Unknown
     }
 }
 
 fn infer_mysql_type(
     field: &Field,
     ty: &Type,
-    category: MySQLRustTypeCategory,
+    category: TypeCategory,
 ) -> Result<(MySQLType, Vec<u16>)> {
     let inferred = match category {
         #[cfg(feature = "uuid")]
-        MySQLRustTypeCategory::Uuid => Some((MySQLType::Binary, vec![16])),
-        MySQLRustTypeCategory::ArrayString
+        TypeCategory::Uuid => Some((MySQLType::Binary, vec![16])),
+        TypeCategory::ArrayString
             if last_type_ident(ty).is_some_and(|ident| ident == "CompactString") =>
         {
             Some((MySQLType::Text, Vec::new()))
         }
-        MySQLRustTypeCategory::ArrayString => Some((
+        TypeCategory::ArrayString => Some((
             MySQLType::Varchar,
             vec![const_generic_capacity(field, ty, "ArrayString")?],
         )),
-        MySQLRustTypeCategory::ByteArray => Some((
+        TypeCategory::ByteArray => Some((
             MySQLType::Binary,
             vec![array_capacity(field, ty, "byte array")?],
         )),
-        MySQLRustTypeCategory::CharArray => Some((
+        TypeCategory::CharArray => Some((
             MySQLType::Char,
             vec![array_capacity(field, ty, "character array")?],
         )),
-        MySQLRustTypeCategory::ArrayVec
-            if last_type_ident(ty).is_some_and(|ident| ident == "ArrayVec") =>
-        {
+        TypeCategory::ArrayVec if last_type_ident(ty).is_some_and(|ident| ident == "ArrayVec") => {
             Some((
                 MySQLType::Varbinary,
                 vec![const_generic_capacity(field, ty, "ArrayVec")?],
             ))
         }
-        MySQLRustTypeCategory::ArrayVec => Some((MySQLType::Blob, Vec::new())),
+        TypeCategory::ArrayVec => Some((MySQLType::Blob, Vec::new())),
         _ => None,
     };
 
@@ -1007,26 +979,22 @@ fn literal_capacity(expression: &Expr, kind: &str) -> Result<u16> {
     })
 }
 
-fn validate_explicit_signedness(
-    field: &Field,
-    rust: MySQLRustTypeCategory,
-    sql: &MySQLType,
-) -> Result<()> {
+fn validate_explicit_signedness(field: &Field, rust: TypeCategory, sql: &MySQLType) -> Result<()> {
     let rust_unsigned = matches!(
         rust,
-        MySQLRustTypeCategory::U8
-            | MySQLRustTypeCategory::U16
-            | MySQLRustTypeCategory::U32
-            | MySQLRustTypeCategory::U64
-            | MySQLRustTypeCategory::Usize
+        TypeCategory::U8
+            | TypeCategory::U16
+            | TypeCategory::U32
+            | TypeCategory::U64
+            | TypeCategory::Usize
     );
     let rust_signed = matches!(
         rust,
-        MySQLRustTypeCategory::I8
-            | MySQLRustTypeCategory::I16
-            | MySQLRustTypeCategory::I32
-            | MySQLRustTypeCategory::I64
-            | MySQLRustTypeCategory::Isize
+        TypeCategory::I8
+            | TypeCategory::I16
+            | TypeCategory::I32
+            | TypeCategory::I64
+            | TypeCategory::Isize
     );
     if sql.is_unsigned() && rust_signed {
         return Err(Error::new_spanned(

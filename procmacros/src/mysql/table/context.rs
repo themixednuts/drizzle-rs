@@ -1,12 +1,8 @@
-use proc_macro2::TokenStream;
-use quote::quote;
 use syn::{Ident, Visibility};
 
 use super::attributes::{CompositeForeignKeyAttr, TableAttributes};
-use crate::common::rust_type_to_nullability;
+use crate::common::table_constraints::{Check, TableConstraints, UniqueKey};
 use crate::mysql::field::FieldInfo;
-
-pub use crate::common::ModelType;
 
 pub struct MacroContext<'a> {
     pub struct_ident: &'a Ident,
@@ -27,16 +23,7 @@ impl MacroContext<'_> {
         &self,
         foreign_key: &CompositeForeignKeyAttr,
     ) -> Vec<String> {
-        foreign_key
-            .source_columns
-            .iter()
-            .map(|source| {
-                self.field_infos
-                    .iter()
-                    .find(|field| &field.ident == source)
-                    .map_or_else(|| source.to_string(), |field| field.column_name.clone())
-            })
-            .collect()
+        self.column_names(&foreign_key.source_columns)
     }
 
     /// Default name of the column-level foreign key on `field`; the schema
@@ -82,26 +69,49 @@ impl MacroContext<'_> {
             || field.is_auto_increment
             || field.generated_column.is_some()
     }
+}
 
-    pub(crate) fn get_field_type_for_model(
-        field: &FieldInfo,
-        model_type: ModelType,
-    ) -> TokenStream {
-        let base_type = &field.base_type;
-        match model_type {
-            ModelType::Select => {
-                let ty = &field.field_type;
-                quote!(#ty)
-            }
-            ModelType::PartialSelect => quote!(::std::option::Option<#base_type>),
-            ModelType::Insert => {
-                quote!(drizzle::mysql::values::MySQLInsertValue<'a, drizzle::mysql::values::MySQLValue<'a>, #base_type>)
-            }
-            ModelType::Update => {
-                let sql_type = field.sql_type_marker();
-                let nullable = rust_type_to_nullability(&field.field_type);
-                quote!(drizzle::mysql::values::MySQLUpdateValue<'a, drizzle::mysql::values::MySQLValue<'a>, #base_type, #sql_type, #nullable>)
-            }
-        }
+impl TableConstraints for MacroContext<'_> {
+    type Field = FieldInfo;
+
+    const UNIQUE_SUFFIX: &'static str = "_key";
+
+    fn struct_ident(&self) -> &Ident {
+        self.struct_ident
+    }
+
+    fn struct_vis(&self) -> &Visibility {
+        self.struct_vis
+    }
+
+    fn table_name(&self) -> &str {
+        &self.table_name
+    }
+
+    fn fields(&self) -> &[Self::Field] {
+        self.field_infos
+    }
+
+    fn field_check(field: &Self::Field) -> Option<&String> {
+        field.check_constraint.as_ref()
+    }
+
+    fn unique_keys(&self) -> impl Iterator<Item = UniqueKey<'_>> {
+        self.attrs
+            .unique_constraints
+            .iter()
+            .map(|unique| UniqueKey {
+                columns: &unique.columns,
+                name: unique.name.as_ref(),
+                deferrable: false,
+                initially_deferred: false,
+            })
+    }
+
+    fn checks(&self) -> impl ExactSizeIterator<Item = Check<'_>> {
+        self.attrs.check_constraints.iter().map(|check| Check {
+            name: check.name.as_ref(),
+            expr: &check.expr,
+        })
     }
 }

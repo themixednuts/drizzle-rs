@@ -20,7 +20,6 @@ use crate::transaction::savepoint::{AsyncSavepointState, async_savepoint};
 use aws_sdk_rdsdata::Client;
 use drizzle_core::dialect::ParamStyle;
 use drizzle_core::error::{DrizzleError, QueryContext, ResultExt};
-use drizzle_core::traits::ToSQL;
 use drizzle_postgres::aws_data_api::Row;
 use drizzle_postgres::builder::{
     self, DeleteInitial, InsertInitial, QueryBuilder, SelectInitial, UpdateInitial,
@@ -34,6 +33,7 @@ use drizzle_postgres::values::PostgresValue;
 use crate::builder::postgres::aws_data_api::{
     Rows, aws_error, decode_rows, encode_params, execute_statement_raw,
 };
+use crate::builder::postgres::run::awaited as run;
 
 /// Returns an error indicating the transaction has already been consumed.
 fn tx_consumed_error() -> DrizzleError {
@@ -218,32 +218,15 @@ impl<Schema> Transaction<Schema> {
 
     // Inline execution methods.
 
-    /// Runs any SQL value, such as a raw [`sql!`](crate::sql) fragment, inside
-    /// the transaction and returns the number of rows it changed.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the Data API request fails or the database
-    /// rejects the statement.
-    pub async fn execute<'q, T>(&self, query: T) -> drizzle_core::error::Result<u64>
-    where
-        T: ToSQL<'q, PostgresValue<'q>>,
-    {
-        let sql = query.to_sql();
-        let (sql_str, params) = {
-            #[cfg(feature = "profiling")]
-            drizzle_core::drizzle_profile_scope!("postgres.aws_data_api", "tx.execute");
-            let (sql_str, params) = sql.build_with(ParamStyle::ColonNumbered);
-            drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-            (sql_str, params)
-        };
-
-        let sql_params = encode_params(params.as_slice());
-        let out = self
-            .run_statement(&sql_str, sql_params)
-            .await
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-        Ok(out.number_of_records_updated.max(0).cast_unsigned())
+    crate::builder::run::statement_methods! {
+        async PostgresValue, for<'r> &'r Row;
+        execute;
+        all;
+        /// Every row is fetched before this returns, and decoded when it is read.
+        rows;
+        /// Rows after the first are ignored; add `.limit(1)` to a query that could
+        /// match many.
+        get;
     }
 
     crate::builder::postgres::common::postgres_setting_method! { @define
@@ -259,106 +242,6 @@ impl<Schema> Transaction<Schema> {
         /// role may not change the setting. The transaction can then only be
         /// rolled back.
         [async] LocalStatement => awaited
-    }
-
-    /// Runs any SQL value inside the transaction and collects its rows into
-    /// `C` (for example `Vec<R>`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the Data API request fails or a row cannot be
-    /// decoded into `R`.
-    pub async fn all<'q, T, R, C>(&self, query: T) -> drizzle_core::error::Result<C>
-    where
-        R: for<'r> TryFrom<&'r Row>,
-        for<'r> <R as TryFrom<&'r Row>>::Error: Into<drizzle_core::error::DrizzleError>,
-        T: ToSQL<'q, PostgresValue<'q>>,
-        C: core::iter::FromIterator<R>,
-    {
-        let sql = query.to_sql();
-        let (sql_str, params) = {
-            #[cfg(feature = "profiling")]
-            drizzle_core::drizzle_profile_scope!("postgres.aws_data_api", "tx.all");
-            let (sql_str, params) = sql.build_with(ParamStyle::ColonNumbered);
-            drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-            (sql_str, params)
-        };
-
-        let sql_params = encode_params(params.as_slice());
-        let out = self
-            .run_statement(&sql_str, sql_params)
-            .await
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-        let rows = decode_rows(out);
-        rows.into_iter()
-            .map(|row| R::try_from(&row).map_err(Into::into))
-            .collect()
-    }
-
-    /// Runs any SQL value inside the transaction and returns its rows, decoded
-    /// into `R` as you iterate.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the Data API request fails. Decoding errors
-    /// surface per row.
-    pub async fn rows<'q, T, R>(&self, query: T) -> drizzle_core::error::Result<Rows<R>>
-    where
-        R: for<'r> TryFrom<&'r Row>,
-        for<'r> <R as TryFrom<&'r Row>>::Error: Into<drizzle_core::error::DrizzleError>,
-        T: ToSQL<'q, PostgresValue<'q>>,
-    {
-        let sql = query.to_sql();
-        let (sql_str, params) = {
-            #[cfg(feature = "profiling")]
-            drizzle_core::drizzle_profile_scope!("postgres.aws_data_api", "tx.rows");
-            let (sql_str, params) = sql.build_with(ParamStyle::ColonNumbered);
-            drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-            (sql_str, params)
-        };
-
-        let sql_params = encode_params(params.as_slice());
-        let out = self
-            .run_statement(&sql_str, sql_params)
-            .await
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-        Ok(Rows::new(decode_rows(out), |row| {
-            R::try_from(row).map_err(Into::into)
-        }))
-    }
-
-    /// Runs any SQL value inside the transaction and decodes its first row
-    /// into `R`.
-    ///
-    /// Returns `None` when no row matches.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error
-    /// when the Data API request fails or the row cannot be decoded into `R`.
-    pub async fn get<'q, T, R>(&self, query: T) -> drizzle_core::error::Result<Option<R>>
-    where
-        R: for<'r> TryFrom<&'r Row>,
-        for<'r> <R as TryFrom<&'r Row>>::Error: Into<drizzle_core::error::DrizzleError>,
-        T: ToSQL<'q, PostgresValue<'q>>,
-    {
-        let sql = query.to_sql();
-        let (sql_str, params) = {
-            #[cfg(feature = "profiling")]
-            drizzle_core::drizzle_profile_scope!("postgres.aws_data_api", "tx.get");
-            let (sql_str, params) = sql.build_with(ParamStyle::ColonNumbered);
-            drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-            (sql_str, params)
-        };
-
-        let sql_params = encode_params(params.as_slice());
-        let out = self
-            .run_statement(&sql_str, sql_params)
-            .await
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-        let row = decode_rows(out).into_iter().next();
-        row.map(|row| R::try_from(&row).map_err(Into::into))
-            .transpose()
     }
 
     /// Commit via the service-level `CommitTransaction` call.
@@ -452,142 +335,53 @@ impl<Schema> Transaction<Schema> {
 // TransactionBuilder trailing-impls (execute / all / get)
 // =============================================================================
 
-impl<'tx, 'q, Schema, State, Table, Mk, Rw, Grouped>
-    TransactionBuilder<'tx, Schema, QueryBuilder<'q, Schema, State, Table, Mk, Rw, Grouped>, State>
-{
-    /// Runs the statement inside the transaction and returns the number of
-    /// rows it changed.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the Data API request fails or the database
-    /// rejects the statement.
-    pub async fn execute(self) -> drizzle_core::error::Result<u64>
-    where
-        State: builder::ExecutableState,
-    {
-        let (sql_str, params) = {
-            #[cfg(feature = "profiling")]
-            drizzle_core::drizzle_profile_scope!("postgres.aws_data_api", "tx_builder.execute");
-            let (sql_str, params) = self.builder.sql.build_with(ParamStyle::ColonNumbered);
-            drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-            (sql_str, params)
-        };
+impl<Schema> run::Runner for Transaction<Schema> {
+    type Row = Row;
 
-        let sql_params = encode_params(params.as_slice());
-        let out = self
-            .runner
-            .run_statement(&sql_str, sql_params)
+    const PARAM_STYLE: ParamStyle = ParamStyle::ColonNumbered;
+
+    async fn run_execute(
+        &self,
+        sql: &str,
+        params: &[&PostgresValue<'_>],
+    ) -> drizzle_core::error::Result<u64> {
+        let output = self
+            .run_statement(sql, encode_params(params))
             .await
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-        Ok(out.number_of_records_updated.max(0).cast_unsigned())
+            .with_query(|| QueryContext::new(sql, params))?;
+        Ok(output.number_of_records_updated.max(0).cast_unsigned())
     }
 
-    /// Runs the query inside the transaction and decodes every row into `R`.
-    ///
-    /// # Compile-time checks
-    ///
-    /// The same checks as `all` on the database handle.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the Data API request fails or a row cannot be
-    /// decoded into `R`.
-    pub async fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
-    where
-        State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r Row, Rw, R, Grouped, Proof>,
-    {
-        let (sql_str, params) = {
-            #[cfg(feature = "profiling")]
-            drizzle_core::drizzle_profile_scope!("postgres.aws_data_api", "tx_builder.all");
-            let (sql_str, params) = self.builder.sql.build_with(ParamStyle::ColonNumbered);
-            drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-            (sql_str, params)
-        };
-
-        let sql_params = encode_params(params.as_slice());
-        let out = self
-            .runner
-            .run_statement(&sql_str, sql_params)
+    async fn run_query(
+        &self,
+        sql: &str,
+        params: &[&PostgresValue<'_>],
+    ) -> drizzle_core::error::Result<Vec<Row>> {
+        let output = self
+            .run_statement(sql, encode_params(params))
             .await
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-        let rows = decode_rows(out);
-        let mut decoded = Vec::with_capacity(rows.len());
-        for row in &rows {
-            decoded.push(<Mk as drizzle_core::row::DecodeSelectedRef<&Row, R>>::decode(row)?);
-        }
-        Ok(decoded)
+            .with_query(|| QueryContext::new(sql, params))?;
+        Ok(decode_rows(output))
     }
 
-    /// Runs the query inside the transaction and returns its rows, decoded
-    /// into the row type the query infers from its selection as you iterate.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the Data API request fails. Decoding errors
-    /// surface per row.
-    pub async fn rows<Proof>(self) -> drizzle_core::error::Result<Rows<Rw>>
-    where
-        State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r Row, Rw, Rw, Grouped, Proof>,
-    {
-        let (sql_str, params) = {
-            #[cfg(feature = "profiling")]
-            drizzle_core::drizzle_profile_scope!("postgres.aws_data_api", "tx_builder.rows");
-            let (sql_str, params) = self.builder.sql.build_with(ParamStyle::ColonNumbered);
-            drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-            (sql_str, params)
-        };
-
-        let sql_params = encode_params(params.as_slice());
-        let out = self
-            .runner
-            .run_statement(&sql_str, sql_params)
-            .await
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-        Ok(Rows::new(decode_rows(out), |row| {
-            <Mk as drizzle_core::row::DecodeSelectedRef<&Row, Rw>>::decode(row)
-        }))
+    async fn run_query_opt(
+        &self,
+        sql: &str,
+        params: &[&PostgresValue<'_>],
+    ) -> drizzle_core::error::Result<Option<Row>> {
+        Ok(self.run_query(sql, params).await?.into_iter().next())
     }
+}
 
-    /// Runs the query inside the transaction and decodes its first row into
-    /// `R`, with the same compile-time checks as [`all`](Self::all).
-    ///
-    /// Returns `None` when no row matches.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error
-    /// when the Data API request fails or the row cannot be decoded into `R`.
-    pub async fn get<R, Proof>(
-        self,
-    ) -> drizzle_core::error::Result<drizzle_core::row::GetRow<Mk, Grouped, State, R>>
-    where
-        Mk: drizzle_core::row::QueryRows<Grouped, State>,
-        State: builder::ExecutableState,
-        for<'r> Mk: drizzle_core::row::DecodeQuery<&'r Row, Rw, R, Grouped, Proof>,
-    {
-        let (sql_str, params) = {
-            #[cfg(feature = "profiling")]
-            drizzle_core::drizzle_profile_scope!("postgres.aws_data_api", "tx_builder.get");
-            let (sql_str, params) = self.builder.sql.build_with(ParamStyle::ColonNumbered);
-            drizzle_core::drizzle_trace_query!(&sql_str, params.len());
-            (sql_str, params)
-        };
-
-        let sql_params = encode_params(params.as_slice());
-        let out = self
-            .runner
-            .run_statement(&sql_str, sql_params)
-            .await
-            .with_query(|| QueryContext::new(&sql_str, &params))?;
-        let row = decode_rows(out).into_iter().next();
-        let row = row
-            .map(|row| <Mk as drizzle_core::row::DecodeSelectedRef<&Row, R>>::decode(&row))
-            .transpose()?;
-        drizzle_core::row::first_row::<Mk, Grouped, State, R>(row)
-    }
+crate::builder::run::query_methods! {
+    async impl[] TransactionBuilder<'_>, for<'r> &'r Row;
+    execute;
+    all;
+    /// Every row is fetched before this returns, and decoded when it is read.
+    rows;
+    /// Rows after the first are ignored; add `.limit(1)` to a query that could
+    /// match many.
+    get;
 }
 
 // `ToSQL for TransactionBuilder` is now provided by the shared `DrizzleBuilder`

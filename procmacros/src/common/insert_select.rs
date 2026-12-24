@@ -1,11 +1,11 @@
 use proc_macro2::{Ident, TokenStream};
 use quote::{ToTokens, quote};
 
-/// Records the column's table as its expression source.
+/// Records the column and its table as its expression source.
 pub fn generate_column_scope_impl(column: &impl ToTokens, table: &Ident) -> TokenStream {
     quote! {
         impl drizzle::core::expr::ExprSources for #column {
-            type Sources = drizzle::core::Src<#table>;
+            type Sources = drizzle::core::Src<#table, Self>;
         }
     }
 }

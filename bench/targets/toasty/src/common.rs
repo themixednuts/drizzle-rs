@@ -1,7 +1,8 @@
-//! Environment plumbing shared by both toasty backends.
+//! Environment, request parameters and seeding shared by both backends.
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::process::Command;
 
 pub type DynError = Box<dyn std::error::Error + Send + Sync>;
@@ -10,30 +11,13 @@ pub fn fail(msg: impl Into<String>) -> DynError {
     msg.into().into()
 }
 
-/// Async worker threads for the tokio runtime. The benchmark runner injects
-/// `target.proc.workers` as `BENCH_WORKERS`; every spec declares `workers: 1`,
-/// so the default matches the single-threaded Bun targets rather than silently
-/// taking every core the way `#[tokio::main]` would.
-pub fn configured_workers(default: usize) -> usize {
-    std::env::var("BENCH_WORKERS")
+/// A positive count from the environment. The benchmark runner sets
+/// `BENCH_WORKERS` and `BENCH_POOL_SIZE` from the target spec.
+pub fn env_count(name: &str, default: usize) -> usize {
+    std::env::var(name)
         .ok()
-        .and_then(|raw| raw.parse::<usize>().ok())
-        .filter(|workers| *workers > 0)
-        .unwrap_or(default)
-}
-
-pub fn configured_pool_size(default: usize) -> usize {
-    std::env::var("BENCH_POOL_SIZE")
-        .ok()
-        .and_then(|raw| raw.parse::<usize>().ok())
-        .filter(|size| *size > 0)
-        .unwrap_or(default)
-}
-
-pub fn configured_seed(default: u64) -> u64 {
-    std::env::var("BENCH_SEED")
-        .ok()
-        .and_then(|raw| raw.parse::<u64>().ok())
+        .and_then(|raw| raw.parse().ok())
+        .filter(|count| *count > 0)
         .unwrap_or(default)
 }
 
@@ -46,12 +30,12 @@ pub struct QueryParams {
 }
 
 impl QueryParams {
-    pub fn limit_or(&self, default: usize) -> i64 {
-        self.limit.unwrap_or(default) as i64
+    pub fn limit_or(&self, default: usize) -> usize {
+        self.limit.unwrap_or(default)
     }
 
-    pub fn offset(&self) -> i64 {
-        self.offset.unwrap_or(0) as i64
+    pub fn offset(&self) -> usize {
+        self.offset.unwrap_or(0)
     }
 
     pub fn id_mod(&self, n: i32) -> i32 {
@@ -63,7 +47,7 @@ impl QueryParams {
     }
 }
 
-pub fn normalize_database_url() -> String {
+pub fn database_url() -> String {
     let raw = std::env::var("DATABASE_URL").unwrap_or_default();
     if raw.trim().is_empty() {
         return "postgres://postgres:postgres@localhost:5432/drizzle_test".to_string();
@@ -86,34 +70,27 @@ pub fn normalize_database_url() -> String {
     format!("postgres://{user}:{password}@{host}:{port}/{dbname}")
 }
 
-/// Shell out to the benchmark runner's deterministic PostgreSQL seeder, exactly
-/// like the other PostgreSQL ORM targets do.
-pub fn seed_postgres(seed: u64) -> Result<(), DynError> {
-    let seed = seed.to_string();
-    let status = if let Ok(runner) = std::env::var("BENCH_RUNNER_BIN") {
-        Command::new(runner)
-            .args(["seed-postgres", "--seed", &seed])
-            .status()?
-    } else {
-        Command::new("cargo")
-            .args([
-                "run",
-                "-q",
-                "--release",
-                "-p",
-                "bench-runner",
-                "--",
-                "seed-postgres",
-                "--seed",
-                &seed,
-            ])
-            .status()?
+/// Shell out to the benchmark runner's seeder, so the rows are the ones every
+/// other target serves.
+pub fn run_seeder(subcommand: &str, seed: u64, db: Option<&Path>) -> Result<(), DynError> {
+    let mut command = match std::env::var_os("BENCH_RUNNER_BIN") {
+        Some(runner) => Command::new(runner),
+        None => {
+            let mut cargo = Command::new("cargo");
+            cargo.args(["run", "-q", "--release", "-p", "bench-runner", "--"]);
+            cargo
+        }
     };
+    command.args([subcommand, "--seed", &seed.to_string()]);
+    if let Some(db) = db {
+        command.arg("--db").arg(db);
+    }
+    let status = command.status()?;
     if status.success() {
         Ok(())
     } else {
         Err(fail(format!(
-            "bench-runner seed-postgres exited with {status}"
+            "bench-runner {subcommand} exited with {status}"
         )))
     }
 }

@@ -147,6 +147,7 @@ where
     Builder: drizzle_core::ExprValueType,
 {
     type ValueType = Builder::ValueType;
+    type OrNull = Builder::OrNull;
 }
 
 impl<'db, 'q, Runner, Schema>
@@ -327,7 +328,7 @@ macro_rules! select_method {
                 T,
                 <M as drizzle_core::HasScope>::With<Gr::Sources>,
                 R,
-                Gr::Columns,
+                Gr::Grouped,
             >,
             SelectGroupSet,
         >

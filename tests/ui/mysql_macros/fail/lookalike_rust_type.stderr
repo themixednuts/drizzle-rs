@@ -93,6 +93,42 @@ note: required by a bound in `drizzle::core::SQLColumn::Type`
   = note: this error originates in the attribute macro `MySQLTable` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: `MyUuid` cannot be used as a MySQL column type
+ --> tests/ui/mysql_macros/fail/lookalike_rust_type.rs:6:1
+  |
+6 | #[MySQLTable]
+  | ^^^^^^^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `DrizzleMySQLColumn` is not implemented for `MyUuid`
+ --> tests/ui/mysql_macros/fail/lookalike_rust_type.rs:4:1
+  |
+4 | struct MyUuid;
+  | ^^^^^^^^^^^^^
+  = note: add #[derive(MySQLEnum)] for enum types, or implement DrizzleMySQLColumn
+help: the trait `DrizzleMySQLColumn` is implemented for `drizzle::core::Json<T>`
+ --> mysql/src/values/json.rs
+  |
+  | impl<T: Serialize + DeserializeOwned> DrizzleMySQLColumn for Json<T> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0277]: `MyUuid` cannot be used as a MySQL column type
+ --> tests/ui/mysql_macros/fail/lookalike_rust_type.rs:6:1
+  |
+6 | #[MySQLTable]
+  | ^^^^^^^^^^^^^ unsatisfied trait bound
+  |
+help: the trait `DrizzleMySQLColumn` is not implemented for `MyUuid`
+ --> tests/ui/mysql_macros/fail/lookalike_rust_type.rs:4:1
+  |
+4 | struct MyUuid;
+  | ^^^^^^^^^^^^^
+  = note: add #[derive(MySQLEnum)] for enum types, or implement DrizzleMySQLColumn
+help: the trait `DrizzleMySQLColumn` is implemented for `drizzle::core::Json<T>`
+ --> mysql/src/values/json.rs
+  |
+  | impl<T: Serialize + DeserializeOwned> DrizzleMySQLColumn for Json<T> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0277]: `MyUuid` cannot be used as a MySQL column type
  --> tests/ui/mysql_macros/fail/lookalike_rust_type.rs:8:12
   |
 6 | #[MySQLTable]
@@ -119,39 +155,3 @@ note: required by a bound in `MySQLRow::<'row, R>::decode_column`
 ...
   |     pub fn decode_column<T: DrizzleMySQLColumn>(&self, offset: usize) -> Result<T, DrizzleError> {
   |                             ^^^^^^^^^^^^^^^^^^ required by this bound in `MySQLRow::<'row, R>::decode_column`
-
-error[E0277]: `MyUuid` cannot be used as a MySQL column type
- --> tests/ui/mysql_macros/fail/lookalike_rust_type.rs:6:1
-  |
-6 | #[MySQLTable]
-  | ^^^^^^^^^^^^^ unsatisfied trait bound
-  |
-help: the trait `DrizzleMySQLColumn` is not implemented for `MyUuid`
- --> tests/ui/mysql_macros/fail/lookalike_rust_type.rs:4:1
-  |
-4 | struct MyUuid;
-  | ^^^^^^^^^^^^^
-  = note: add #[derive(MySQLEnum)] for enum types, or implement DrizzleMySQLColumn
-help: the trait `DrizzleMySQLColumn` is implemented for `drizzle::core::Json<T>`
- --> mysql/src/values/json.rs
-  |
-  | impl<T: Serialize + DeserializeOwned> DrizzleMySQLColumn for Json<T> {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-error[E0277]: `MyUuid` cannot be used as a MySQL column type
- --> tests/ui/mysql_macros/fail/lookalike_rust_type.rs:6:1
-  |
-6 | #[MySQLTable]
-  | ^^^^^^^^^^^^^ unsatisfied trait bound
-  |
-help: the trait `DrizzleMySQLColumn` is not implemented for `MyUuid`
- --> tests/ui/mysql_macros/fail/lookalike_rust_type.rs:4:1
-  |
-4 | struct MyUuid;
-  | ^^^^^^^^^^^^^
-  = note: add #[derive(MySQLEnum)] for enum types, or implement DrizzleMySQLColumn
-help: the trait `DrizzleMySQLColumn` is implemented for `drizzle::core::Json<T>`
- --> mysql/src/values/json.rs
-  |
-  | impl<T: Serialize + DeserializeOwned> DrizzleMySQLColumn for Json<T> {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

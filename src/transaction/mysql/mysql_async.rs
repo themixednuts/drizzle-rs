@@ -3,8 +3,8 @@
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use drizzle_core::{
+    SQL,
     error::{DrizzleError, QueryContext, Result, ResultExt},
-    row::FromDrizzleRow,
     traits::ToSQL,
 };
 use drizzle_mysql::{
@@ -26,9 +26,10 @@ use crate::{
         common::{self, DrizzleBuilder},
         driver_common::{QueryOutput, render},
         mysql_async::{
-            AsyncRunner, Rows, driver_error, execute_request_observing,
-            initialize_session_observing, query_first_request_observing, query_request_observing,
+            Rows, driver_error, execute_request_observing, initialize_session_observing,
+            query_first_request_observing, query_request_observing,
         },
+        run::awaited as run,
     },
     transaction::savepoint::{AsyncSavepointState, async_savepoint},
 };
@@ -151,58 +152,6 @@ impl<'connection, Schema> Transaction<'connection, Schema> {
         &self.schema
     }
 
-    pub(crate) async fn execute_rendered<'q>(
-        &self,
-        query: impl ToSQL<'q, MySQLValue<'q>>,
-    ) -> Result<MySQLMutationResult> {
-        self.ensure_session().await?;
-        let (sql, values) = render(query);
-        let mut transaction = self.transaction.lock().await;
-        execute_request_observing(
-            transaction.as_mut().ok_or_else(consumed)?,
-            &sql,
-            &values,
-            |error| self.observe_error(error),
-        )
-        .await
-    }
-
-    pub(crate) async fn query_rendered<'q>(
-        &self,
-        query: impl ToSQL<'q, MySQLValue<'q>>,
-    ) -> Result<QueryOutput<'q>> {
-        self.ensure_session().await?;
-        let (sql, values) = render(query);
-        let mut transaction = self.transaction.lock().await;
-        let rows = query_request_observing(
-            transaction.as_mut().ok_or_else(consumed)?,
-            &sql,
-            &values,
-            |error| self.observe_error(error),
-        )
-        .await?;
-        Ok(QueryOutput::new(sql, values, rows))
-    }
-
-    pub(crate) async fn query_first_rendered<'q>(
-        &self,
-        query: impl ToSQL<'q, MySQLValue<'q>>,
-    ) -> Result<QueryOutput<'q>> {
-        self.ensure_session().await?;
-        let (sql, values) = render(query);
-        let mut transaction = self.transaction.lock().await;
-        let rows = query_first_request_observing(
-            transaction.as_mut().ok_or_else(consumed)?,
-            &sql,
-            &values,
-            |error| self.observe_error(error),
-        )
-        .await?
-        .into_iter()
-        .collect();
-        Ok(QueryOutput::new(sql, values, rows))
-    }
-
     async fn execute_raw(&self, sql: &str) -> Result<()> {
         self.ensure_usable()?;
         drizzle_core::drizzle_trace_query!(sql, 0);
@@ -264,63 +213,9 @@ impl<'connection, Schema> Transaction<'connection, Schema> {
         .await
     }
 
-    /// Executes typed SQL and returns normalized MySQL mutation metadata.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the transaction is unusable or execution fails.
-    pub async fn execute<'q>(
-        &self,
-        query: impl ToSQL<'q, MySQLValue<'q>>,
-    ) -> Result<MySQLMutationResult> {
-        let result = self.execute_rendered(query).await;
-        self.session_ready.store(false, Ordering::Release);
-        result
-    }
+    crate::builder::mysql::run::statement_methods!([async] [.await] []);
 
     crate::builder::mysql::driver_common::mysql_variable_method!([async] [] self);
-
-    /// Executes typed SQL and decodes every returned row.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if execution or row decoding fails.
-    pub async fn all<'q, R>(&self, query: impl ToSQL<'q, MySQLValue<'q>>) -> Result<Vec<R>>
-    where
-        for<'row> R: FromDrizzleRow<MySQLRow<'row, Row>>,
-    {
-        self.rows::<_, R>(query).await?.collect()
-    }
-
-    /// Executes typed MySQL SQL and returns a decoded iterator over its
-    /// materialized rows.
-    ///
-    /// The database result is fully consumed before this method returns.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if execution or row decoding fails.
-    pub async fn rows<'q, T, R>(&self, query: T) -> Result<Rows<R>>
-    where
-        T: ToSQL<'q, MySQLValue<'q>>,
-        for<'row> R: FromDrizzleRow<MySQLRow<'row, Row>>,
-    {
-        Ok(self.query_rendered(query).await?.raw_rows::<R>())
-    }
-
-    /// Executes typed SQL and decodes its first row.
-    ///
-    /// Returns `None` when no row matches.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if execution or decoding fails.
-    pub async fn get<'q, R>(&self, query: impl ToSQL<'q, MySQLValue<'q>>) -> Result<Option<R>>
-    where
-        for<'row> R: FromDrizzleRow<MySQLRow<'row, Row>>,
-    {
-        self.query_first_rendered(query).await?.decode_first_row()
-    }
 
     /// Creates a typed relational query scoped to this transaction.
     #[cfg(feature = "query")]
@@ -346,26 +241,60 @@ impl<Schema> common::RelationalPreparedDriver for &Transaction<'_, Schema> {
 pub type TransactionBuilder<'db, 'connection, Schema, Builder, State> =
     common::DrizzleBuilder<'db, &'db Transaction<'connection, Schema>, Schema, Builder, State>;
 
-impl<'connection, Schema> AsyncRunner for &Transaction<'connection, Schema> {
-    async fn execute_rendered<'q>(
-        self,
-        query: impl ToSQL<'q, MySQLValue<'q>>,
-    ) -> Result<MySQLMutationResult> {
-        Transaction::execute_rendered(self, query).await
+impl<Schema> run::Runner for &Transaction<'_, Schema> {
+    async fn execute_raw(self, query: &SQL<'_, MySQLValue<'_>>) -> Result<MySQLMutationResult> {
+        let result = run::Runner::execute_rendered(self, query).await;
+        self.session_ready.store(false, Ordering::Release);
+        result
     }
 
-    async fn query_rendered<'q>(
+    async fn execute_rendered(
         self,
-        query: impl ToSQL<'q, MySQLValue<'q>>,
-    ) -> Result<QueryOutput<'q>> {
-        Transaction::query_rendered(self, query).await
+        query: &SQL<'_, MySQLValue<'_>>,
+    ) -> Result<MySQLMutationResult> {
+        self.ensure_session().await?;
+        let (sql, values) = render(query);
+        let mut transaction = self.transaction.lock().await;
+        execute_request_observing(
+            transaction.as_mut().ok_or_else(consumed)?,
+            &sql,
+            &values,
+            |error| self.observe_error(error),
+        )
+        .await
+    }
+
+    async fn query_rendered<'q>(self, query: &SQL<'_, MySQLValue<'q>>) -> Result<QueryOutput<'q>> {
+        self.ensure_session().await?;
+        let (sql, values) = render(query);
+        let mut transaction = self.transaction.lock().await;
+        let rows = query_request_observing(
+            transaction.as_mut().ok_or_else(consumed)?,
+            &sql,
+            &values,
+            |error| self.observe_error(error),
+        )
+        .await?;
+        Ok(QueryOutput::new(sql, values, rows))
     }
 
     async fn query_first_rendered<'q>(
         self,
-        query: impl ToSQL<'q, MySQLValue<'q>>,
+        query: &SQL<'_, MySQLValue<'q>>,
     ) -> Result<QueryOutput<'q>> {
-        Transaction::query_first_rendered(self, query).await
+        self.ensure_session().await?;
+        let (sql, values) = render(query);
+        let mut transaction = self.transaction.lock().await;
+        let rows = query_first_request_observing(
+            transaction.as_mut().ok_or_else(consumed)?,
+            &sql,
+            &values,
+            |error| self.observe_error(error),
+        )
+        .await?
+        .into_iter()
+        .collect();
+        Ok(QueryOutput::new(sql, values, rows))
     }
 }
 

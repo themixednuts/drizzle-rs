@@ -34,15 +34,15 @@ error[E0277]: `users::Name` is selected next to an aggregate but is not grouped
 43 |     let _: drizzle::Result<Vec<(String, i64)>> = ungrouped.all(db.conn(), []);
    |                                                            ^^^ this query mixes aggregated and ungrouped columns
    |
-help: the trait `drizzle_core::row::SingleColGroupCheck<Cons<Email, Nil>, _>` is not implemented for `users::Name`
+help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<Nil, Cons<Email, Nil>>, _>` is not implemented for `users::Name`
   --> tests/ui/query_scope_sqlite/fail/prepared_statement.rs:5:1
    |
  5 | #[SQLiteTable]
    | ^^^^^^^^^^^^^^
    = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
-   = note: required for `(users::Name, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)` to implement `drizzle_core::row::ScalarColumnsIn<Cons<Email, Nil>, (_, drizzle_core::row::AggSkip)>`
-   = note: required for `Scoped<SelectCols<(users::Name, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users>>)>` to implement `drizzle_core::row::MarkerAggValidFor<Cons<Email, Nil>, (_, drizzle_core::row::AggSkip)>`
-   = note: required for `Scoped<SelectCols<(users::Name, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (std::string::String, i64), _, Cons<Email, Nil>, ((((), ScopeFound), (ScopeFound, (((), ()), ()))), (_, drizzle_core::row::AggSkip))>`
+   = note: required for `(users::Name, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<Nil, Cons<Email, Nil>>, (_, (drizzle_core::row::group::AggSkip,))>`
+   = note: required for `Scoped<SelectCols<(users::Name, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users, Email>>)>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Nil, Cons<Email, Nil>>, (_, (drizzle_core::row::group::AggSkip,))>`
+   = note: required for `Scoped<SelectCols<(users::Name, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull, Agg, Coalesce<(), drizzle::core::expr::NonNull>>)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users, Email>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (std::string::String, i64), _, GroupedBy<Nil, Cons<Email, Nil>>, ((((), ScopeFound), (ScopeFound, (((), ()), ()))), (_, (drizzle_core::row::group::AggSkip,)))>`
 note: required by a bound in `drizzle::builder::sqlite::rusqlite::prepared::<impl drizzle::builder::prepared::PreparedStatement<'_, SQLiteValue<'_>, Connection, Marker, DecodedRow, Grouped>>::all`
   --> src/builder/sqlite/rusqlite/prepared.rs
    |
@@ -54,14 +54,37 @@ note: required by a bound in `drizzle::builder::sqlite::rusqlite::prepared::<imp
    |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::prepared::<impl PreparedStatement<'_, SQLiteValue<'_>, Connection, Marker, DecodedRow, Grouped>>::all`
    = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0271]: type mismatch resolving `<(String,) as RowColumnList<Row<'r>>>::Columns == Cons<i32, Nil>`
+error[E0277]: selected column decodes as `i32`, but the decode target uses `std::string::String`
   --> tests/ui/query_scope_sqlite/fail/prepared_statement.rs:46:58
    |
 46 |     let _: drizzle::Result<Option<(String,)>> = mistyped.get(db.conn(), []);
-   |                                                          ^^^ expected `Cons<i32, Nil>`, found `Cons<String, Nil>`
+   |                                                          ^^^ the decode target does not match the selected columns
    |
-   = note: expected struct `Cons<i32, Nil>`
-              found struct `Cons<std::string::String, Nil>`
+   = help: the trait `for<'r> drizzle_core::row::ColumnTypeCompatible<Row<'r>, i32, std::string::String>` is not implemented for `()`
+   = note: a column that an outer join or a nullable operand can make NULL decodes as an `Option`
+   = help: `()` implements trait `drizzle_core::row::ColumnTypeCompatible<Row, Expected, Actual>`:
+             drizzle_core::row::ColumnTypeCompatible<Row, T, T>
+             drizzle_core::row::ColumnTypeCompatible<Row, i64, bool>
+             drizzle_core::row::ColumnTypeCompatible<Row, i64, i16>
+             drizzle_core::row::ColumnTypeCompatible<Row, i64, i32>
+             drizzle_core::row::ColumnTypeCompatible<Row, i64, i8>
+             drizzle_core::row::ColumnTypeCompatible<Row, i64, isize>
+             drizzle_core::row::ColumnTypeCompatible<Row, i64, u16>
+             drizzle_core::row::ColumnTypeCompatible<Row, i64, u32>
+             drizzle_core::row::ColumnTypeCompatible<Row, i64, u64>
+             drizzle_core::row::ColumnTypeCompatible<Row, i64, u8>
+             drizzle_core::row::ColumnTypeCompatible<Row, i64, usize>
+             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<bool>>
+             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<i16>>
+             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<i32>>
+             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<i8>>
+             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<isize>>
+             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<u16>>
+             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<u32>>
+             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<u64>>
+             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<u8>>
+             drizzle_core::row::ColumnTypeCompatible<Row, std::option::Option<i64>, std::option::Option<usize>>
+   = note: required for `Cons<i32, Nil>` to implement `for<'r> drizzle_core::row::TypeListCompatible<Row<'r>, Cons<std::string::String, Nil>>`
    = note: required for `Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>>` to implement `for<'r> MarkerColumnCountValid<Row<'r>, (i32,), (std::string::String,), ((), (ScopeFound, ()))>`
    = note: required for `Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (i32,), (std::string::String,), (), (((), (ScopeFound, ())), ())>`
 note: required by a bound in `drizzle::builder::sqlite::rusqlite::prepared::<impl drizzle::builder::prepared::PreparedStatement<'_, SQLiteValue<'_>, Connection, Marker, DecodedRow, Grouped>>::get`

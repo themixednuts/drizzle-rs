@@ -10,7 +10,7 @@
 	 * are one value in `CapacityView` and one component here, so there is no call site that can
 	 * print "12.5k" on its own — and a reader can never mistake a capacity figure for the paced
 	 * "throughput at fixed load" number sitting next to it, because a capacity figure always arrives
-	 * with "at p99 < 50 ms" attached.
+	 * with "at p99 < 25 ms" attached.
 	 *
 	 * The three states that carry no number carry words instead, in the same slot, at the same size:
 	 * "knee not reached", "never met the p99 target", "not measured". Nothing is left blank and

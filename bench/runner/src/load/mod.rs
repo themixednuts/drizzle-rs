@@ -1,18 +1,11 @@
 mod external;
 pub(crate) use external::{resolve_arg_token, resolve_cmd_token};
-// libsql has a history of crashing the benchmark process on Windows and macOS,
-// so it is off by default and its CI family is Linux-only; a default build
-// never links it.
-#[cfg(feature = "libsql")]
-mod libsql;
-mod pg_sync;
-mod pg_tokio;
+mod pg;
 mod pool;
 mod spacetime_pg;
 mod sqlite;
-mod turso;
 
-use crate::cli::{Load, SeedPostgres, SeedSqlite, Serve, Suite};
+use crate::cli::{Load, SeedFile, SeedPostgres, Serve, Suite};
 use crate::clock::now_rfc3339;
 use crate::code::{Code, Fail};
 use crate::jsonio;
@@ -121,27 +114,29 @@ async fn await_healthy(port: u16, timeout: Duration) -> Result<(), Fail> {
 
 async fn serve_builtin_target(target: &str, seed: u64) -> Result<ServerHandle, Fail> {
     match target {
-        "drizzle-rs-sqlite" => sqlite::serve_select(seed).await,
-        "drizzle-rs-sqlite-query" => sqlite::serve_query(seed).await,
+        "drizzle-rs-sqlite" => sqlite::rusqlite_driver::serve_select(seed).await,
+        "drizzle-rs-sqlite-query" => sqlite::rusqlite_driver::serve_query(seed).await,
         "rusqlite-sqlite" | "rusqlite-sqlite-prepared" => {
-            sqlite::serve_raw_rusqlite_prepared(seed).await
+            sqlite::rusqlite_driver::serve_raw_rusqlite_prepared(seed).await
         }
-        "rusqlite-sqlite-unprepared" => sqlite::serve_raw_rusqlite_unprepared(seed).await,
-        "drizzle-rs-pg-sync" => pg_sync::serve(seed).await,
-        "drizzle-rs-pg" => pg_tokio::serve_select(seed).await,
-        "drizzle-rs-pg-query" => pg_tokio::serve_query(seed).await,
-        "tokio-postgres-unprepared" => pg_tokio::serve_unprepared(seed).await,
-        "tokio-postgres-prepared" => pg_tokio::serve_prepared(seed).await,
+        "rusqlite-sqlite-unprepared" => {
+            sqlite::rusqlite_driver::serve_raw_rusqlite_unprepared(seed).await
+        }
+        "drizzle-rs-pg-sync" => pg::sync_driver::serve(seed).await,
+        "drizzle-rs-pg" => pg::tokio_driver::serve_select(seed).await,
+        "drizzle-rs-pg-query" => pg::tokio_driver::serve_query(seed).await,
+        "tokio-postgres-unprepared" => pg::tokio_driver::serve_unprepared(seed).await,
+        "tokio-postgres-prepared" => pg::tokio_driver::serve_prepared(seed).await,
         "spacetime-pgwire-rs" => spacetime_pg::serve(seed).await,
-        "drizzle-rs-turso" => turso::serve(seed).await,
-        "turso-sqlite-prepared" => turso::serve_raw_prepared(seed).await,
-        "turso-sqlite-unprepared" => turso::serve_raw_unprepared(seed).await,
+        "drizzle-rs-turso" => sqlite::turso_driver::serve(seed).await,
+        "turso-sqlite-prepared" => sqlite::turso_driver::serve_raw_prepared(seed).await,
+        "turso-sqlite-unprepared" => sqlite::turso_driver::serve_raw_unprepared(seed).await,
         #[cfg(feature = "libsql")]
-        "drizzle-rs-libsql" => libsql::serve(seed).await,
+        "drizzle-rs-libsql" => sqlite::libsql_driver::serve(seed).await,
         #[cfg(feature = "libsql")]
-        "libsql-sqlite-prepared" => libsql::serve_raw_prepared(seed).await,
+        "libsql-sqlite-prepared" => sqlite::libsql_driver::serve_raw_prepared(seed).await,
         #[cfg(feature = "libsql")]
-        "libsql-sqlite-unprepared" => libsql::serve_raw_unprepared(seed).await,
+        "libsql-sqlite-unprepared" => sqlite::libsql_driver::serve_raw_unprepared(seed).await,
         // Naming the libsql ids in the default build turns "this runner was
         // built without --features libsql" into a clear message instead of the
         // generic "unsupported target".
@@ -243,19 +238,25 @@ fn seed_or_default(explicit: Option<u64>) -> u64 {
 /// The TypeScript SQLite targets cannot run drizzle-seed themselves, so they
 /// shell out here before announcing `LISTENING`. The rows are therefore the
 /// same ones the built-in rusqlite targets serve.
-pub(crate) async fn seed_sqlite(args: SeedSqlite) -> Result<Code, Fail> {
+pub(crate) async fn seed_sqlite(args: SeedFile) -> Result<Code, Fail> {
     let seed = seed_or_default(args.seed);
     let db = args.db;
-    tokio::task::spawn_blocking(move || sqlite::create_and_seed(&db, seed))
+    tokio::task::spawn_blocking(move || sqlite::rusqlite_driver::create_and_seed(&db, seed))
         .await
         .map_err(|err| Fail::new(Code::RunFail, format!("sqlite seed panicked: {err}")))??;
+    Ok(Code::Success)
+}
+
+/// Build and seed a turso database file for the toasty target.
+pub(crate) async fn seed_turso(args: SeedFile) -> Result<Code, Fail> {
+    sqlite::turso_driver::create_and_seed(&args.db, seed_or_default(args.seed)).await?;
     Ok(Code::Success)
 }
 
 pub(crate) async fn seed_postgres(args: SeedPostgres) -> Result<Code, Fail> {
     let seed = seed_or_default(args.seed);
     let database_url = pg_url();
-    tokio::task::spawn_blocking(move || pg_sync::seed_database_url(&database_url, seed))
+    tokio::task::spawn_blocking(move || pg::seed_database_url(&database_url, seed))
         .await
         .map_err(|err| Fail::new(Code::RunFail, format!("postgres seed panicked: {err}")))?
         .map_err(|msg| Fail::new(Code::RunFail, format!("postgres seed failed: {msg}")))?;
@@ -381,14 +382,13 @@ pub async fn run(args: Load) -> Result<Code, Fail> {
 }
 
 // ---------------------------------------------------------------------------
-// Server handle (owns a spawned axum task + optional worker threads)
+// Server handle (owns a spawned axum task or an external child)
 // ---------------------------------------------------------------------------
 
 pub(crate) struct ServerHandle {
     pub(crate) port: u16,
     stop: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<Result<(), String>>>,
-    workers: Vec<std::thread::JoinHandle<Result<(), String>>>,
     pub(crate) temp_dirs: Vec<tempfile::TempDir>,
     pub(crate) external_child: Option<std::process::Child>,
     pub(crate) target_pid: Option<u32>,
@@ -420,16 +420,6 @@ impl ServerHandle {
                         format!("server task panicked: {err}"),
                     ));
                 }
-            }
-        }
-        for jh in std::mem::take(&mut self.workers) {
-            let res = tokio::task::spawn_blocking(|| jh.join())
-                .await
-                .map_err(|err| Fail::new(Code::RunFail, format!("worker join panicked: {err}")))?;
-            match res {
-                Ok(Ok(())) => {}
-                Ok(Err(msg)) => return Err(Fail::new(Code::RunFail, msg)),
-                Err(_) => return Err(Fail::new(Code::RunFail, "worker thread panicked")),
             }
         }
         self.temp_dirs.clear();
@@ -478,7 +468,6 @@ async fn spawn_server(app: Router) -> Result<ServerHandle, Fail> {
         port,
         stop: Some(stop_tx),
         task: Some(task),
-        workers: Vec::new(),
         temp_dirs: Vec::new(),
         external_child: None,
         target_pid: Some(std::process::id()),

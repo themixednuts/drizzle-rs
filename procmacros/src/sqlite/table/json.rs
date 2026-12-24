@@ -33,31 +33,6 @@ pub fn validate_json_fields(ctx: &MacroContext) -> Result<()> {
     }
 }
 
-/// Reads a JSON field from a driver row at `idx` through `Json<Payload>`'s
-/// `FromSQLiteValue` codec, the same path for every SQLite driver.
-///
-/// `row` must implement `DrizzleRowByIndex` and `idx` must be a `usize`
-/// expression. The expression propagates decode errors with `?`.
-#[cfg(any(feature = "rusqlite", feature = "libsql", feature = "turso"))]
-pub fn row_decode(idx: &TokenStream, info: &FieldInfo, is_optional: bool) -> TokenStream {
-    let base_type = info.base_type;
-    if is_optional {
-        quote! {{
-            use drizzle::sqlite::traits::DrizzleRowByIndex;
-            DrizzleRowByIndex::get_column::<
-                ::std::option::Option<drizzle::core::Json<#base_type>>
-            >(row, #idx)?
-            .map(drizzle::core::Json::into_inner)
-        }}
-    } else {
-        quote! {{
-            use drizzle::sqlite::traits::DrizzleRowByIndex;
-            DrizzleRowByIndex::get_column::<drizzle::core::Json<#base_type>>(row, #idx)?
-                .into_inner()
-        }}
-    }
-}
-
 /// The Rust value type a JSON column binds and decodes through:
 /// `Json<Payload>`, or `Option<Json<Payload>>` for a nullable column.
 pub fn column_value_type(info: &FieldInfo) -> TokenStream {
@@ -66,27 +41,5 @@ pub fn column_value_type(info: &FieldInfo) -> TokenStream {
         quote! { ::std::option::Option<drizzle::core::Json<#base_type>> }
     } else {
         quote! { drizzle::core::Json<#base_type> }
-    }
-}
-
-/// Wraps a JSON column's `DEFAULT_FN`, which returns the payload (or
-/// `Option<Payload>`), so it yields the column's `Json<Payload>` value type.
-pub fn wrap_default_fn(func: &syn::Expr, is_nullable: bool) -> TokenStream {
-    if is_nullable {
-        quote! {
-            ::std::option::Option::Some(|| {
-                ::std::option::Option::map((#func)(), drizzle::core::Json)
-            })
-        }
-    } else {
-        quote! { ::std::option::Option::Some(|| drizzle::core::Json((#func)())) }
-    }
-}
-
-/// Converts the payload expression `value` into the insert or update model
-/// field that holds it. The field type selects the conversion.
-pub fn model_value(value: &TokenStream) -> TokenStream {
-    quote! {
-        drizzle::core::json::JsonColumnValue::from_json(drizzle::core::Json(#value))
     }
 }

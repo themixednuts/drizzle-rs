@@ -47,13 +47,9 @@ impl<'a, T> MySQLInsertValue<'a, MySQLValue<'a>, T> {
         match self {
             Self::Omit => MySQLInsertValue::Omit,
             Self::Null => MySQLInsertValue::Null,
-            Self::Value(wrapper) => {
-                MySQLInsertValue::Value(ValueWrapper::<MySQLValue<'static>, T>::new(
-                    wrapper
-                        .value
-                        .into_owned_with(|value| MySQLValue::from(value.into_owned())),
-                ))
-            }
+            Self::Value(wrapper) => MySQLInsertValue::Value(
+                ValueWrapper::<MySQLValue<'static>, T>::new(wrapper.value.into_owned()),
+            ),
         }
     }
 }

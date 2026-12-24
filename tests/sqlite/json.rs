@@ -124,3 +124,42 @@ fn owned_insert_model_keeps_json_values(db: &mut TestDb<Schema>) {
         borrowed_values.params().collect::<Vec<_>>()
     );
 }
+
+fn new_profile() -> Profile {
+    Profile {
+        name: "new".to_string(),
+        ..Profile::default()
+    }
+}
+
+#[SQLiteTable(NAME = "json_defaults", STRICT)]
+struct JsonDefault {
+    #[column(PRIMARY)]
+    id: i64,
+    #[column(JSON, DEFAULT_FN = new_profile)]
+    profile: Profile,
+    #[column(JSON, DEFAULT_FN = || Some(new_profile()))]
+    backup: Option<Profile>,
+    #[column(JSON, DEFAULT_FN = || None)]
+    missing: Option<Profile>,
+    #[column(DEFAULT_FN = || serde_json::json!([1]))]
+    raw: serde_json::Value,
+}
+
+#[derive(SQLiteSchema)]
+struct JsonDefaultSchema {
+    rows: JsonDefault,
+}
+
+/// `DEFAULT_FN` on a JSON column returns the declared type, as elsewhere.
+#[drizzle::test]
+fn json_columns_take_application_defaults(db: &mut TestDb<JsonDefaultSchema>) {
+    let JsonDefaultSchema { rows } = schema;
+    db.insert(rows).value(InsertJsonDefault::new()).execute();
+
+    let row: SelectJsonDefault = db.select(()).from(rows).get().expect("a row");
+    assert_eq!(row.profile, new_profile());
+    assert_eq!(row.backup, Some(new_profile()));
+    assert_eq!(row.missing, None);
+    assert_eq!(row.raw, serde_json::json!([1]));
+}

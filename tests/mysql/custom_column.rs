@@ -44,8 +44,8 @@ impl DrizzleMySQLColumn for U32Be {
         MySQLValue::Bytes(Cow::Owned(self.0.to_be_bytes().to_vec()))
     }
 
-    fn encode_owned(self) -> OwnedMySQLValue {
-        OwnedMySQLValue::Bytes(self.0.to_be_bytes().to_vec())
+    fn encode_owned(self) -> MySQLValue<'static> {
+        MySQLValue::from(self.0.to_be_bytes().to_vec())
     }
 }
 
@@ -264,4 +264,44 @@ fn custom_mysql_column_uses_its_codec_in_relational_queries(db: &mut TestDb<Cust
     assert_eq!(selected.payload, value);
     assert_eq!(selected.signed, signed);
     assert_eq!(selected.optional_payload, None);
+}
+
+#[cfg(feature = "serde")]
+fn new_document() -> JsonDocument {
+    JsonDocument {
+        version: 1,
+        tags: Vec::new(),
+    }
+}
+
+#[cfg(feature = "serde")]
+#[MySQLTable(NAME = "mysql_json_defaults")]
+struct JsonDefault {
+    #[column(PRIMARY)]
+    id: i32,
+    #[column(JSON, DEFAULT_FN = new_document)]
+    document: JsonDocument,
+    #[column(JSON, DEFAULT_FN = || Some(new_document()))]
+    backup: Option<JsonDocument>,
+    #[column(JSON, DEFAULT_FN = || None)]
+    missing: Option<JsonDocument>,
+}
+
+#[cfg(feature = "serde")]
+#[derive(MySQLSchema)]
+struct JsonDefaultSchema {
+    values: JsonDefault,
+}
+
+/// `DEFAULT_FN` on a JSON column returns the declared type, as elsewhere.
+#[cfg(feature = "serde")]
+#[drizzle::test]
+fn json_columns_take_application_defaults(db: &mut TestDb<JsonDefaultSchema>) {
+    let JsonDefaultSchema { values } = schema;
+    db.insert(values).value(InsertJsonDefault::new(1)).execute();
+
+    let row: SelectJsonDefault = db.select(()).from(values).get().expect("a row");
+    assert_eq!(row.document, new_document());
+    assert_eq!(row.backup, Some(new_document()));
+    assert_eq!(row.missing, None);
 }

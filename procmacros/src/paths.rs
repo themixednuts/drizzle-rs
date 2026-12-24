@@ -18,6 +18,10 @@ pub mod std {
         quote!(::std::borrow::Cow)
     }
 
+    pub fn string() -> TokenStream {
+        quote!(::std::string::String)
+    }
+
     pub fn phantom_data() -> TokenStream {
         quote!(::std::marker::PhantomData)
     }
@@ -389,10 +393,6 @@ pub mod sqlite {
         quote!(drizzle::sqlite::values::SQLiteUpdateValue)
     }
 
-    pub fn value_wrapper() -> TokenStream {
-        quote!(drizzle::sqlite::values::ValueWrapper)
-    }
-
     pub fn sqlite_schema_type() -> TokenStream {
         quote!(drizzle::sqlite::common::SQLiteSchemaType)
     }
@@ -419,8 +419,8 @@ pub mod sqlite {
         quote!(drizzle::sqlite::traits::DrizzleRowByIndex)
     }
 
-    pub fn expr() -> TokenStream {
-        quote!(drizzle::sqlite::expr)
+    pub fn drizzle_row_by_name() -> TokenStream {
+        quote!(drizzle::sqlite::traits::DrizzleRowByName)
     }
 
     /// Path to the `SQLite` types module (Any, Integer, Text, Real, Blob, Numeric).
@@ -439,6 +439,10 @@ pub mod mysql {
 
     pub fn mysql_value() -> TokenStream {
         quote!(drizzle::mysql::values::MySQLValue)
+    }
+
+    pub fn mysql_insert_value() -> TokenStream {
+        quote!(drizzle::mysql::values::MySQLInsertValue)
     }
 
     pub fn mysql_update_value() -> TokenStream {

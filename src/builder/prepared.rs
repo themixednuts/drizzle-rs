@@ -5,71 +5,14 @@
 
 use core::marker::PhantomData;
 
-use drizzle_core::{
-    SQL, SQLParam, ToSQL,
-    param::{Param, ParamBind},
-};
+use drizzle_core::{BorrowedParam, SQL, SQLParam, ToSQL, param::ParamBind};
 use smallvec::SmallVec;
-use std::borrow::Cow;
 
 /// A driver that runs prepared statements.
 #[doc(hidden)]
 pub trait PreparedDriver {
     /// What the driver keeps with each statement between runs.
     type Cache: Clone + Default;
-}
-
-/// A dialect value stored in a prepared statement, which can lend or copy the
-/// data it borrows.
-#[doc(hidden)]
-pub trait StoredValue: SQLParam {
-    /// The same value type, borrowing for `'b`.
-    type At<'b>: SQLParam;
-
-    /// Lends this value for one run of the statement.
-    fn lend(&self) -> Self::At<'_>;
-
-    /// Copies the borrowed data.
-    fn detach(self) -> Self::At<'static>;
-}
-
-#[cfg(feature = "sqlite")]
-impl StoredValue for drizzle_sqlite::values::SQLiteValue<'_> {
-    type At<'b> = drizzle_sqlite::values::SQLiteValue<'b>;
-
-    fn lend(&self) -> Self::At<'_> {
-        self.as_ref().into_value()
-    }
-
-    fn detach(self) -> Self::At<'static> {
-        drizzle_sqlite::values::OwnedSQLiteValue::from(self).into()
-    }
-}
-
-#[cfg(feature = "postgres")]
-impl StoredValue for drizzle_postgres::values::PostgresValue<'_> {
-    type At<'b> = drizzle_postgres::values::PostgresValue<'b>;
-
-    fn lend(&self) -> Self::At<'_> {
-        self.clone()
-    }
-
-    fn detach(self) -> Self::At<'static> {
-        drizzle_postgres::values::OwnedPostgresValue::from(self).into()
-    }
-}
-
-#[cfg(feature = "mysql")]
-impl StoredValue for drizzle_mysql::values::MySQLValue<'_> {
-    type At<'b> = drizzle_mysql::values::MySQLValue<'b>;
-
-    fn lend(&self) -> Self::At<'_> {
-        self.clone()
-    }
-
-    fn detach(self) -> Self::At<'static> {
-        drizzle_mysql::values::OwnedMySQLValue::from(self).into()
-    }
 }
 
 /// The query's compile-time types. A statement holds no value of them, so it is
@@ -129,26 +72,14 @@ impl<'a, V: SQLParam, Driver: PreparedDriver, Marker, DecodedRow, Grouped>
 
     /// Copies the embedded values, so the statement no longer borrows them.
     #[must_use]
-    pub fn into_owned(
+    pub fn into_owned<'b>(
         self,
-    ) -> PreparedStatement<'static, V::At<'static>, Driver, Marker, DecodedRow, Grouped>
+    ) -> PreparedStatement<'b, V::At<'b>, Driver, Marker, DecodedRow, Grouped>
     where
-        V: StoredValue,
+        V: BorrowedParam,
     {
-        let params = self.inner.params.into_vec().into_iter().map(|param| {
-            Param::new(
-                param.placeholder,
-                param
-                    .value
-                    .map(|value| Cow::Owned(value.into_owned().detach())),
-            )
-        });
         PreparedStatement {
-            inner: drizzle_core::prepared::PreparedStatement {
-                text_segments: self.inner.text_segments,
-                params: params.collect(),
-                sql: self.inner.sql,
-            },
+            inner: self.inner.into_owned(),
             cache: self.cache,
             marker: PhantomData,
         }
@@ -164,9 +95,9 @@ impl<'a, V: SQLParam, Driver: PreparedDriver, Marker, DecodedRow, Grouped>
         params: impl IntoIterator<Item = ParamBind<'b, V::At<'b>>>,
     ) -> drizzle_core::error::Result<(&'b str, SmallVec<[V::At<'b>; 8]>)>
     where
-        V: StoredValue,
+        V: BorrowedParam,
     {
-        self.inner.bind_with(params, V::lend)
+        self.inner.bind(params)
     }
 }
 

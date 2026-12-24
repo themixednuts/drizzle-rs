@@ -1,6 +1,6 @@
 //! [`PostgresInsertValue`], the field type of generated insert models.
 
-use super::{OwnedPostgresValue, PostgresValue};
+use super::PostgresValue;
 use crate::prelude::*;
 use core::marker::PhantomData;
 use drizzle_core::{
@@ -60,9 +60,7 @@ impl<'a, T> PostgresInsertValue<'a, PostgresValue<'a>, T> {
             PostgresInsertValue::Omit => PostgresInsertValue::Omit,
             PostgresInsertValue::Null => PostgresInsertValue::Null,
             PostgresInsertValue::Value(wrapper) => {
-                let static_sql = wrapper
-                    .value
-                    .into_owned_with(|value| PostgresValue::from(OwnedPostgresValue::from(value)));
+                let static_sql = wrapper.value.into_owned();
                 PostgresInsertValue::Value(ValueWrapper::<PostgresValue<'static>, T>::new(
                     static_sql,
                 ))

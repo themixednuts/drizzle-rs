@@ -652,7 +652,7 @@ fn generated_models_have_the_expected_mysql_surface() {
 #[test]
 fn enum_index_schema_and_from_row_are_generated_for_mysql() {
     use drizzle::core::FromDrizzleRow as _;
-    use drizzle::mysql::OwnedMySQLValue;
+    use drizzle::mysql::MySQLValue;
     use drizzle::mysql::driver::MySQLRow;
     use drizzle::mysql::traits::MySQLEnum as _;
 
@@ -742,17 +742,17 @@ fn enum_index_schema_and_from_row_are_generated_for_mysql() {
     assert_eq!(row.email, "row@example.test");
 
     let raw = [
-        OwnedMySQLValue::UInt(42),
-        OwnedMySQLValue::Bytes(b"decoded@example.test".to_vec()),
+        MySQLValue::UInt(42),
+        MySQLValue::from(b"decoded@example.test".to_vec()),
     ];
     let decoded = AccountRow::from_row(&MySQLRow::new(raw.as_slice())).unwrap();
     assert_eq!(decoded.id, 42);
     assert_eq!(decoded.email, "decoded@example.test");
 
     let with_prefix = [
-        OwnedMySQLValue::UInt(9),
-        OwnedMySQLValue::UInt(42),
-        OwnedMySQLValue::Bytes(b"offset@example.test".to_vec()),
+        MySQLValue::UInt(9),
+        MySQLValue::UInt(42),
+        MySQLValue::from(b"offset@example.test".to_vec()),
     ];
     let (prefix, decoded) =
         <(u8, AccountRow)>::from_row(&MySQLRow::new(with_prefix.as_slice())).unwrap();
@@ -760,19 +760,19 @@ fn enum_index_schema_and_from_row_are_generated_for_mysql() {
     assert_eq!(decoded.email, "offset@example.test");
 
     let selected = [
-        OwnedMySQLValue::UInt(7),
-        OwnedMySQLValue::Bytes(b"selected@example.test".to_vec()),
-        OwnedMySQLValue::Bytes(b"Published".to_vec()),
-        OwnedMySQLValue::UInt(3),
-        OwnedMySQLValue::UInt(21),
-        OwnedMySQLValue::UInt(21),
+        MySQLValue::UInt(7),
+        MySQLValue::from(b"selected@example.test".to_vec()),
+        MySQLValue::from(b"Published".to_vec()),
+        MySQLValue::UInt(3),
+        MySQLValue::UInt(21),
+        MySQLValue::UInt(21),
     ];
     let selected = SelectAccounts::from_row(&MySQLRow::new(selected.as_slice())).unwrap();
     assert_eq!(selected.id, 7);
     assert_eq!(selected.status, AccountStatus::Published);
     assert_eq!(selected.login_count, 3);
 
-    let absent: [OwnedMySQLValue; 6] = core::array::from_fn(|_| OwnedMySQLValue::Null);
+    let absent: [MySQLValue<'static>; 6] = core::array::from_fn(|_| MySQLValue::Null);
     assert!(
         Option::<SelectAccounts>::from_row(&MySQLRow::new(absent.as_slice()))
             .unwrap()

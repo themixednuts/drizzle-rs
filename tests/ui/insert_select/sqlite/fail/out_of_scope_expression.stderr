@@ -20,9 +20,9 @@ help: the trait `drizzle::core::scope::FindTable<Table>` is implemented for `Con
    = note: required for `False` to implement `drizzle::core::scope::FoundOr<drizzle::core::expr::NonNull, Nil, Targets>`
    = note: required for `Cons<Sources, Nil>` to implement `drizzle::core::scope::FindTable<Targets>`
    = note: required for `Cons<Sources, Nil>` to implement `ScopeContains<TableKey<Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H4, Cons<drizzle::core::scope::name::H6, Cons<drizzle::core::scope::name::H1, Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H2, Cons<drizzle::core::scope::name::H6, Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H6, Cons<drizzle::core::scope::name::H5, Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H4, Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H3, Nil>>>>>>>>>>>>>>, Targets>, ScopeFound>`
-   = note: required for `Src<Targets>` to implement `SourcesIn<Cons<Sources, Nil>, ScopeFound>`
-   = note: required for `Cons<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Text, drizzle::core::expr::NonNull, Scalar, Src<Targets>>, Nil>` to implement `drizzle::core::ProjectionIn<Cons<Sources, Nil>, (ScopeFound, ())>`
-   = note: required for `Scoped<SelectCols<(SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Text, drizzle::core::expr::NonNull, Scalar, Src<Targets>>,)>, Cons<Sources, Nil>>` to implement `MarkerScopeValidFor<((), (ScopeFound, ()))>`
+   = note: required for `Src<Targets, targets::Name>` to implement `SourcesIn<Cons<Sources, Nil>, ScopeFound>`
+   = note: required for `Cons<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Text, drizzle::core::expr::NonNull, Scalar, Src<Targets, targets::Name>>, Nil>` to implement `drizzle::core::ProjectionIn<Cons<Sources, Nil>, (ScopeFound, ())>`
+   = note: required for `Scoped<SelectCols<(SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Text, drizzle::core::expr::NonNull, Scalar, Src<Targets, targets::Name>>,)>, Cons<Sources, Nil>>` to implement `MarkerScopeValidFor<((), (ScopeFound, ()))>`
 note: required by a bound in `insert::<impl QueryBuilder<'a, Schema, InsertInitial, Table>>::select`
   --> sqlite/src/builder/insert.rs
    |

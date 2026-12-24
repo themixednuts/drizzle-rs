@@ -2,6 +2,7 @@ use crate::common::enum_utils::{
     has_explicit_discriminants, has_integer_repr, resolve_discriminants, validate_marker_attribute,
 };
 use crate::paths::{core as core_paths, sqlite as sqlite_paths};
+use crate::sqlite::rows::driver_rows;
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Attribute, DataEnum, Ident};
@@ -15,11 +16,7 @@ pub fn generate_enum_impl(
     let drizzle_error = core_paths::drizzle_error();
     let schema_item_tables = core_paths::schema_item_tables();
     let type_set_nil = core_paths::type_set_nil();
-    // Only the driver-specific impls below use these two.
-    #[allow(unused_variables)]
-    let row_column_list = core_paths::row_column_list();
-    #[allow(unused_variables)]
-    let type_set_cons = core_paths::type_set_cons();
+    let drizzle_row = sqlite_paths::drizzle_row();
     let impl_try_from_int = core_paths::impl_try_from_int();
     let value_type_for_dialect = core_paths::value_type_for_dialect();
     let sqlite_dialect = core_paths::sqlite_dialect();
@@ -383,65 +380,10 @@ pub fn generate_enum_impl(
     #[cfg(not(feature = "libsql"))]
     let libsql_impls = quote! {};
 
-    #[cfg(feature = "rusqlite")]
-    let row_column_list_rusqlite = quote! {
-        impl<'__drizzle_r> #row_column_list<drizzle::sqlite::rusqlite::Row<'__drizzle_r>> for #name {
-            type Columns = #type_set_cons<#name, #type_set_nil>;
-        }
-
-        impl<'__drizzle_r> drizzle::core::FromDrizzleRow<drizzle::sqlite::rusqlite::Row<'__drizzle_r>> for #name {
-            const COLUMN_COUNT: usize = 1;
-
-            fn from_row_at(
-                row: &drizzle::sqlite::rusqlite::Row<'__drizzle_r>,
-                offset: usize,
-            ) -> ::std::result::Result<Self, #drizzle_error> {
-                <drizzle::sqlite::rusqlite::Row<'__drizzle_r> as drizzle::sqlite::traits::DrizzleRowByIndex>::get_column(row, offset)
-            }
-        }
-    };
-    #[cfg(not(feature = "rusqlite"))]
-    let row_column_list_rusqlite = quote! {};
-
-    #[cfg(feature = "libsql")]
-    let row_column_list_libsql = quote! {
-        impl #row_column_list<drizzle::sqlite::libsql::Row> for #name {
-            type Columns = #type_set_cons<#name, #type_set_nil>;
-        }
-
-        impl drizzle::core::FromDrizzleRow<drizzle::sqlite::libsql::Row> for #name {
-            const COLUMN_COUNT: usize = 1;
-
-            fn from_row_at(
-                row: &drizzle::sqlite::libsql::Row,
-                offset: usize,
-            ) -> ::std::result::Result<Self, #drizzle_error> {
-                <drizzle::sqlite::libsql::Row as drizzle::sqlite::traits::DrizzleRowByIndex>::get_column(row, offset)
-            }
-        }
-    };
-    #[cfg(not(feature = "libsql"))]
-    let row_column_list_libsql = quote! {};
-
-    #[cfg(feature = "turso")]
-    let row_column_list_turso = quote! {
-        impl #row_column_list<drizzle::sqlite::turso::Row> for #name {
-            type Columns = #type_set_cons<#name, #type_set_nil>;
-        }
-
-        impl drizzle::core::FromDrizzleRow<drizzle::sqlite::turso::Row> for #name {
-            const COLUMN_COUNT: usize = 1;
-
-            fn from_row_at(
-                row: &drizzle::sqlite::turso::Row,
-                offset: usize,
-            ) -> ::std::result::Result<Self, #drizzle_error> {
-                <drizzle::sqlite::turso::Row as drizzle::sqlite::traits::DrizzleRowByIndex>::get_column(row, offset)
-            }
-        }
-    };
-    #[cfg(not(feature = "turso"))]
-    let row_column_list_turso = quote! {};
+    let decode = quote!(<_ as #drizzle_row>::get_column(row, offset));
+    let row_impls = driver_rows()
+        .into_iter()
+        .map(|driver| driver.row.decode_impls(name, &[name], &decode));
 
     let drizzle_sqlite_column = sqlite_paths::drizzle_sqlite_column();
 
@@ -542,9 +484,7 @@ pub fn generate_enum_impl(
         #rusqlite_impls
         #turso_impls
         #libsql_impls
-        #row_column_list_rusqlite
-        #row_column_list_libsql
-        #row_column_list_turso
+        #(#row_impls)*
 
         // DrizzleSQLiteColumn supplies schema metadata plus read/write conversion.
         // FromSQLiteValue is provided by the blanket DrizzleSQLiteColumn impl.

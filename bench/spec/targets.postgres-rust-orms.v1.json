@@ -14,11 +14,11 @@
     },
     "orm": {
       "name": "sqlx",
-      "ver": "0.9.0"
+      "ver": "0.9.1"
     },
     "driver": {
       "name": "sqlx-postgres",
-      "ver": "0.9.0",
+      "ver": "0.9.1",
       "transport": "postgres"
     },
     "proc": {
@@ -58,7 +58,8 @@
     },
     "load": {
       "cmd": ["$BENCH_RUNNER_BIN", "load"]
-    }
+    },
+    "sql_variant": "hand-written SQL through sqlx::query_as with typed rows"
   },
   {
     "version": "v1",
@@ -75,11 +76,11 @@
     },
     "orm": {
       "name": "diesel",
-      "ver": "2.3.11"
+      "ver": "2.4.1"
     },
     "driver": {
       "name": "libpq",
-      "ver": "18.3",
+      "ver": "19.0",
       "transport": "postgres"
     },
     "proc": {
@@ -94,7 +95,7 @@
     "db": {
       "profile": "postgres",
       "hash": "sha256:7bd4286ec47f86445e5ef9f6cc6357a27974cb8313766444fa5cbeff8eb83d43",
-      "prepared": false
+      "prepared": true
     },
     "wire": {
       "format": "binary"
@@ -120,7 +121,7 @@
     "load": {
       "cmd": ["$BENCH_RUNNER_BIN", "load"]
     },
-    "sql_variant": "diesel::sql_query raw SQL (not the typed DSL); sql_query statements are never cached"
+    "sql_variant": "Diesel typed query builder on an r2d2 pool, run on tokio's blocking threads; statements stay in Diesel's per-connection prepared-statement cache"
   },
   {
     "version": "v1",
@@ -137,11 +138,11 @@
     },
     "orm": {
       "name": "sea-orm",
-      "ver": "2.0.0"
+      "ver": "2.0.4"
     },
     "driver": {
       "name": "sqlx-postgres",
-      "ver": "0.9.0",
+      "ver": "0.9.1",
       "transport": "postgres"
     },
     "proc": {
@@ -181,7 +182,8 @@
     },
     "load": {
       "cmd": ["$BENCH_RUNNER_BIN", "load"]
-    }
+    },
+    "sql_variant": "SeaORM entities and select builder. POOL CAVEAT: SeaORM cannot hold a connection outside a transaction, so the two-query order routes check one out twice"
   },
   {
     "version": "v1",
@@ -198,11 +200,11 @@
     },
     "orm": {
       "name": "toasty",
-      "ver": "0.9.0"
+      "ver": "0.12.0"
     },
     "driver": {
       "name": "tokio-postgres",
-      "ver": "0.7.18",
+      "ver": "0.7.19",
       "transport": "postgres"
     },
     "proc": {
@@ -243,6 +245,6 @@
     "load": {
       "cmd": ["$BENCH_RUNNER_BIN", "load"]
     },
-    "sql_variant": "toasty 0.9 exposes no user-reachable JOIN and no GROUP BY/SUM: related rows (recipient, supplier, detail product names) are extra round trips and /orders-with-details is an order page plus an order_id-range detail fetch aggregated in Rust"
+    "sql_variant": "relations load through Toasty's include(): one query per relation, inside a transaction Toasty opens so they read one snapshot. Toasty has no GROUP BY or SUM, so /orders-with-details is the order page plus the detail rows of its id range, summed in Rust"
   }
 ]

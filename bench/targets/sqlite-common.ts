@@ -40,7 +40,7 @@ export function tempDbPath(): string {
 ///
 /// The rows must be byte-identical to the built-in SQLite targets, so they come
 /// from the same place: `bench-runner seed-sqlite` runs the very same
-/// drizzle-seed configuration (`bench/runner/src/load/sqlite.rs`) against this
+/// drizzle-seed configuration (`bench/runner/src/load/sqlite/mod.rs`) against this
 /// file, including the WAL journal mode and the post-seed `ANALYZE`.
 export async function seedSqlite(dbPath: string): Promise<void> {
   const cmd = runnerCommand(["seed-sqlite", "--db", dbPath, "--seed", benchSeed()]);
@@ -52,7 +52,7 @@ export async function seedSqlite(dbPath: string): Promise<void> {
 }
 
 /// Pragmas every read-only benchmark connection runs, matching the pooled
-/// rusqlite connections in `bench/runner/src/load/sqlite.rs::open_sqlite_db`.
+/// rusqlite connections in `bench/runner/src/load/sqlite/rusqlite_driver.rs::open_sqlite_db`.
 ///
 /// The cache and mmap settings are the tuning the two SQLite families declare:
 /// SQLite defaults to a 2 MiB page cache and no memory map, and this dataset fits

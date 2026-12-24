@@ -346,3 +346,39 @@ pub fn model_std_impls(ident: &Ident, fields: &[(&Ident, TokenStream)]) -> Token
         }
     }
 }
+
+/// Names the markers an attribute was written with (`#[column(PRIMARY)]`) in a
+/// hidden const, so an editor can resolve them and show their documentation.
+/// The const is `_{prefix}ATTR_MARKERS_{item}`.
+pub fn attr_markers(
+    prefix: &str,
+    item: &impl quote::IdentFragment,
+    markers: &[syn::ExprPath],
+) -> TokenStream {
+    if markers.is_empty() {
+        return TokenStream::new();
+    }
+    let name = quote::format_ident!("_{}ATTR_MARKERS_{}", prefix, item);
+    quote! {
+        #[doc(hidden)]
+        #[allow(dead_code, non_upper_case_globals)]
+        const #name: () = {
+            #( let _ = #markers; )*
+        };
+    }
+}
+
+/// The body of a JSON payload column's `default_fn()`. The function in
+/// `DEFAULT_FN` returns the declared type, the payload or an `Option` of it;
+/// the column's value is `Json(payload)`.
+pub fn json_default_fn(default_fn: &impl ToTokens, nullable: bool) -> TokenStream {
+    if nullable {
+        quote! {
+            ::core::option::Option::Some(|| {
+                ::core::option::Option::map((#default_fn)(), drizzle::core::Json)
+            })
+        }
+    } else {
+        quote!(::core::option::Option::Some(|| drizzle::core::Json((#default_fn)())))
+    }
+}

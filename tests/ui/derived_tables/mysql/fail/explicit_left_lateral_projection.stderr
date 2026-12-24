@@ -19,7 +19,7 @@ help: `Cons<Head, Tail>` implements trait `ScopeContains<Key, Witness>`
    | | where
    | |     Tail: ScopeContains<AliasKey<Tag>, Witness>,
    | |________________________________________________^ `ScopeContains<AliasKey<Tag>, ScopeThere<Witness>>`
-   = note: required for `Src<AliasKey<DerivedPosts>>` to implement `SourcesIn<Cons<Users, Nil>, _>`
+   = note: required for `Src<AliasKey<DerivedPosts>, DerivedField<DerivedPosts, UserId>>` to implement `SourcesIn<Cons<Users, Nil>, _>`
    = note: required for `Cons<DerivedField<DerivedPosts, UserId>, Nil>` to implement `drizzle::core::ProjectionIn<Cons<Users, Nil>, (_, ())>`
    = note: 1 redundant requirement hidden
    = note: required for `Cons<users::Id, Cons<DerivedField<DerivedPosts, UserId>, Nil>>` to implement `drizzle::core::ProjectionIn<Cons<Users, Nil>, (ScopeFound, (_, ()))>`

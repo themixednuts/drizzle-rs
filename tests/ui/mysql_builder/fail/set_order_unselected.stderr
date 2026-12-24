@@ -16,9 +16,9 @@ help: `Cons<Head, Tail>` implements trait `ListContains<T, Witness>`
    | |     Tail: ListContains<T, Witness>
    | |__________________________________^ `ListContains<T, ScopeThere<Witness>>`
    = note: required for `Cons<Name, Nil>` to implement `ListContains<Id, ScopeThere<_>>`
-   = note: required for `Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), ((), At<Cons<Users, Nil>, (Src<Users>, ())>))>` to implement `helpers::set_order_private::ProjectionAllows<'_, Id, Users, ScopeThere<_>>`
-   = note: required for `Cons<Id, Nil>` to implement `helpers::set_order_private::ProjectionListAllowed<'_, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), ((), At<Cons<Users, Nil>, (Src<Users>, ())>))>, Users, (ScopeThere<_>, ())>`
-   = note: required for `Id` to implement `drizzle::mysql::helpers::SetOrderBy<'_, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), ((), At<Cons<Users, Nil>, (Src<Users>, ())>))>, Users, (ScopeThere<_>, ())>`
+   = note: required for `Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), ((), At<Cons<Users, Nil>, (Src<Users, Name>, ())>))>` to implement `helpers::set_order_private::ProjectionAllows<'_, Id, Users, ScopeThere<_>>`
+   = note: required for `Cons<Id, Nil>` to implement `helpers::set_order_private::ProjectionListAllowed<'_, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), ((), At<Cons<Users, Nil>, (Src<Users, Name>, ())>))>, Users, (ScopeThere<_>, ())>`
+   = note: required for `Id` to implement `drizzle::mysql::helpers::SetOrderBy<'_, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), ((), At<Cons<Users, Nil>, (Src<Users, Name>, ())>))>, Users, (ScopeThere<_>, ())>`
 note: required by a bound in `select::<impl QueryBuilder<'a, S, SelectSetOpSet, T, M, R, G>>::order_by`
   --> mysql/src/builder/select.rs
    |

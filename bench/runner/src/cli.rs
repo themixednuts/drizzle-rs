@@ -14,8 +14,6 @@ pub struct Cli {
 pub enum Cmd {
     /// Execute a full benchmark run and write the artifact set.
     Run(Run),
-    /// Record host telemetry while an arbitrary command runs.
-    Capture(Capture),
     /// Serve one built-in target until killed (used as a target `server.cmd`).
     Serve(Serve),
     /// Drive load against one target for a single trial.
@@ -25,7 +23,9 @@ pub enum Cmd {
     /// Seed the PostgreSQL database an external target will use.
     SeedPostgres(SeedPostgres),
     /// Seed the SQLite database file an external target will use.
-    SeedSqlite(SeedSqlite),
+    SeedSqlite(SeedFile),
+    /// Seed the turso database file an external target will use.
+    SeedTurso(SeedFile),
     /// Validate a completed run (and optionally its inputs) against the schemas.
     Validate(Validate),
     /// Append a completed run to the run index.
@@ -93,26 +93,6 @@ pub struct Run {
 pub const DEFAULT_EXEC_TIMEOUT_S: u64 = 1800;
 
 #[derive(Debug, Clone, Args)]
-#[command(trailing_var_arg = true)]
-pub struct Capture {
-    /// Directory to write `host.json`, `samples.jsonl`, and `summary.json` into.
-    #[arg(long)]
-    pub out: PathBuf,
-
-    /// Sampling interval in milliseconds.
-    #[arg(long, default_value_t = 1000)]
-    pub ms: u64,
-
-    /// Label recorded in `host.json`.
-    #[arg(long)]
-    pub label: Option<String>,
-
-    /// Command to run, after `--`.
-    #[arg(required = true, num_args = 1..)]
-    pub cmd: Vec<String>,
-}
-
-#[derive(Debug, Clone, Args)]
 pub struct Load {
     /// Timeseries output path. Falls back to `BENCH_TIMESERIES_OUT`.
     #[arg(long)]
@@ -174,7 +154,7 @@ pub struct SeedPostgres {
 }
 
 #[derive(Debug, Clone, Args)]
-pub struct SeedSqlite {
+pub struct SeedFile {
     /// Database file to create and seed. Parent directories must exist.
     #[arg(long)]
     pub db: PathBuf,

@@ -12,7 +12,7 @@ macro_rules! postgres_builder_constructors {
             query: T,
         ) -> DrizzleBuilder<'a, Schema, SelectBuilder<'b, Schema, SelectInitial, (), T::Marker>, SelectInitial>
         where
-            T: ToSQL<'b, PostgresValue<'b>> + drizzle_core::IntoSelectTarget,
+            T: drizzle_core::ToSQL<'b, PostgresValue<'b>> + drizzle_core::IntoSelectTarget,
         {
             let builder = QueryBuilder::new::<Schema>().select(query);
             DrizzleBuilder {
@@ -28,7 +28,7 @@ macro_rules! postgres_builder_constructors {
             query: T,
         ) -> DrizzleBuilder<'a, Schema, SelectBuilder<'b, Schema, SelectInitial, (), T::Marker>, SelectInitial>
         where
-            T: ToSQL<'b, PostgresValue<'b>> + drizzle_core::IntoSelectTarget,
+            T: drizzle_core::ToSQL<'b, PostgresValue<'b>> + drizzle_core::IntoSelectTarget,
         {
             let builder = QueryBuilder::new::<Schema>().select_distinct(query);
             DrizzleBuilder {
@@ -47,8 +47,8 @@ macro_rules! postgres_builder_constructors {
             columns: Columns,
         ) -> DrizzleBuilder<'a, Schema, SelectBuilder<'b, Schema, SelectInitial, (), Columns::Marker>, SelectInitial>
         where
-            On: ToSQL<'b, PostgresValue<'b>>,
-            Columns: ToSQL<'b, PostgresValue<'b>> + drizzle_core::IntoSelectTarget,
+            On: drizzle_core::ToSQL<'b, PostgresValue<'b>>,
+            Columns: drizzle_core::ToSQL<'b, PostgresValue<'b>> + drizzle_core::IntoSelectTarget,
         {
             let builder = QueryBuilder::new::<Schema>().select_distinct_on(on, columns);
             DrizzleBuilder {
@@ -71,7 +71,7 @@ macro_rules! postgres_builder_constructors {
             source: Source,
         ) -> DrizzleBuilder<'a, Schema, crate::builder::postgres::CountSelect<'b, Schema, Source>, drizzle_postgres::builder::SelectFromSet>
         where
-            Source: ToSQL<'b, PostgresValue<'b>> + drizzle_core::ScopeEntry,
+            Source: drizzle_core::ToSQL<'b, PostgresValue<'b>> + drizzle_core::ScopeEntry,
             crate::builder::CountMarker<'b, PostgresValue<'b>>: drizzle_core::ResolveRow<Source>,
         {
             let builder = QueryBuilder::new::<Schema>()
@@ -182,8 +182,21 @@ pub mod aws_data_api;
 ))]
 pub mod bulk;
 pub mod common;
+#[cfg(any(
+    feature = "postgres-sync",
+    feature = "tokio-postgres",
+    feature = "hyperdrive"
+))]
+mod migration;
 pub mod prepared_common;
 pub mod rows;
+#[cfg(any(
+    feature = "postgres-sync",
+    feature = "tokio-postgres",
+    feature = "hyperdrive",
+    feature = "aws-data-api"
+))]
+pub(crate) mod run;
 
 /// The `SELECT COUNT(*) FROM source` query that `count(source)` starts.
 pub(crate) type CountSelect<'q, Schema, Source> = drizzle_postgres::builder::select::SelectBuilder<

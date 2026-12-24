@@ -12,7 +12,7 @@ use drizzle_core::{FromDrizzleRow, SQL, SQLParam, ToSQL, Token};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use super::{MySQLInsertValue, MySQLUpdateValue, MySQLValue, OwnedMySQLValue, ValueWrapper};
+use super::{MySQLInsertValue, MySQLUpdateValue, MySQLValue, ValueWrapper};
 use crate::driver::{MySQLRow, MySQLRowAccess};
 use crate::prelude::*;
 use crate::traits::DrizzleMySQLColumn;
@@ -47,8 +47,8 @@ impl<T: Serialize + DeserializeOwned> DrizzleMySQLColumn for Json<T> {
         json_bytes(self)
     }
 
-    fn encode_owned(self) -> OwnedMySQLValue {
-        OwnedMySQLValue::Bytes(self.encode_json_bytes())
+    fn encode_owned(self) -> MySQLValue<'static> {
+        MySQLValue::from(self.encode_json_bytes())
     }
 }
 

@@ -170,10 +170,12 @@ bit-vec = { workspace = true }
 [[bench]]
 name = "sqlite"
 harness = false
+required-features = ["sqlite"]
 
 [[bench]]
 name = "postgres"
 harness = false
+required-features = ["postgres"]
 
 [features]
 default = ["std"]
@@ -198,6 +200,7 @@ alloc = [
 ]
 
 rusqlite = [
+  "std",
   "sqlite",
   "drizzle-seed/sqlite",
   "dep:rusqlite",
@@ -206,6 +209,7 @@ rusqlite = [
   "drizzle-core/rusqlite",
 ]
 turso = [
+  "std",
   "sqlite",
   "drizzle-seed/sqlite",
   "dep:turso",
@@ -215,6 +219,7 @@ turso = [
   "drizzle-sqlite?/turso",
 ]
 libsql = [
+  "std",
   "sqlite",
   "drizzle-seed/sqlite",
   "dep:libsql",
@@ -237,11 +242,12 @@ d1 = [
   "dep:uuid",
   "uuid/js",
   "drizzle-sqlite?/d1",
+  "drizzle-macros/d1",
 ]
 # Cloudflare Durable Objects SQL storage (sync, WASM-only) — enable when
 # targeting wasm32-unknown-unknown inside a Durable Object. Wraps
 # `worker::SqlStorage` obtained from `state.storage().sql()`. Unlike D1, this
-# driver supports transactions (via BEGIN/COMMIT SQL) and savepoints.
+# driver supports transactions (via `transactionSync`) and savepoints.
 durable = [
   "std",
   "sqlite",
@@ -252,6 +258,7 @@ durable = [
   "dep:uuid",
   "uuid/js",
   "drizzle-sqlite?/durable",
+  "drizzle-macros/durable",
 ]
 serde = [
   "dep:serde_json",
@@ -364,18 +371,22 @@ mysql-async = [
 
 # PostgreSQL driver feature flags
 postgres-sync = [
+  "std",
   "postgres",
   "dep:postgres",
+  "drizzle-migrations?/tokio-postgres",
   "drizzle-postgres?/postgres-sync",
   "drizzle-macros/postgres-sync",
 ]
 tokio-postgres = [
+  "std",
   "postgres",
   "dep:tokio-postgres",
   # Native dialing: `Config::connect` over TCP/UDS. Not part of the workspace
   # dep's own feature list so wasm builds can opt out — see `hyperdrive`.
   "tokio-postgres/runtime",
   "dep:tokio",
+  "drizzle-migrations?/tokio-postgres",
   "drizzle-postgres?/tokio-postgres",
   "drizzle-macros/tokio-postgres",
 ]
@@ -401,6 +412,7 @@ hyperdrive = [
   "dep:worker",
   "dep:uuid",
   "uuid/js",
+  "drizzle-migrations?/tokio-postgres",
   "drizzle-postgres?/tokio-postgres",
   "drizzle-macros/tokio-postgres",
 ]
@@ -409,6 +421,7 @@ hyperdrive = [
 # pre-decodes values into `Field` variants, so row decoding goes through
 # `AwsDataApiRow` in drizzle-postgres with its own `FromDrizzleRow` impls.
 aws-data-api = [
+  "std",
   "postgres",
   "dep:aws-sdk-rdsdata",
   "dep:aws-config",

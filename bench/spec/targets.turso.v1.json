@@ -14,11 +14,11 @@
     },
     "orm": {
       "name": "drizzle-rs",
-      "ver": "0.1.15"
+      "ver": "workspace"
     },
     "driver": {
       "name": "turso",
-      "ver": "0.7.2"
+      "ver": "0.8.3"
     },
     "proc": {
       "mode": "single",
@@ -88,7 +88,7 @@
     },
     "driver": {
       "name": "turso",
-      "ver": "0.7.2"
+      "ver": "0.8.3"
     },
     "proc": {
       "mode": "single",
@@ -158,7 +158,7 @@
     },
     "driver": {
       "name": "turso",
-      "ver": "0.7.2"
+      "ver": "0.8.3"
     },
     "proc": {
       "mode": "single",
@@ -224,11 +224,11 @@
     },
     "orm": {
       "name": "toasty",
-      "ver": "0.9.0"
+      "ver": "0.12.0"
     },
     "driver": {
       "name": "turso",
-      "ver": "0.7.2",
+      "ver": "0.8.3",
       "transport": "embedded"
     },
     "proc": {
@@ -284,6 +284,6 @@
         "load"
       ]
     },
-    "sql_variant": "toasty 0.9 exposes no user-reachable JOIN and no GROUP BY/SUM: related rows (recipient, supplier, detail product names) are extra round trips and /orders-with-details is an order page plus an order_id-range detail fetch aggregated in Rust; ILIKE is PostgreSQL-only in toasty so the search routes use SQLite LIKE, matching the built-in Turso targets"
+    "sql_variant": "relations load through Toasty's include(): one query per relation, inside a transaction Toasty opens so they read one snapshot. Toasty has no GROUP BY or SUM, so /orders-with-details is the order page plus the detail rows of its id range, summed in Rust. Search uses LIKE, as on the built-in Turso targets"
   }
 ]

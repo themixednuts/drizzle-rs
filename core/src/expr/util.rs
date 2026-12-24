@@ -66,6 +66,7 @@ impl<E: super::HasAggStatus> super::HasAggStatus for AliasedExpr<E> {
 
 impl<E: crate::row::ExprValueType> crate::row::ExprValueType for AliasedExpr<E> {
     type ValueType = E::ValueType;
+    type OrNull = E::OrNull;
 }
 
 impl<E> crate::row::IntoSelectTarget for AliasedExpr<E>
@@ -218,6 +219,7 @@ where
     E: crate::row::ExprValueType,
 {
     type ValueType = E::ValueType;
+    type OrNull = E::OrNull;
 }
 
 impl<E, Name> crate::row::IntoSelectTarget for NamedExpr<E, Name>

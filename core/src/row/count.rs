@@ -6,10 +6,10 @@
 //! ...) with no GROUP BY, HAVING, ORDER BY, LIMIT, OFFSET or set operation,
 //! which returns one row even when no row matches its WHERE.
 
-use super::{PkGroup, Scoped, SelectAs, SelectCols, SelectExpr, SelectStar};
+use super::{GroupedBy, Scoped, SelectAs, SelectCols, SelectExpr, SelectStar};
+use crate::ExecutableState;
 use crate::error::DrizzleError;
 use crate::expr::{AllAgg, AllScalar, HasAggStatus, MixedAgg};
-use crate::{Cons, ExecutableState};
 
 mod sealed {
     pub trait Sealed {}
@@ -120,11 +120,7 @@ impl GroupingRows for () {
     type Rows<R: RowCount> = R;
 }
 
-impl<Head, Tail> GroupingRows for Cons<Head, Tail> {
-    type Rows<R: RowCount> = ZeroOrMore;
-}
-
-impl<Table> GroupingRows for PkGroup<Table> {
+impl<Tables, Columns, Exprs> GroupingRows for GroupedBy<Tables, Columns, Exprs> {
     type Rows<R: RowCount> = ZeroOrMore;
 }
 

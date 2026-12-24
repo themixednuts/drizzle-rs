@@ -66,7 +66,7 @@
 			rows: [
 				[
 					'peak throughput',
-					'the saturation suite\'s capacity figure: the fastest concurrency step that held the latency objective and stayed inside the error limit, ties going to the lower concurrency. Always printed with the objective beside it ("at p99 < 50 ms") and never without it',
+					'the saturation suite\'s capacity figure: the fastest concurrency step that held the latency objective and stayed inside the error limit, ties going to the lower concurrency. Always printed with the objective beside it ("at p99 < 25 ms") and never without it',
 				],
 				[
 					'throughput at fixed load',
@@ -78,7 +78,7 @@
 				],
 				[
 					'latency at load',
-					'p95 read at the highest rung of the ramp where the target still served the load it was offered. This is the figure that measures the target',
+					'p95 read at the second rung of the ramp, the same offered load for every target. Each run records whether the target still kept up there. This is the figure that measures the target',
 				],
 				[
 					'whole-ramp latency',
@@ -156,7 +156,7 @@
 				['lower is better', 'latency, cpu, memory, and error rate'],
 				[
 					'direction',
-					'an up arrow means the drizzle target is ahead on the leaderboards, and improved against the previous set on trends; a down arrow is the opposite in both. Colour repeats what the arrow and the sign already say',
+					'the arrow and sign belong to the row they are printed on: up means that row is better than the drizzle baseline on compare, or better than the previous run on trends; down is the opposite. Colour repeats what the arrow and the sign already say',
 				],
 				[
 					'box plot',
@@ -164,7 +164,7 @@
 				],
 				[
 					'saturation outcome',
-					'one of four states, never a substituted number: a measured peak; "at least N req/s · knee not reached" for a ramp that ended before the target did; "never met the p99 target" when even the smallest step breached the objective; and "not measured" for runs that did not run the suite',
+					'one of four states, never a substituted number: a measured peak; "at least N req/s · knee not reached" for a ramp that ended before the target did; "never met the p99 target" when no step held the objective inside the error limit; and "not measured" for runs that did not run the suite',
 				],
 				[
 					'disqualified step',
@@ -172,7 +172,7 @@
 				],
 				[
 					'rank',
-					'position in the one table, across every database. There is no rank column, because the table is sorted and a reader can see where a row sits; the number is in the accessible name for readers who cannot. Under the peak-throughput order a row whose peak was never measured sorts below every row that has one, because position on a ranked table reads as a claim',
+					'position in the one table, across every database. There is no rank column, because the table is sorted and a reader can see where a row sits; the number is in the accessible name for readers who cannot. Under the peak-throughput order a lower bound is placed on its floor, and a row with no capacity figure sorts last and takes no rank, because position on a ranked table reads as a claim',
 				],
 				[
 					'caveat',
@@ -323,16 +323,14 @@
 				</dd>
 			</div>
 			<div>
-				<dt class="text-foreground font-semibold">Latency, read where the target kept up.</dt>
+				<dt class="text-foreground font-semibold">Latency, read at one fixed load.</dt>
 				<dd>
 					A closed ramp cannot offer more than a target can serve, so past its ceiling every extra
 					virtual user becomes queue depth and the reported latency measures the ramp rather than
-					the library. So latency is read at the highest rung the target still served in full —
-					where its throughput still rose in step with the load offered to it. Every rung publishes
-					what it was offered, what it served, and the ratio between them, so the reading can be
-					checked against its own working. The cut between keeping up and falling behind is drawn
-					from the recorded runs rather than chosen, and it is narrow: a target within about a
-					percent of it can read at a different rung between runs.
+					the library. So latency is read at the ramp's second rung, a low load that is the same for
+					every target. Every rung publishes what it was offered, what it served, and the ratio
+					between them, so a reader can check that the target kept up there and see where it stopped
+					keeping up.
 				</dd>
 			</div>
 			<div>
@@ -363,25 +361,24 @@
 				<div>
 					<dt class="text-foreground font-medium">A peak, at a stated objective</dt>
 					<dd class="mt-1">
-						Throughput climbed to a maximum and then fell away from it, so the ramp found the
-						ceiling from both sides. It prints with its objective and the concurrency that reached
-						it. This is the only outcome that earns a rank.
+						The ramp went past the target's ceiling: either throughput climbed to a maximum and then
+						fell away, or a later step broke the objective or the error limit. The figure is the
+						fastest step that qualified, printed with its objective and concurrency.
 					</dd>
 				</div>
 				<div>
 					<dt class="text-foreground font-medium">"at least N req/s · knee not reached"</dt>
 					<dd class="mt-1">
-						Throughput was still flat or climbing when the ramp ended, so the best step is a floor
-						rather than a ceiling. Shown faint, with "at least", ranked below every measured peak. A
-						maximum sitting on the ramp's first step counts here too, because nothing below it was
-						tried.
+						The last step still qualified and throughput was flat or climbing, so the best step is a
+						floor rather than a ceiling. Shown faint, with "at least", and ranked on that floor. A
+						maximum on the ramp's first step counts here too, because nothing below it was tried.
 					</dd>
 				</div>
 				<div>
 					<dt class="text-foreground font-medium">"never met the p99 target"</dt>
 					<dd class="mt-1">
-						Even the smallest step breached the objective. The curve is still drawn, because how far
-						over it landed is the useful part.
+						No step held the objective inside the error limit. The curve is still drawn, because how
+						far over it landed is the useful part.
 					</dd>
 				</div>
 				<div>
@@ -455,8 +452,8 @@
 				<dd>
 					<code class="text-meta font-mono">peak core</code> is the busiest single core; a high
 					value means the run was CPU-bound on one.
-					<code class="text-meta font-mono">mean-core peak</code>, where present, is the figure the
-					publish gate is written against.
+					<code class="text-meta font-mono">mean-core peak</code>, where present, is the highest
+					single sample averaged over all cores.
 				</dd>
 			</div>
 		</dl>

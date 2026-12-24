@@ -191,10 +191,11 @@ fn generate_untagged(ctx: &MacroContext) -> syn::Result<TokenStream> {
             #column_comparison_operand_impls
             impl #expr_value_type for #aliased_field_type {
                 type ValueType = <#original_field_type as #expr_value_type>::ValueType;
+                type OrNull = <#original_field_type as #expr_value_type>::OrNull;
             }
             // Columns of an aliased source read that alias.
             impl drizzle::core::expr::ExprSources for #aliased_field_type {
-                type Sources = drizzle::core::Src<drizzle::core::AliasKey<__DrizzleAliasTag>>;
+                type Sources = drizzle::core::Src<drizzle::core::AliasKey<__DrizzleAliasTag>, Self>;
             }
             impl #into_select_target for #aliased_field_type {
                 type Marker = #select_cols<(#aliased_field_type,)>;
@@ -206,7 +207,10 @@ fn generate_untagged(ctx: &MacroContext) -> syn::Result<TokenStream> {
                 type Identity = #aliased_field_type;
             }
             impl<'a> drizzle::core::IntoGroupBy<'a, #sqlite_value<'a>> for #aliased_field_type {
-                type Columns = drizzle::core::Cons<#aliased_field_type, drizzle::core::Nil>;
+                type Grouped = drizzle::core::GroupedBy<
+                    drizzle::core::Nil,
+                    drizzle::core::Cons<#aliased_field_type, drizzle::core::Nil>,
+                >;
             }
         })
     }).collect::<syn::Result<_>>()?;

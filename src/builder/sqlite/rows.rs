@@ -1,6 +1,6 @@
 use drizzle_core::error::Result;
 
-/// Rows returned by `.rows()` on the rusqlite driver.
+/// Rows returned by `.rows()` on the rusqlite, D1 and Durable Objects drivers.
 ///
 /// Every row was fetched and decoded before the query returned, so iterating
 /// never touches the database and every `Result<R>` item is `Ok`.

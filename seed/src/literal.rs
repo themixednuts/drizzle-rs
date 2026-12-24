@@ -45,9 +45,9 @@ fn finite(value: f64) -> Option<String> {
 
 #[cfg(feature = "sqlite")]
 pub(crate) fn sqlite(
-    value: &drizzle_sqlite::values::OwnedSQLiteValue,
+    value: &drizzle_sqlite::values::SQLiteValue<'_>,
 ) -> Result<String, LiteralError> {
-    use drizzle_sqlite::values::OwnedSQLiteValue as V;
+    use drizzle_sqlite::values::SQLiteValue as V;
     Ok(match value {
         V::Null => "NULL".to_owned(),
         V::Integer(value) => value.to_string(),
@@ -71,9 +71,9 @@ pub(crate) fn sqlite(
 
 #[cfg(feature = "postgres")]
 pub(crate) fn postgres(
-    value: &drizzle_postgres::values::OwnedPostgresValue,
+    value: &drizzle_postgres::values::PostgresValue<'_>,
 ) -> Result<String, LiteralError> {
-    use drizzle_postgres::values::OwnedPostgresValue as V;
+    use drizzle_postgres::values::PostgresValue as V;
     Ok(match value {
         V::Null => "NULL".to_owned(),
         V::Smallint(value) => value.to_string(),
@@ -133,10 +133,8 @@ fn float_postgres(value: f64, sql_type: &str) -> String {
 }
 
 #[cfg(feature = "mysql")]
-pub(crate) fn mysql(
-    value: &drizzle_mysql::values::OwnedMySQLValue,
-) -> Result<String, LiteralError> {
-    use drizzle_mysql::values::OwnedMySQLValue as V;
+pub(crate) fn mysql(value: &drizzle_mysql::values::MySQLValue<'_>) -> Result<String, LiteralError> {
+    use drizzle_mysql::values::MySQLValue as V;
     Ok(match value {
         V::Null => "NULL".to_owned(),
         V::Int(value) => value.to_string(),
@@ -207,7 +205,7 @@ mod tests {
     #[cfg(feature = "sqlite")]
     #[test]
     fn sqlite_literals() {
-        use drizzle_sqlite::values::OwnedSQLiteValue as V;
+        use drizzle_sqlite::values::SQLiteValue as V;
         assert_eq!(sqlite(&V::Text("it's".into())).unwrap(), "'it''s'");
         assert_eq!(sqlite(&V::Text("a\\b".into())).unwrap(), "'a\\b'");
         assert_eq!(
@@ -222,12 +220,12 @@ mod tests {
     #[cfg(feature = "postgres")]
     #[test]
     fn postgres_literals() {
-        use drizzle_postgres::values::OwnedPostgresValue as V;
+        use drizzle_postgres::values::PostgresValue as V;
         assert_eq!(postgres(&V::Text("it's".into())).unwrap(), "'it''s'");
         assert_eq!(postgres(&V::Text("a\\b'".into())).unwrap(), "E'a\\\\b'''");
         assert!(postgres(&V::Text("a\0".into())).is_err());
         assert_eq!(
-            postgres(&V::Bytea(vec![1, 171])).unwrap(),
+            postgres(&V::Bytea(vec![1, 171].into())).unwrap(),
             "decode('01ab', 'hex')"
         );
         assert_eq!(
@@ -240,16 +238,13 @@ mod tests {
     #[cfg(feature = "mysql")]
     #[test]
     fn mysql_literals() {
-        use drizzle_mysql::values::OwnedMySQLValue as V;
+        use drizzle_mysql::values::MySQLValue as V;
+        assert_eq!(mysql(&V::Bytes(b"it's".into())).unwrap(), "_utf8mb4'it''s'");
         assert_eq!(
-            mysql(&V::Bytes(b"it's".to_vec())).unwrap(),
-            "_utf8mb4'it''s'"
-        );
-        assert_eq!(
-            mysql(&V::Bytes(b"a\\b".to_vec())).unwrap(),
+            mysql(&V::Bytes(b"a\\b".into())).unwrap(),
             "_utf8mb4 X'615c62'"
         );
-        assert_eq!(mysql(&V::Bytes(vec![0xff, 0])).unwrap(), "X'ff00'");
+        assert_eq!(mysql(&V::Bytes(vec![0xff, 0].into())).unwrap(), "X'ff00'");
         assert!(mysql(&V::Double(f64::NAN)).is_err());
         let date = V::Date {
             year: 2024,
