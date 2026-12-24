@@ -41,7 +41,7 @@ pub fn row_id<'a>() -> SQLExpr<'a, SQLiteValue<'a>, Integer, NonNull, Scalar, ()
 /// # use drizzle_core::SQL;
 /// # use drizzle_sqlite::values::SQLiteValue;
 /// let expr = json(SQL::<SQLiteValue>::raw("metadata"));
-/// assert_eq!(expr.sql(), "json (metadata)");
+/// assert_eq!(expr.sql(), "json(metadata)");
 /// ```
 pub fn json<'a>(value: impl ToSQL<'a, SQLiteValue<'a>>) -> SQL<'a, SQLiteValue<'a>> {
     SQL::func("json", value.to_sql())
@@ -57,7 +57,7 @@ pub fn json<'a>(value: impl ToSQL<'a, SQLiteValue<'a>>) -> SQL<'a, SQLiteValue<'
 /// # use drizzle_core::SQL;
 /// # use drizzle_sqlite::values::SQLiteValue;
 /// let expr = jsonb(SQL::<SQLiteValue>::raw("metadata"));
-/// assert_eq!(expr.sql(), "jsonb (metadata)");
+/// assert_eq!(expr.sql(), "jsonb(metadata)");
 /// ```
 pub fn jsonb<'a>(value: impl ToSQL<'a, SQLiteValue<'a>>) -> SQL<'a, SQLiteValue<'a>> {
     SQL::func("jsonb", value.to_sql())

@@ -1,11 +1,11 @@
-error[E0277]: `Email` is selected but is not in GROUP BY
+error[E0277]: `Email` is read outside of an aggregate but is not in GROUP BY
   --> tests/ui/query_scope_postgres/fail/from_row_not_grouped.rs:42:10
    |
 42 |         .all();
    |          ^^^ this column must appear in .group_by(...) or be wrapped in an aggregate function
    |
    = help: the trait `drizzle_core::row::group::GroupedColumn<Email, _>` is not implemented for `Nil`
-   = note: when using GROUP BY, every non-aggregate column in SELECT must be listed in GROUP BY, unless its table is grouped by its primary key (`.group_by(table.pk)`)
+   = note: with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read outside of an aggregate must be in GROUP BY, unless its table is grouped by its primary key (`.group_by(table.pk)`)
 help: `Cons<Head, Tail>` implements trait `drizzle_core::row::group::GroupedColumn<Column, Witness>`
   --> core/src/row/group.rs
    |

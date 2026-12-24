@@ -55,7 +55,7 @@ pub(crate) type CountMarker<'q, V> = drizzle_core::SelectCols<(
         <<V as drizzle_core::SQLParam>::DialectMarker as drizzle_core::dialect::DialectTypes>::BigInt,
         drizzle_core::expr::NonNull,
         drizzle_core::expr::Agg,
-        drizzle_core::scope::ScopeOnly<()>,
+        drizzle_core::scope::Aggregated<drizzle_core::scope::ScopeOnly<()>>,
     >,
 )>;
 

@@ -39,7 +39,7 @@ use drizzle_types::sqlite::types::{
 use super::ExprSources;
 use super::math::pg_double;
 use super::{Agg, Expr, NonNull, Null, SQLExpr, Scalar};
-use crate::scope::ScopeOnly;
+use crate::scope::{Aggregated, ScopeOnly};
 
 // =============================================================================
 // Dialect Aggregate Policy
@@ -316,9 +316,17 @@ impl AggregatePolicy<PostgresDialect> for PgNumeric {
 /// assert_eq!(count::<Value, _>(()).sql(), "COUNT(*)");
 /// assert_eq!(count(users.email).sql(), r#"COUNT("users"."email")"#);
 /// ```
+#[allow(clippy::type_complexity)]
 pub fn count<'a, V, A>(
     arg: A,
-) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::BigInt, NonNull, Agg, ScopeOnly<A::Sources>>
+) -> SQLExpr<
+    'a,
+    V,
+    <V::DialectMarker as DialectTypes>::BigInt,
+    NonNull,
+    Agg,
+    Aggregated<ScopeOnly<A::Sources>>,
+>
 where
     V: SQLParam + 'a,
     A: CountArg<'a, V>,
@@ -348,9 +356,17 @@ where
 /// let names = count_distinct(users.name);
 /// assert_eq!(names.sql(), r#"COUNT(DISTINCT "users"."name")"#);
 /// ```
+#[allow(clippy::type_complexity)]
 pub fn count_distinct<'a, V, E>(
     expr: E,
-) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::BigInt, NonNull, Agg, ScopeOnly<E::Sources>>
+) -> SQLExpr<
+    'a,
+    V,
+    <V::DialectMarker as DialectTypes>::BigInt,
+    NonNull,
+    Agg,
+    Aggregated<ScopeOnly<E::Sources>>,
+>
 where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
@@ -409,7 +425,14 @@ where
 #[allow(clippy::type_complexity)]
 pub fn sum<'a, V, E>(
     expr: E,
-) -> SQLExpr<'a, V, <E::SQLType as AggregatePolicy<V::DialectMarker>>::Sum, Null, Agg, E::Sources>
+) -> SQLExpr<
+    'a,
+    V,
+    <E::SQLType as AggregatePolicy<V::DialectMarker>>::Sum,
+    Null,
+    Agg,
+    Aggregated<E::Sources>,
+>
 where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
@@ -441,7 +464,14 @@ where
 #[allow(clippy::type_complexity)]
 pub fn sum_distinct<'a, V, E>(
     expr: E,
-) -> SQLExpr<'a, V, <E::SQLType as AggregatePolicy<V::DialectMarker>>::Sum, Null, Agg, E::Sources>
+) -> SQLExpr<
+    'a,
+    V,
+    <E::SQLType as AggregatePolicy<V::DialectMarker>>::Sum,
+    Null,
+    Agg,
+    Aggregated<E::Sources>,
+>
 where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
@@ -504,7 +534,14 @@ where
 #[allow(clippy::type_complexity)]
 pub fn avg<'a, V, E>(
     expr: E,
-) -> SQLExpr<'a, V, <E::SQLType as AggregatePolicy<V::DialectMarker>>::Avg, Null, Agg, E::Sources>
+) -> SQLExpr<
+    'a,
+    V,
+    <E::SQLType as AggregatePolicy<V::DialectMarker>>::Avg,
+    Null,
+    Agg,
+    Aggregated<E::Sources>,
+>
 where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
@@ -536,7 +573,14 @@ where
 #[allow(clippy::type_complexity)]
 pub fn avg_distinct<'a, V, E>(
     expr: E,
-) -> SQLExpr<'a, V, <E::SQLType as AggregatePolicy<V::DialectMarker>>::Avg, Null, Agg, E::Sources>
+) -> SQLExpr<
+    'a,
+    V,
+    <E::SQLType as AggregatePolicy<V::DialectMarker>>::Avg,
+    Null,
+    Agg,
+    Aggregated<E::Sources>,
+>
 where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
@@ -573,7 +617,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(min(users.age).sql(), r#"MIN("users"."age")"#);
 /// ```
-pub fn min<'a, V, E>(expr: E) -> SQLExpr<'a, V, E::SQLType, Null, Agg, E::Sources>
+pub fn min<'a, V, E>(expr: E) -> SQLExpr<'a, V, E::SQLType, Null, Agg, Aggregated<E::Sources>>
 where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
@@ -602,7 +646,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(max(users.age).sql(), r#"MAX("users"."age")"#);
 /// ```
-pub fn max<'a, V, E>(expr: E) -> SQLExpr<'a, V, E::SQLType, Null, Agg, E::Sources>
+pub fn max<'a, V, E>(expr: E) -> SQLExpr<'a, V, E::SQLType, Null, Agg, Aggregated<E::Sources>>
 where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
@@ -618,7 +662,7 @@ where
 ///
 /// The argument must be numeric. The result type comes from
 /// [`StatisticalAggregatePolicy`] (`float8` on PostgreSQL, `DOUBLE` on
-/// MySQL); on PostgreSQL the call is wrapped in
+/// MySQL); on PostgreSQL the argument is wrapped in
 /// `CAST(... AS DOUBLE PRECISION)`. The result is nullable and an aggregate.
 /// SQLite has no `STDDEV_POP`, so this does not compile for SQLite.
 ///
@@ -638,7 +682,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     stddev_pop(users.age).sql(),
-///     r#"CAST(STDDEV_POP("users"."age") AS DOUBLE PRECISION)"#
+///     r#"STDDEV_POP(CAST("users"."age" AS DOUBLE PRECISION))"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -650,21 +694,21 @@ pub fn stddev_pop<'a, V, E>(
     <E::SQLType as StatisticalAggregatePolicy<V::DialectMarker>>::StddevPop,
     Null,
     Agg,
-    E::Sources,
+    Aggregated<E::Sources>,
 >
 where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
     E::SQLType: StatisticalAggregatePolicy<V::DialectMarker>,
 {
-    SQLExpr::new(pg_double(SQL::func("STDDEV_POP", expr.into_expr_sql())))
+    SQLExpr::new(SQL::func("STDDEV_POP", pg_double(expr.into_expr_sql())))
 }
 
 /// Sample standard deviation (`STDDEV_SAMP`), on PostgreSQL and MySQL.
 ///
 /// The argument must be numeric. The result type comes from
 /// [`StatisticalAggregatePolicy`] (`float8` on PostgreSQL, `DOUBLE` on
-/// MySQL); on PostgreSQL the call is wrapped in
+/// MySQL); on PostgreSQL the argument is wrapped in
 /// `CAST(... AS DOUBLE PRECISION)`. The result is nullable and an aggregate.
 /// SQLite has no `STDDEV_SAMP`, so this does not compile for SQLite.
 ///
@@ -684,7 +728,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     stddev_samp(users.age).sql(),
-///     r#"CAST(STDDEV_SAMP("users"."age") AS DOUBLE PRECISION)"#
+///     r#"STDDEV_SAMP(CAST("users"."age" AS DOUBLE PRECISION))"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -696,21 +740,21 @@ pub fn stddev_samp<'a, V, E>(
     <E::SQLType as StatisticalAggregatePolicy<V::DialectMarker>>::StddevSamp,
     Null,
     Agg,
-    E::Sources,
+    Aggregated<E::Sources>,
 >
 where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
     E::SQLType: StatisticalAggregatePolicy<V::DialectMarker>,
 {
-    SQLExpr::new(pg_double(SQL::func("STDDEV_SAMP", expr.into_expr_sql())))
+    SQLExpr::new(SQL::func("STDDEV_SAMP", pg_double(expr.into_expr_sql())))
 }
 
 /// Population variance (`VAR_POP`), on PostgreSQL and MySQL.
 ///
 /// The argument must be numeric. The result type comes from
 /// [`StatisticalAggregatePolicy`] (`float8` on PostgreSQL, `DOUBLE` on
-/// MySQL); on PostgreSQL the call is wrapped in
+/// MySQL); on PostgreSQL the argument is wrapped in
 /// `CAST(... AS DOUBLE PRECISION)`. The result is nullable and an aggregate.
 /// SQLite has no `VAR_POP`, so this does not compile for SQLite.
 ///
@@ -730,7 +774,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     var_pop(users.age).sql(),
-///     r#"CAST(VAR_POP("users"."age") AS DOUBLE PRECISION)"#
+///     r#"VAR_POP(CAST("users"."age" AS DOUBLE PRECISION))"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -742,21 +786,21 @@ pub fn var_pop<'a, V, E>(
     <E::SQLType as StatisticalAggregatePolicy<V::DialectMarker>>::VarPop,
     Null,
     Agg,
-    E::Sources,
+    Aggregated<E::Sources>,
 >
 where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
     E::SQLType: StatisticalAggregatePolicy<V::DialectMarker>,
 {
-    SQLExpr::new(pg_double(SQL::func("VAR_POP", expr.into_expr_sql())))
+    SQLExpr::new(SQL::func("VAR_POP", pg_double(expr.into_expr_sql())))
 }
 
 /// Sample variance (`VAR_SAMP`), on PostgreSQL and MySQL.
 ///
 /// The argument must be numeric. The result type comes from
 /// [`StatisticalAggregatePolicy`] (`float8` on PostgreSQL, `DOUBLE` on
-/// MySQL); on PostgreSQL the call is wrapped in
+/// MySQL); on PostgreSQL the argument is wrapped in
 /// `CAST(... AS DOUBLE PRECISION)`. The result is nullable and an aggregate.
 /// SQLite has no `VAR_SAMP`, so this does not compile for SQLite.
 ///
@@ -776,7 +820,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     var_samp(users.age).sql(),
-///     r#"CAST(VAR_SAMP("users"."age") AS DOUBLE PRECISION)"#
+///     r#"VAR_SAMP(CAST("users"."age" AS DOUBLE PRECISION))"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -788,14 +832,14 @@ pub fn var_samp<'a, V, E>(
     <E::SQLType as StatisticalAggregatePolicy<V::DialectMarker>>::VarSamp,
     Null,
     Agg,
-    E::Sources,
+    Aggregated<E::Sources>,
 >
 where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
     E::SQLType: StatisticalAggregatePolicy<V::DialectMarker>,
 {
-    SQLExpr::new(pg_double(SQL::func("VAR_SAMP", expr.into_expr_sql())))
+    SQLExpr::new(SQL::func("VAR_SAMP", pg_double(expr.into_expr_sql())))
 }
 
 /// Sample variance: `VARIANCE` on PostgreSQL, `VAR_SAMP` on MySQL.
@@ -818,7 +862,7 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(
 ///     variance(users.age).sql(),
-///     r#"CAST(VARIANCE("users"."age") AS DOUBLE PRECISION)"#
+///     r#"VARIANCE(CAST("users"."age" AS DOUBLE PRECISION))"#
 /// );
 /// ```
 #[allow(clippy::type_complexity)]
@@ -830,20 +874,20 @@ pub fn variance<'a, V, E>(
     <E::SQLType as StatisticalAggregatePolicy<V::DialectMarker>>::VarSamp,
     Null,
     Agg,
-    E::Sources,
+    Aggregated<E::Sources>,
 >
 where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
     E::SQLType: StatisticalAggregatePolicy<V::DialectMarker>,
 {
-    SQLExpr::new(pg_double(SQL::func(
+    SQLExpr::new(SQL::func(
         match V::DIALECT {
             Dialect::MySQL => "VAR_SAMP",
             Dialect::SQLite | Dialect::PostgreSQL => "VARIANCE",
         },
-        expr.into_expr_sql(),
-    )))
+        pg_double(expr.into_expr_sql()),
+    ))
 }
 
 /// True when every non-NULL input is true (`BOOL_AND`), on PostgreSQL.
@@ -869,7 +913,7 @@ where
 /// ```
 pub fn bool_and<'a, V, E>(
     expr: E,
-) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::Bool, Null, Agg, E::Sources>
+) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::Bool, Null, Agg, Aggregated<E::Sources>>
 where
     V: SQLParam + 'a,
     V::DialectMarker: DialectSupports<feature::PostgresAggregate>,
@@ -902,7 +946,7 @@ where
 /// ```
 pub fn bool_or<'a, V, E>(
     expr: E,
-) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::Bool, Null, Agg, E::Sources>
+) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::Bool, Null, Agg, Aggregated<E::Sources>>
 where
     V: SQLParam + 'a,
     V::DialectMarker: DialectSupports<feature::PostgresAggregate>,
@@ -934,7 +978,7 @@ where
 /// ```
 pub fn json_agg<'a, V, E>(
     expr: E,
-) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::Json, Null, Agg, E::Sources>
+) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::Json, Null, Agg, Aggregated<E::Sources>>
 where
     V: SQLParam + 'a,
     V::DialectMarker: DialectSupports<feature::PostgresAggregate>,
@@ -965,7 +1009,7 @@ where
 /// ```
 pub fn jsonb_agg<'a, V, E>(
     expr: E,
-) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::Jsonb, Null, Agg, E::Sources>
+) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::Jsonb, Null, Agg, Aggregated<E::Sources>>
 where
     V: SQLParam + 'a,
     V::DialectMarker: DialectSupports<feature::PostgresAggregate>,
@@ -995,7 +1039,9 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(array_agg(users.id).sql(), r#"ARRAY_AGG("users"."id")"#);
 /// ```
-pub fn array_agg<'a, V, E>(expr: E) -> SQLExpr<'a, V, Array<E::SQLType>, Null, Agg, E::Sources>
+pub fn array_agg<'a, V, E>(
+    expr: E,
+) -> SQLExpr<'a, V, Array<E::SQLType>, Null, Agg, Aggregated<E::Sources>>
 where
     V: SQLParam + 'a,
     V::DialectMarker: DialectSupports<feature::PostgresAggregate>,
@@ -1030,9 +1076,17 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(total(users.age).sql(), r#"TOTAL("users"."age")"#);
 /// ```
+#[allow(clippy::type_complexity)]
 pub fn total<'a, V, E>(
     expr: E,
-) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::Double, NonNull, Agg, ScopeOnly<E::Sources>>
+) -> SQLExpr<
+    'a,
+    V,
+    <V::DialectMarker as DialectTypes>::Double,
+    NonNull,
+    Agg,
+    Aggregated<ScopeOnly<E::Sources>>,
+>
 where
     V: SQLParam + 'a,
     V::DialectMarker: DialectSupports<feature::SQLiteAggregate>,
@@ -1069,7 +1123,7 @@ where
 /// ```
 pub fn group_concat<'a, V, E>(
     expr: E,
-) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::Text, Null, Agg, E::Sources>
+) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::Text, Null, Agg, Aggregated<E::Sources>>
 where
     V: SQLParam + 'a,
     V::DialectMarker: DialectSupports<feature::GroupConcat>,
@@ -1105,7 +1159,14 @@ where
 pub fn string_agg<'a, V, E, D>(
     expr: E,
     delimiter: D,
-) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::Text, Null, Agg, (E::Sources, D::Sources)>
+) -> SQLExpr<
+    'a,
+    V,
+    <V::DialectMarker as DialectTypes>::Text,
+    Null,
+    Agg,
+    Aggregated<(E::Sources, D::Sources)>,
+>
 where
     V: SQLParam + 'a,
     V::DialectMarker: DialectSupports<feature::PostgresAggregate>,
@@ -1148,7 +1209,7 @@ where
 /// ```
 pub fn every<'a, V, E>(
     expr: E,
-) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::Bool, Null, Agg, E::Sources>
+) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::Bool, Null, Agg, Aggregated<E::Sources>>
 where
     V: SQLParam + 'a,
     V::DialectMarker: DialectSupports<feature::PostgresAggregate>,
@@ -1184,7 +1245,14 @@ where
 pub fn json_object_agg<'a, V, K, Val>(
     key: K,
     value: Val,
-) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::Json, Null, Agg, (K::Sources, Val::Sources)>
+) -> SQLExpr<
+    'a,
+    V,
+    <V::DialectMarker as DialectTypes>::Json,
+    Null,
+    Agg,
+    Aggregated<(K::Sources, Val::Sources)>,
+>
 where
     V: SQLParam + 'a,
     V::DialectMarker: DialectSupports<feature::PostgresAggregate>,
@@ -1225,7 +1293,14 @@ where
 pub fn jsonb_object_agg<'a, V, K, Val>(
     key: K,
     value: Val,
-) -> SQLExpr<'a, V, <V::DialectMarker as DialectTypes>::Jsonb, Null, Agg, (K::Sources, Val::Sources)>
+) -> SQLExpr<
+    'a,
+    V,
+    <V::DialectMarker as DialectTypes>::Jsonb,
+    Null,
+    Agg,
+    Aggregated<(K::Sources, Val::Sources)>,
+>
 where
     V: SQLParam + 'a,
     V::DialectMarker: DialectSupports<feature::PostgresAggregate>,

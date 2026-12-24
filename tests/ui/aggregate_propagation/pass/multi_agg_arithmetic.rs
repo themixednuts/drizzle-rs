@@ -1,4 +1,4 @@
-use drizzle::core::expr::{count, sum, window, Agg, SQLExpr};
+use drizzle::core::expr::{Agg, SQLExpr, count, sum};
 use drizzle::sqlite::prelude::*;
 
 #[SQLiteTable]
@@ -13,7 +13,4 @@ fn main() {
 
     // sum(price) + count(()) — two aggregates combined remain Agg
     let combined: SQLExpr<'_, SQLiteValue, _, _, Agg, _> = sum(item.price) + count(());
-
-    // The combined Agg expression can be windowed
-    let _ = combined.over(window());
 }

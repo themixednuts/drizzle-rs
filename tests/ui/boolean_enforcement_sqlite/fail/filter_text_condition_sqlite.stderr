@@ -26,7 +26,7 @@ note: required by a bound in `drizzle::core::expr::window::<impl SQLExpr<'a, V, 
    |
    | impl<'a, V, T, N, S> SQLExpr<'a, V, T, N, Agg, S>
 ...
-   |     pub fn filter<C>(self, condition: C) -> SQLExpr<'a, V, T, N, Agg, (S, ScopeOnly<C::Sources>)>
+   |     pub fn filter<C>(
 ...
    |         C::SQLType: BooleanLike,
    |                     ^^^^^^^^^^^ required by this bound in `drizzle::core::expr::window::<impl SQLExpr<'a, V, T, N, Agg, S>>::filter`

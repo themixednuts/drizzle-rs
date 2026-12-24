@@ -779,7 +779,8 @@ impl<Conn, Schema> Drizzle<Conn, Schema> {
         ///     .r#where(gt(users.age, 18))
         ///     .into_cte(Adults);
         ///
-        /// let names: Vec<(i64, String)> = db.with(&adults).select((adults.id, adults.name)).from(&adults).all()?;
+        /// let (id, name) = adults.fields();
+        /// let names: Vec<(i64, String)> = db.with(&adults).select((id, name)).from(&adults).all()?;
         /// assert_eq!(names.len(), 2);
         /// # Ok(())
         /// # }

@@ -1,5 +1,5 @@
-use drizzle::sqlite::{builder::QueryBuilder, prelude::*};
 use drizzle::core::expr::{count, gt};
+use drizzle::sqlite::{builder::QueryBuilder, prelude::*};
 
 #[SQLiteTable]
 struct Users {

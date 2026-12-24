@@ -337,7 +337,7 @@ impl<'db, 'a, V: SQLParam, Runner, Schema, T, Rels, Cols, Ord, Lim>
     where
         V: 'a,
         E: ExprSources + Expr<'a, V>,
-        E::Sources: SourcesIn<Cons<T, Nil>, ScopeProof>,
+        E::Sources: drizzle_core::scope::RowSources + SourcesIn<Cons<T, Nil>, ScopeProof>,
         E::SQLType: drizzle_core::types::BooleanLike,
     {
         self.map(|builder| builder.r#where(condition))
@@ -357,7 +357,7 @@ impl<'db, 'a, V: SQLParam, Runner, Schema, T, Rels, Cols, W, Lim>
     ) -> DrizzleQueryBuilder<'db, 'a, V, Runner, Schema, T, Rels, Cols, Clauses<W, HasOrderBy, Lim>>
     where
         E: ExprSources + ToSQL<'a, V>,
-        E::Sources: SourcesIn<Cons<T, Nil>, ScopeProof>,
+        E::Sources: drizzle_core::scope::RowSources + SourcesIn<Cons<T, Nil>, ScopeProof>,
     {
         self.map(|builder| builder.order_by(expr))
     }

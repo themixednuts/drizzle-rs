@@ -104,8 +104,8 @@ where
     }
 }
 
-impl<T: ExprSources<Sources: WithoutColumns>> ExprSources for OrderExpr<T> {
-    type Sources = <T::Sources as WithoutColumns>::Tree;
+impl<T: ExprSources> ExprSources for OrderExpr<T> {
+    type Sources = T::Sources;
 }
 
 /// One rendered `ORDER BY` term whose column is no longer part of its type;
@@ -150,7 +150,7 @@ impl<V: SQLParam, S> ExprSources for Ordered<'_, V, S> {
 /// Arrays and `Vec`s of one term type read that type's sources.
 pub trait OrderTerm: ExprSources {}
 
-impl<T: ExprSources<Sources: WithoutColumns>> OrderTerm for OrderExpr<T> {}
+impl<T: ExprSources> OrderTerm for OrderExpr<T> {}
 
 impl<V: SQLParam, S> OrderTerm for Ordered<'_, V, S> {}
 

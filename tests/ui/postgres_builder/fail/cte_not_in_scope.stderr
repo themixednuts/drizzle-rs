@@ -1,7 +1,7 @@
 error[E0277]: `AliasKey<Recent>` is not in this query's FROM/JOIN scope
-  --> tests/ui/postgres_builder/fail/cte_not_in_scope.rs:33:19
+  --> tests/ui/postgres_builder/fail/cte_not_in_scope.rs:40:19
    |
-33 |     let _ = query.prepare();
+40 |     let _ = query.prepare();
    |                   ^^^^^^^ this expression reads a source that the query never joins
    |
    = help: the trait `ScopeContains<AliasKey<Recent>, _>` is not implemented for `Cons<Users, Nil>`

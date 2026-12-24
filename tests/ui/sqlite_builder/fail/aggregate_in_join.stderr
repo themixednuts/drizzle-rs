@@ -1,0 +1,44 @@
+error[E0277]: an aggregate or a window function cannot be used here
+  --> tests/ui/sqlite_builder/fail/aggregate_in_join.rs:31:29
+   |
+31 |         .inner_join((posts, eq(users.id, max(posts.user_id))));
+   |          ----------         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads more than one row
+   |          |
+   |          required by a bound introduced by this call
+   |
+   = help: the trait `RowSources` is not implemented for `Aggregated<Src<Posts, UserId>>`
+   = note: WHERE, ON, FILTER and an aggregate's argument look at one row at a time
+   = note: filter groups with `.having(...)`; for a window function, filter a derived table
+   = help: the following other types implement trait `RowSources`:
+             ()
+             (A, B)
+             AnyColumn<T>
+             At<Scope, S>
+             Coalesce<A, B>
+             Src<T, Column>
+             drizzle::core::expr::NonNull
+             drizzle::core::expr::Null
+   = note: required for `(drizzle::core::expr::Null, Aggregated<Src<Posts, UserId>>)` to implement `RowSources`
+   = note: 1 redundant requirement hidden
+   = note: required for `((drizzle::core::expr::NonNull, Src<Users, users::Id>), (drizzle::core::expr::Null, Aggregated<Src<Posts, UserId>>))` to implement `RowSources`
+note: required by a bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::inner_join`
+  --> core/src/builder/select.rs
+   |
+   |           impl<$($g)*, S, State, T, M, R, G> $B<$($g)*, S, State, T, M, R, G>
+...
+   |                   $B $mode [$($g)*] $a $V; inner_join, $crate::Join::new().inner(), InnerJoin,
+...
+   |               J::OnSources: $crate::scope::RowSources,
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::inner_join`
+   |
+  ::: sqlite/src/builder/select.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (SelectBuilder query ['a] 'a SQLiteValue<'a>; SQLiteSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     alias;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::select_join` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

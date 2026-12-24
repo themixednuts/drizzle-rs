@@ -3,7 +3,9 @@ macro_rules! shared_group_by_suite {
     ($dialect:ident, $table:ident, $schema:ident, $from_row:ident) => {
         mod shared_group_by {
             use super::*;
-            use drizzle::core::expr::{alias, count, eq, lower, rank, raw_non_null, upper, window};
+            use drizzle::core::expr::{
+                alias, coalesce, count, eq, gt, lower, max, rank, raw_non_null, upper, window,
+            };
 
             #[$table(NAME = "shared_group_authors")]
             struct GroupAuthor {
@@ -250,6 +252,46 @@ macro_rules! shared_group_by_suite {
                     .all()
                 )?;
                 assert_eq!(rows, [("Ann".to_string(), 1), ("Bob".to_string(), 2)]);
+            }
+
+            #[drizzle::test($dialect)]
+            fn clauses_mix_aggregates_and_grouped_columns(db: &mut TestDb<GroupSchema>) {
+                let GroupSchema { authors, books } = schema;
+                seed!(db, authors, books);
+
+                let rows: Vec<(i32, i64)> = result!(
+                    db.select((books.author_id, count(books.id)))
+                        .from(books)
+                        .group_by(books.author_id)
+                        .having((gt(count(books.id), 0_i64), gt(books.author_id, 0)))
+                        .order_by((desc(count(books.id)), asc(books.author_id)))
+                        .all()
+                )?;
+                assert_eq!(rows, [(1, 2), (2, 1)]);
+
+                // Without GROUP BY, an aggregate can still order the one row.
+                let rows: Vec<i64> = result!(
+                    db.select(count(books.id))
+                        .from(books)
+                        .order_by(desc(max(books.id)))
+                        .all()
+                )?;
+                assert_eq!(rows, [3]);
+
+                // An aggregate outside of the window function's call.
+                let rows: Vec<(i32, i64)> = result!(
+                    db.select((
+                        books.id,
+                        coalesce(
+                            count(books.id).over(window().partition_by([books.author_id])),
+                            0_i64
+                        ),
+                    ))
+                    .from(books)
+                    .order_by(asc(books.id))
+                    .all()
+                )?;
+                assert_eq!(rows.iter().map(|row| row.1).sum::<i64>(), 5);
             }
         }
     };

@@ -1,5 +1,5 @@
-use drizzle::postgres::{builder::QueryBuilder, prelude::*};
 use drizzle::core::expr::count;
+use drizzle::postgres::{builder::QueryBuilder, prelude::*};
 
 #[PostgresTable]
 struct Users {

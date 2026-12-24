@@ -1,4 +1,4 @@
-use drizzle::core::expr::{sum, window, Agg, SQLExpr, Scalar};
+use drizzle::core::expr::{Agg, SQLExpr, sum};
 use drizzle::postgres::prelude::*;
 
 #[PostgresTable]
@@ -13,7 +13,4 @@ fn main() {
 
     // sum(price) + 5 should preserve Agg
     let expr: SQLExpr<'_, PostgresValue, _, _, Agg, _> = sum(item.price) + 5;
-
-    // Verify .over() converts Agg → Scalar
-    let _: SQLExpr<'_, PostgresValue, _, _, Scalar, _> = expr.over(window());
 }

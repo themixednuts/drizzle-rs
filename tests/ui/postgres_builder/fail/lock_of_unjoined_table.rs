@@ -24,5 +24,10 @@ struct Schema {
 fn main() {
     let qb = QueryBuilder::new::<Schema>();
     let Schema { users, posts } = Schema::new();
-    let _ = qb.select(users.id).from(users).for_update().of(posts).prepare();
+    let _ = qb
+        .select(users.id)
+        .from(users)
+        .for_update()
+        .of(posts)
+        .prepare();
 }

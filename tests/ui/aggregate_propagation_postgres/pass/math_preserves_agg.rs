@@ -1,4 +1,4 @@
-use drizzle::core::expr::{abs, count, round, sum, window, NonNull, Null, SQLExpr, Scalar};
+use drizzle::core::expr::{Agg, NonNull, Null, SQLExpr, abs, count, round, sum};
 use drizzle::postgres::prelude::*;
 
 #[PostgresTable]
@@ -12,14 +12,11 @@ fn main() {
     let item = Item::default();
 
     // abs(sum(price)) preserves Agg
-    let _: SQLExpr<'_, PostgresValue, _, _, Scalar, _> =
-        abs(sum(item.price)).over(window());
+    let _: SQLExpr<'_, PostgresValue, _, _, Agg, _> = abs(sum(item.price));
 
     // round(count(())) preserves Agg
-    let _: SQLExpr<'_, PostgresValue, _, NonNull, Scalar, _> =
-        round(count(())).over(window());
+    let _: SQLExpr<'_, PostgresValue, _, NonNull, Agg, _> = round(count(()));
 
     // Negation: -sum(price) preserves Agg
-    let _: SQLExpr<'_, PostgresValue, _, Null, Scalar, _> =
-        (-sum(item.price)).over(window());
+    let _: SQLExpr<'_, PostgresValue, _, Null, Agg, _> = -sum(item.price);
 }

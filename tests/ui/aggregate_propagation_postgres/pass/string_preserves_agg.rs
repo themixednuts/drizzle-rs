@@ -1,4 +1,4 @@
-use drizzle::core::expr::{length, max, upper, window, Null, SQLExpr, Scalar};
+use drizzle::core::expr::{Agg, Null, SQLExpr, length, max, upper};
 use drizzle::postgres::prelude::*;
 
 #[PostgresTable]
@@ -12,9 +12,9 @@ fn main() {
     let item = Item::default();
 
     // upper(max(name)) preserves Agg
-    let _: SQLExpr<'_, PostgresValue, drizzle::postgres::types::Text, Null, Scalar, _> =
-        upper(max(item.name)).over(window());
+    let _: SQLExpr<'_, PostgresValue, drizzle::postgres::types::Text, Null, Agg, _> =
+        upper(max(item.name));
 
     // length(max(name)) preserves Agg
-    let _ = length(max(item.name)).over(window());
+    let _: SQLExpr<'_, PostgresValue, _, _, Agg, _> = length(max(item.name));
 }

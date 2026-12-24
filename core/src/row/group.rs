@@ -21,8 +21,8 @@ use crate::expr::{
     HasAggStatus, MixedAgg, NonNull, Null, Nullability, SQLExpr, Scalar,
 };
 use crate::scope::{
-    AliasKey, AnyColumn, At, Coalesce, False, FoundIn, ScopeContains, ScopeEntry, ScopeHere,
-    ScopeThere, SourceColumns, Src, TableKey, True,
+    Aggregated, AliasKey, AnyColumn, At, Coalesce, False, FoundIn, NoAggregates, ScopeContains,
+    ScopeEntry, ScopeHere, ScopeThere, SourceColumns, Src, TableKey, True, Windowed,
 };
 use crate::types::DataType;
 use crate::{Concat, Cons, Nil, SQL, SQLParam, ToSQL};
@@ -205,10 +205,11 @@ impl<C, D, T, N> GroupByIdentity for ColumnNeg<C, D, T, N> {
 /// The column `Column` is in the grouped columns `Self`, as `Witness` proves.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "`{Column}` is selected but is not in GROUP BY",
+    message = "`{Column}` is read outside of an aggregate but is not in GROUP BY",
     label = "this column must appear in .group_by(...) or be wrapped in an aggregate function",
-    note = "when using GROUP BY, every non-aggregate column in SELECT must be listed in GROUP BY, \
-            unless its table is grouped by its primary key (`.group_by(table.pk)`)"
+    note = "with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read \
+            outside of an aggregate must be in GROUP BY, unless its table is grouped by its \
+            primary key (`.group_by(table.pk)`)"
 )]
 pub trait GroupedColumn<Column, Witness> {}
 
@@ -262,8 +263,16 @@ where
 {
 }
 
-/// The column isn't known, so it isn't checked: databases also accept an
-/// aggregate in `ORDER BY`, which reads ungrouped columns.
+/// An aggregate has one value per group, whatever it reads.
+impl<Inner, Tables, Columns, S> GroupedSources<Inner, Tables, Columns, ()> for Aggregated<S> {}
+
+/// A window function runs over the grouped rows, so it reads grouped values.
+impl<Inner, Tables, Columns, S, Proof> GroupedSources<Inner, Tables, Columns, Proof> for Windowed<S> where
+    S: GroupedSources<Inner, Tables, Columns, Proof>
+{
+}
+
+/// The column isn't known, so it isn't checked.
 impl<Inner, Tables, Columns, T> GroupedSources<Inner, Tables, Columns, ()> for AnyColumn<T> {}
 
 /// `Column`, read from the source with key `Self`, has one value per group.
@@ -351,6 +360,14 @@ where
     type Out = <T::Key as FoundIn<Known>>::Out;
 }
 
+impl<Known, S> ReadsOnly<Known> for Aggregated<S> {
+    type Out = True;
+}
+
+impl<Known, S: ReadsOnly<Known>> ReadsOnly<Known> for Windowed<S> {
+    type Out = S::Out;
+}
+
 impl<Known, A, B> ReadsOnly<Known> for (A, B)
 where
     A: ReadsOnly<Known>,
@@ -392,8 +409,9 @@ impl<B, Known> AndReadsOnly<B, Known> for False {
 // One selected expression
 // =============================================================================
 
-/// GROUP BY proof: the expression is an aggregate.
-pub struct AggSkip;
+/// GROUP BY proof: the expression has an aggregate in it, and what it reads
+/// outside of the aggregate has one value per group as `Proof` shows.
+pub struct AggSkip<Proof = ()>(PhantomData<Proof>);
 
 /// GROUP BY proof: the expression is not an aggregate, and has one value per
 /// group as `Proof` shows.
@@ -407,7 +425,22 @@ pub struct ScalarCheck<Proof>(PhantomData<Proof>);
 )]
 pub trait SingleColGroupCheck<Grouped, Proof> {}
 
-impl<E, Grouped> SingleColGroupCheck<Grouped, AggSkip> for E where E: HasAggStatus<Status = AllAgg> {}
+impl<E, Tables, Columns, Proof> SingleColGroupCheck<GroupedBy<Tables, Columns>, AggSkip<Proof>>
+    for E
+where
+    E: HasAggStatus<Status = AllAgg> + ExprSources,
+    E::Sources: GroupedSources<Nil, Tables, Columns, Proof>,
+{
+}
+
+/// The rest of the expression can be one of the grouped expressions, which its
+/// type does not tell, so it is not checked.
+impl<E, Tables, Columns, Head, Tail>
+    SingleColGroupCheck<GroupedBy<Tables, Columns, Cons<Head, Tail>>, AggSkip> for E
+where
+    E: HasAggStatus<Status = AllAgg>,
+{
+}
 
 impl<E, Tables, Columns, Exprs, Proof>
     SingleColGroupCheck<GroupedBy<Tables, Columns, Exprs>, ScalarCheck<Proof>> for E
@@ -644,10 +677,93 @@ pub trait UngroupedList<Cols, Proof> {}
 
 impl<Cols> UngroupedList<Cols, ()> for AllScalar {}
 
-impl<Cols> UngroupedList<Cols, ()> for AllAgg {}
-
 // One group, by nothing.
+impl<Cols, Proof> UngroupedList<Cols, Proof> for AllAgg where Cols: ScalarColumnsIn<GroupedBy, Proof>
+{}
+
 impl<Cols, Proof> UngroupedList<Cols, Proof> for MixedAgg where
     Cols: ScalarColumnsIn<GroupedBy, Proof>
+{
+}
+
+// =============================================================================
+// HAVING and ORDER BY
+// =============================================================================
+
+/// A HAVING or ORDER BY that reads `Sources` has one value per result row of a
+/// query that selects `Self` and is grouped by `Grouped`.
+///
+/// Not checked: raw SQL, erased terms, and queries grouped by an expression,
+/// which the clause may use too.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "this clause reads a column that is not in GROUP BY",
+    label = "reads an ungrouped column",
+    note = "add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`"
+)]
+pub trait ClauseGrouped<Grouped, Sources, Proof> {}
+
+impl<Sources, Scope, Used, M: OneRow<Sources, Proof>, Proof> ClauseGrouped<(), Sources, Proof>
+    for Scoped<M, Scope, Used>
+{
+}
+
+impl<Sources, Scope, Used, M: OneRow<Sources, Proof>, Proof>
+    ClauseGrouped<DistinctRows, Sources, Proof> for Scoped<M, Scope, Used>
+{
+}
+
+impl<Tables, Columns, Sources, M, Scope, Used, Proof>
+    ClauseGrouped<GroupedBy<Tables, Columns>, Sources, Proof> for Scoped<M, Scope, Used>
+where
+    Sources: GroupedSources<Nil, Tables, Columns, Proof>,
+{
+}
+
+impl<Tables, Columns, Head, Tail, Sources, M, Scope, Used>
+    ClauseGrouped<GroupedBy<Tables, Columns, Cons<Head, Tail>>, Sources, ()>
+    for Scoped<M, Scope, Used>
+{
+}
+
+/// The ORDER BY of a compound query reads its outputs, not its sources.
+impl<Left, Other, OtherGrouped, Sources, M, Scope, Used>
+    ClauseGrouped<CompoundGroups<Left, Other, OtherGrouped>, Sources, ()>
+    for Scoped<M, Scope, Used>
+{
+}
+
+/// The sources `Sources` of a clause are valid for a query that selects `Self`
+/// without GROUP BY. If it selects an aggregate, all rows make one group, so
+/// the clause may read only aggregates; else it may read none.
+#[doc(hidden)]
+pub trait OneRow<Sources, Proof> {}
+
+impl<Sources: NoAggregates> OneRow<Sources, ()> for SelectStar {}
+
+impl<Sources> OneRow<Sources, ()> for SelectExpr {}
+
+impl<Sources: NoAggregates, R> OneRow<Sources, ()> for SelectAs<R> {}
+
+impl<Sources, Cols, Proof> OneRow<Sources, Proof> for SelectCols<Cols>
+where
+    Cols: HasAggStatus,
+    Cols::Status: OneRowStatus<Sources, Proof>,
+{
+}
+
+/// [`OneRow`] for a SELECT list whose aggregate status is `Self`.
+#[doc(hidden)]
+pub trait OneRowStatus<Sources, Proof> {}
+
+impl<Sources: NoAggregates> OneRowStatus<Sources, ()> for AllScalar {}
+
+impl<Sources, Proof> OneRowStatus<Sources, Proof> for AllAgg where
+    Sources: GroupedSources<Nil, Nil, Nil, Proof>
+{
+}
+
+impl<Sources, Proof> OneRowStatus<Sources, Proof> for MixedAgg where
+    Sources: GroupedSources<Nil, Nil, Nil, Proof>
 {
 }

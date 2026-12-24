@@ -40,9 +40,9 @@ pub use group::{
 };
 #[doc(hidden)]
 pub use group::{
-    AndGroupedBy, FoundOrAllGrouped, FoundOrGrouped, GroupedColumn, GroupedExprs, GroupedKey,
-    GroupedSources, InGroupBy, InSubquery, KnownOrListed, ReadsOnly, SourceGrouped, StarGrouped,
-    TableFieldsGrouped, UngroupedList,
+    AndGroupedBy, ClauseGrouped, FoundOrAllGrouped, FoundOrGrouped, GroupedColumn, GroupedExprs,
+    GroupedKey, GroupedSources, InGroupBy, InSubquery, KnownOrListed, OneRow, OneRowStatus,
+    ReadsOnly, SourceGrouped, StarGrouped, TableFieldsGrouped, UngroupedList,
 };
 
 // Driver-specific leaf FromDrizzleRow implementations

@@ -1,4 +1,4 @@
-use drizzle::core::expr::{coalesce, sum, window};
+use drizzle::core::expr::{Agg, SQLExpr, coalesce, sum};
 use drizzle::sqlite::prelude::*;
 
 #[SQLiteTable]
@@ -10,6 +10,6 @@ struct Item {
 
 fn main() {
     let item = Item::default();
-    // coalesce(sum(col), 0) should preserve Agg, so .over() should be callable
-    let _ = coalesce(sum(item.price), 0).over(window());
+    // coalesce(sum(col), 0) should preserve Agg
+    let _: SQLExpr<'_, SQLiteValue, _, _, Agg, _> = coalesce(sum(item.price), 0);
 }

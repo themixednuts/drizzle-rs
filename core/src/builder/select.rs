@@ -7,7 +7,7 @@
 //! so a rule is stated once.
 
 use crate::row::{DistinctRows, GroupedBy, SelectionRows, ZeroOrMore};
-use crate::scope::{AnyColumn, ScopeEntry};
+use crate::scope::{AnyColumn, NoWindows, ScopeEntry, Scoped, SelectSources};
 use crate::traits::SQLParam;
 use crate::{MySQLDialect, PostgresDialect, SQL, SQLTableInfo, Token};
 
@@ -106,8 +106,10 @@ impl_lock_tables!(A, B, C, D, E, F, G, H);
 )]
 pub trait LockableRows<Dialect, Marker> {}
 
-impl<Marker> LockableRows<PostgresDialect, Marker> for () where
-    Marker: SelectionRows<Rows: RowPerTableRow>
+impl<M, Scope, Used> LockableRows<PostgresDialect, Scoped<M, Scope, Used>> for ()
+where
+    Scoped<M, Scope, Used>: SelectionRows<Rows: RowPerTableRow>,
+    M: SelectSources<Sources: NoWindows>,
 {
 }
 
@@ -237,6 +239,7 @@ macro_rules! builder_method {
                 M: $crate::HasScope,
                 E: $crate::expr::Expr<$a, $V>,
                 E::SQLType: $crate::types::BooleanLike,
+                E::Sources: $crate::scope::RowSources,
             {
                 $crate::method_body!($mode $B, self.r#where(condition), self.sql.append($crate::helpers::r#where(condition)))
             }
@@ -292,12 +295,12 @@ macro_rules! builder_method {
             /// true for.
             ///
             /// Only available after [`group_by`](Self::group_by), and once.
-            /// The condition must be a boolean expression and may use
-            /// aggregates.
+            /// The condition must be a boolean expression. Outside of
+            /// aggregates, it can only read grouped columns.
             $(#[$doc])*
             #[inline]
             #[allow(clippy::type_complexity)]
-            pub fn having<E>(
+            pub fn having<E, GroupProof>(
                 self,
                 condition: E,
             ) -> $B<
@@ -310,9 +313,10 @@ macro_rules! builder_method {
                 G,
             >
             where
-                M: $crate::HasScope,
+                M: $crate::HasScope + $crate::row::ClauseGrouped<G, E::Sources, GroupProof>,
                 E: $crate::expr::Expr<$a, $V>,
                 E::SQLType: $crate::types::BooleanLike,
+                E::Sources: $crate::scope::NoWindows,
             {
                 $crate::method_body!($mode $B, self.having(condition), self.sql.append($crate::helpers::having(condition)))
             }
@@ -328,6 +332,8 @@ macro_rules! builder_method {
             /// Pass a column (ascending by default), `asc(..)` or `desc(..)`,
             /// or a tuple of them.
             ///
+            /// With GROUP BY, sort by grouped columns and aggregates.
+            ///
             /// After a set operation (`union`, `intersect`, `except`) the
             /// clause sorts the combined result, so it can only use output
             /// columns: columns the first query selects, or
@@ -336,7 +342,7 @@ macro_rules! builder_method {
             $(#[$doc])*
             #[inline]
             #[allow(clippy::type_complexity)]
-            pub fn order_by<O, Proof>(
+            pub fn order_by<O, Proof, GroupProof>(
                 self,
                 order: O,
             ) -> $B<
@@ -349,7 +355,7 @@ macro_rules! builder_method {
                 G,
             >
             where
-                M: $crate::HasScope,
+                M: $crate::HasScope + $crate::row::ClauseGrouped<G, O::Sources, GroupProof>,
                 O: $crate::order::OrderTerms<$a, $V, State::By, M, T, Proof>,
             {
                 $crate::method_body!($mode $B, self.order_by(order), self.sql.append($crate::helpers::order_by(order.into_order_sql())))
@@ -524,6 +530,7 @@ macro_rules! builder_method {
             where
                 J: $crate::LateralArg<$a, $V>,
                 M: $crate::JoinStep<R, J::JoinedTable, $crate::Lateral<$crate::InnerJoin>, J::OnSources>,
+                J::OnSources: $crate::scope::RowSources,
             {
                 $crate::method_body!($mode $B, self.inner_join_lateral(arg), self.sql.append(arg.into_lateral_sql($crate::Join::new().inner())))
             }
@@ -551,6 +558,7 @@ macro_rules! builder_method {
                 J: $crate::LateralArg<$a, $V>,
                 M: $crate::JoinStep<R, J::JoinedTable, $crate::Lateral<$crate::LeftJoin>, J::OnSources>
                     + $crate::LeftLateralSelection<SelectionProof>,
+                J::OnSources: $crate::scope::RowSources,
             {
                 $crate::method_body!($mode $B, self.left_join_lateral(arg), self.sql.append(arg.into_lateral_sql($crate::Join::new().left())))
             }
@@ -649,8 +657,8 @@ macro_rules! builder_method {
                 /// can lock other tables.
                 ///
                 /// PostgreSQL cannot lock the rows of a query with DISTINCT,
-                /// GROUP BY or only aggregates, so this does not compile
-                /// there; window functions are rejected when the query runs.
+                /// GROUP BY, a window function or only aggregates, so this
+                /// does not compile there.
                 $(#[$doc])*
             }
             $crate::select_lock! {
@@ -897,6 +905,7 @@ macro_rules! select_join {
         where
             J: $crate::JoinArg<$a, $V, T, Via>,
             M: $crate::JoinStep<R, J::JoinedTable, $crate::$kind, J::OnSources>,
+            J::OnSources: $crate::scope::RowSources,
         {
             $crate::method_body!($mode $B, self.$name(arg), self.sql.append(arg.into_join_sql($join)))
         }

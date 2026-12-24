@@ -46,8 +46,8 @@ help: the trait `OrderTerm` is not implemented for `Age`
 help: the following other types implement trait `OrderTerm`
   --> core/src/order.rs
    |
-   | impl<T: ExprSources<Sources: WithoutColumns>> OrderTerm for OrderExpr<T> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `OrderExpr<T>`
+   | impl<T: ExprSources> OrderTerm for OrderExpr<T> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `OrderExpr<T>`
    |
    | impl<V: SQLParam, S> OrderTerm for Ordered<'_, V, S> {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Ordered<'_, V, S>`

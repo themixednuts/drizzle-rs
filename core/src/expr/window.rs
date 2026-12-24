@@ -46,7 +46,7 @@ use crate::types::{BooleanLike, Compatible, DataType};
 
 use super::{Agg, Expr, ExprSources, NonNull, Null, Nullability, SQLExpr, Scalar};
 use crate::dialect::DialectTypes;
-use crate::scope::ScopeOnly;
+use crate::scope::{AggregateCall, Aggregated, RowSources, ScopeOnly, Windowed};
 
 impl DialectSupports<feature::AggregateFilter> for crate::SQLiteDialect {}
 impl DialectSupports<feature::AggregateFilter> for crate::PostgresDialect {}
@@ -260,6 +260,7 @@ where
     V: SQLParam + 'a,
     T: DataType,
     N: Nullability,
+    S: AggregateCall,
 {
     /// Turns this aggregate into a window function (`agg OVER (...)`).
     ///
@@ -286,7 +287,11 @@ where
     ///     r#"SUM("users"."score") OVER (PARTITION BY "users"."name")"#
     /// );
     /// ```
-    pub fn over<W>(self, spec: WindowSpec<'a, V, W>) -> SQLExpr<'a, V, T, N, Scalar, (S, W)> {
+    #[allow(clippy::type_complexity)]
+    pub fn over<W>(
+        self,
+        spec: WindowSpec<'a, V, W>,
+    ) -> SQLExpr<'a, V, T, N, Scalar, Windowed<(S::Arguments, W)>> {
         let sql = self
             .into_sql()
             .push(Token::OVER)
@@ -322,10 +327,14 @@ where
     /// );
     /// ```
     #[allow(clippy::type_complexity)]
-    pub fn filter<C>(self, condition: C) -> SQLExpr<'a, V, T, N, Agg, (S, ScopeOnly<C::Sources>)>
+    pub fn filter<C>(
+        self,
+        condition: C,
+    ) -> SQLExpr<'a, V, T, N, Agg, Aggregated<(S::Arguments, ScopeOnly<C::Sources>)>>
     where
         C: Expr<'a, V>,
         C::SQLType: BooleanLike,
+        C::Sources: RowSources,
         V::DialectMarker: DialectSupports<feature::AggregateFilter>,
     {
         let sql = self
@@ -384,7 +393,10 @@ where
     }
 
     /// Adds the window clause, producing a scalar expression (`fn OVER (...)`).
-    pub fn over<W>(self, spec: WindowSpec<'a, V, W>) -> SQLExpr<'a, V, T, N, Scalar, (S, W)> {
+    pub fn over<W>(
+        self,
+        spec: WindowSpec<'a, V, W>,
+    ) -> SQLExpr<'a, V, T, N, Scalar, Windowed<(S, W)>> {
         let sql = self
             .sql
             .push(Token::OVER)

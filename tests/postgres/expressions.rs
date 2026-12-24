@@ -12,7 +12,7 @@ use drizzle::core::expr::{
     lpad, make_date, make_timestamp, nextval, now, pi, regexp_match, regexp_match_flags,
     regexp_replace, regexp_replace_flags, repeat, reverse, right, rpad, setval, split_part,
     starts_with, stddev_pop, stddev_samp, string_agg, to_char, to_date, to_number, to_timestamp,
-    translate, var_pop, var_samp, variance,
+    translate, var_pop, var_samp, variance, window,
 };
 use drizzle::postgres::expr::{
     ilike, not_ilike, regex_match, regex_match_ci, regex_not_match, regex_not_match_ci,
@@ -236,6 +236,15 @@ fn statistical_boolean_and_collecting_aggregates(db: &mut TestDb<ExpressionSchem
             InsertExpressionRow::new("carol", true),
         ])
         .execute();
+
+    // As a window function and with FILTER, which belong to the call itself.
+    let windowed: Vec<Option<f64>> = db.select(var_samp(rows.id).over(window())).from(rows).all();
+    assert_eq!(windowed, [Some(1.0); 3]);
+    let filtered: Option<f64> = db
+        .select(var_pop(rows.id).filter(eq(rows.active, true)))
+        .from(rows)
+        .get();
+    assert_eq!(filtered, Some(1.0));
 
     // ids 1, 2, 3: population variance 2/3, sample variance 1.
     let stats: Statistics = db

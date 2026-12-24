@@ -25,5 +25,10 @@ fn main() {
     let qb = QueryBuilder::new::<Schema>();
     let Schema { users, posts } = Schema::new();
     let _ = posts;
-    let _ = qb.select(users.id).from(users).for_update().nowait().skip_locked();
+    let _ = qb
+        .select(users.id)
+        .from(users)
+        .for_update()
+        .nowait()
+        .skip_locked();
 }

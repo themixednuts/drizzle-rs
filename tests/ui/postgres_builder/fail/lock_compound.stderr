@@ -10,9 +10,11 @@ error[E0277]: this query cannot lock rows
 help: the following other types implement trait `drizzle_core::builder::select::LockableRows<Dialect, Marker>`
   --> core/src/builder/select.rs
    |
-   | / impl<Marker> LockableRows<PostgresDialect, Marker> for () where
-   | |     Marker: SelectionRows<Rows: RowPerTableRow>
-   | |_______________________________________________^ `()` implements `drizzle_core::builder::select::LockableRows<PostgresDialect, Marker>`
+   | / impl<M, Scope, Used> LockableRows<PostgresDialect, Scoped<M, Scope, Used>> for ()
+   | | where
+   | |     Scoped<M, Scope, Used>: SelectionRows<Rows: RowPerTableRow>,
+   | |     M: SelectSources<Sources: NoWindows>,
+   | |_________________________________________^ `()` implements `drizzle_core::builder::select::LockableRows<PostgresDialect, Scoped<M, Scope, Used>>`
 ...
    |   impl<Marker> LockableRows<MySQLDialect, Marker> for () {}
    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `()` implements `drizzle_core::builder::select::LockableRows<MySQLDialect, Marker>`

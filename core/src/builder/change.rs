@@ -482,7 +482,7 @@ macro_rules! change_where {
             where
                 E: $crate::expr::Expr<$a, $V>,
                 E::SQLType: $crate::types::BooleanLike,
-                E::Sources: $crate::scope::SourcesIn<$crate::Cons<T, M>, ScopeProof>,
+                E::Sources: $crate::scope::RowSources + $crate::scope::SourcesIn<$crate::Cons<T, M>, ScopeProof>,
             {
                 $crate::method_body!($mode $B, self.r#where(condition), self.sql.append($crate::helpers::r#where(condition)))
             }

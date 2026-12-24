@@ -1,5 +1,5 @@
-use drizzle::sqlite::{builder::QueryBuilder, prelude::*};
 use drizzle::core::expr::gt;
+use drizzle::sqlite::{builder::QueryBuilder, prelude::*};
 
 tag!(Recent, "recent");
 
@@ -27,8 +27,15 @@ struct Schema {
 fn main() {
     let qb = QueryBuilder::new::<Schema>();
     let Schema { users, posts } = Schema::new();
-    let recent = qb.select((posts.user_id, posts.title)).from(posts).into_cte(Recent);
+    let recent = qb
+        .select((posts.user_id, posts.title))
+        .from(posts)
+        .into_cte(Recent);
     let (author, _) = recent.fields();
-    let query = qb.with(&recent).select(users.id).from(users).r#where(gt(author, 1));
+    let query = qb
+        .with(&recent)
+        .select(users.id)
+        .from(users)
+        .r#where(gt(author, 1));
     let _ = query.prepare();
 }

@@ -258,7 +258,7 @@ macro_rules! attached_on_conflict {
             where
                 E: drizzle_core::expr::Expr<'q, $Value<'q>>,
                 E::SQLType: drizzle_core::types::BooleanLike,
-                E::Sources: drizzle_core::scope::SourcesIn<
+                E::Sources: drizzle_core::scope::RowSources + drizzle_core::scope::SourcesIn<
                         drizzle_core::Cons<Table, drizzle_core::Nil>,
                         ScopeProof,
                     >,

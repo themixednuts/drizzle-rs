@@ -1,8 +1,8 @@
 error[E0277]: `Posts` is not in this query's FROM/JOIN scope
-  --> tests/ui/postgres_builder/fail/lock_of_unjoined_table.rs:27:68
+  --> tests/ui/postgres_builder/fail/lock_of_unjoined_table.rs:32:10
    |
-27 |     let _ = qb.select(users.id).from(users).for_update().of(posts).prepare();
-   |                                                                    ^^^^^^^ this expression reads a table that the query never joins
+32 |         .prepare();
+   |          ^^^^^^^ this expression reads a table that the query never joins
    |
    = help: the trait `drizzle::core::scope::FindTable<Posts>` is not implemented for `Nil`
    = note: add the table with .from(...) or a .join(...) before using its columns

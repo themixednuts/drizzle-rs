@@ -1,0 +1,13 @@
+error[E0599]: the method `over` exists for struct `SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, _, Agg, Coalesce<(drizzle::core::expr::Null, Aggregated<Src<Users, users::Id>>), (_, _)>>`, but its trait bounds were not satisfied
+  --> tests/ui/sqlite_builder/fail/over_around_aggregate.rs:30:44
+   |
+30 |         .select(coalesce(sum(users.id), 0).over(window()))
+   |                                            ^^^^ method cannot be called due to unsatisfied trait bounds
+   |
+  ::: core/src/scope.rs
+   |
+   | pub struct Coalesce<A, B>(PhantomData<(A, B)>);
+   | ------------------------- doesn't satisfy `_: AggregateCall`
+   |
+   = note: the following trait bounds were not satisfied:
+           `Coalesce<(drizzle::core::expr::Null, Aggregated<Src<Users, users::Id>>), (_, _)>: AggregateCall`

@@ -1,4 +1,4 @@
-use drizzle::core::expr::{and, count, gt, lt, window};
+use drizzle::core::expr::{Agg, SQLExpr, and, count, gt, lt};
 use drizzle::sqlite::prelude::*;
 
 fn main() {
@@ -7,5 +7,5 @@ fn main() {
         gt::<SQLiteValue, _, _>(count(()), 5i64),
         lt::<SQLiteValue, _, _>(count(()), 100i64),
     );
-    let _ = expr.over(window());
+    let _: SQLExpr<'_, SQLiteValue, _, _, Agg, _> = expr;
 }
