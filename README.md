@@ -189,6 +189,9 @@ Use `let (db, ()) = Drizzle::new(conn)` to run queries with no schema.
 | `math` | SQLite math functions (see [Expressions](#expressions)) |
 | `tracing`, `profiling` | Query spans and puffin profiling scopes |
 
+> [!NOTE]
+> `rusqlite` and `libsql` both link a copy of SQLite, and a binary keeps only one. With both features on, `rusqlite` runs on libSQL's fork.
+
 ## Migrations
 
 You have two workflows for keeping migration files in sync with your schema. Pick one — both produce the same committed SQL; the difference is whether you regenerate by hand or let `cargo` do it.

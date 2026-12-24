@@ -133,8 +133,7 @@
 //! **net-neutral to negative**: the hash lookup and the `RefCell` bookkeeping
 //! that `prepare_cached` adds cost about as much as the prepare it avoids,
 //! even on the warm path, while pinning statements alive for the connection's
-//! lifetime. See the `sqlite-stmt-cache-neutral` note in the project's
-//! benchmark records.
+//! lifetime.
 //!
 //! Do not wire `prepare_cached` into these paths without a fresh measurement
 //! showing a win. The explicit `.prepare()` API
