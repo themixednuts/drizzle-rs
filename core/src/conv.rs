@@ -16,6 +16,7 @@ use crate::prelude::format;
 /// assert_eq!(checked_float_to_int::<i32>(42.0, "i32").unwrap(), 42);
 /// assert!(checked_float_to_int::<i32>(1.5, "i32").is_err());
 /// assert!(checked_float_to_int::<u8>(300.0, "u8").is_err());
+/// assert!(checked_float_to_int::<i64>(1e17, "i64").is_err());
 /// ```
 ///
 /// # Errors
@@ -23,7 +24,9 @@ use crate::prelude::format;
 /// Returns [`DrizzleError::ConversionError`] when:
 /// - `value` is not finite (NaN, ±∞).
 /// - `value` has a non-zero fractional part.
-/// - `value` is outside the representable range of `T` (or of `i128`).
+/// - `value` is ±2^53 or beyond, where an `f64` no longer holds every
+///   integer, so the stored integer may have been another one.
+/// - `value` is outside the representable range of `T`.
 pub fn checked_float_to_int<T>(value: f64, type_name: &str) -> Result<T, DrizzleError>
 where
     T: TryFrom<i128>,
@@ -41,19 +44,13 @@ where
         ));
     }
 
-    // `2^127` is exactly representable in f64 and equals `i128::MAX + 1`
-    // (and `-2^127` equals `i128::MIN`). Building the bounds directly in f64
-    // space avoids a precision-losing `i128 as f64` cast. The bit pattern
-    // encodes sign=0, biased_exp=127+1023=1150, mantissa=0.
-    const TWO_POW_127: f64 = f64::from_bits(0x47E0_0000_0000_0000);
-    let two_pow_127 = TWO_POW_127;
-    if value < -two_pow_127 || value >= two_pow_127 {
+    const TWO_POW_53: f64 = 9_007_199_254_740_992.0;
+    if value.abs() >= TWO_POW_53 {
         return Err(DrizzleError::ConversionError(
-            format!("float {value} out of range for {type_name}").into(),
+            format!("float {value} is too large to convert to {type_name} exactly").into(),
         ));
     }
 
-    // Safe: `value` is finite, integer-valued, and strictly within `[-2^127, 2^127)`.
     // Round-trip through a decimal string to avoid an f64-as-i128 cast warning.
     let int_value: i128 = format!("{value:.0}").parse().map_err(|e| {
         DrizzleError::ConversionError(
