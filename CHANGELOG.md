@@ -7,6 +7,78 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0](https://github.com/themixednuts/drizzle-rs/compare/v0.5.0...v0.6.0) - 2026-12-25
+
+### Added
+
+- [**breaking**] check aggregates and window functions in every clause
+- [**breaking**] share the query builders across dialects and check more of a query at compile time
+- *(d1,durable)* [**breaking**] check row types and read rows by position
+- *(rows)* [**breaking**] decode outer-joined columns as Option in .rows()
+- *(select)* [**breaking**] check every grouped selection against GROUP BY
+- *(mysql)* add typed session variables with db.variable
+- *(postgres)* add typed settings with db.setting and tx.setting
+- *(sqlite)* run PRAGMAs with db.pragma and typed results
+
+### Changed
+
+- *(macros)* [**breaking**] share one attribute parser and one table model
+- *(drivers)* [**breaking**] write execute, all, rows and get once per driver
+- *(macros)* [**breaking**] generate models, indexes, constraints and views in one place
+- *(postgres)* [**breaking**] share the catalog queries between drivers and the CLI
+- [**breaking**] replace the Owned* types with 'static ones
+- *(macros)* generate SQLite row decoding in one place
+- [**breaking**] check prepared statements and share one type between drivers
+- *(builder)* share clause forwarding and the constructor macros
+- *(types)* list the reflexive SQL coercions once
+- *(query)* share one relational query builder between drivers
+- [**breaking**] remove public functions nothing uses
+- *(core)* list the column-count feature tiers once per crate
+- *(macros)* generate PostgreSQL and MySQL table aliases in one place
+- *(macros)* remove dead code and the blanket allow that hid it
+- *(postgres)* decode postgres and tokio-postgres rows with one impl
+- *(migrations)* [**breaking**] remove the unused snapshot serializers
+- *(cli)* match the chosen type once in `new`
+- *(cli)* resolve the database backend in one place
+
+### Documentation
+
+- *(bench)* correct the target counts in the runner time budgets
+- *(bench)* describe the benchmark as it runs today
+- note that rusqlite and libsql share one SQLite in a binary
+- show the current version in install snippets
+- describe connection settings and pin their compile errors
+
+### Fixed
+
+- *(postgres)* lock the rows of a query with a join
+- *(core)* [**breaking**] close the gaps in the aggregate and window checks
+- *(postgres)* [**breaking**] give `sum` and `avg` the types PostgreSQL returns
+- *(sql)* [**breaking**] list CTE columns and insert defaults next to other clauses
+- *(bench)* make the criterion pairs measure the same thing
+- *(bench)* publish the versions and settings the targets really have
+- *(bench)* keep the CI jobs' conditions equal across families
+- *(bench)* run the TypeScript targets the way their libraries intend
+- *(bench)* make the dashboard say what the runner measures
+- enable `std` with every native driver
+- [**breaking**] check rows() in transactions like every other query
+- *(core)* [**breaking**] reject aggregates selected next to ungrouped columns
+- *(sqlite)* [**breaking**] store time::Time as CURRENT_TIME writes it
+- *(postgres)* build postgres-sync without the query feature
+- *(sqlite)* [**breaking**] store dates as CURRENT_TIMESTAMP writes them
+- *(sqlite)* keep triggers when a table is rebuilt
+- *(postgres)* declare an introspected unique once
+- *(postgres)* keep BYTEA, BOX and PATH built in
+- *(postgres)* keep parameter types beside a NULL, enum or array
+- *(sqlite)* bind a Uuid as text beside a TEXT column
+- *(core)* parenthesize conditions used as comparison operands
+- *(core)* reject floats too large to name one integer
+- *(mysql)* keep indexes when introspecting
+
+### Performance
+
+- [**breaking**] build statements in place and cache rusqlite's
+
 ## [0.5.0](https://github.com/themixednuts/drizzle-rs/compare/v0.4.3...v0.5.0) - 2026-12-03
 
 ### Added
