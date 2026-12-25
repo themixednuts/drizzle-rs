@@ -224,7 +224,7 @@ macro_rules! builder_method {
                 T: $crate::ToSQL<$a, $V> + $crate::ScopeEntry,
                 M: $crate::ResolveRow<T>,
             {
-                $crate::method_body!($mode $B, self.from(source), self.sql.append($crate::helpers::from(source)))
+                $crate::method_body!($mode $B, self.from(source), $crate::helpers::from(self.sql, source))
             }
         }
     };
@@ -259,7 +259,7 @@ macro_rules! builder_method {
                 E::SQLType: $crate::types::BooleanLike,
                 E::Sources: $crate::scope::RowSources,
             {
-                $crate::method_body!($mode $B, self.r#where(condition), self.sql.append($crate::helpers::r#where(condition)))
+                $crate::method_body!($mode $B, self.r#where(condition), $crate::helpers::r#where(self.sql, condition))
             }
         }
     };
@@ -301,7 +301,7 @@ macro_rules! builder_method {
                 Gr: $crate::IntoGroupBy<$a, $V>,
                 Gr::Sources: $crate::scope::RowSources,
             {
-                $crate::method_body!($mode $B, self.group_by(columns), self.sql.append($crate::helpers::group_by_expr(columns)))
+                $crate::method_body!($mode $B, self.group_by(columns), $crate::helpers::group_by(self.sql, columns))
             }
         }
     };
@@ -337,7 +337,7 @@ macro_rules! builder_method {
                 E::SQLType: $crate::types::BooleanLike,
                 E::Sources: $crate::scope::NoWindows,
             {
-                $crate::method_body!($mode $B, self.having(condition), self.sql.append($crate::helpers::having(condition)))
+                $crate::method_body!($mode $B, self.having(condition), $crate::helpers::having(self.sql, condition))
             }
         }
     };
@@ -377,7 +377,7 @@ macro_rules! builder_method {
                 M: $crate::HasScope + $crate::row::ClauseGrouped<G, O::Sources, GroupProof>,
                 O: $crate::order::OrderTerms<$a, $V, State::By, M, Proof>,
             {
-                $crate::method_body!($mode $B, self.order_by(order), self.sql.append($crate::helpers::order_by(order.into_order_sql())))
+                $crate::method_body!($mode $B, self.order_by(order), $crate::helpers::order_by(self.sql, order.into_order_sql()))
             }
         }
     };
@@ -399,7 +399,7 @@ macro_rules! builder_method {
             where
                 P: $crate::PaginationArg<$a, $V>,
             {
-                $crate::method_body!($mode $B, self.limit(limit), self.sql.append($crate::helpers::limit(limit)))
+                $crate::method_body!($mode $B, self.limit(limit), $crate::helpers::limit(self.sql, limit))
             }
         }
     };
@@ -420,7 +420,7 @@ macro_rules! builder_method {
             where
                 P: $crate::PaginationArg<$a, $V>,
             {
-                $crate::method_body!($mode $B, self.offset(offset), self.sql.append($crate::helpers::offset::<$V, State, P>(offset)))
+                $crate::method_body!($mode $B, self.offset(offset), $crate::helpers::offset::<$V, State, P>(self.sql, offset))
             }
         }
     };

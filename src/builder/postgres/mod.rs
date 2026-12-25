@@ -47,6 +47,8 @@ pub(crate) mod run;
     )
 ))]
 mod positional_row {
+    use std::borrow::Cow;
+
     use crate::builder::relational::{PositionalRow, TryIntoSelect};
     use drizzle_postgres::Row;
 
@@ -58,8 +60,9 @@ mod positional_row {
     impl super::common::QueryRowFormat for tokio_postgres::Client {}
 
     impl PositionalRow for Row {
-        fn json(&self, index: usize) -> drizzle_core::error::Result<Option<String>> {
-            self.try_get(index).map_err(Into::into)
+        fn json(&self, index: usize) -> drizzle_core::error::Result<Option<Cow<'_, str>>> {
+            let text: Option<&str> = self.try_get(index)?;
+            Ok(text.map(Cow::Borrowed))
         }
     }
 

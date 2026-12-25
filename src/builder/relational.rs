@@ -6,6 +6,7 @@
 //! writes a runner's `find_many` and `find_first`.
 
 use core::marker::PhantomData;
+use std::borrow::Cow;
 
 use drizzle_core::error::{DrizzleError, Result};
 use drizzle_core::expr::{Expr, ExprSources};
@@ -59,7 +60,7 @@ impl<T: QueryTable> RootColumns<T> for PartialColumns {
 
 /// A driver row that reads JSON text by result column index.
 pub trait PositionalRow {
-    fn json(&self, index: usize) -> Result<Option<String>>;
+    fn json(&self, index: usize) -> Result<Option<Cow<'_, str>>>;
 }
 
 /// A [`PositionalRow`] that `Select*` models convert from with
@@ -127,8 +128,9 @@ where
 
 #[cfg(all(any(feature = "d1", feature = "durable"), target_arch = "wasm32"))]
 impl PositionalRow for drizzle_sqlite::row::SQLiteRow {
-    fn json(&self, index: usize) -> Result<Option<String>> {
-        self.get(index)
+    fn json(&self, index: usize) -> Result<Option<Cow<'_, str>>> {
+        let text: Option<String> = self.get(index)?;
+        Ok(text.map(Cow::Owned))
     }
 }
 

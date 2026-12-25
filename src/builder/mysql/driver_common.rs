@@ -184,8 +184,8 @@ impl<'q> QueryOutput<'q> {
 
 #[cfg(feature = "query")]
 impl crate::builder::relational::PositionalRow for MySQLRow<'_, Row> {
-    fn json(&self, index: usize) -> Result<Option<String>> {
-        Option::<String>::from_row_at(self, index)
+    fn json(&self, index: usize) -> Result<Option<std::borrow::Cow<'_, str>>> {
+        Ok(Option::<String>::from_row_at(self, index)?.map(std::borrow::Cow::Owned))
     }
 }
 

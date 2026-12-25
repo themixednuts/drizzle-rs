@@ -197,7 +197,7 @@ macro_rules! change_method {
                 self,
                 values: T::Update,
             ) -> $B<$($g)*, S, $crate::builder::UpdateSetClauseSet, T> {
-                $crate::method_body!($mode $B, self.set(values), self.sql.append($crate::helpers::set::<T, $SchemaType, $V>(&values)))
+                $crate::method_body!($mode $B, self.set(values), $crate::helpers::set::<T, $SchemaType, $V>(self.sql, values))
             }
         }
     };
@@ -232,7 +232,7 @@ macro_rules! change_method {
             where
                 Source: $crate::ToSQL<$a, $V> + $crate::ScopeEntry,
             {
-                $crate::method_body!($mode $B, self.from(source), self.sql.append($crate::helpers::from(source)))
+                $crate::method_body!($mode $B, self.from(source), $crate::helpers::from(self.sql, source))
             }
         }
 
@@ -286,7 +286,7 @@ macro_rules! change_method {
                 Columns::Sources: $crate::scope::RowSources + $crate::scope::SourcesIn<$crate::Cons<T, M>, ScopeProof>,
                 Columns::Marker: $crate::ResolveRow<T>,
             {
-                $crate::method_body!($mode $B, self.returning(columns), self.sql.append($crate::helpers::returning(columns)))
+                $crate::method_body!($mode $B, self.returning(columns), $crate::helpers::returning(self.sql, columns))
             }
         }
     };
@@ -394,7 +394,7 @@ macro_rules! insert_rows_methods {
             where
                 I: IntoIterator<Item = T::Insert<Set>>,
             {
-                $crate::method_body!($mode $B, self.values(rows), self.sql.append($crate::helpers::insert_rows(rows)))
+                $crate::method_body!($mode $B, self.values(rows), $crate::helpers::insert_rows(self.sql, rows))
             }
 
             /// Inserts one row, built with the table's `Insert*` model. See
@@ -484,7 +484,7 @@ macro_rules! change_where {
                 E::SQLType: $crate::types::BooleanLike,
                 E::Sources: $crate::scope::RowSources + $crate::scope::SourcesIn<$crate::Cons<T, M>, ScopeProof>,
             {
-                $crate::method_body!($mode $B, self.r#where(condition), self.sql.append($crate::helpers::r#where(condition)))
+                $crate::method_body!($mode $B, self.r#where(condition), $crate::helpers::r#where(self.sql, condition))
             }
         }
     };

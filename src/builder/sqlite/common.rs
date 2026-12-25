@@ -365,7 +365,7 @@ attached_on_conflict! {
 
 /// Whether `sql` is a PRAGMA. Many return a row when they change a setting,
 /// which the drivers' `execute` rejects after the change is made.
-#[cfg(any(feature = "rusqlite", feature = "libsql"))]
+#[cfg(feature = "libsql")]
 pub(crate) fn is_pragma(sql: &str) -> bool {
     sql.trim_start()
         .get(..6)

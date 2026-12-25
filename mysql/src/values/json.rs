@@ -7,12 +7,13 @@
 use drizzle_core::error::DrizzleError;
 use drizzle_core::expr::{Expr, NonNull, Nullability, Scalar};
 use drizzle_core::json::{Json, JsonColumnOperand, JsonColumnValue};
+use drizzle_core::model::ColumnValue;
 use drizzle_core::types::DataType;
 use drizzle_core::{FromDrizzleRow, SQL, SQLParam, ToSQL, Token};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use super::{MySQLInsertValue, MySQLUpdateValue, MySQLValue, ValueWrapper};
+use super::{MySQLInsertValue, MySQLUpdateValue, MySQLValue};
 use crate::driver::{MySQLRow, MySQLRowAccess};
 use crate::prelude::*;
 use crate::traits::DrizzleMySQLColumn;
@@ -90,9 +91,7 @@ impl<'a, T: Serialize> Expr<'a, MySQLValue<'a>> for Json<T> {
 
 impl<'a, T: Serialize> JsonColumnValue<T> for MySQLInsertValue<'a, MySQLValue<'a>, T> {
     fn from_json(value: Json<T>) -> Self {
-        Self::Value(ValueWrapper::<MySQLValue<'a>, T>::new(SQL::param(
-            json_bytes(&value),
-        )))
+        Self::Value(ColumnValue::param(json_bytes(&value)))
     }
 }
 
@@ -104,9 +103,7 @@ where
     TargetNull: Nullability,
 {
     fn from_json(value: Json<T>) -> Self {
-        Self::Value(ValueWrapper::<MySQLValue<'a>, T>::new(SQL::param(
-            json_bytes(&value),
-        )))
+        Self::Value(ColumnValue::param(json_bytes(&value)))
     }
 }
 

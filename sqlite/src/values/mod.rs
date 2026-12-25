@@ -6,13 +6,11 @@ mod conversions;
 mod drivers;
 #[cfg(any(feature = "chrono", feature = "time"))]
 pub(crate) mod duration;
-mod insert;
 #[cfg(feature = "serde")]
 mod json;
-mod update;
+mod model;
 
-pub use insert::*;
-pub use update::*;
+pub use model::*;
 
 use crate::prelude::*;
 use crate::traits::FromSQLiteValue;

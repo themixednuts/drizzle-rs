@@ -10,11 +10,12 @@
 use drizzle_core::error::DrizzleError;
 use drizzle_core::expr::{Expr, NonNull, Nullability, Scalar};
 use drizzle_core::json::{Json, JsonColumnOperand, JsonColumnValue};
+use drizzle_core::model::ColumnValue;
 use drizzle_core::types::DataType;
 use drizzle_core::{SQL, SQLParam, ToSQL};
 use serde::Serialize;
 
-use super::{PostgresInsertValue, PostgresUpdateValue, PostgresValue, ValueWrapper};
+use super::{PostgresInsertValue, PostgresUpdateValue, PostgresValue};
 
 mod private {
     pub trait Sealed {}
@@ -115,8 +116,8 @@ impl<'a, T: Serialize> PostgresInsertValue<'a, PostgresValue<'a>, T> {
     /// [`Json`](drizzle_core::Json#panics).
     #[must_use]
     pub fn json<Target: PostgresJsonType>(value: Json<T>) -> Self {
-        Self::Value(ValueWrapper::<PostgresValue<'a>, T>::new(SQL::param(
-            document::<Target>(value.encode_json_value()),
+        Self::Value(ColumnValue::param(document::<Target>(
+            value.encode_json_value(),
         )))
     }
 }
@@ -130,8 +131,8 @@ where
     TargetNull: Nullability,
 {
     fn from_json(value: Json<T>) -> Self {
-        Self::Value(ValueWrapper::<PostgresValue<'a>, T>::new(SQL::param(
-            document::<Target>(value.encode_json_value()),
+        Self::Value(ColumnValue::param(document::<Target>(
+            value.encode_json_value(),
         )))
     }
 }

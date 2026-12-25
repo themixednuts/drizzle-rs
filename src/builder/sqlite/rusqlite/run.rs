@@ -8,7 +8,7 @@ use drizzle_sqlite::values::SQLiteValue;
 use rusqlite::{Connection, OptionalExtension as _, Row, params_from_iter};
 
 use super::Drizzle;
-use crate::builder::sqlite::{common::is_pragma, rows::Rows};
+use crate::builder::sqlite::rows::Rows;
 
 pub(crate) trait Runner {
     fn conn(&self) -> &Connection;
@@ -49,17 +49,13 @@ pub(crate) fn execute(runner: &impl Runner, query: &SQL<'_, SQLiteValue<'_>>) ->
     let (sql, params) = query.build();
     drizzle_core::drizzle_trace_query!(&sql, params.len());
 
-    let conn = runner.conn();
-    let values = params_from_iter(params.iter().copied());
-    let changed = if query.has_returning() || is_pragma(&sql) {
-        conn.prepare(&sql)
-            .and_then(|mut statement| run_statement(&mut statement, values))
-    } else {
-        // Unlike a prepared statement, this rejects trailing statements. A row
-        // count fits in u64 on every target.
-        conn.execute(&sql, values).map(|changed| changed as u64)
-    };
-    changed.with_query(|| QueryContext::new(&sql, &params))
+    runner
+        .conn()
+        .prepare_cached(&sql)
+        .and_then(|mut statement| {
+            run_statement(&mut statement, params_from_iter(params.iter().copied()))
+        })
+        .with_query(|| QueryContext::new(&sql, &params))
 }
 
 /// Runs a query and decodes every row.
@@ -74,7 +70,7 @@ pub(crate) fn all<R>(
     drizzle_core::drizzle_trace_query!(&sql, params.len());
     let context = || QueryContext::new(&sql, &params);
 
-    let mut statement = runner.conn().prepare(&sql).with_query(context)?;
+    let mut statement = runner.conn().prepare_cached(&sql).with_query(context)?;
     let mut rows = statement
         .query(params_from_iter(params.iter().copied()))
         .with_query(context)?;
@@ -106,7 +102,7 @@ pub(crate) fn get<R>(
     drizzle_core::drizzle_trace_query!(&sql, params.len());
     let context = || QueryContext::new(&sql, &params);
 
-    let mut statement = runner.conn().prepare(&sql).with_query(context)?;
+    let mut statement = runner.conn().prepare_cached(&sql).with_query(context)?;
     statement
         .query_row(params_from_iter(params.iter().copied()), |row| {
             Ok(decode(row))

@@ -1070,8 +1070,9 @@ impl common::QueryRowFormat for Connection {}
 
 #[cfg(feature = "query")]
 impl PositionalRow for Row {
-    fn json(&self, index: usize) -> drizzle_core::error::Result<Option<String>> {
-        self.get(index).map_err(Into::into)
+    fn json(&self, index: usize) -> drizzle_core::error::Result<Option<std::borrow::Cow<'_, str>>> {
+        let text: Option<String> = self.get(index)?;
+        Ok(text.map(std::borrow::Cow::Owned))
     }
 }
 
