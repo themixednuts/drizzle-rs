@@ -23,9 +23,9 @@ pub enum OrderBy {
 /// Renders `ASC` or `DESC`.
 impl<'a, V: SQLParam + 'a> ToSQL<'a, V> for OrderBy {
     fn to_sql(&self) -> SQL<'a, V> {
-        SQL::raw(match self {
-            Self::Asc => "ASC",
-            Self::Desc => "DESC",
+        SQL::token(match self {
+            Self::Asc => Token::ASC,
+            Self::Desc => Token::DESC,
         })
     }
 }
@@ -99,6 +99,7 @@ where
     fn to_sql(&self) -> SQL<'a, V> {
         self.value
             .to_sql()
+            .without_aliases()
             .parens_if_subquery()
             .append(&self.direction)
     }
@@ -106,6 +107,7 @@ where
     fn into_sql(self) -> SQL<'a, V> {
         self.value
             .into_sql()
+            .without_aliases()
             .parens_if_subquery()
             .append(&self.direction)
     }

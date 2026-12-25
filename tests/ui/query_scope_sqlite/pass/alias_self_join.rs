@@ -15,15 +15,9 @@ struct Schema {
     users: Users,
 }
 
-struct Manager;
-impl drizzle::core::Tag for Manager {
-    const NAME: &'static str = "manager";
-}
+tag!(Manager, "manager");
 
-struct Peer;
-impl drizzle::core::Tag for Peer {
-    const NAME: &'static str = "peer";
-}
+tag!(Peer, "peer");
 
 fn main() {
     let conn = rusqlite::Connection::open_in_memory().unwrap();

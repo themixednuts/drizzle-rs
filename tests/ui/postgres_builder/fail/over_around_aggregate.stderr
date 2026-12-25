@@ -1,4 +1,4 @@
-error[E0599]: the method `over` exists for struct `SQLExpr<'_, PostgresValue<'_>, Int8, _, Agg, Coalesce<(drizzle::core::expr::Null, Aggregated<Src<Users, users::Id>>), (_, _)>>`, but its trait bounds were not satisfied
+error[E0599]: the method `over` exists for struct `SQLExpr<'_, PostgresValue<'_>, Int8, _, Agg, Coalesce<(drizzle::core::types::Null, Aggregated<Src<Users, users::Id>>), (_, _)>>`, but its trait bounds were not satisfied
   --> tests/ui/postgres_builder/fail/over_around_aggregate.rs:30:44
    |
 30 |         .select(coalesce(sum(users.id), 0).over(window()))
@@ -10,4 +10,4 @@ error[E0599]: the method `over` exists for struct `SQLExpr<'_, PostgresValue<'_>
    | ------------------------- doesn't satisfy `_: AggregateCall`
    |
    = note: the following trait bounds were not satisfied:
-           `Coalesce<(drizzle::core::expr::Null, Aggregated<Src<Users, users::Id>>), (_, _)>: AggregateCall`
+           `Coalesce<(drizzle::core::types::Null, Aggregated<Src<Users, users::Id>>), (_, _)>: AggregateCall`

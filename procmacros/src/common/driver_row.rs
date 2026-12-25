@@ -15,16 +15,25 @@ impl DriverRow {
     /// `columns` from the row.
     ///
     /// `decoded` is an expression of type `Result<Self, DrizzleError>` that
-    /// reads `row` from the column at `offset`; it may use `?`.
+    /// reads `row` from the column at `offset`; it may use `?`. `whole_row` is
+    /// one for a row that holds nothing else, if it differs.
     pub fn decode_impls(
         &self,
         name: &Ident,
         columns: &[impl ToTokens],
         decoded: &TokenStream,
+        whole_row: Option<&TokenStream>,
     ) -> TokenStream {
         let Self { generics, ty } = self;
         let column_count = columns.len();
         let columns = column_list(columns);
+        let from_row = whole_row.map(|decoded| {
+            quote! {
+                fn from_row(row: &#ty) -> ::core::result::Result<Self, drizzle::error::DrizzleError> {
+                    #decoded
+                }
+            }
+        });
         quote! {
             impl #generics drizzle::core::FromDrizzleRow<#ty> for #name {
                 const COLUMN_COUNT: usize = #column_count;
@@ -32,6 +41,8 @@ impl DriverRow {
                 fn from_row_at(row: &#ty, offset: usize) -> ::core::result::Result<Self, drizzle::error::DrizzleError> {
                     #decoded
                 }
+
+                #from_row
             }
 
             impl #generics drizzle::core::RowColumnList<#ty> for #name {
@@ -73,17 +84,15 @@ impl DriverRow {
         }
     }
 
-    /// Implements `TryFrom<&Row>` for `name`. `decoded` is an expression of type
-    /// `Result<Self, DrizzleError>` that reads `row`; it may use `?`.
-    #[cfg(any(feature = "sqlite", feature = "postgres"))]
-    pub fn try_from_impl(&self, name: &Ident, decoded: &TokenStream) -> TokenStream {
+    /// Implements `TryFrom<&Row>` for `name` with its `FromDrizzleRow`.
+    pub fn try_from_impl(&self, name: &Ident) -> TokenStream {
         let Self { generics, ty } = self;
         quote! {
             impl #generics ::core::convert::TryFrom<&#ty> for #name {
                 type Error = drizzle::error::DrizzleError;
 
                 fn try_from(row: &#ty) -> ::core::result::Result<Self, Self::Error> {
-                    #decoded
+                    <Self as drizzle::core::FromDrizzleRow<#ty>>::from_row(row)
                 }
             }
         }

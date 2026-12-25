@@ -179,7 +179,7 @@ impl<Schema> Drizzle<Schema> {
         ///
         /// Returns an error when the request fails or the value cannot be
         /// decoded.
-        [async] SessionStatement, LocalStatement => awaited
+        [async] [.await] SessionStatement, LocalStatement
     }
 
     /// Runs the async closure `f` inside a transaction and returns its value.
@@ -450,8 +450,8 @@ impl<Schema> Drizzle<Schema> {
                     .run_statement(statement, Vec::new(), None::<&str>)
                     .await
                 {
-                    // Nothing can have been applied yet, so drop the marker
-                    // rather than demand a pointless repair.
+                    // Nothing can have been applied yet, except
+                    // a concurrent index build that left its index.
                     if executed == 0 {
                         let _ = self
                             .run_statement(
@@ -597,14 +597,6 @@ impl<Schema> run::Runner for Drizzle<Schema> {
             .await
             .with_query(|| QueryContext::new(sql, params))?;
         Ok(decode_rows(output))
-    }
-
-    async fn run_query_opt(
-        &self,
-        sql: &str,
-        params: &[&PostgresValue<'_>],
-    ) -> drizzle_core::error::Result<Option<Row>> {
-        Ok(self.run_query(sql, params).await?.into_iter().next())
     }
 }
 

@@ -7,7 +7,7 @@
 use crate::dialect::{Dialect, DialectTypes};
 use crate::dialect::{DialectSupports, feature};
 use crate::sql::{SQL, Token};
-use crate::traits::{SQLParam, ToSQL};
+use crate::traits::SQLParam;
 use crate::types::{DataType, Integral, Textual};
 use crate::{MySQLDialect, PostgresDialect, SQLiteDialect};
 use drizzle_types::postgres::types::{
@@ -150,7 +150,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Textual,
 {
-    SQLExpr::new(SQL::func("UPPER", expr.into_sql()))
+    SQLExpr::new(SQL::func("UPPER", expr.into_expr_sql()))
 }
 
 /// Converts text to lower case (`LOWER`).
@@ -183,7 +183,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Textual,
 {
-    SQLExpr::new(SQL::func("LOWER", expr.into_sql()))
+    SQLExpr::new(SQL::func("LOWER", expr.into_expr_sql()))
 }
 
 // =============================================================================
@@ -220,7 +220,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Textual,
 {
-    SQLExpr::new(SQL::func("TRIM", expr.into_sql()))
+    SQLExpr::new(SQL::func("TRIM", expr.into_expr_sql()))
 }
 
 /// Removes leading spaces (`LTRIM`).
@@ -253,7 +253,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Textual,
 {
-    SQLExpr::new(SQL::func("LTRIM", expr.into_sql()))
+    SQLExpr::new(SQL::func("LTRIM", expr.into_expr_sql()))
 }
 
 /// Removes trailing spaces (`RTRIM`).
@@ -286,7 +286,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Textual,
 {
-    SQLExpr::new(SQL::func("RTRIM", expr.into_sql()))
+    SQLExpr::new(SQL::func("RTRIM", expr.into_expr_sql()))
 }
 
 // =============================================================================
@@ -327,7 +327,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Textual,
 {
-    let inner = expr.into_sql().parens_if_subquery();
+    let inner = expr.into_expr_sql().parens_if_subquery();
     let inner = if super::ops::is_compound(&inner) {
         inner.parens()
     } else {
@@ -385,7 +385,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: LengthPolicy<V::DialectMarker>,
 {
-    SQLExpr::new(SQL::func("LENGTH", expr.into_sql()))
+    SQLExpr::new(SQL::func("LENGTH", expr.into_expr_sql()))
 }
 
 // =============================================================================
@@ -437,7 +437,7 @@ where
     type Aggregate = E::Aggregate;
 
     fn length_sql(self) -> Option<SQL<'a, V>> {
-        Some(self.into_sql())
+        Some(self.into_expr_sql())
     }
 }
 
@@ -493,7 +493,10 @@ where
     S::Aggregate: AggregateKind,
     L: SubstrLength<'a, V, M>,
 {
-    let mut args = expr.into_sql().push(Token::COMMA).append(start.into_sql());
+    let mut args = expr
+        .into_expr_sql()
+        .push(Token::COMMA)
+        .append(start.into_expr_sql());
     if let Some(len) = len.length_sql() {
         args = args.push(Token::COMMA).append(len);
     }
@@ -554,11 +557,11 @@ where
 {
     SQLExpr::new(SQL::func(
         "REPLACE",
-        expr.into_sql()
+        expr.into_expr_sql()
             .push(Token::COMMA)
-            .append(from.into_sql())
+            .append(from.into_expr_sql())
             .push(Token::COMMA)
-            .append(to.into_sql()),
+            .append(to.into_expr_sql()),
     ))
 }
 
@@ -612,7 +615,9 @@ where
 {
     SQLExpr::new(SQL::func(
         "INSTR",
-        expr.into_sql().push(Token::COMMA).append(search.into_sql()),
+        expr.into_expr_sql()
+            .push(Token::COMMA)
+            .append(search.into_expr_sql()),
     ))
 }
 
@@ -662,7 +667,9 @@ where
 {
     SQLExpr::new(SQL::func(
         "STRPOS",
-        expr.into_sql().push(Token::COMMA).append(search.into_sql()),
+        expr.into_expr_sql()
+            .push(Token::COMMA)
+            .append(search.into_expr_sql()),
     ))
 }
 
@@ -735,8 +742,8 @@ where
     E2::Nullable: Nullability,
     E2::Aggregate: AggregateKind,
 {
-    let left = expr1.into_sql();
-    let right = expr2.into_sql();
+    let left = expr1.into_expr_sql();
+    let right = expr2.into_expr_sql();
     let sql = match V::DIALECT {
         Dialect::MySQL => SQL::func("CONCAT", left.push(Token::COMMA).append(right)),
         Dialect::SQLite | Dialect::PostgreSQL => {
@@ -795,9 +802,9 @@ where
     <I::Item as Expr<'a, V>>::SQLType: Textual,
     <I::Item as Expr<'a, V>>::Aggregate: AggregateKind,
 {
-    let mut sql = sep.into_sql();
+    let mut sql = sep.into_expr_sql();
     for value in values {
-        sql = sql.push(Token::COMMA).append(value.into_sql());
+        sql = sql.push(Token::COMMA).append(value.into_expr_sql());
     }
     SQLExpr::new(SQL::func("CONCAT_WS", sql))
 }
@@ -851,7 +858,9 @@ where
 {
     SQLExpr::new(SQL::func(
         "LEFT",
-        expr.into_sql().push(Token::COMMA).append(n.into_sql()),
+        expr.into_expr_sql()
+            .push(Token::COMMA)
+            .append(n.into_expr_sql()),
     ))
 }
 
@@ -900,7 +909,9 @@ where
 {
     SQLExpr::new(SQL::func(
         "RIGHT",
-        expr.into_sql().push(Token::COMMA).append(n.into_sql()),
+        expr.into_expr_sql()
+            .push(Token::COMMA)
+            .append(n.into_expr_sql()),
     ))
 }
 
@@ -956,11 +967,11 @@ where
 {
     SQLExpr::new(SQL::func(
         "SPLIT_PART",
-        expr.into_sql()
+        expr.into_expr_sql()
             .push(Token::COMMA)
-            .append(delimiter.into_sql())
+            .append(delimiter.into_expr_sql())
             .push(Token::COMMA)
-            .append(n.into_sql()),
+            .append(n.into_expr_sql()),
     ))
 }
 
@@ -1015,11 +1026,11 @@ where
 {
     SQLExpr::new(SQL::func(
         "LPAD",
-        expr.into_sql()
+        expr.into_expr_sql()
             .push(Token::COMMA)
-            .append(length.into_sql())
+            .append(length.into_expr_sql())
             .push(Token::COMMA)
-            .append(fill.into_sql()),
+            .append(fill.into_expr_sql()),
     ))
 }
 
@@ -1074,11 +1085,11 @@ where
 {
     SQLExpr::new(SQL::func(
         "RPAD",
-        expr.into_sql()
+        expr.into_expr_sql()
             .push(Token::COMMA)
-            .append(length.into_sql())
+            .append(length.into_expr_sql())
             .push(Token::COMMA)
-            .append(fill.into_sql()),
+            .append(fill.into_expr_sql()),
     ))
 }
 
@@ -1113,7 +1124,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Textual,
 {
-    SQLExpr::new(SQL::func("INITCAP", expr.into_sql()))
+    SQLExpr::new(SQL::func("INITCAP", expr.into_expr_sql()))
 }
 
 /// Reverses a text value (`REVERSE`), on PostgreSQL and MySQL.
@@ -1147,7 +1158,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Textual,
 {
-    SQLExpr::new(SQL::func("REVERSE", expr.into_sql()))
+    SQLExpr::new(SQL::func("REVERSE", expr.into_expr_sql()))
 }
 
 /// Repeats a text value `n` times (`REPEAT`), on PostgreSQL and MySQL.
@@ -1195,7 +1206,9 @@ where
 {
     SQLExpr::new(SQL::func(
         "REPEAT",
-        expr.into_sql().push(Token::COMMA).append(n.into_sql()),
+        expr.into_expr_sql()
+            .push(Token::COMMA)
+            .append(n.into_expr_sql()),
     ))
 }
 
@@ -1244,7 +1257,9 @@ where
 {
     SQLExpr::new(SQL::func(
         "STARTS_WITH",
-        expr.into_sql().push(Token::COMMA).append(prefix.into_sql()),
+        expr.into_expr_sql()
+            .push(Token::COMMA)
+            .append(prefix.into_expr_sql()),
     ))
 }
 
@@ -1293,7 +1308,7 @@ where
 {
     SQLExpr::new(SQL::func(
         <V::DialectMarker as DialectTypes>::CHAR_LENGTH_FN,
-        expr.into_sql(),
+        expr.into_expr_sql(),
     ))
 }
 
@@ -1335,7 +1350,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: LengthPolicy<V::DialectMarker>,
 {
-    SQLExpr::new(SQL::func("OCTET_LENGTH", expr.into_sql()))
+    SQLExpr::new(SQL::func("OCTET_LENGTH", expr.into_expr_sql()))
 }
 
 // =============================================================================
@@ -1394,11 +1409,11 @@ where
 {
     SQLExpr::new(SQL::func(
         "TRANSLATE",
-        expr.into_sql()
+        expr.into_expr_sql()
             .push(Token::COMMA)
-            .append(from.into_sql())
+            .append(from.into_expr_sql())
             .push(Token::COMMA)
-            .append(to.into_sql()),
+            .append(to.into_expr_sql()),
     ))
 }
 
@@ -1456,11 +1471,11 @@ where
 {
     SQLExpr::new(SQL::func(
         "REGEXP_REPLACE",
-        expr.into_sql()
+        expr.into_expr_sql()
             .push(Token::COMMA)
-            .append(pattern.into_sql())
+            .append(pattern.into_expr_sql())
             .push(Token::COMMA)
-            .append(replacement.into_sql()),
+            .append(replacement.into_expr_sql()),
     ))
 }
 
@@ -1521,13 +1536,13 @@ where
 {
     SQLExpr::new(SQL::func(
         "REGEXP_REPLACE",
-        expr.into_sql()
+        expr.into_expr_sql()
             .push(Token::COMMA)
-            .append(pattern.into_sql())
+            .append(pattern.into_expr_sql())
             .push(Token::COMMA)
-            .append(replacement.into_sql())
+            .append(replacement.into_expr_sql())
             .push(Token::COMMA)
-            .append(flags.into_sql()),
+            .append(flags.into_expr_sql()),
     ))
 }
 
@@ -1577,9 +1592,9 @@ where
 {
     SQLExpr::new(SQL::func(
         "REGEXP_MATCH",
-        expr.into_sql()
+        expr.into_expr_sql()
             .push(Token::COMMA)
-            .append(pattern.into_sql()),
+            .append(pattern.into_expr_sql()),
     ))
 }
 
@@ -1636,10 +1651,10 @@ where
 {
     SQLExpr::new(SQL::func(
         "REGEXP_MATCH",
-        expr.into_sql()
+        expr.into_expr_sql()
             .push(Token::COMMA)
-            .append(pattern.into_sql())
+            .append(pattern.into_expr_sql())
             .push(Token::COMMA)
-            .append(flags.into_sql()),
+            .append(flags.into_expr_sql()),
     ))
 }

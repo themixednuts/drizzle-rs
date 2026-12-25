@@ -4,12 +4,12 @@ use crate::prelude::*;
 use crate::traits::{DrizzleRowByIndex, DrizzleRowByName, FromSQLiteValue};
 use crate::values::SQLiteValue;
 use drizzle_core::error::DrizzleError;
-use drizzle_core::row::{SQLiteCell, SQLiteValueRow};
+use drizzle_core::row::{FromDrizzleRow, SQLiteCell, SQLiteValueRow};
 
 /// A SQLite row held in memory, its columns in SELECT order.
 ///
-/// PRAGMAs return their undecoded rows as this type, and the Cloudflare
-/// drivers (D1 and Durable Objects) decode every query through it.
+/// PRAGMAs return their undecoded rows as this type, a raw query can, and the
+/// Cloudflare drivers (D1 and Durable Objects) decode every query through it.
 ///
 /// ```
 /// use drizzle_sqlite::row::SQLiteRow;
@@ -80,7 +80,34 @@ impl From<Vec<SQLiteValue<'static>>> for SQLiteRow {
     }
 }
 
-/// Lets a raw query on D1 or Durable Objects return its rows undecoded.
+/// Lets a raw query return its rows undecoded.
+macro_rules! undecoded {
+    ($row:ty) => {
+        impl FromDrizzleRow<$row> for SQLiteRow {
+            /// The row takes as many columns as there are, so in a tuple it
+            /// has to come last.
+            const COLUMN_COUNT: usize = 0;
+
+            fn from_row_at(row: &$row, offset: usize) -> Result<Self, DrizzleError> {
+                let mut row = Self::try_from(row)?;
+                if offset > 0 {
+                    row.values.drain(..offset.min(row.values.len()));
+                    row.columns = row.columns.iter().skip(offset).cloned().collect();
+                }
+                Ok(row)
+            }
+        }
+    };
+}
+
+undecoded!(SQLiteRow);
+#[cfg(feature = "rusqlite")]
+undecoded!(rusqlite::Row<'_>);
+#[cfg(feature = "libsql")]
+undecoded!(libsql::Row);
+#[cfg(feature = "turso")]
+undecoded!(turso::Row);
+
 impl TryFrom<&Self> for SQLiteRow {
     type Error = DrizzleError;
 
@@ -182,7 +209,6 @@ impl TryFrom<&turso::Row> for SQLiteRow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use drizzle_core::row::FromDrizzleRow;
 
     fn row() -> SQLiteRow {
         SQLiteRow::from(vec![
@@ -207,6 +233,14 @@ mod tests {
         assert_eq!((id, name.as_str()), (1, "Ada"));
         assert_eq!(<Option<String>>::from_row_at(&row, 2).unwrap(), None);
         assert!(<Option<String>>::from_row_at(&row, 5).is_err());
+    }
+
+    #[test]
+    fn decodes_into_the_rest_of_the_row() {
+        let (id, rest): (i64, SQLiteRow) = FromDrizzleRow::from_row(&row()).unwrap();
+        assert_eq!(id, 1);
+        assert_eq!(rest.values().len(), 4);
+        assert_eq!(rest.get::<String>(0).unwrap(), "Ada");
     }
 
     #[test]

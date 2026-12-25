@@ -277,12 +277,12 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
         all;
         /// Every row is fetched before this returns, and decoded when it is read.
         rows;
-        /// The query must not return more than one row; add `.limit(1)` if it
-        /// could.
+        /// Rows after the first are ignored; add `.limit(1)` to a query that could
+        /// match many.
         get;
     }
 
-    crate::builder::postgres::common::postgres_setting_method!(transaction [async], awaited);
+    crate::builder::postgres::common::postgres_setting_method!(transaction [async] [.await]);
 
     /// Starts a relational query inside this transaction, like the database
     /// handle's `query`. It sees the transaction's uncommitted writes.
@@ -377,29 +377,6 @@ impl<Schema> run::Runner for Transaction<'_, Schema> {
         };
         result.map_err(|error| self.statement_error(error, sql, params))
     }
-
-    async fn run_query_opt(
-        &self,
-        sql: &str,
-        params: &[&PostgresValue<'_>],
-    ) -> drizzle_core::error::Result<Option<Row>> {
-        self.savepoints.ensure_usable()?;
-        let tx = self.tx.as_ref().ok_or_else(tx_consumed_error)?;
-        let result = if self.pooler {
-            tx.query_typed_opt(sql, &unnamed::params(params)).await
-        } else {
-            let (param_types, param_refs) = materialize_params(params);
-            match self
-                .statement_cache
-                .transaction_statement(tx, sql, &param_types)
-                .await
-            {
-                Ok(statement) => tx.query_opt(&statement, &param_refs[..]).await,
-                Err(error) => Err(error),
-            }
-        };
-        result.map_err(|error| self.statement_error(error, sql, params))
-    }
 }
 
 crate::builder::run::query_methods! {
@@ -408,7 +385,7 @@ crate::builder::run::query_methods! {
     all;
     /// Every row is fetched before this returns, and decoded when it is read.
     rows;
-    /// The query must not return more than one row; add `.limit(1)` if it
-    /// could.
+    /// Rows after the first are ignored; add `.limit(1)` to a query that could
+    /// match many.
     get;
 }

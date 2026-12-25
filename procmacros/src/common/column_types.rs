@@ -88,23 +88,25 @@ fn visibility_one_level_down(vis: &syn::Visibility) -> TokenStream {
 /// it cannot name (the module `users` need not be in scope there). It looks
 /// the type up on `Users` through this key.
 pub fn field_key(field: &Ident) -> u64 {
-    field
-        .unraw()
-        .to_string()
-        .bytes()
-        .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        })
+    fnv1a(&field.unraw().to_string())
 }
 
-/// Type-level SQL name used to compare scope entries (see `drizzle_core::scope`).
-fn sql_name_key(sql_identity: &str) -> TokenStream {
+/// The 64-bit FNV-1a hash of `name`.
+fn fnv1a(name: &str) -> u64 {
+    name.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// `bytes` as a type-level list of hex digits, by which scope entries and
+/// columns compare (see `drizzle_core::scope`).
+fn hex_digits(bytes: &[u8]) -> TokenStream {
     const NIBBLES: [&str; 16] = [
         "H0", "H1", "H2", "H3", "H4", "H5", "H6", "H7", "H8", "H9", "HA", "HB", "HC", "HD", "HE",
         "HF",
     ];
-    sql_identity
-        .bytes()
+    bytes
+        .iter()
         .flat_map(|byte| [byte >> 4, byte & 0x0f])
         .collect::<Vec<_>>()
         .into_iter()
@@ -128,7 +130,8 @@ pub fn generate_columns_module(
     fields: &[&Ident],
     sql_identity: &str,
 ) -> TokenStream {
-    let name_key = sql_name_key(sql_identity);
+    let [.., a, b, c, d] = fnv1a(sql_identity).to_be_bytes();
+    let name_key = hex_digits(&[a, b, c, d]);
     let module = columns_module(table);
     let doc = format!(" Column types of `{table}`.");
     let item_vis = visibility_one_level_down(vis);
@@ -174,6 +177,18 @@ pub fn generate_columns_module(
             }
         }
     });
+    let keyed_columns = fields.iter().enumerate().map(|(index, field)| {
+        let column = column_type(table, field);
+        let index = u16::try_from(index).unwrap_or(u16::MAX).to_be_bytes();
+        let index = hex_digits(if index[0] == 0 { &index[1..] } else { &index });
+        quote! {
+            impl<__Source: drizzle::core::ColumnSource<#table>> drizzle::core::scope::KeyedColumn
+                for #column<__Source>
+            {
+                type Key = drizzle::core::scope::ColumnKey<__Source::Source, #table, #index>;
+            }
+        }
+    });
     quote! {
         #[doc = #doc]
         #[allow(non_camel_case_types, dead_code)]
@@ -204,5 +219,6 @@ pub fn generate_columns_module(
         }
 
         #(#named_columns)*
+        #(#keyed_columns)*
     }
 }

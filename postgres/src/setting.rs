@@ -345,28 +345,6 @@ statements! {
         set_config(this.0.name, SQL::raw("NULL"), false);
 }
 
-/// The one column every setting statement returns.
-#[doc(hidden)]
-pub struct SettingRow(pub Option<String>);
-
-#[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
-impl TryFrom<&crate::Row> for SettingRow {
-    type Error = DrizzleError;
-
-    fn try_from(row: &crate::Row) -> Result<Self, DrizzleError> {
-        crate::traits::DrizzleRowByIndex::get_column(row, 0).map(Self)
-    }
-}
-
-#[cfg(feature = "aws-data-api")]
-impl TryFrom<&crate::aws_data_api::Row> for SettingRow {
-    type Error = DrizzleError;
-
-    fn try_from(row: &crate::aws_data_api::Row) -> Result<Self, DrizzleError> {
-        row.try_get(0).map(Self)
-    }
-}
-
 /// A Rust type that a [`Setting`] reads and writes as text.
 ///
 /// Implement it to give a [`custom`] setting a type of your own.

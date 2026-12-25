@@ -1,0 +1,38 @@
+error[E0277]: `users::Name<AliasKey<drizzle_core::derived::DerivedName<Everyone>>>` is selected next to an aggregate but is not grouped
+  --> tests/ui/query_scope_sqlite/fail/cte_grouped_by_key.rs:41:10
+   |
+41 |         .all();
+   |          ^^^ this query mixes aggregated and ungrouped columns
+   |
+help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<Nil, Cons<users::Id<AliasKey<drizzle_core::derived::DerivedName<Everyone>>>, Nil>>, _>` is not implemented for `users::Name<AliasKey<drizzle_core::derived::DerivedName<Everyone>>>`
+  --> tests/ui/query_scope_sqlite/fail/cte_grouped_by_key.rs:4:1
+   |
+ 4 | #[SQLiteTable]
+   | ^^^^^^^^^^^^^^
+   = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
+   = note: required for `(users::Name<AliasKey<drizzle_core::derived::DerivedName<Everyone>>>,)` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<Nil, Cons<users::Id<AliasKey<drizzle_core::derived::DerivedName<Everyone>>>, Nil>>, (_,)>`
+   = note: 1 redundant requirement hidden
+   = note: required for `(users::Id<AliasKey<drizzle_core::derived::DerivedName<Everyone>>>, users::Name<AliasKey<drizzle_core::derived::DerivedName<Everyone>>>)` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<Nil, Cons<users::Id<AliasKey<drizzle_core::derived::DerivedName<Everyone>>>, Nil>>, (drizzle_core::row::group::ScalarCheck<ScopeHere>, (_,))>`
+   = note: required for `Scoped<SelectCols<(users::Id<AliasKey<drizzle_core::derived::DerivedName<Everyone>>>, users::Name<AliasKey<drizzle_core::derived::DerivedName<Everyone>>>)>, Cons<&drizzle_core::cte::CTEView<'_, SQLiteValue<'_>, Everyone, drizzle_core::derived::TableProjection<'_, SQLiteValue<'_>, SQLiteSchemaType, Users>, QueryBuilder<'_, Schema, SelectFromSet, Users, Scoped<SelectStar, Cons<Users, Nil>>, SelectUsers>>, Nil>, ((), At<Cons<&drizzle_core::cte::CTEView<'_, SQLiteValue<'_>, Everyone, drizzle_core::derived::TableProjection<'_, SQLiteValue<'_>, SQLiteSchemaType, Users>, QueryBuilder<'_, Schema, SelectFromSet, Users, Scoped<SelectStar, Cons<Users, Nil>>, SelectUsers>>, Nil>, Src<AliasKey<drizzle_core::derived::DerivedName<Everyone>>, users::Id<AliasKey<drizzle_core::derived::DerivedName<Everyone>>>>>)>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Nil, Cons<users::Id<AliasKey<drizzle_core::derived::DerivedName<Everyone>>>, Nil>>, (drizzle_core::row::group::ScalarCheck<ScopeHere>, (_,))>`
+   = note: required for `Scoped<SelectCols<(users::Id<AliasKey<drizzle_core::derived::DerivedName<Everyone>>>, users::Name<AliasKey<drizzle_core::derived::DerivedName<Everyone>>>)>, Cons<&drizzle_core::cte::CTEView<'_, SQLiteValue<'_>, Everyone, drizzle_core::derived::TableProjection<'_, SQLiteValue<'_>, SQLiteSchemaType, Users>, QueryBuilder<'_, Schema, SelectFromSet, Users, Scoped<SelectStar, Cons<Users, Nil>>, SelectUsers>>, Nil>, ((), At<Cons<&drizzle_core::cte::CTEView<'_, SQLiteValue<'_>, Everyone, drizzle_core::derived::TableProjection<'_, SQLiteValue<'_>, SQLiteSchemaType, Users>, QueryBuilder<'_, Schema, SelectFromSet, Users, Scoped<SelectStar, Cons<Users, Nil>>, SelectUsers>>, Nil>, Src<AliasKey<drizzle_core::derived::DerivedName<Everyone>>, users::Id<AliasKey<drizzle_core::derived::DerivedName<Everyone>>>>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (i32, std::string::String), _, GroupedBy<Nil, Cons<users::Id<AliasKey<drizzle_core::derived::DerivedName<Everyone>>>, Nil>>, ((((), ScopeHere), (ScopeHere, (ScopeHere, ()))), (drizzle_core::row::group::ScalarCheck<ScopeHere>, (_,)))>`
+note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, &drizzle::builder::sqlite::common::Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+  --> src/builder/run.rs
+   |
+   |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
+...
+   |               pub $($async)? fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
+...
+   |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, &Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |
+  ::: src/builder/sqlite/rusqlite/mod.rs
+   |
+   | / crate::builder::run::query_methods! {
+   | |     impl[] DrizzleBuilder<'_>, for<'r> &'r ::rusqlite::Row<'r>;
+   | |     /// # Examples
+   | |     ///
+...  |
+   | |     get;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the attribute macro `SQLiteTable` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

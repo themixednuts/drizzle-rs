@@ -89,6 +89,9 @@ pub struct ForeignKeyDef {
     pub on_delete: Option<ReferentialAction>,
     /// ON UPDATE action
     pub on_update: Option<ReferentialAction>,
+    /// Whether the key is checked when the transaction commits
+    /// (`DEFERRABLE INITIALLY DEFERRED`)
+    pub initially_deferred: bool,
     /// Whether the user gave the constraint name (rather than it being generated)
     pub name_explicit: bool,
 }
@@ -106,6 +109,7 @@ impl ForeignKeyDef {
             columns_to: &[],
             on_delete: None,
             on_update: None,
+            initially_deferred: false,
             name_explicit: false,
         }
     }
@@ -151,6 +155,15 @@ impl ForeignKeyDef {
         }
     }
 
+    /// Leaves the check until the transaction commits.
+    #[must_use]
+    pub const fn initially_deferred(self) -> Self {
+        Self {
+            initially_deferred: true,
+            ..self
+        }
+    }
+
     /// Marks the name as given by the user.
     #[must_use]
     pub const fn explicit_name(self) -> Self {
@@ -177,6 +190,7 @@ impl ForeignKeyDef {
                 Some(a) => Some(Cow::Borrowed(a.as_sql())),
                 None => None,
             },
+            initially_deferred: self.initially_deferred,
             name_explicit: self.name_explicit,
         }
     }
@@ -219,6 +233,10 @@ pub struct ForeignKey {
     /// ON UPDATE action (as SQL string)
     pub on_update: Option<Cow<'static, str>>,
 
+    /// Whether the key is checked when the transaction commits
+    /// (`DEFERRABLE INITIALLY DEFERRED`)
+    pub initially_deferred: bool,
+
     /// Whether the user gave the constraint name (rather than it being generated)
     pub name_explicit: bool,
 }
@@ -241,6 +259,7 @@ impl ForeignKey {
             columns_to: columns_to.into(),
             on_delete: None,
             on_update: None,
+            initially_deferred: false,
             name_explicit: false,
         }
     }
@@ -262,6 +281,7 @@ impl ForeignKey {
             columns_to: Cow::Owned(columns_to.into_iter().map(Cow::Owned).collect()),
             on_delete: None,
             on_update: None,
+            initially_deferred: false,
             name_explicit: false,
         }
     }
@@ -277,6 +297,13 @@ impl ForeignKey {
     #[must_use]
     pub fn on_update(mut self, action: impl Into<Cow<'static, str>>) -> Self {
         self.on_update = Some(action.into());
+        self
+    }
+
+    /// Leaves the check until the transaction commits.
+    #[must_use]
+    pub const fn initially_deferred(mut self) -> Self {
+        self.initially_deferred = true;
         self
     }
 
@@ -328,7 +355,8 @@ mod serde_impl {
             S: Serializer,
         {
             use serde::ser::SerializeStruct;
-            let mut state = serializer.serialize_struct("ForeignKey", 8)?;
+            let fields = 8 + usize::from(self.initially_deferred);
+            let mut state = serializer.serialize_struct("ForeignKey", fields)?;
             state.serialize_field("table", &*self.table)?;
             state.serialize_field("name", &*self.name)?;
             let cols: Vec<&str> = self.columns.iter().map(AsRef::as_ref).collect();
@@ -338,6 +366,10 @@ mod serde_impl {
             state.serialize_field("columnsTo", &cols_to)?;
             state.serialize_field("onDelete", &self.on_delete.as_deref())?;
             state.serialize_field("onUpdate", &self.on_update.as_deref())?;
+            // drizzle-kit's snapshots do not have this field.
+            if self.initially_deferred {
+                state.serialize_field("initiallyDeferred", &true)?;
+            }
             state.serialize_field("nameExplicit", &self.name_explicit)?;
             state.end()
         }
@@ -363,6 +395,8 @@ mod serde_impl {
                 #[serde(default)]
                 on_update: Option<String>,
                 #[serde(default)]
+                initially_deferred: bool,
+                #[serde(default)]
                 name_explicit: bool,
             }
 
@@ -375,6 +409,7 @@ mod serde_impl {
                 columns_to: Cow::Owned(helper.columns_to.into_iter().map(Cow::Owned).collect()),
                 on_delete: helper.on_delete.map(Cow::Owned),
                 on_update: helper.on_update.map(Cow::Owned),
+                initially_deferred: helper.initially_deferred,
                 name_explicit: helper.name_explicit,
             })
         }

@@ -387,7 +387,7 @@ fn default_driver(dialect: Dialect, credentials: &Credentials) -> Driver {
         (Dialect::Postgresql, Credentials::AwsDataApi { .. }) => Driver::AwsDataApi,
         (Dialect::Sqlite, _) => Driver::Rusqlite,
         (Dialect::Turso, Credentials::Turso { url, .. }) => {
-            if is_local_libsql_url(url) {
+            if crate::db::is_local_libsql(url) {
                 Driver::Libsql
             } else {
                 Driver::Turso
@@ -399,10 +399,6 @@ fn default_driver(dialect: Dialect, credentials: &Credentials) -> Driver {
         // fallback so this remains total for hand-built values in tests.
         (Dialect::Turso, _) => Driver::Turso,
     }
-}
-
-fn is_local_libsql_url(url: &str) -> bool {
-    !url.starts_with("libsql://") && !url.starts_with("http://") && !url.starts_with("https://")
 }
 
 fn parse_ssl_override(ssl: Option<&str>) -> Result<Option<PostgresSslMode>, CliError> {

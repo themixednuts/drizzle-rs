@@ -11,18 +11,19 @@ help: the trait `drizzle::core::scope::FindTable<Table>` is implemented for `Con
    |
    | / impl<Table, Head, Tail> FindTable<Table> for Cons<Head, Tail>
    | | where
+   | |     Table: ScopeEntry,
    | |     Head: ScopeEntry,
-   | |     Head::Key: IsTable<Table>,
-   | |     <Head::Key as IsTable<Table>>::Out: FoundOr<Head::Nullable, Tail, Table>,
-   | |_____________________________________________________________________________^
-   = note: required for `False` to implement `drizzle::core::scope::FoundOr<drizzle::core::expr::NonNull, Nil, Posts>`
+   | |     Head::Key: IsKey<Table::Key>,
+   | |     <Head::Key as IsKey<Table::Key>>::Out: FoundOr<Head::Nullable, Tail, Table>,
+   | |________________________________________________________________________________^
+   = note: required for `False` to implement `drizzle::core::scope::FoundOr<drizzle::core::types::NonNull, Nil, Posts>`
    = note: required for `Cons<Users, Nil>` to implement `drizzle::core::scope::FindTable<Posts>`
-   = note: required for `Cons<Users, Nil>` to implement `ScopeContains<TableKey<Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H0, Cons<drizzle::core::scope::name::H6, Cons<drizzle::core::scope::name::HF, Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H3, Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H4, Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H3, Nil>>>>>>>>>>, Posts>, ScopeFound>`
+   = note: required for `Cons<Users, Nil>` to implement `ScopeContains<TableKey<Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H6, Cons<drizzle::core::scope::name::H1, Cons<drizzle::core::scope::name::HE, Cons<drizzle::core::scope::name::HE, Cons<drizzle::core::scope::name::HF, Cons<drizzle::core::scope::name::H5, Cons<drizzle::core::scope::name::HC, Nil>>>>>>>>, Posts>, ScopeFound>`
    = note: required for `Src<Posts, posts::Id>` to implement `SourcesIn<Cons<Users, Nil>, ScopeFound>`
    = note: 4 redundant requirements hidden
-   = note: required for `((), At<Cons<Users, Nil>, ((drizzle::core::expr::NonNull, Src<Posts, posts::Id>), (drizzle::core::expr::NonNull, ()))>)` to implement `SourcesIn<Nil, ((), (((), ScopeFound), ((), ())))>`
-   = note: required for `Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, ((drizzle::core::expr::NonNull, Src<Posts, posts::Id>), (drizzle::core::expr::NonNull, ()))>)>` to implement `MarkerScopeValidFor<(((), (((), ScopeFound), ((), ()))), (ScopeFound, ()))>`
-   = note: required for `Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, ((drizzle::core::expr::NonNull, Src<Posts, posts::Id>), (drizzle::core::expr::NonNull, ()))>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row, (i32,), _, (), ((((), (((), ScopeFound), ((), ()))), (ScopeFound, ())), ())>`
+   = note: required for `((), At<Cons<Users, Nil>, ((drizzle::core::types::NonNull, Src<Posts, posts::Id>), (drizzle::core::types::NonNull, ()))>)` to implement `SourcesIn<Nil, ((), (((), ScopeFound), ((), ())))>`
+   = note: required for `Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, ((drizzle::core::types::NonNull, Src<Posts, posts::Id>), (drizzle::core::types::NonNull, ()))>)>` to implement `MarkerScopeValidFor<(((), (((), ScopeFound), ((), ()))), (ScopeFound, ()))>`
+   = note: required for `Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, ((drizzle::core::types::NonNull, Src<Posts, posts::Id>), (drizzle::core::types::NonNull, ()))>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row, (i32,), _, (), ((((), (((), ScopeFound), ((), ()))), (ScopeFound, ())), ())>`
 note: required by a bound in `drizzle::builder::postgres::postgres_sync::<impl drizzle::builder::postgres::common::DrizzleBuilder<'_, &Drizzle<S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
   --> src/builder/run.rs
    |

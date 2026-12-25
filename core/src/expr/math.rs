@@ -253,7 +253,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Numeric,
 {
-    SQLExpr::new(SQL::func("ABS", expr.into_sql()))
+    SQLExpr::new(SQL::func("ABS", expr.into_expr_sql()))
 }
 
 // =============================================================================
@@ -302,7 +302,7 @@ where
     SQLExpr::new(
         <E::SQLType as RoundingPolicy<V::DialectMarker>>::coerce_result(SQL::func(
             "ROUND",
-            expr.into_sql(),
+            expr.into_expr_sql(),
         )),
     )
 }
@@ -353,9 +353,11 @@ where
     SQLExpr::new(
         <E::SQLType as RoundingPolicy<V::DialectMarker>>::coerce_result(SQL::func(
             "ROUND",
-            <E::SQLType as RoundingPolicy<V::DialectMarker>>::precision_operand(expr.into_sql())
-                .push(Token::COMMA)
-                .append(precision.into_sql()),
+            <E::SQLType as RoundingPolicy<V::DialectMarker>>::precision_operand(
+                expr.into_expr_sql(),
+            )
+            .push(Token::COMMA)
+            .append(precision.into_expr_sql()),
         )),
     )
 }
@@ -405,7 +407,7 @@ where
     SQLExpr::new(
         <E::SQLType as RoundingPolicy<V::DialectMarker>>::coerce_result(SQL::func(
             "CEIL",
-            expr.into_sql(),
+            expr.into_expr_sql(),
         )),
     )
 }
@@ -455,7 +457,7 @@ where
     SQLExpr::new(
         <E::SQLType as RoundingPolicy<V::DialectMarker>>::coerce_result(SQL::func(
             "FLOOR",
-            expr.into_sql(),
+            expr.into_expr_sql(),
         )),
     )
 }
@@ -503,7 +505,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: RoundingPolicy<V::DialectMarker>,
 {
-    let expr = expr.into_sql();
+    let expr = expr.into_expr_sql();
     let truncated = match V::DIALECT {
         Dialect::MySQL => SQL::func("TRUNCATE", expr.push(Token::COMMA).append(SQL::raw("0"))),
         Dialect::SQLite | Dialect::PostgreSQL => SQL::func("TRUNC", expr),
@@ -558,7 +560,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Numeric,
 {
-    SQLExpr::new(pg_double(SQL::func("SQRT", expr.into_sql())))
+    SQLExpr::new(pg_double(SQL::func("SQRT", expr.into_expr_sql())))
 }
 
 /// `base` raised to `exponent` (`POWER`).
@@ -608,9 +610,9 @@ where
 {
     SQLExpr::new(pg_double(SQL::func(
         "POWER",
-        base.into_sql()
+        base.into_expr_sql()
             .push(Token::COMMA)
-            .append(exponent.into_sql()),
+            .append(exponent.into_expr_sql()),
     )))
 }
 
@@ -652,7 +654,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Numeric,
 {
-    SQLExpr::new(pg_double(SQL::func("EXP", expr.into_sql())))
+    SQLExpr::new(pg_double(SQL::func("EXP", expr.into_expr_sql())))
 }
 
 /// Natural logarithm (`LN`).
@@ -699,7 +701,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Numeric,
 {
-    SQLExpr::new(pg_double(SQL::func("LN", expr.into_sql())))
+    SQLExpr::new(pg_double(SQL::func("LN", expr.into_expr_sql())))
 }
 
 /// Base-10 logarithm (`LOG10`).
@@ -746,7 +748,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Numeric,
 {
-    SQLExpr::new(pg_double(SQL::func("LOG10", expr.into_sql())))
+    SQLExpr::new(pg_double(SQL::func("LOG10", expr.into_expr_sql())))
 }
 
 /// Logarithm of `value` in base `base` (`LOG(base, value)`).
@@ -799,7 +801,7 @@ where
     E2::SQLType: Numeric,
     E2::Nullable: Nullability,
 {
-    let (base, value) = (base.into_sql(), value.into_sql());
+    let (base, value) = (base.into_expr_sql(), value.into_expr_sql());
     // PostgreSQL only defines the two-argument LOG for NUMERIC operands.
     let (base, value) = match V::DIALECT {
         Dialect::PostgreSQL => (pg_cast(base, "NUMERIC"), pg_cast(value, "NUMERIC")),
@@ -846,7 +848,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Numeric,
 {
-    SQLExpr::new(pg_double(SQL::func("SIGN", expr.into_sql())))
+    SQLExpr::new(pg_double(SQL::func("SIGN", expr.into_expr_sql())))
 }
 
 /// Remainder of a division, rendered with the `%` operator.
@@ -1015,5 +1017,5 @@ where
     E: Expr<'a, V>,
     E::SQLType: Numeric,
 {
-    SQLExpr::new(SQL::func("LOG2", expr.into_sql()))
+    SQLExpr::new(SQL::func("LOG2", expr.into_expr_sql()))
 }

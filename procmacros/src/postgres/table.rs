@@ -129,7 +129,12 @@ impl TableDialect for Postgres {
         };
         let marker = marker(sql_type);
         if field.sql.is_array {
-            quote!(drizzle::core::types::Array<#marker>)
+            let nullable = if field.sql.has_null_elements {
+                quote!(drizzle::core::types::Null)
+            } else {
+                quote!(drizzle::core::types::NonNull)
+            };
+            quote!(drizzle::core::types::Array<#marker, #nullable>)
         } else {
             marker
         }
@@ -138,11 +143,6 @@ impl TableDialect for Postgres {
     fn codec(field: &Info) -> Option<TokenStream> {
         let ty = &field.base_type;
         field.sql.sql_type.is_none().then(|| quote!(#ty))
-    }
-
-    /// `#[derive(PostgresEnum)]` makes the enum an expression.
-    fn is_expression(field: &Info) -> bool {
-        field.attrs.dialect.sql_type == Some(ColumnType::Enum)
     }
 
     fn has_default(field: &Info) -> bool {
@@ -184,12 +184,6 @@ impl TableDialect for Postgres {
             .identity()
             .is_some_and(|identity| !identity.by_default);
         field.attrs.generated.is_none() && !is_always_identity
-    }
-
-    fn json_setter(field: &Info) -> Option<TokenStream> {
-        let marker = Self::sql_type_marker(field);
-        Self::is_json_payload(field)
-            .then(|| quote!(drizzle::postgres::values::PostgresInsertValue::json::<#marker>))
     }
 
     fn column_definition(_table: &Table<Self>, field: &Info) -> ConstSql {
@@ -326,10 +320,14 @@ impl TableDialect for Postgres {
     fn json_decoder(field: &Info) -> Option<TokenStream> {
         let ty = &field.base_type;
         if field.attrs.dialect.sql_type == Some(ColumnType::Enum) {
-            return Some(quote!(drizzle::core::query::decode_enum::<#ty>));
+            return Some(quote!(|raw| drizzle::core::query::decode_enum::<#ty>(&raw)));
         }
         if field.has_json() || field.sql.is_array {
             return None;
+        }
+        if Self::codec(field).is_some() {
+            let codec = Self::column_codec();
+            return Some(quote!(|raw| <#ty as #codec>::decode_json(&raw)));
         }
         let bytes = quote!(drizzle::core::query::decode_postgres_bytea);
         Some(match field.sql.rust_type {

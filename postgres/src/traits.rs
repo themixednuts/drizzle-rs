@@ -96,13 +96,60 @@ impl PartialEq for Box<dyn PostgresEnum> {
 ///
 /// The associated items say how the column is declared (`SQLType`,
 /// `SQL_TYPE`, `NEEDS_CREATE_TYPE`, `SCHEMA`) and how values are read
-/// (`decode`) and written (`encode`).
+/// (`decode`, and `decode_json` in relational queries) and written
+/// (`encode`). `decode` exists with a driver feature and `decode_json` with
+/// the `query` feature.
+///
+/// Table models and `#[derive(PostgresFromRow)]` structs read the type with
+/// `decode`. For a query to return it by itself or in a tuple, the type also
+/// has to be a row of one column:
+///
+/// ```
+/// # #[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))] {
+/// # use drizzle_postgres::{traits::DrizzlePostgresColumn, values::PostgresValue};
+/// use drizzle_core::{Cons, FromDrizzleRow, Nil, NullProbeRow, RowColumnList};
+/// use drizzle_core::error::DrizzleError;
+/// use drizzle_postgres::Row;
+///
+/// struct Cents(i64);
+/// # impl DrizzlePostgresColumn for Cents {
+/// #     type SQLType = drizzle_postgres::types::Int8;
+/// #     const SQL_TYPE: &'static str = "bigint";
+/// #     fn decode(row: &Row, idx: usize) -> Result<Self, DrizzleError> {
+/// #         row.try_get(idx).map(Self).map_err(|e| DrizzleError::ConversionError(e.to_string().into()))
+/// #     }
+/// #     #[cfg(feature = "query")]
+/// #     fn decode_json(value: &serde_json::Value) -> Result<Self, DrizzleError> {
+/// #         value.as_i64().map(Self).ok_or_else(|| DrizzleError::ConversionError("not an integer".into()))
+/// #     }
+/// #     fn encode(&self) -> PostgresValue<'_> { PostgresValue::Bigint(self.0) }
+/// # }
+///
+/// impl FromDrizzleRow<Row> for Cents {
+///     const COLUMN_COUNT: usize = 1;
+///
+///     fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
+///         Self::decode(row, offset)
+///     }
+/// }
+///
+/// impl RowColumnList<Row> for Cents {
+///     type Columns = Cons<Self, Nil>;
+/// }
+///
+/// // `Option<Cents>`
+/// impl NullProbeRow<Row> for Cents {
+///     fn is_null_at(row: &Row, offset: usize) -> Result<bool, DrizzleError> {
+///         Ok(<Option<i64>>::from_row_at(row, offset)?.is_none())
+///     }
+/// }
+/// # }
+/// ```
 ///
 /// The blanket `From<Self> for PostgresValue` owns the encoded value because
 /// insert/update models may store SQL fragments after the source value is
 /// dropped. Call `encode()` directly when you need an immediate borrowed value.
 /// Override `encode_owned()` when consuming `self` can avoid cloning owned data.
-#[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be used as a PostgreSQL column type",
     note = "add #[derive(PostgresEnum)] for enum types, or use a supported primitive type"
@@ -122,6 +169,11 @@ pub trait DrizzlePostgresColumn: Sized {
     /// types use `SQL_TYPE` unchanged.
     const DDL_TYPE: &'static str = Self::SQL_TYPE;
 
+    /// Whether the type is an SQL expression by itself, as the enums are that
+    /// drizzle's derive macros handle.
+    #[doc(hidden)]
+    const IS_EXPRESSION: bool = false;
+
     /// Whether this requires a `CREATE TYPE` (native PG enum).
     const NEEDS_CREATE_TYPE: bool = false;
 
@@ -135,7 +187,23 @@ pub trait DrizzlePostgresColumn: Sized {
     ///
     /// Returns [`DrizzleError::ConversionError`] when the column at `idx`
     /// cannot be decoded into this type.
+    #[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
     fn decode(row: &crate::Row, idx: usize) -> Result<Self, DrizzleError>;
+
+    /// Decodes a value from the JSON that the relational query API reads
+    /// (`query` feature).
+    ///
+    /// PostgreSQL's `json_build_object` writes the column: numbers and
+    /// booleans as such, `json` columns unchanged, and most other types as
+    /// their text. `drizzle::core::query::decode_postgres_bytea` reads the
+    /// text of a `bytea` column.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DrizzleError::ConversionError`] when the JSON is no value of
+    /// this type.
+    #[cfg(feature = "query")]
+    fn decode_json(value: &serde_json::Value) -> Result<Self, DrizzleError>;
 
     /// Converts the value to a borrowed [`PostgresValue`] for binding.
     fn encode(&self) -> PostgresValue<'_>;
@@ -156,56 +224,5 @@ where
 {
     fn from(value: T) -> Self {
         value.encode_owned()
-    }
-}
-
-/// A custom Rust type that can be used as a `PostgreSQL` column type
-/// (variant without a driver feature).
-///
-/// Without `postgres-sync` or `tokio-postgres` there is no row type, so this
-/// version has no `decode` method. Enum derives still compile, but the table
-/// macro does not generate row-decoding `TryFrom` impls.
-///
-/// The blanket `From<Self> for PostgresValue` owns the encoded value because
-/// insert/update models may store SQL fragments after the source value is
-/// dropped. Call `encode()` directly when you need an immediate borrowed value.
-/// Override `encode_owned()` when consuming `self` can avoid cloning owned data.
-#[cfg(not(any(feature = "postgres-sync", feature = "tokio-postgres")))]
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` cannot be used as a PostgreSQL column type",
-    note = "add #[derive(PostgresEnum)] for enum types, or use a supported primitive type"
-)]
-pub trait DrizzlePostgresColumn: Sized {
-    /// Drizzle SQL type marker for this column.
-    ///
-    /// Use one of the built-in PostgreSQL markers, such as `Text`, `Int4`,
-    /// `Bytea`, `Boolean`, `Numeric`, `Enum`, or `Any`.
-    type SQLType: drizzle_core::types::DataType;
-
-    /// Column type used in DDL: `"text"`, `"integer"`, or the native enum type name.
-    const SQL_TYPE: &'static str;
-
-    /// [`SQL_TYPE`](Self::SQL_TYPE) as `CREATE TABLE` writes it. Native
-    /// enums quote and schema-qualify their type (`"app"."Mood"`); other
-    /// types use `SQL_TYPE` unchanged.
-    const DDL_TYPE: &'static str = Self::SQL_TYPE;
-
-    /// Whether this requires a `CREATE TYPE` (native PG enum).
-    const NEEDS_CREATE_TYPE: bool = false;
-
-    /// Schema the custom type lives in (native PG enums with
-    /// `#[postgres_enum(schema = "...")]`). Defaults to `public`.
-    const SCHEMA: &'static str = "public";
-
-    /// Converts the value to a borrowed [`PostgresValue`] for binding.
-    fn encode(&self) -> PostgresValue<'_>;
-
-    /// Convert self to an owned `PostgreSQL` value for stored bind parameters.
-    ///
-    /// The default implementation owns the borrowed result of [`encode`](Self::encode).
-    /// Override this for wrappers that can move an internal string or byte buffer
-    /// directly into the SQL parameter.
-    fn encode_owned(self) -> PostgresValue<'static> {
-        self.encode().into_owned()
     }
 }

@@ -57,9 +57,14 @@ impl ForeignKeyOptions {
                 "deferrable",
                 "initially_deferred",
             ],
-            Dialect::SQLite | Dialect::MySQL => {
-                &["on_delete", "on_update", "relation", "many_to_many"]
-            }
+            Dialect::SQLite => &[
+                "on_delete",
+                "on_update",
+                "relation",
+                "many_to_many",
+                "initially_deferred",
+            ],
+            Dialect::MySQL => &["on_delete", "on_update", "relation", "many_to_many"],
         }
     }
 
@@ -84,12 +89,16 @@ impl ForeignKeyOptions {
                 key.set(&mut self.relations.many_to_many, key.accessor_name(input)?)?;
             }
             "DEFERRABLE" if dialect == Dialect::PostgreSQL => key.flag(&mut self.deferrable)?,
-            "INITIALLY_DEFERRED" if dialect == Dialect::PostgreSQL => {
-                key.flag(&mut self.initially_deferred)?;
+            "DEFERRABLE" if dialect == Dialect::SQLite => {
+                return Err(key.error(
+                    "SQLite only defers a foreign key that is `initially_deferred`; \
+                     `PRAGMA defer_foreign_keys` defers the others",
+                ));
             }
             "DEFERRABLE" | "INITIALLY_DEFERRED" if dialect == Dialect::MySQL => {
                 return Err(key.error("MySQL foreign keys are not deferrable"));
             }
+            "INITIALLY_DEFERRED" => key.flag(&mut self.initially_deferred)?,
             _ => return Ok(false),
         }
         Ok(true)

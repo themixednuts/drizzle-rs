@@ -11,7 +11,7 @@ use syn::punctuated::Punctuated;
 use syn::token::Paren;
 use syn::{Error, Expr, ExprLit, Field, Lit, LitInt, LitStr, Result, Token, Type};
 
-use super::default::{ColumnDefault, Literal, NumberRange, number};
+use super::default::{ColumnDefault, Literal, NumberRange, digits_max, number};
 use super::{
     ColumnAttributes, ColumnDeclaration, ColumnKeys, Errors, Key, RustType, TableDeclaration,
     TableKeys, ViewKeys, capacity, parse_keys,
@@ -509,9 +509,9 @@ fn numbers(sql_type: &MySQLType, args: &[u16]) -> Option<NumberRange> {
     }
     let max = match (sql_type, args) {
         // The digits before the point, and what rounds to them.
-        (_, [digits, scale]) => digits_max(*digits, *scale),
+        (_, [digits, scale]) => digits_max((*digits).into(), (*scale).into()),
         (Sql::Decimal | Sql::DecimalUnsigned, _) => {
-            digits_max(args.first().copied().unwrap_or(10), 0)
+            digits_max(args.first().map_or(10, |digits| (*digits).into()), 0)
         }
         (Sql::Float | Sql::FloatUnsigned, _) => f64::from(f32::MAX),
         _ => f64::MAX,
@@ -523,15 +523,6 @@ fn numbers(sql_type: &MySQLType, args: &[u16]) -> Option<NumberRange> {
         _ if sql_type.is_unsigned() => Some(NumberRange::Fractions(0.0..=max)),
         _ => None,
     }
-}
-
-/// The largest value that is rounded to a number with so many digits, `scale`
-/// of them after the point.
-fn digits_max(digits: u16, scale: u16) -> f64 {
-    let scale = i32::from(scale);
-    let end = 10_f64.powi(i32::from(digits) - scale) - 0.5 * 10_f64.powi(-scale);
-    // Of more digits, an `f64` does not know the last.
-    if digits > 15 { end } else { end.next_down() }
 }
 
 /// The length that the default needs as text, if it is a number.

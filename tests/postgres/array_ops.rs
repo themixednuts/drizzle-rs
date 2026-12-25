@@ -5,7 +5,7 @@
 
 #![cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
 
-use drizzle::core::expr::count;
+use drizzle::core::expr::{count, eq};
 use drizzle::postgres::expr::{PgArray, array_contained, array_contains, array_overlaps};
 use drizzle::postgres::prelude::*;
 
@@ -115,12 +115,13 @@ struct NullableElementArray {
 
 #[derive(PostgresSchema)]
 struct NullableElementArraySchema {
+    posts: ArrayPost,
     arrays: NullableElementArray,
 }
 
 #[drizzle::test]
 fn nullable_element_arrays_round_trip(db: &mut TestDb<NullableElementArraySchema>) {
-    let NullableElementArraySchema { arrays } = schema;
+    let NullableElementArraySchema { posts, arrays } = schema;
     db.insert(arrays)
         .values([
             InsertNullableElementArray::new(vec![Some(1), None, Some(3)])
@@ -139,6 +140,20 @@ fn nullable_element_arrays_round_trip(db: &mut TestDb<NullableElementArraySchema
     .unwrap();
     assert_eq!(nulls.len(), 1);
     assert_eq!((nulls[0].0, nulls[0].1), (true, true));
+
+    // An array without NULLs is also one that may have them.
+    seed!(db, posts).execute();
+    db.insert(arrays)
+        .columns(arrays.scores)
+        .select(db.select(posts.scores).from(posts).r#where(eq(posts.id, 2)))
+        .execute();
+    let copied: Vec<Vec<Option<i32>>> = db
+        .select(arrays.scores)
+        .from(arrays)
+        .r#where(eq(arrays.id, 2))
+        .all();
+    assert_eq!(copied, [[Some(4)]]);
+    db.delete(arrays).r#where(eq(arrays.id, 2)).execute();
 
     db.update(arrays)
         .set(UpdateNullableElementArray::default().with_scores(vec![None]))

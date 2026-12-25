@@ -615,8 +615,7 @@ fn repair_dirty_migrations(
         .map_err(migrator_error)?
     {
         let catalog = introspect_catalog(conn)?;
-        let plan =
-            drizzle_migrations::repair::plan(drizzle_types::Dialect::SQLite, migration, &catalog);
+        let plan = drizzle_migrations::repair::plan(migration, &catalog);
         for statement in plan.into_executable(&table_ident).map_err(migrator_error)? {
             conn.execute(&statement, [])?;
         }

@@ -23,7 +23,9 @@ pub fn models<D: TableDialect>(table: &Table<D>) -> TokenStream {
                 column_name: &field.column_name,
                 base_type: &field.base_type,
                 select_type: field.field_type.to_token_stream(),
-                insert_type: quote!(#insert_value<'a, #value<'a>, #insert_type>),
+                insert_type: quote! {
+                    #insert_value<'a, #value<'a>, #insert_type, #sql_type, #nullability>
+                },
                 update_type: quote! {
                     #update_value<'a, #value<'a>, #update_type, #sql_type, #nullability>
                 },

@@ -877,6 +877,13 @@ impl_array_leaf!(
     |v: String| Ok::<String, DrizzleError>(v)
 );
 
+#[cfg(feature = "rust-decimal")]
+impl_array_leaf!(rust_decimal::Decimal, StringValues, |v: String| v
+    .parse::<rust_decimal::Decimal>()
+    .map_err(|e| DrizzleError::ConversionError(
+        format!("AWS Data API decimal: {e}").into()
+    )));
+
 // =============================================================================
 // Wrapper-type leaf impls — delegate through String / Vec<u8>
 // =============================================================================

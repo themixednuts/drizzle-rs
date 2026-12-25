@@ -66,7 +66,7 @@ fn main() {
         .select_distinct(users.name)
         .from(users)
         .r#where(eq(users.id, 1_u64))
-        .order_by(asc(users.id))
+        .order_by(asc(users.name))
         .limit(10)
         .offset(2)
         .prepare();

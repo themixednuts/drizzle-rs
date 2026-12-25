@@ -17,11 +17,18 @@ use crate::scope::ScopeOnly;
 /// [`AliasExt::alias`].
 ///
 /// Keeps the inner expression's SQL type, nullability and decoded Rust type,
-/// so an aliased column in a SELECT list still decodes to the right type.
+/// so an aliased column in a SELECT list still decodes to the right type. Only
+/// that list has the name: elsewhere, as in `order_by` or an operand, this is
+/// the expression itself.
 #[derive(Clone, Copy, Debug)]
 pub struct AliasedExpr<E> {
     pub(crate) expr: E,
     pub(crate) name: &'static str,
+}
+
+/// `expr AS "name"`, where `expr` may have a name already.
+fn renamed<'a, V: SQLParam + 'a>(expr: SQL<'a, V>, name: &'static str) -> SQL<'a, V> {
+    expr.parens_if_subquery().without_aliases().alias(name)
 }
 
 impl<'a, V, E> ToSQL<'a, V> for AliasedExpr<E>
@@ -30,11 +37,11 @@ where
     E: ToSQL<'a, V>,
 {
     fn to_sql(&self) -> SQL<'a, V> {
-        self.expr.to_sql().parens_if_subquery().alias(self.name)
+        renamed(self.expr.to_sql(), self.name)
     }
 
     fn into_sql(self) -> SQL<'a, V> {
-        self.expr.into_sql().parens_if_subquery().alias(self.name)
+        renamed(self.expr.into_sql(), self.name)
     }
 }
 
@@ -48,11 +55,11 @@ where
     type Aggregate = E::Aggregate;
 
     fn to_expr_sql(&self) -> SQL<'a, V> {
-        self.expr.to_expr_sql().alias(self.name)
+        self.expr.to_expr_sql()
     }
 
     fn into_expr_sql(self) -> SQL<'a, V> {
-        self.expr.into_expr_sql().alias(self.name)
+        self.expr.into_expr_sql()
     }
 }
 
@@ -176,11 +183,11 @@ where
     Name: crate::Tag,
 {
     fn to_sql(&self) -> SQL<'a, V> {
-        self.expr.to_sql().parens_if_subquery().alias(Name::NAME)
+        renamed(self.expr.to_sql(), Name::NAME)
     }
 
     fn into_sql(self) -> SQL<'a, V> {
-        self.expr.into_sql().parens_if_subquery().alias(Name::NAME)
+        renamed(self.expr.into_sql(), Name::NAME)
     }
 }
 
@@ -199,11 +206,11 @@ where
     type Aggregate = E::Aggregate;
 
     fn to_expr_sql(&self) -> SQL<'a, V> {
-        self.expr.to_expr_sql().alias(Name::NAME)
+        self.expr.to_expr_sql()
     }
 
     fn into_expr_sql(self) -> SQL<'a, V> {
-        self.expr.into_expr_sql().alias(Name::NAME)
+        self.expr.into_expr_sql()
     }
 }
 
@@ -227,13 +234,6 @@ where
     E: crate::row::ExprValueType,
 {
     type Marker = crate::row::SelectCols<(Self,)>;
-}
-
-impl<E, Name> crate::row::GroupByIdentity for NamedExpr<E, Name>
-where
-    E: crate::row::GroupByIdentity,
-{
-    type Identity = E::Identity;
 }
 
 // =============================================================================

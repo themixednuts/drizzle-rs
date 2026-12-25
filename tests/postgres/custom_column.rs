@@ -7,7 +7,6 @@ use drizzle::postgres::traits::DrizzlePostgresColumn;
 use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 struct PgU32Be(u32);
 
 impl PgU32Be {
@@ -31,12 +30,36 @@ impl DrizzlePostgresColumn for PgU32Be {
         Self::from_bytes(&bytes)
     }
 
+    #[cfg(feature = "query")]
+    fn decode_json(value: &drizzle::core::serde_json::Value) -> Result<Self, DrizzleError> {
+        Self::from_bytes(&drizzle::core::query::decode_postgres_bytea(value.clone())?)
+    }
+
     fn encode(&self) -> PostgresValue<'_> {
         PostgresValue::Bytea(Cow::Owned(self.0.to_be_bytes().to_vec()))
     }
 
     fn encode_owned(self) -> PostgresValue<'static> {
         PostgresValue::from(self.0.to_be_bytes().to_vec())
+    }
+}
+
+impl drizzle::core::FromDrizzleRow<drizzle::postgres::Row> for PgU32Be {
+    const COLUMN_COUNT: usize = 1;
+
+    fn from_row_at(row: &drizzle::postgres::Row, offset: usize) -> Result<Self, DrizzleError> {
+        Self::decode(row, offset)
+    }
+}
+
+impl drizzle::core::RowColumnList<drizzle::postgres::Row> for PgU32Be {
+    type Columns = drizzle::core::Cons<Self, drizzle::core::Nil>;
+}
+
+impl drizzle::core::NullProbeRow<drizzle::postgres::Row> for PgU32Be {
+    fn is_null_at(row: &drizzle::postgres::Row, offset: usize) -> Result<bool, DrizzleError> {
+        use drizzle::core::FromDrizzleRow;
+        Ok(Option::<Vec<u8>>::from_row_at(row, offset)?.is_none())
     }
 }
 
@@ -139,11 +162,7 @@ struct PgCustomU32BeSchema {
     table: PgCustomU32BeTest,
 }
 
-struct PgCustomU32BeAlias;
-
-impl drizzle::core::Tag for PgCustomU32BeAlias {
-    const NAME: &'static str = "pg_custom_u32_alias";
-}
+tag!(PgCustomU32BeAlias, "pg_custom_u32_alias");
 
 #[drizzle::test]
 fn custom_postgres_column_roundtrip_and_metadata(db: &mut TestDb<PgCustomU32BeSchema>) {
@@ -255,4 +274,75 @@ fn custom_postgres_column_decodes_in_from_row(db: &mut TestDb<PgCustomFromRowSch
     assert_eq!(rows[0].maybe_payload, Some(PgU32Be(9)));
     assert_eq!(rows[1].payload, PgU32Be(8));
     assert_eq!(rows[1].maybe_payload, None);
+}
+
+/// A type that is a row of one column can be the whole result or a part of it.
+#[drizzle::test]
+fn a_custom_column_is_selected_alone_and_in_a_tuple(db: &mut TestDb<PgCustomFromRowSchema>) {
+    let PgCustomFromRowSchema { table } = schema;
+    db.insert(table)
+        .values([InsertPgCustomFromRowTest::new(1, PgU32Be(7))])
+        .execute();
+
+    let alone: Vec<PgU32Be> = db.select(table.payload).from(table).all();
+    assert_eq!(alone, [PgU32Be(7)]);
+    let together: Vec<(i32, PgU32Be, Option<PgU32Be>)> = db
+        .select((table.id, table.payload, table.maybe_payload))
+        .from(table)
+        .all();
+    assert_eq!(together, [(1, PgU32Be(7), None)]);
+}
+
+#[cfg(feature = "query")]
+mod relations {
+    use super::*;
+    use drizzle::core::asc;
+
+    #[PostgresTable(name = "pg_custom_parents")]
+    struct Owner {
+        #[column(primary)]
+        id: i32,
+        payload: PgU32Be,
+    }
+
+    #[PostgresTable(name = "pg_custom_children")]
+    struct Tag {
+        #[column(primary)]
+        id: i32,
+        #[column(references = Owner::id)]
+        owner_id: i32,
+        payload: PgU32Be,
+        maybe_payload: Option<PgU32Be>,
+    }
+
+    #[derive(PostgresSchema)]
+    struct Relations {
+        owner: Owner,
+        tag: Tag,
+    }
+
+    /// A relation is read as JSON, through the type's `decode_json`.
+    #[drizzle::test]
+    fn a_relation_reads_custom_columns(db: &mut TestDb<Relations>) {
+        let Relations { owner, tag } = schema;
+        db.insert(owner)
+            .values([InsertOwner::new(1, PgU32Be(7))])
+            .execute();
+        db.insert(tag)
+            .values([
+                InsertTag::new(1, 1, PgU32Be(8)).with_maybe_payload(PgU32Be(9)),
+                InsertTag::new(2, 1, PgU32Be(10)).with_maybe_payload(None::<PgU32Be>),
+            ])
+            .execute();
+
+        let rows = db
+            .query(tag)
+            .with(tag.owner())
+            .order_by(asc(tag.id))
+            .find_many();
+        assert_eq!(rows[0].payload, PgU32Be(8));
+        assert_eq!(rows[0].maybe_payload, Some(PgU32Be(9)));
+        assert_eq!(rows[1].maybe_payload, None);
+        assert_eq!(rows[0].owner.payload, PgU32Be(7));
+    }
 }

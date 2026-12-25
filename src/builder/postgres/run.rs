@@ -42,12 +42,6 @@ macro_rules! runner {
                     sql: &str,
                     params: &[&PostgresValue<'_>],
                 ) -> Result<Vec<Self::Row>>;
-
-                $($async)? fn run_query_opt(
-                    &self,
-                    sql: &str,
-                    params: &[&PostgresValue<'_>],
-                ) -> Result<Option<Self::Row>>;
             }
 
             /// Runs a statement and returns the number of rows it changed.
@@ -81,15 +75,15 @@ macro_rules! runner {
                 Ok(DecodeRows::new(rows, decode))
             }
 
-            /// Runs a query and decodes its row.
+            /// Runs a query and decodes its first row.
             pub(crate) $($async)? fn get<Run: Runner, R>(
                 runner: &Run,
                 query: &SQL<'_, PostgresValue<'_>>,
                 decode: impl FnOnce(&Run::Row) -> Result<R>,
             ) -> Result<Option<R>> {
                 let (sql, params) = render(query, Run::PARAM_STYLE);
-                let row = runner.run_query_opt(&sql, &params)$($await)*?;
-                row.as_ref().map(decode).transpose()
+                let rows = runner.run_query(&sql, &params)$($await)*?;
+                rows.first().map(decode).transpose()
             }
         }
     };

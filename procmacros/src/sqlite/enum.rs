@@ -377,12 +377,13 @@ pub fn generate_enum_impl(
     let decode = quote!(<_ as drizzle::sqlite::traits::DrizzleRowByIndex>::get_column(row, offset));
     let row_impls = driver_rows()
         .into_iter()
-        .map(|driver| driver.row.decode_impls(name, &[name], &decode));
+        .map(|driver| driver.row.decode_impls(name, &[name], &decode, None));
 
     let drizzle_sqlite_column_impl = if is_integer_storage {
         quote! {
             impl drizzle::sqlite::traits::DrizzleSQLiteColumn for #name {
                 type SQLType = drizzle::sqlite::types::Integer;
+                const IS_EXPRESSION: bool = true;
 
                 fn decode(value: drizzle::sqlite::values::SQLiteValueRef<'_>) -> ::core::result::Result<Self, drizzle::error::DrizzleError> {
                     match value {
@@ -412,6 +413,7 @@ pub fn generate_enum_impl(
         quote! {
             impl drizzle::sqlite::traits::DrizzleSQLiteColumn for #name {
                 type SQLType = drizzle::sqlite::types::Text;
+                const IS_EXPRESSION: bool = true;
 
                 fn decode(value: drizzle::sqlite::values::SQLiteValueRef<'_>) -> ::core::result::Result<Self, drizzle::error::DrizzleError> {
                     match value {
@@ -484,6 +486,12 @@ pub fn generate_enum_impl(
                 let value: drizzle::sqlite::values::SQLiteValue<'a> = owned.into();
                 value.into()
             }
+        }
+
+        impl<'a> drizzle::core::expr::Expr<'a, drizzle::sqlite::values::SQLiteValue<'a>> for #name {
+            type SQLType = #enum_sql_type;
+            type Nullable = drizzle::core::expr::NonNull;
+            type Aggregate = drizzle::core::expr::Scalar;
         }
 
         // Implement ValueTypeForDialect so enums can be used as bind parameters

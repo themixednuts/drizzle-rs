@@ -143,6 +143,40 @@ where
     fn into_comparison_sql(self) -> SQL<'a, V>;
 }
 
+/// Chooses the type that a column's codec makes an operand; the table macros
+/// name it.
+///
+/// A codec's type that `IS_EXPRESSION` is an operand like every [`Expr`], and
+/// a second impl would conflict with that one.
+#[doc(hidden)]
+pub struct CodecOperand<const IS_EXPRESSION: bool>;
+
+/// See [`CodecOperand`].
+#[doc(hidden)]
+pub trait OperandOf<T, Unused> {
+    /// `T`, or `Unused` if `T` is an expression.
+    type Operand;
+
+    /// The value that the operand is.
+    fn value(operand: Self::Operand) -> T;
+}
+
+impl<T, Unused> OperandOf<T, Unused> for CodecOperand<false> {
+    type Operand = T;
+
+    fn value(operand: T) -> T {
+        operand
+    }
+}
+
+impl<T, Unused> OperandOf<T, Unused> for CodecOperand<true> {
+    type Operand = Unused;
+
+    fn value(_: Unused) -> T {
+        unreachable!("`Unused` has no values")
+    }
+}
+
 impl<'a, V, L, R> ComparisonOperand<'a, V, L> for R
 where
     V: SQLParam + 'a,

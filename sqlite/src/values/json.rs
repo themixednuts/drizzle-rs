@@ -80,33 +80,31 @@ impl<'a, T: Serialize> Expr<'a, SQLiteValue<'a>> for Json<T> {
     type Aggregate = Scalar;
 }
 
-impl<'a, T: Serialize> JsonColumnValue<T> for SQLiteInsertValue<'a, SQLiteValue<'a>, T> {
-    fn from_json(value: Json<T>) -> Self {
-        Self::Value(ColumnValue::sql(json_param(&value)))
-    }
+macro_rules! json_columns {
+    ($($Model:ident)*) => {$(
+        impl<'a, T, Target, TargetNull> JsonColumnValue<T>
+            for $Model<'a, SQLiteValue<'a>, T, Target, TargetNull>
+        where
+            T: Serialize,
+            Target: DataType,
+            TargetNull: Nullability,
+        {
+            fn from_json(value: Json<T>) -> Self {
+                Self::Value(ColumnValue::sql(json_param(&value)))
+            }
+        }
+
+        impl<V, T, Target, TargetNull> JsonColumnOperand for $Model<'_, V, T, Target, TargetNull>
+        where
+            V: SQLParam,
+            Target: DataType,
+            TargetNull: Nullability,
+        {
+        }
+    )*};
 }
 
-impl<'a, T, Target, TargetNull> JsonColumnValue<T>
-    for SQLiteUpdateValue<'a, SQLiteValue<'a>, T, Target, TargetNull>
-where
-    T: Serialize,
-    Target: DataType,
-    TargetNull: Nullability,
-{
-    fn from_json(value: Json<T>) -> Self {
-        Self::Value(ColumnValue::sql(json_param(&value)))
-    }
-}
-
-impl<V: SQLParam, T> JsonColumnOperand for SQLiteInsertValue<'_, V, T> {}
-
-impl<V, T, Target, TargetNull> JsonColumnOperand for SQLiteUpdateValue<'_, V, T, Target, TargetNull>
-where
-    V: SQLParam,
-    Target: DataType,
-    TargetNull: Nullability,
-{
-}
+json_columns!(SQLiteInsertValue SQLiteUpdateValue);
 
 #[cfg(test)]
 mod tests {

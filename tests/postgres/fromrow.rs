@@ -173,3 +173,24 @@ fn raw_identifier_field_reads_unprefixed_column(db: &mut TestDb<FromRowRawSchema
     let row: RawTypeName = query.get().expect("a row");
     assert_eq!(row.r#type, "kind");
 }
+
+#[derive(Debug, PartialEq, PostgresFromRow)]
+#[from(FromRowRaw)]
+struct RawRow {
+    id: i32,
+    #[column(FromRowRaw::r#type)]
+    kind: String,
+}
+
+/// Raw SQL can select the columns in any order.
+#[drizzle::test]
+fn a_raw_query_reads_the_fields_by_name(db: &mut TestDb<FromRowRawSchema>) {
+    let FromRowRawSchema { fromrow_raw } = schema;
+    db.insert(fromrow_raw)
+        .values([InsertFromRowRaw::new(1, "kind")])
+        .execute();
+
+    let rows: Vec<RawRow> = db.all(SQL::raw("SELECT type AS kind, id FROM fromrow_raw"));
+    let kind = "kind".to_string();
+    assert_eq!(rows, [RawRow { id: 1, kind }]);
+}

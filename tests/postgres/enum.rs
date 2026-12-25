@@ -567,6 +567,64 @@ mod execution {
         assert_eq!(roles, vec![NumericRole::Admin, NumericRole::Moderator]);
     }
 
+    #[derive(PostgresEnum, Clone, Copy, Debug, Default, PartialEq)]
+    enum Shift {
+        #[default]
+        Day,
+        Night,
+    }
+
+    #[PostgresTable(name = "unmarked_enums")]
+    struct Workers {
+        #[column(primary)]
+        id: i32,
+        shift: Shift,
+        other: Option<Shift>,
+    }
+
+    #[derive(PostgresSchema)]
+    struct WorkerSchema {
+        shift: Shift,
+        workers: Workers,
+    }
+
+    /// The type of the field says that the column is an enum.
+    #[drizzle::test]
+    fn an_enum_column_needs_no_attribute(db: &mut TestDb<WorkerSchema>) {
+        let WorkerSchema { workers, .. } = schema;
+        assert!(Workers::ddl_sql().contains(r#""shift" "Shift" NOT NULL"#));
+        db.insert(workers)
+            .values([
+                InsertWorkers::new(1, Shift::Night).with_other(Shift::Day),
+                InsertWorkers::new(2, Shift::Day).with_other(Shift::Day),
+            ])
+            .execute();
+        let rows: Vec<(i32, Shift)> = db
+            .select((workers.id, workers.shift))
+            .from(workers)
+            .r#where((
+                eq(workers.shift, Shift::Night),
+                eq(coalesce(workers.other, Shift::Night), Shift::Day),
+            ))
+            .all();
+        assert_eq!(rows, [(1, Shift::Night)]);
+
+        // Without a column, PostgreSQL has only the operands' types to go by.
+        // An expression over an enum decodes as its label.
+        let rows: Vec<(String, String)> = db
+            .select((
+                coalesce(Shift::Night, Shift::Day),
+                case()
+                    .when(eq(workers.id, 1), Shift::Night)
+                    .r#else(Shift::Day),
+            ))
+            .from(workers)
+            .order_by(workers.id)
+            .all();
+        let [night, day] = ["Night", "Day"].map(String::from);
+        assert_eq!(rows, [(night.clone(), night.clone()), (night, day)]);
+    }
+
     #[cfg(feature = "query")]
     #[drizzle::test]
     fn integer_enum_decodes_in_optional_relation(db: &mut TestDb<NumericEnumRelationSchema>) {

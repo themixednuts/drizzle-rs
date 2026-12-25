@@ -299,10 +299,7 @@ fn joins_render_only_mysql_supported_kinds() {
 
 #[test]
 fn derived_sources_support_lateral_joins() {
-    struct UserPosts;
-    impl drizzle::core::Tag for UserPosts {
-        const NAME: &'static str = "user_posts";
-    }
+    tag!(UserPosts, "user_posts");
 
     let Schema { users, posts } = Schema::new();
     let posts_for_user = || {
@@ -414,10 +411,7 @@ fn mysql_aggregate_and_length_policies_match_server_results() {
 
 #[test]
 fn ctes_prefix_select_update_and_delete() {
-    struct ActiveUsers;
-    impl drizzle::core::Tag for ActiveUsers {
-        const NAME: &'static str = "active_users";
-    }
+    tag!(ActiveUsers, "active_users");
 
     let Schema { users, .. } = Schema::new();
     let cte = builder()
@@ -433,10 +427,7 @@ fn ctes_prefix_select_update_and_delete() {
         "WITH `active_users` AS (SELECT `users`.`id`, `users`.`name`, `users`.`active` FROM `users` WHERE `users`.`active` = ?) SELECT `active_users`.`id`, `active_users`.`name` FROM `active_users`"
     );
 
-    struct AllUsers;
-    impl drizzle::core::Tag for AllUsers {
-        const NAME: &'static str = "all_users";
-    }
+    tag!(AllUsers, "all_users");
     let second = builder()
         .select((users.id, users.name, users.active))
         .from(users)

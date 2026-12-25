@@ -310,7 +310,7 @@ drizzle_core::builder_methods! {
 }
 
 attached_on_conflict! {
-    SQLiteValue;
+    SQLiteValue, SQLiteSchemaType;
     on_conflict;
     ///
     /// # Examples
@@ -372,9 +372,8 @@ pub(crate) fn is_pragma(sql: &str) -> bool {
         .is_some_and(|keyword| keyword.eq_ignore_ascii_case("pragma"))
 }
 
-/// Defines the `pragma` method of a driver's handle or transaction.
-/// `$rows` runs the statement `$sql` and evaluates to its
-/// `Result<Vec<SQLiteRow>>`.
+/// Defines the `pragma` method of a driver's handle or transaction, with the
+/// `run` module of the place where it is called.
 macro_rules! sqlite_pragma_method {
     (@define $(#[$doc:meta])* [$($async:ident)?] [$($await:tt)*] $bound:ident) => {
         $(#[$doc])*
@@ -383,12 +382,12 @@ macro_rules! sqlite_pragma_method {
             P: drizzle_sqlite::pragma::$bound,
         {
             if let Some(setup) = pragma.setup_sql() {
-                let _: Vec<drizzle_sqlite::row::SQLiteRow> = self
-                    .all(drizzle_core::SQL::<SQLiteValue<'_>>::raw(setup))$($await)*?;
+                run::all(self, &drizzle_core::SQL::raw(setup), |_| Ok(()))$($await)*?;
             }
-            pragma.decode(
-                self.all(drizzle_core::SQL::<SQLiteValue<'_>>::raw(pragma.query_sql()))$($await)*?,
-            )
+            let rows = run::all(self, &drizzle_core::SQL::raw(pragma.query_sql()), |row| {
+                drizzle_sqlite::row::SQLiteRow::try_from(row).map_err(Into::into)
+            })$($await)*?;
+            pragma.decode(rows)
         }
     };
     (handle [$($async:ident)?] [$($await:tt)*]) => {

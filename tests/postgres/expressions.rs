@@ -287,6 +287,20 @@ fn statistical_boolean_and_collecting_aggregates(db: &mut TestDb<ExpressionSchem
     gathered.sort_unstable();
     assert_eq!(gathered, ["alice", "carol"]);
 
+    // The array of a nullable column has its NULLs.
+    db.insert(rows)
+        .value(InsertExpressionRow::new("dave", false).with_quantity(7))
+        .execute();
+    let quantities: Option<Vec<Option<i32>>> = db
+        .select(array_agg(rows.quantity))
+        .from(rows)
+        .r#where(eq(rows.active, false))
+        .get();
+    let mut quantities = quantities.unwrap();
+    quantities.sort_unstable();
+    assert_eq!(quantities.last(), Some(&Some(7)), "{quantities:?}");
+    db.delete(rows).r#where(eq(rows.name, "dave")).execute();
+
     let filtered: (i64, i64) = db
         .select((
             count(rows.id).filter(eq(rows.active, true)),
@@ -510,6 +524,16 @@ fn temporal_functions(db: &mut TestDb<ExpressionSchema>) {
         .get();
     let truncated = truncated.expect("a row");
     assert_eq!(truncated, ("2024-01-01".to_string(), 29.0));
+
+    // The bound numbers are different values in the two places they are written.
+    let hour = || extract("hour", make_timestamp(2024, 2, 29, 13, 45, 30));
+    let grouped: Vec<(f64, i64)> = db
+        .select((hour(), count(())))
+        .from(rows)
+        .r#where(eq(rows.name, "alice"))
+        .group_by(hour())
+        .all();
+    assert_eq!(grouped, [(13.0, 1)]);
 
     let epoch: Option<String> = db
         .select(to_char(to_timestamp(86_400), "YYYY-MM-DD"))

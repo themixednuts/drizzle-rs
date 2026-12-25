@@ -54,7 +54,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Textual,
 {
-    SQLExpr::new(SQL::func("NEXTVAL", sequence.into_sql()))
+    SQLExpr::new(SQL::func("NEXTVAL", sequence.into_expr_sql()))
 }
 
 /// The value most recently returned by `NEXTVAL` for a sequence in this
@@ -97,7 +97,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Textual,
 {
-    SQLExpr::new(SQL::func("CURRVAL", sequence.into_sql()))
+    SQLExpr::new(SQL::func("CURRVAL", sequence.into_expr_sql()))
 }
 
 /// Sets a sequence's current value (`SETVAL`), on PostgreSQL.
@@ -148,8 +148,8 @@ where
     SQLExpr::new(SQL::func(
         "SETVAL",
         sequence
-            .into_sql()
+            .into_expr_sql()
             .push(crate::Token::COMMA)
-            .append(value.into_sql()),
+            .append(value.into_expr_sql()),
     ))
 }
