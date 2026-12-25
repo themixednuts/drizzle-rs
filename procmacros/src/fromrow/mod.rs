@@ -13,7 +13,6 @@ use crate::common::driver_row::DriverRow;
 #[cfg(feature = "mysql")]
 use crate::common::driver_row::column_list;
 use crate::common::{extract_struct_fields, parse_column_reference};
-use crate::paths::core as core_paths;
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
 use syn::ext::IdentExt;
@@ -123,8 +122,6 @@ fn should_decode_named_fields_by_name(
 /// it. Strict decode checks that each table is in scope, that outer-joined
 /// ones decode to `Option`, and that the columns are grouped.
 fn build_table_fields_type(fields: &Fields, default_from: Option<&ExprPath>) -> TokenStream {
-    let type_set_nil = core_paths::type_set_nil();
-    let type_set_cons = core_paths::type_set_cons();
     let field_table = |field: &Field| {
         parse_column_reference(field).map_or_else(
             || default_from.map(|table| table.path.clone()),
@@ -150,27 +147,27 @@ fn build_table_fields_type(fields: &Fields, default_from: Option<&ExprPath>) -> 
     collect_required_tables(fields, default_from)
         .iter()
         .rev()
-        .fold(type_set_nil.clone(), |acc, table_path| {
+        .fold(quote!(drizzle::core::Nil), |acc, table_path| {
             let (field_types, columns) = fields
                 .iter()
                 .rev()
                 .filter(|field| field_table(field).is_some_and(|t| path_eq(&t, table_path)))
                 .fold(
-                    (type_set_nil.clone(), type_set_nil.clone()),
+                    (quote!(drizzle::core::Nil), quote!(drizzle::core::Nil)),
                     |(field_types, columns), field| {
                         let ty = &field.ty;
-                        let field_types = quote!(#type_set_cons<#ty, #field_types>);
+                        let field_types = quote!(drizzle::core::Cons<#ty, #field_types>);
                         let Some(key) = field_column(field).as_ref().map(field_key) else {
                             return (field_types, columns);
                         };
                         let column = quote! {
                             <#table_path as drizzle::core::scope::NamedColumn<#key>>::Column
                         };
-                        (field_types, quote!(#type_set_cons<#column, #columns>))
+                        (field_types, quote!(drizzle::core::Cons<#column, #columns>))
                     },
                 );
             quote! {
-                #type_set_cons<
+                drizzle::core::Cons<
                     drizzle::core::TableFields<#table_path, #field_types, #columns>,
                     #acc
                 >
@@ -234,10 +231,10 @@ fn generate_row_impls(
             field_value(&column_at(index, name.unwrap_or_default()), field)
         });
         if is_tuple {
-            quote!(::std::result::Result::Ok(Self(#(#values),*)))
+            quote!(::core::result::Result::Ok(Self(#(#values),*)))
         } else {
             let names = fields.iter().map(|field| &field.ident);
-            quote!(::std::result::Result::Ok(Self { #(#names: #values),* }))
+            quote!(::core::result::Result::Ok(Self { #(#names: #values),* }))
         }
     };
     let by_index = construct(&|index, _| ColumnAt::Index(quote!(offset + #index)));
@@ -278,9 +275,6 @@ fn generate_tosql_impl(
         return quote! {};
     }
 
-    let sql = core_paths::sql();
-    let to_sql = core_paths::to_sql();
-    let token = core_paths::token();
     let selector_ident = format_ident!("__DrizzleSelect{}", struct_name);
     let select_const_ident = format_ident!("Select");
     let selector_sources = collect_required_tables(fields, default_from)
@@ -330,19 +324,19 @@ fn generate_tosql_impl(
                     default_from.map_or_else(
                         || {
                             quote! {
-                                columns.push(#sql::ident(#field_name_str));
+                                columns.push(drizzle::core::SQL::ident(#field_name_str));
                             }
                         },
                         |default_table| {
                             quote! {
-                                columns.push(#to_sql::to_sql(&#default_table::#field_name).alias(#field_name_str));
+                                columns.push(drizzle::core::ToSQL::to_sql(&#default_table::#field_name).alias(#field_name_str));
                             }
                         },
                     )
                 },
                 |column_ref| {
                     quote! {
-                        columns.push(#to_sql::to_sql(&#column_ref).alias(#field_name_str));
+                        columns.push(drizzle::core::ToSQL::to_sql(&#column_ref).alias(#field_name_str));
                     }
                 },
             )
@@ -360,19 +354,19 @@ fn generate_tosql_impl(
             #struct_vis const #select_const_ident: #selector_ident = #selector_ident;
         }
 
-        impl<'a> #to_sql<'a, #value_type<'a>> for #struct_name {
-            fn to_sql(&self) -> #sql<'a, #value_type<'a>> {
-                let mut columns = ::std::vec::Vec::new();
+        impl<'a> drizzle::core::ToSQL<'a, #value_type<'a>> for #struct_name {
+            fn to_sql(&self) -> drizzle::core::SQL<'a, #value_type<'a>> {
+                let mut columns = drizzle::core::alloc::vec::Vec::new();
                 #(#column_specs)*
-                #sql::join(columns, #token::COMMA)
+                drizzle::core::SQL::join(columns, drizzle::core::Token::COMMA)
             }
         }
 
-        impl<'a> #to_sql<'a, #value_type<'a>> for #selector_ident {
-            fn to_sql(&self) -> #sql<'a, #value_type<'a>> {
-                let mut columns = ::std::vec::Vec::new();
+        impl<'a> drizzle::core::ToSQL<'a, #value_type<'a>> for #selector_ident {
+            fn to_sql(&self) -> drizzle::core::SQL<'a, #value_type<'a>> {
+                let mut columns = drizzle::core::alloc::vec::Vec::new();
                 #(#column_specs)*
-                #sql::join(columns, #token::COMMA)
+                drizzle::core::SQL::join(columns, drizzle::core::Token::COMMA)
             }
         }
 
@@ -399,7 +393,6 @@ pub fn generate_sqlite_from_row_impl(input: &DeriveInput) -> Result<TokenStream>
     let struct_name = &input.ident;
     let default_from = parse_default_from_table(input)?;
     let (fields, is_tuple) = extract_struct_fields(input)?;
-    let sqlite_value = crate::paths::sqlite::sqlite_value();
     let row_impls = generate_row_impls(
         struct_name,
         fields,
@@ -418,10 +411,9 @@ pub fn generate_sqlite_from_row_impl(input: &DeriveInput) -> Result<TokenStream>
         default_from.as_ref(),
         fields,
         is_tuple,
-        &sqlite_value,
+        &quote!(drizzle::sqlite::values::SQLiteValue),
     );
 
-    let into_select_target = core_paths::into_select_target();
     let select_as = quote!(drizzle::core::SelectAs<#struct_name>);
     let select_as_from = quote!(drizzle::core::SelectAsFrom);
     let select_as_from_impl = default_from.as_ref().map_or_else(
@@ -445,7 +437,7 @@ pub fn generate_sqlite_from_row_impl(input: &DeriveInput) -> Result<TokenStream>
         #tosql_impl
         #select_as_from_impl
         #required_tables_impl
-        impl #into_select_target for #struct_name {
+        impl drizzle::core::IntoSelectTarget for #struct_name {
             type Marker = #select_as;
         }
     })
@@ -458,19 +450,16 @@ pub fn generate_sqlite_from_row_impl(input: &DeriveInput) -> Result<TokenStream>
 /// Generate PostgreSQL-specific `FromRow` implementation (postgres-sync, tokio-postgres)
 #[cfg(feature = "postgres")]
 pub fn generate_postgres_from_row_impl(input: &DeriveInput) -> Result<TokenStream> {
-    use crate::paths::postgres as postgres_paths;
-
     let struct_name = &input.ident;
     let default_from = parse_default_from_table(input)?;
     let (fields, is_tuple) = extract_struct_fields(input)?;
-    let postgres_value = postgres_paths::postgres_value();
     // The drivers share one row type: `postgres::Row` re-exports
     // `tokio_postgres::Row`.
     let driver_row = cfg!(any(feature = "postgres-sync", feature = "tokio-postgres")).then(|| {
         (
             DriverRow {
                 generics: quote!(),
-                ty: postgres_paths::row(),
+                ty: quote!(drizzle::postgres::Row),
             },
             true,
         )
@@ -491,7 +480,7 @@ pub fn generate_postgres_from_row_impl(input: &DeriveInput) -> Result<TokenStrea
         default_from.as_ref(),
         fields,
         is_tuple,
-        &postgres_value,
+        &quote!(drizzle::postgres::values::PostgresValue),
     );
 
     let select_as_from = quote!(drizzle::core::SelectAsFrom);
@@ -525,19 +514,16 @@ pub fn generate_postgres_from_row_impl(input: &DeriveInput) -> Result<TokenStrea
 /// Generate the driver-neutral selector and checked row decoder for `MySQLFromRow`.
 #[cfg(feature = "mysql")]
 pub fn generate_mysql_from_row_impl(input: &DeriveInput) -> Result<TokenStream> {
-    use crate::paths::mysql as mysql_paths;
-
     let struct_name = &input.ident;
     let default_from = parse_default_from_table(input)?;
     let (fields, is_tuple) = extract_struct_fields(input)?;
-    let mysql_value = mysql_paths::mysql_value();
     let tosql_impl = generate_tosql_impl(
         struct_name,
         &input.vis,
         default_from.as_ref(),
         fields,
         is_tuple,
-        &mysql_value,
+        &quote!(drizzle::mysql::values::MySQLValue),
     );
 
     let select_as_from = quote!(drizzle::core::SelectAsFrom);
@@ -546,13 +532,8 @@ pub fn generate_mysql_from_row_impl(input: &DeriveInput) -> Result<TokenStream> 
         |default_table| quote!(impl #select_as_from<#default_table> for #struct_name {}),
     );
     let table_fields_impl = generate_table_fields_impl(struct_name, fields, default_from.as_ref());
-    let into_select_target = core_paths::into_select_target();
     let select_as = quote!(drizzle::core::SelectAs);
-    let drizzle_error = core_paths::drizzle_error();
-    let row_column_list = core_paths::row_column_list();
-    let mysql_row = mysql_paths::mysql_row();
-    let mysql_row_access = mysql_paths::mysql_row_access();
-    let row_type = quote!(#mysql_row<'__drizzle_row, __DrizzleRow>);
+    let row_type = quote!(drizzle::mysql::driver::MySQLRow<'__drizzle_row, __DrizzleRow>);
     // A field may span several columns (a nested select model), so each one
     // starts where the previous field's columns end.
     let field_types = fields.iter().map(|field| &field.ty).collect::<Vec<_>>();
@@ -587,7 +568,7 @@ pub fn generate_mysql_from_row_impl(input: &DeriveInput) -> Result<TokenStream> 
     let columns = column_list(&field_types);
 
     Ok(quote! {
-        impl<'__drizzle_row, __DrizzleRow: #mysql_row_access + ?Sized>
+        impl<'__drizzle_row, __DrizzleRow: drizzle::mysql::driver::MySQLRowAccess + ?Sized>
             drizzle::core::FromDrizzleRow<#row_type> for #struct_name
         {
             const COLUMN_COUNT: usize = #field_count;
@@ -595,23 +576,23 @@ pub fn generate_mysql_from_row_impl(input: &DeriveInput) -> Result<TokenStream> 
             fn from_row_at(
                 row: &#row_type,
                 offset: usize,
-            ) -> ::std::result::Result<Self, #drizzle_error> {
-                ::std::result::Result::Ok(#construct)
+            ) -> ::core::result::Result<Self, drizzle::error::DrizzleError> {
+                ::core::result::Result::Ok(#construct)
             }
         }
 
-        impl<'__drizzle_row, __DrizzleRow: #mysql_row_access + ?Sized>
-            ::std::convert::TryFrom<&#row_type> for #struct_name
+        impl<'__drizzle_row, __DrizzleRow: drizzle::mysql::driver::MySQLRowAccess + ?Sized>
+            ::core::convert::TryFrom<&#row_type> for #struct_name
         {
-            type Error = #drizzle_error;
+            type Error = drizzle::error::DrizzleError;
 
-            fn try_from(row: &#row_type) -> ::std::result::Result<Self, Self::Error> {
+            fn try_from(row: &#row_type) -> ::core::result::Result<Self, Self::Error> {
                 <Self as drizzle::core::FromDrizzleRow<#row_type>>::from_row(row)
             }
         }
 
-        impl<'__drizzle_row, __DrizzleRow: #mysql_row_access + ?Sized>
-            #row_column_list<#row_type> for #struct_name
+        impl<'__drizzle_row, __DrizzleRow: drizzle::mysql::driver::MySQLRowAccess + ?Sized>
+            drizzle::core::RowColumnList<#row_type> for #struct_name
         {
             type Columns = #columns;
         }
@@ -619,7 +600,7 @@ pub fn generate_mysql_from_row_impl(input: &DeriveInput) -> Result<TokenStream> 
         #tosql_impl
         #select_as_from_impl
         #table_fields_impl
-        impl #into_select_target for #struct_name {
+        impl drizzle::core::IntoSelectTarget for #struct_name {
             type Marker = #select_as<#struct_name>;
         }
     })

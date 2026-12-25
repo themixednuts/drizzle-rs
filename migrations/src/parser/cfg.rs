@@ -12,9 +12,10 @@
 //!
 //! derives `PostgresEnum` exactly when `feature = "postgres"` holds. So the
 //! parser reads each dialect's view of an item with its own predicate on and
-//! the predicates gating the item's other dialects off, and leaves every
-//! other predicate undecided. Attributes and fields gated by a predicate that
-//! evaluates false are dropped; undecided ones are kept, as before.
+//! the predicates gating the item's other dialects off. `test` is false, since
+//! a table of the tests is not in the database. Every other predicate stays
+//! undecided. Items, attributes and fields gated by a predicate that evaluates
+//! false are dropped; undecided ones are kept.
 
 use proc_macro2::{Delimiter, Group, Span, TokenStream};
 use quote::ToTokens;
@@ -59,6 +60,9 @@ impl CfgContext {
         let key = predicate_key(predicate);
         if let Some((_, value)) = self.known.iter().find(|(known, _)| *known == key) {
             return if *value { Truth::True } else { Truth::False };
+        }
+        if predicate.path().is_ident("test") && matches!(predicate, Meta::Path(_)) {
+            return Truth::False;
         }
         let Meta::List(list) = predicate else {
             return Truth::Unknown;
@@ -209,6 +213,8 @@ mod tests {
         assert_eq!(cx.eval(&meta(r#"feature = "sqlite""#)), Truth::False);
         assert_eq!(cx.eval(&meta(r#"not(feature = "sqlite")"#)), Truth::True);
         assert_eq!(cx.eval(&meta(r#"feature = "uuid""#)), Truth::Unknown);
+        assert_eq!(cx.eval(&meta("test")), Truth::False);
+        assert_eq!(cx.eval(&meta("not(test)")), Truth::True);
         assert_eq!(
             cx.eval(&meta(r#"all(feature = "postgres", feature = "uuid")"#)),
             Truth::Unknown
@@ -230,7 +236,8 @@ mod tests {
         let expanded = cx.expand(&attrs(
             r#"#[cfg_attr(feature = "postgres", derive(PostgresEnum), postgres_enum(text))]
                #[cfg_attr(feature = "sqlite", derive(SQLiteEnum))]
-               #[cfg_attr(feature = "uuid", cfg_attr(test, derive(Debug)))]
+               #[cfg_attr(feature = "uuid", cfg_attr(unix, derive(Debug)))]
+               #[cfg_attr(test, derive(Default))]
                #[repr(u8)]"#,
         ));
         let paths: Vec<String> = expanded

@@ -156,7 +156,7 @@ mod execution {
         assert_eq!(rows[0].role, UserRole::Admin);
 
         let column: user::Role = user.role;
-        assert_eq!(column, user::Role);
+        assert_eq!(column, User::role);
     }
 
     #[PostgresTable(name = "numeric_enum_parents")]
@@ -366,6 +366,8 @@ mod execution {
         level: DefaultLevel,
         #[column(enum, default = DefaultLevel::High)]
         path_level: DefaultLevel,
+        #[column(enum, default = 2)]
+        number_level: DefaultLevel,
         #[column(enum, default = DefaultRole::Writer)]
         role: DefaultRole,
         #[column(enum, default = DefaultMood::Busy)]
@@ -383,6 +385,10 @@ mod execution {
         let ddl = EnumDefaultRecord::ddl_sql();
         assert!(
             ddl.contains(r#""level" integer DEFAULT 2 NOT NULL"#),
+            "{ddl}"
+        );
+        assert!(
+            ddl.contains(r#""number_level" integer DEFAULT 2 NOT NULL"#),
             "{ddl}"
         );
         assert!(
@@ -412,6 +418,7 @@ mod execution {
             .expect("a row");
         assert_eq!(row.level, DefaultLevel::High);
         assert_eq!(row.path_level, DefaultLevel::High);
+        assert_eq!(row.number_level, DefaultLevel::High);
         assert_eq!(row.role, DefaultRole::Writer);
         assert_eq!(row.mood, DefaultMood::Busy);
     }

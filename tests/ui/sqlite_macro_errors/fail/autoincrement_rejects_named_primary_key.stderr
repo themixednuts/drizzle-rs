@@ -1,4 +1,4 @@
-error: column `id` uses AUTOINCREMENT, which needs an unnamed inline PRIMARY KEY; PRIMARY_KEY(name = "...") writes a table constraint
+error: column `id` has `autoincrement`, so its own clause declares the primary key, which `primary_key(name = "...")` would declare for the table
  --> tests/ui/sqlite_macro_errors/fail/autoincrement_rejects_named_primary_key.rs:6:5
   |
 6 |     id: i64,

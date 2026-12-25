@@ -1,4 +1,5 @@
 use drizzle::migrations::Schema as _;
+use drizzle::mysql::index::MySQLIndexInfo as _;
 use drizzle::mysql::prelude::*;
 
 #[MySQLTable(NAME = "accounts")]
@@ -26,8 +27,8 @@ struct AppSchema {
 }
 
 fn main() {
-    assert_eq!(AccountsSearchIdx::KEY_PARTS.len(), 3);
-    assert!(AccountsSearchIdx::DDL_SQL.contains("`biography`(32) DESC"));
-    assert!(AccountsSearchIdx::DDL_SQL.contains("(lower(email)) ASC"));
+    assert_eq!(AccountsSearchIdx::new().key_parts().len(), 3);
+    assert!(AccountsSearchIdx::ddl_sql().contains("`biography`(32) DESC"));
+    assert!(AccountsSearchIdx::ddl_sql().contains("(lower(email)) ASC"));
     let _ = AppSchema::new().to_snapshot();
 }

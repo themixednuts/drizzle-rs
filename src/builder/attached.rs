@@ -125,18 +125,6 @@ macro_rules! attached_builder {
             type OrNull = Builder::OrNull;
         }
 
-        #[cfg(any(
-            feature = "rusqlite",
-            feature = "libsql",
-            feature = "turso",
-            feature = "d1",
-            feature = "durable",
-            feature = "postgres-sync",
-            feature = "tokio-postgres",
-            feature = "hyperdrive",
-            feature = "mysql-sync",
-            feature = "mysql-async"
-        ))]
         impl<'q, Runner, Schema, State, T, M, R, G>
             Attached<'_, 'q, Runner, Schema, State, T, M, R, G>
         where

@@ -20,6 +20,7 @@ pub mod common;
 pub mod prepared_common;
 pub mod rows;
 
+#[cfg(feature = "std")]
 pub(super) fn finish_foreign_key_scope<T>(
     result: drizzle_core::error::Result<T>,
     restore: drizzle_core::error::Result<()>,
@@ -37,6 +38,7 @@ pub(super) fn finish_foreign_key_scope<T>(
     }
 }
 
+#[cfg(feature = "std")]
 pub(super) fn reject_unsafe_dirty_rebuild_repair(
     set: &drizzle_migrations::Migrations,
     dirty: &[String],

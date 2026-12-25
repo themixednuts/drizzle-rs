@@ -234,6 +234,7 @@ fn sqlite_math_ext_ui() {
 #[cfg(feature = "rusqlite")]
 #[test]
 fn sqlite_macro_errors_ui() {
+    must_pass("tests/ui/sqlite_macro_errors/pass/*.rs");
     must_fail("tests/ui/sqlite_macro_errors/fail/*.rs");
 }
 

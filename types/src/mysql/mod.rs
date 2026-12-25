@@ -3,7 +3,6 @@
 //! - [`types`]: zero-sized SQL type markers used for compile-time checks.
 //! - [`MySQLType`]: column types as written in DDL, including signedness and
 //!   inline `ENUM`/`SET` values.
-//! - [`TypeCategory`]: how a Rust field type maps to a `MySQL` column.
 //! - [`MySQLTypeCategory`]: families of SQL type declarations, used when parsing.
 //! - [`ddl`]: schema objects (tables, columns, indexes, ...) for migrations.
 //! - [`names`]: default constraint names that fit `MySQL` identifiers.
@@ -85,4 +84,4 @@ pub mod types {
 
 pub use default::canonical_default;
 pub use sql_type::MySQLType;
-pub use type_category::{MySQLTypeCategory, TypeCategory};
+pub use type_category::MySQLTypeCategory;

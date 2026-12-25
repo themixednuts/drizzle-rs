@@ -1,0 +1,23 @@
+error: column `user_id` is already the field `user_id`
+ --> tests/ui/sqlite_macro_errors/fail/fields_need_distinct_types.rs:7:5
+  |
+7 |     userId: i32,
+  |     ^^^^^^
+
+error: the columns of `user_id` and `userId` would both have the type `UserId`; rename one of the fields and keep the column's name with `#[column(name = "...")]`
+ --> tests/ui/sqlite_macro_errors/fail/fields_need_distinct_types.rs:7:5
+  |
+7 |     userId: i32,
+  |     ^^^^^^
+
+error: `new` is the function that makes the table; rename the field and keep the column's name with `#[column(name = "new")]`
+ --> tests/ui/sqlite_macro_errors/fail/fields_need_distinct_types.rs:8:5
+  |
+8 |     new: bool,
+  |     ^^^
+
+error: `Empty` needs at least one column
+  --> tests/ui/sqlite_macro_errors/fail/fields_need_distinct_types.rs:12:8
+   |
+12 | struct Empty {}
+   |        ^^^^^

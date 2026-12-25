@@ -83,7 +83,7 @@ struct SQLiteGeneratedRebuildStoredSchema {
 #[test]
 fn table_sql() {
     assert_eq!(
-        TestTable::create_table_sql(),
+        TestTable::ddl_sql(),
         "CREATE TABLE `test_table` (\n\t`id` INTEGER PRIMARY KEY,\n\t`name` TEXT NOT NULL,\n\t`email` TEXT\n);"
     );
 }
@@ -91,7 +91,7 @@ fn table_sql() {
 #[test]
 fn strict_table() {
     assert_eq!(
-        StrictTable::create_table_sql(),
+        StrictTable::ddl_sql(),
         "CREATE TABLE `strict_table` (\n\t`id` INTEGER PRIMARY KEY,\n\t`content` TEXT NOT NULL\n) STRICT;"
     );
 }
@@ -99,15 +99,15 @@ fn strict_table() {
 #[test]
 fn strict_without_rowid_uses_comma_between_table_options() {
     assert_eq!(
-        StrictWithoutRowidExec::create_table_sql(),
+        StrictWithoutRowidExec::ddl_sql(),
         "CREATE TABLE `strict_without_rowid_exec` (\n\t`key` TEXT PRIMARY KEY NOT NULL,\n\t`content` TEXT\n) WITHOUT ROWID, STRICT;"
     );
 }
 
 #[test]
-fn sqlite_macro_ddl_features_create_table_sql() {
+fn sqlite_macro_ddl_features() {
     let expected = "CREATE TABLE `macro_ddl` (\n\t`id` INTEGER PRIMARY KEY,\n\t`name` TEXT NOT NULL,\n\t`score` INTEGER NOT NULL,\n\t`created_at` TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL,\n\t`role` TEXT DEFAULT 'guest' NOT NULL,\n\t`created_at_unix` INTEGER DEFAULT (strftime('%s', 'now')) NOT NULL,\n\t`name_len_stored` INTEGER GENERATED ALWAYS AS (length(name)) STORED NOT NULL,\n\t`name_len_virtual` INTEGER GENERATED ALWAYS AS (length(name)) VIRTUAL NOT NULL,\n\tCONSTRAINT `macro_ddl_name_score_unique` UNIQUE(`name`, `score`),\n\tCONSTRAINT `macro_ddl_created_name_uq` UNIQUE(`created_at`, `name`),\n\tCONSTRAINT `macro_ddl_score_check` CHECK(score >= 0)\n);";
-    assert_eq!(SQLiteMacroDdl::create_table_sql(), expected);
+    assert_eq!(SQLiteMacroDdl::ddl_sql(), expected);
 
     let const_sql = <SQLiteMacroDdl as drizzle::core::SQLSchema<
         '_,
@@ -121,7 +121,7 @@ fn sqlite_macro_ddl_features_create_table_sql() {
 #[test]
 fn rusqlite_executes_sqlite_macro_ddl_features() {
     let conn = rusqlite::Connection::open_in_memory().expect("open in-memory sqlite");
-    conn.execute(&SQLiteMacroDdl::create_table_sql(), [])
+    conn.execute(SQLiteMacroDdl::ddl_sql(), [])
         .expect("create sqlite macro ddl table");
 
     conn.execute(
@@ -265,16 +265,16 @@ fn sqlite_macro_stored_generated_column_diff_rebuilds_table() {
 
 #[cfg(feature = "rusqlite")]
 #[test]
-fn rusqlite_executes_strict_without_rowid_create_table_sql() {
+fn rusqlite_executes_strict_without_rowid() {
     let conn = rusqlite::Connection::open_in_memory().expect("open in-memory sqlite");
-    conn.execute(&StrictWithoutRowidExec::create_table_sql(), [])
+    conn.execute(StrictWithoutRowidExec::ddl_sql(), [])
         .expect("execute strict without rowid create table");
 }
 
 #[test]
 fn name_attribute() {
     assert_eq!(
-        TestTable::create_table_sql(),
+        TestTable::ddl_sql(),
         "CREATE TABLE `test_table` (\n\t`id` INTEGER PRIMARY KEY,\n\t`name` TEXT NOT NULL,\n\t`email` TEXT\n);"
     );
 }
@@ -282,14 +282,14 @@ fn name_attribute() {
 #[test]
 fn column_types() {
     assert_eq!(
-        TestTable::create_table_sql(),
+        TestTable::ddl_sql(),
         "CREATE TABLE `test_table` (\n\t`id` INTEGER PRIMARY KEY,\n\t`name` TEXT NOT NULL,\n\t`email` TEXT\n);"
     );
 }
 
 // SQLite COLLATE on a text column. The `collate = NOCASE` attribute should
 // emit a `COLLATE NOCASE` clause after the column constraints, both in the
-// runtime `create_table_sql()` output and the compile-time `SQL` const.
+// runtime `ddl_sql()` output and the compile-time `SQL` const.
 #[SQLiteTable(NAME = "collate_table")]
 struct CollateTable {
     #[column(PRIMARY)]
@@ -300,7 +300,7 @@ struct CollateTable {
 
 #[test]
 fn collate_emits_in_runtime_ddl() {
-    let sql = CollateTable::create_table_sql();
+    let sql = CollateTable::ddl_sql();
     assert!(
         sql.contains("`name` TEXT NOT NULL COLLATE NOCASE"),
         "expected COLLATE NOCASE clause, got: {sql}"
@@ -429,7 +429,7 @@ struct ViewTestSchema {
 #[drizzle::test]
 fn test_schema_derive(db: &mut TestDb<AppTestSchema>) {
     // Test table SQL generation (DDL-based format)
-    let user_sql = User::create_table_sql();
+    let user_sql = User::ddl_sql();
     assert_eq!(
         user_sql,
         "CREATE TABLE `users` (\n\t`id` INTEGER PRIMARY KEY,\n\t`email` TEXT NOT NULL,\n\t`name` TEXT NOT NULL\n);"
@@ -439,13 +439,13 @@ fn test_schema_derive(db: &mut TestDb<AppTestSchema>) {
     let email_idx_sql = UserEmailIdx::ddl_sql();
     assert_eq!(
         email_idx_sql,
-        "CREATE UNIQUE INDEX \"user_email_idx\" ON \"users\" (\"email\")"
+        "CREATE UNIQUE INDEX \"user_email_idx\" ON \"users\" (\"email\");"
     );
 
     let name_idx_sql = UserNameIdx::ddl_sql();
     assert_eq!(
         name_idx_sql,
-        "CREATE INDEX \"user_name_idx\" ON \"users\" (\"name\")"
+        "CREATE INDEX \"user_name_idx\" ON \"users\" (\"name\");"
     );
 
     // Test that we can get all schema items
@@ -534,19 +534,16 @@ fn test_schema_with_view(db: &mut TestDb<ViewTestSchema>) {
     assert_eq!(results.len(), 2);
     assert_eq!(results[0].email, "a@example.com");
 
-    let view_sql = UserEmailsView::create_view_sql();
+    let view_sql = UserEmailsView::ddl_sql();
     assert_eq!(
         view_sql,
-        r#"CREATE VIEW `user_emails` AS SELECT "users"."id", "users"."email" FROM "users";"#
+        r#"CREATE VIEW "user_emails" AS SELECT "users"."id", "users"."email" FROM "users";"#
     );
 
     assert_eq!(DefaultNameView::VIEW_NAME, "default_name_view");
     assert_eq!(default_name_view.name(), "default_name_view");
 
-    let statements: Vec<_> = schema
-        .create_statements()
-        .expect("create statements")
-        .collect();
+    let statements: Vec<_> = schema.create_statements().expect("create statements");
     assert!(
         statements.iter().any(|sql| sql.contains("CREATE VIEW")),
         "Expected CREATE VIEW statement"
@@ -571,8 +568,8 @@ fn view_definition_writes_bound_values_as_literals(db: &mut TestDb<BoundViewSche
     } = schema;
 
     assert_eq!(
-        FirstUserEmailsView::create_view_sql(),
-        r#"CREATE VIEW `first_user_emails` AS SELECT "users"."id", "users"."email" FROM "users" WHERE "users"."name" = 'User A';"#
+        FirstUserEmailsView::ddl_sql(),
+        r#"CREATE VIEW "first_user_emails" AS SELECT "users"."id", "users"."email" FROM "users" WHERE "users"."name" = 'User A';"#
     );
 
     db.insert(user)
@@ -690,10 +687,7 @@ struct ComplexTestSchema {
 #[drizzle::test]
 fn test_deterministic_ordering(db: &mut TestDb<ComplexTestSchema>) {
     // Get the create statements - this should be deterministically ordered
-    let statements: Vec<_> = schema
-        .create_statements()
-        .expect("create statements")
-        .collect();
+    let statements: Vec<_> = schema.create_statements().expect("create statements");
 
     // Should have 6 statements: 3 tables + 3 indexes
     assert_eq!(
@@ -721,10 +715,7 @@ fn test_deterministic_ordering(db: &mut TestDb<ComplexTestSchema>) {
 
     // SQLite does not check a reference when the table is created, so the
     // order only has to be stable.
-    let again: Vec<_> = schema
-        .create_statements()
-        .expect("create statements")
-        .collect();
+    let again: Vec<_> = schema.create_statements().expect("create statements");
     assert_eq!(statements, again);
 
     // Verify indexes come after their tables
@@ -837,10 +828,7 @@ struct CycleSchema {
 #[drizzle::test]
 fn tables_referencing_each_other_create(db: &mut TestDb<CycleSchema>) {
     let _ = db;
-    let statements: Vec<_> = schema
-        .create_statements()
-        .expect("create statements")
-        .collect();
+    let statements: Vec<_> = schema.create_statements().expect("create statements");
     for table in ["cycle_a", "cycle_b", "cycle_c"] {
         assert!(
             statements
@@ -1035,7 +1023,7 @@ mod view_query {
         );
         assert_eq!(
             VqSimpleView::ddl_sql(),
-            r#"CREATE VIEW "vq_simple_view" AS SELECT "complex"."id" AS "id", "complex"."name" AS "name" FROM "complex""#
+            r#"CREATE VIEW "vq_simple_view" AS SELECT "complex"."id" AS "id", "complex"."name" AS "name" FROM "complex";"#
         );
     }
 
@@ -1100,6 +1088,30 @@ mod view_query {
         assert_eq!(
             VqInnerJoinView::VIEW_DEFINITION_SQL,
             r#"SELECT "complex"."name" AS "name", "posts"."title" AS "title" FROM "complex" JOIN "posts" ON "complex"."id" = "posts"."author_id""#
+        );
+    }
+
+    #[SQLiteView(query(
+        select(Complex::id),
+        from(Complex),
+        filter(and([
+            eq(is_null(Complex::age), true),
+            not(gte(Complex::age, 21i64)),
+            not_between(Complex::age, -5, 1),
+        ])),
+        limit(3),
+        offset(1),
+    ))]
+    struct VqOperandsView {
+        #[column(name = "odd\"id")]
+        id: Uuid,
+    }
+
+    #[test]
+    fn view_query_operands_are_closed() {
+        assert_eq!(
+            VqOperandsView::VIEW_DEFINITION_SQL,
+            r#"SELECT "complex"."id" AS "odd""id" FROM "complex" WHERE (("complex"."age" IS NULL) = 1 AND NOT ("complex"."age" >= 21) AND "complex"."age" NOT BETWEEN -5 AND 1) LIMIT 3 OFFSET 1"#
         );
     }
 

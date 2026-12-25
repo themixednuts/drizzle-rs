@@ -1,8 +1,11 @@
-#[cfg(any(
-    feature = "sqlite",
-    feature = "postgres",
-    feature = "mysql-sync",
-    feature = "mysql-async"
+#[cfg(all(
+    feature = "std",
+    any(
+        feature = "sqlite",
+        feature = "postgres",
+        feature = "mysql-sync",
+        feature = "mysql-async"
+    )
 ))]
 pub(crate) mod savepoint;
 

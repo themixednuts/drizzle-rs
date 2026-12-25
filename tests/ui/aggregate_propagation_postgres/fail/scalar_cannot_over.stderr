@@ -1,4 +1,4 @@
-error[E0599]: no method named `over` found for struct `Price` in the current scope
+error[E0599]: no method named `over` found for struct `Price<__Source>` in the current scope
   --> tests/ui/aggregate_propagation_postgres/fail/scalar_cannot_over.rs:14:24
    |
  4 | #[PostgresTable]

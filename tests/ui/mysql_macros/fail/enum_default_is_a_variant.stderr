@@ -1,0 +1,15 @@
+error[E0080]: evaluation panicked: the column default is not a variant of its enum type
+  --> tests/ui/mysql_macros/fail/enum_default_is_a_variant.rs:10:1
+   |
+10 | #[MySQLTable]
+   | ^^^^^^^^^^^^^ evaluation of `_` failed inside this call
+   |
+note: inside `drizzle::mysql::traits::check_enum_default::<Status>`
+  --> $RUST/core/src/panic.rs
+   |
+   = note: the failure occurred here
+   |
+  ::: mysql/src/traits/column.rs
+   |
+   |     panic!("the column default is not a variant of its enum type")
+   |     -------------------------------------------------------------- in this macro invocation

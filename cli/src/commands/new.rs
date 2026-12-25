@@ -1406,8 +1406,8 @@ fn generate_mysql(
     use drizzle_migrations::mysql::codegen;
     use drizzle_migrations::mysql::collection::MySQLDDL;
     use drizzle_migrations::mysql::ddl::{
-        Column, ForeignKey, Index, IndexColumn, InlineEnum, InlineType, PrimaryKey, Table,
-        UniqueConstraint,
+        Column, ForeignKey, Index, IndexColumn, InlineEnum, InlineType, PrimaryKey,
+        ReferentialAction, Table, UniqueConstraint,
     };
 
     let enum_values = enums
@@ -1478,8 +1478,8 @@ fn generate_mysql(
             definition.table_to.clone(),
             definition.columns_to.clone(),
         );
-        foreign_key.on_delete = mysql_referential_action(&definition.on_delete);
-        foreign_key.on_update = mysql_referential_action(&definition.on_update);
+        foreign_key.on_delete = ReferentialAction::from_sql(&definition.on_delete);
+        foreign_key.on_update = ReferentialAction::from_sql(&definition.on_update);
         ddl.fks.push(foreign_key);
     }
 
@@ -1496,22 +1496,6 @@ fn generate_mysql(
     codegen::generate_rust_schema(&ddl, &options)
         .map(|generated| generated.code)
         .map_err(|error| CliError::Other(format!("Cannot generate MySQL schema: {error}")))
-}
-
-fn mysql_referential_action(
-    action: &str,
-) -> Option<drizzle_migrations::mysql::ddl::ReferentialAction> {
-    use drizzle_migrations::mysql::ddl::ReferentialAction;
-
-    match action {
-        "Cascade" => Some(ReferentialAction::Cascade),
-        "Set Null" => Some(ReferentialAction::SetNull),
-        "Restrict" => Some(ReferentialAction::Restrict),
-        "No Action" => Some(ReferentialAction::NoAction),
-        // MySQL doesn't support SET DEFAULT, and validation rejects it for
-        // MySQL before generation.
-        _ => None,
-    }
 }
 
 fn generate_postgres(

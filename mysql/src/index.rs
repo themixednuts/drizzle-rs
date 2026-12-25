@@ -1,104 +1,11 @@
 //! `MySQL` index options (method, online-DDL algorithm, lock) and key parts,
 //! as declared with `#[MySQLIndex]` and read by migrations.
 
-/// Storage/access method requested by a generated MySQL index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum MySQLIndexMethod {
-    /// Balanced-tree index.
-    BTree,
-    /// Hash index.
-    Hash,
-}
-
-impl MySQLIndexMethod {
-    /// Returns the MySQL keyword for this method.
-    #[must_use]
-    pub const fn as_sql(self) -> &'static str {
-        match self {
-            Self::BTree => "BTREE",
-            Self::Hash => "HASH",
-        }
-    }
-}
-
-/// Online-DDL algorithm requested for a generated MySQL index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum MySQLIndexAlgorithm {
-    /// Lets MySQL choose the DDL algorithm.
-    Default,
-    /// Requests in-place DDL.
-    Inplace,
-    /// Requests table-copy DDL.
-    Copy,
-}
-
-impl MySQLIndexAlgorithm {
-    /// Returns the MySQL keyword for this algorithm.
-    #[must_use]
-    pub const fn as_sql(self) -> &'static str {
-        match self {
-            Self::Default => "DEFAULT",
-            Self::Inplace => "INPLACE",
-            Self::Copy => "COPY",
-        }
-    }
-}
-
-/// Metadata-lock policy requested for a generated MySQL index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum MySQLIndexLock {
-    /// Lets MySQL choose the metadata-lock policy.
-    Default,
-    /// Permits concurrent reads and writes when supported.
-    None,
-    /// Permits concurrent reads but blocks writes.
-    Shared,
-    /// Blocks concurrent access.
-    Exclusive,
-}
-
-impl MySQLIndexLock {
-    /// Returns the MySQL keyword for this lock policy.
-    #[must_use]
-    pub const fn as_sql(self) -> &'static str {
-        match self {
-            Self::Default => "DEFAULT",
-            Self::None => "NONE",
-            Self::Shared => "SHARED",
-            Self::Exclusive => "EXCLUSIVE",
-        }
-    }
-}
-
-/// Sort direction for one MySQL index key part.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum IndexOrder {
-    /// Ascending order.
-    Asc,
-    /// Descending order.
-    Desc,
-}
-
-/// One column or trusted SQL expression in a generated MySQL index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum IndexKeyPart {
-    /// A named table column.
-    Column {
-        /// Physical column name.
-        name: &'static str,
-        /// Optional prefix length.
-        length: Option<u32>,
-        /// Optional key-part direction.
-        order: Option<IndexOrder>,
-    },
-    /// A trusted functional-index SQL expression.
-    Expression {
-        /// Raw expression SQL without the outer MySQL key-part parentheses.
-        sql: &'static str,
-        /// Optional key-part direction.
-        order: Option<IndexOrder>,
-    },
-}
+use crate::traits::{MySQLColumn, MySQLIndexColumn};
+use crate::values::MySQLValue;
+use drizzle_core::SQLIndexInfo;
+use drizzle_core::expr::Expr;
+pub use drizzle_types::mysql::ddl::{IndexAlgorithm, IndexColumn, IndexLock, IndexMethod};
 
 /// SQL type marker accepted by a prefix-length MySQL index key part.
 ///
@@ -172,55 +79,34 @@ impl_index_types! { IndexType:
     crate::types::Bit,
 }
 
-/// Internal sealing marker for generated MySQL schema items.
-///
-/// The module is public only because procedural-macro output is expanded in a
-/// downstream crate. Consumers should use [`MySQLSchemaItemMetadata`] rather
-/// than implementing this marker themselves.
+/// The name of a column whose values an index covers whole.
 #[doc(hidden)]
-pub mod __private {
-    pub trait MySQLSchemaItemSealed {}
+#[must_use]
+pub const fn whole_column<C>(_column: &C) -> &'static str
+where
+    C: MySQLColumn<'static> + MySQLIndexColumn,
+{
+    C::NAME
 }
 
-/// Inline MySQL column-type metadata retained separately from rendered SQL.
-///
-/// `ENUM` and `SET` values affect migration safety analysis, so schema
-/// producers carry them as values instead of reverse-engineering a generated
-/// DDL string.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum MySQLInlineTypeMetadata {
-    /// Inline `ENUM` values in declaration order.
-    Enum(&'static [&'static str]),
-    /// Inline `SET` values in declaration order.
-    Set(&'static [&'static str]),
+/// The name of a column that an index covers a prefix of.
+#[doc(hidden)]
+#[must_use]
+pub const fn prefix_column<C>(_column: &C) -> &'static str
+where
+    C: MySQLColumn<'static> + Expr<'static, MySQLValue<'static>, SQLType: IndexPrefixType>,
+{
+    C::NAME
 }
 
-/// MySQL metadata shared by table and index schema items.
-///
-/// Migration snapshot producers inspect this trait rather than reparsing an
-/// item's generated SQL. Tables use the default empty index settings; index
-/// derives provide their declared method, online-DDL algorithm, and lock.
-pub trait MySQLSchemaItemMetadata: __private::MySQLSchemaItemSealed {
-    /// Ordered key parts when this item is an index.
-    const INDEX_KEY_PARTS: &'static [IndexKeyPart] = &[];
-    /// Optional index access method.
-    const INDEX_METHOD: Option<MySQLIndexMethod> = None;
-    /// Optional online-DDL algorithm.
-    const INDEX_ALGORITHM: Option<MySQLIndexAlgorithm> = None;
-    /// Optional metadata-lock policy.
-    const INDEX_LOCK: Option<MySQLIndexLock> = None;
-
-    /// Inline type values for a named table column, if this item is a table
-    /// with an `ENUM` or `SET` declaration.
-    fn inline_type(_column: &str) -> Option<MySQLInlineTypeMetadata> {
-        None
-    }
-
-    /// A MySQL `COMMENT` attached to a named table column.
-    ///
-    /// This stays separate from generated DDL so migration snapshots can
-    /// distinguish a comment change from a column-definition change.
-    fn column_comment(_column: &str) -> Option<&'static str> {
-        None
-    }
+/// `MySQL`-specific options of a generated index.
+pub trait MySQLIndexInfo: SQLIndexInfo + core::fmt::Debug {
+    /// The columns and expressions the index covers, in order.
+    fn key_parts(&self) -> &'static [IndexColumn];
+    /// The index method after `USING`, if set.
+    fn method(&self) -> Option<IndexMethod>;
+    /// The online-DDL algorithm, if set.
+    fn algorithm(&self) -> Option<IndexAlgorithm>;
+    /// The metadata-lock policy, if set.
+    fn lock(&self) -> Option<IndexLock>;
 }

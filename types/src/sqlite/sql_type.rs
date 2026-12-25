@@ -3,21 +3,15 @@
 /// A `SQLite` column type as written in DDL.
 ///
 /// These are the types a STRICT table accepts, plus `NUMERIC`; see
-/// [SQLite datatypes](https://sqlite.org/datatype3.html). The type decides
-/// which column attributes are allowed ([`is_valid_flag`](Self::is_valid_flag)).
+/// [SQLite datatypes](https://sqlite.org/datatype3.html).
 ///
 /// # Examples
 ///
 /// ```
 /// use drizzle_types::sqlite::SQLiteType;
 ///
-/// let int_type = SQLiteType::Integer;
-/// assert_eq!(int_type.to_sql_type(), "INTEGER");
-/// assert!(int_type.is_valid_flag("autoincrement"));
-///
-/// let text_type = SQLiteType::Text;
-/// assert!(text_type.is_valid_flag("json"));
-/// assert!(!text_type.is_valid_flag("autoincrement"));
+/// assert_eq!(SQLiteType::Integer.to_sql_type(), "INTEGER");
+/// assert!(!SQLiteType::Numeric.is_strict_allowed());
 /// ```
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -144,27 +138,6 @@ impl SQLiteType {
             Self::Integer | Self::Real | Self::Text | Self::Blob | Self::Any
         )
     }
-
-    /// Returns `true` if the column attribute flag can be used with this type.
-    ///
-    /// Valid flags per type:
-    ///
-    /// - `INTEGER`: `primary`, `primary_key`, `unique`, `autoincrement`, `enum`
-    /// - `TEXT`: `primary`, `primary_key`, `unique`, `json`, `enum`
-    /// - `BLOB`: `primary`, `primary_key`, `unique`
-    /// - `REAL`: `primary`, `primary_key`, `unique`
-    /// - `NUMERIC`: `primary`, `primary_key`, `unique`
-    /// - `ANY`: `primary`, `primary_key`, `unique`
-    #[must_use]
-    pub fn is_valid_flag(&self, flag: &str) -> bool {
-        matches!(flag, "primary" | "primary_key" | "unique")
-            || matches!(
-                (self, flag),
-                (Self::Integer, "autoincrement")
-                    | (Self::Text, "json")
-                    | (Self::Text | Self::Integer, "enum")
-            )
-    }
 }
 
 impl core::fmt::Display for SQLiteType {
@@ -230,28 +203,5 @@ mod tests {
         assert!(SQLiteType::Real.is_strict_allowed());
         assert!(SQLiteType::Any.is_strict_allowed());
         assert!(!SQLiteType::Numeric.is_strict_allowed());
-    }
-
-    #[test]
-    fn test_is_valid_flag() {
-        // Autoincrement only valid for INTEGER
-        assert!(SQLiteType::Integer.is_valid_flag("autoincrement"));
-        assert!(!SQLiteType::Text.is_valid_flag("autoincrement"));
-        assert!(!SQLiteType::Blob.is_valid_flag("autoincrement"));
-
-        // JSON uses TEXT storage.
-        assert!(SQLiteType::Text.is_valid_flag("json"));
-        assert!(!SQLiteType::Blob.is_valid_flag("json"));
-        assert!(!SQLiteType::Integer.is_valid_flag("json"));
-
-        // Enum valid for TEXT and INTEGER
-        assert!(SQLiteType::Text.is_valid_flag("enum"));
-        assert!(SQLiteType::Integer.is_valid_flag("enum"));
-        assert!(!SQLiteType::Blob.is_valid_flag("enum"));
-
-        // Primary/unique valid for all
-        assert!(SQLiteType::Integer.is_valid_flag("primary"));
-        assert!(SQLiteType::Text.is_valid_flag("unique"));
-        assert!(SQLiteType::Blob.is_valid_flag("primary_key"));
     }
 }

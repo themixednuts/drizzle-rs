@@ -2,7 +2,6 @@
 //!
 //! - [`types`]: zero-sized SQL type markers used for compile-time checks.
 //! - [`PostgreSQLType`]: column types as written in DDL, with their metadata.
-//! - [`TypeCategory`]: how a Rust field type maps to a `PostgreSQL` column.
 //! - [`PgTypeCategory`]: categories of SQL type names, used when parsing.
 //! - [`ddl`]: schema objects (tables, columns, indexes, ...) for migrations.
 //! - [`names`]: default constraint names.
@@ -157,4 +156,4 @@ pub mod types {
 }
 
 pub use sql_type::PostgreSQLType;
-pub use type_category::{PgTypeCategory, TypeCategory};
+pub use type_category::PgTypeCategory;

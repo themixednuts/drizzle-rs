@@ -6,6 +6,9 @@
 
 use drizzle::core::{ColumnDialect, DrizzleTable, SQLSchemaImpl, TableDialect, ToSQL};
 use drizzle::migrations::Schema as MigrationSchema;
+use drizzle::mysql::index::{
+    IndexAlgorithm, IndexColumn, IndexLock, IndexMethod, MySQLIndexInfo as _,
+};
 use drizzle::mysql::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, MySQLEnum)]
@@ -442,7 +445,7 @@ fn table_metadata_preserves_mysql_database_unsigned_and_generated_details() {
     assert_eq!(alias.schema, Some("audit_db"));
     assert_eq!(alias.qualified_name, "audit_db.account_events");
 
-    let sql = Accounts::create_table_sql();
+    let sql = Accounts::ddl_sql();
     assert!(sql.contains("CREATE TABLE `app_db`.`accounts`"));
     assert!(
         sql.ends_with(") ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;")
@@ -464,7 +467,7 @@ fn mysql_views_use_the_standard_typed_table_api_and_render_mysql_ddl() {
     assert_mysql_selector::<AccountEmails>();
     assert_mysql_expr::<account_emails::Email>();
 
-    let sql = AccountEmails::create_view_sql();
+    let sql = AccountEmails::ddl_sql();
     assert_eq!(
         sql,
         "CREATE ALGORITHM=MERGE SQL SECURITY INVOKER VIEW `app_db`.`account_emails` AS SELECT id, email FROM accounts WITH LOCAL CHECK OPTION;"
@@ -491,7 +494,7 @@ fn mysql_views_use_the_standard_typed_table_api_and_render_mysql_ddl() {
 #[test]
 fn mysql_view_definition_writes_bound_values_as_literals() {
     assert_eq!(
-        QuotedAccountEmails::create_view_sql(),
+        QuotedAccountEmails::ddl_sql(),
         "CREATE VIEW `quoted_account_emails` AS SELECT `accounts`.`id`, `accounts`.`email` FROM `app_db`.`accounts` WHERE `accounts`.`email` = 'C:\\\\tmp\\\\O''Brien';"
     );
 }
@@ -500,8 +503,7 @@ fn mysql_view_definition_writes_bound_values_as_literals() {
 fn mysql_schema_emits_views_last_and_preserves_typed_view_metadata() {
     let statements = ViewSchema::new()
         .create_statements()
-        .expect("view schema should be valid")
-        .collect::<Vec<_>>();
+        .expect("view schema should be valid");
     assert_eq!(statements.len(), 3);
     assert!(statements[0].starts_with("CREATE TABLE"));
     assert!(statements[1].starts_with("CREATE ALGORITHM=MERGE"));
@@ -563,8 +565,7 @@ fn mysql_schema_emits_views_last_and_preserves_typed_view_metadata() {
 fn mysql_schema_orders_a_source_view_before_its_dependent_view() {
     let statements = DependentViewSchema::new()
         .create_statements()
-        .expect("dependent view schema should be valid")
-        .collect::<Vec<_>>();
+        .expect("dependent view schema should be valid");
 
     let source_position = statements
         .iter()
@@ -681,33 +682,31 @@ fn enum_index_schema_and_from_row_are_generated_for_mysql() {
     let index_sql = AccountsEmailIdx::new().to_sql().sql();
     assert_eq!(
         index_sql,
-        "CREATE UNIQUE INDEX `accounts_email_idx` ON `app_db`.`accounts`(`email`);"
+        "CREATE UNIQUE INDEX `accounts_email_idx` ON `app_db`.`accounts` (`email`);"
     );
     assert_eq!(
-        AccountsStatusIdx::DDL_SQL,
-        "CREATE INDEX `accounts_status_idx` USING BTREE ON `app_db`.`accounts`(`email`) ALGORITHM=INPLACE LOCK=NONE;"
+        AccountsStatusIdx::ddl_sql(),
+        "CREATE INDEX `accounts_status_idx` USING BTREE ON `app_db`.`accounts` (`email`) ALGORITHM=INPLACE LOCK=NONE;"
     );
-    assert_eq!(AccountsStatusIdx::METHOD, Some(MySQLIndexMethod::BTree));
+    let status = AccountsStatusIdx::new();
+    assert_eq!(status.method(), Some(IndexMethod::Btree));
+    assert_eq!(status.algorithm(), Some(IndexAlgorithm::Inplace));
+    assert_eq!(status.lock(), Some(IndexLock::None));
     assert_eq!(
-        AccountsStatusIdx::ALGORITHM,
-        Some(MySQLIndexAlgorithm::Inplace)
-    );
-    assert_eq!(AccountsStatusIdx::LOCK, Some(MySQLIndexLock::None));
-    assert_eq!(
-        AccountsSearchIdx::DDL_SQL,
-        "CREATE INDEX `accounts_search_idx` ON `app_db`.`accounts`(`email`(24) DESC, (lower(email)) ASC);"
+        AccountsSearchIdx::ddl_sql(),
+        "CREATE INDEX `accounts_search_idx` ON `app_db`.`accounts` (`email`(24) DESC, (lower(email)) ASC);"
     );
     assert_eq!(
-        AccountsSearchIdx::KEY_PARTS,
-        &[
-            IndexKeyPart::Column {
-                name: "email",
+        AccountsSearchIdx::new().key_parts(),
+        [
+            IndexColumn {
                 length: Some(24),
-                order: Some(IndexOrder::Desc),
+                ascending: Some(false),
+                ..IndexColumn::column("email")
             },
-            IndexKeyPart::Expression {
-                sql: "lower(email)",
-                order: Some(IndexOrder::Asc),
+            IndexColumn {
+                ascending: Some(true),
+                ..IndexColumn::expression("lower(email)")
             },
         ]
     );
@@ -786,8 +785,7 @@ fn schema_orders_same_database_qualified_foreign_key_parents_before_children() {
     let schema = QualifiedForeignKeySchema::new();
     let statements: Vec<_> = schema
         .create_statements()
-        .expect("qualified foreign-key schema is valid")
-        .collect();
+        .expect("qualified foreign-key schema is valid");
 
     assert_eq!(statements.len(), 2);
     let parent_position = statements
@@ -857,8 +855,7 @@ fn mysql_schema_snapshot_retains_column_comment_in_canonical_order() {
 fn schema_orders_cross_database_foreign_key_parents_before_children() {
     let statements: Vec<_> = CrossDatabaseForeignKeySchema::new()
         .create_statements()
-        .expect("cross-database foreign-key schema is valid")
-        .collect();
+        .expect("cross-database foreign-key schema is valid");
 
     assert!(statements[0].contains("CREATE TABLE `z_parent_db`.`cross_database_parents`"));
     assert!(statements[1].contains("CREATE TABLE `a_child_db`.`cross_database_children`"));
@@ -867,7 +864,7 @@ fn schema_orders_cross_database_foreign_key_parents_before_children() {
 
 #[test]
 fn text_blob_and_json_defaults_are_rendered_as_mysql_expressions() {
-    let sql = ExpressionDefaults::create_table_sql();
+    let sql = ExpressionDefaults::ddl_sql();
     assert!(sql.contains("`label` TEXT NOT NULL DEFAULT ('draft')"));
     assert!(sql.contains("`payload` BLOB NOT NULL DEFAULT (X'6279746573')"));
     assert!(sql.contains("`metadata` JSON NOT NULL DEFAULT ('{}')"));
@@ -899,8 +896,8 @@ fn snapshot_defaults_use_the_rendered_mysql_expressions() {
 }
 
 #[test]
-fn create_table_sql_names_constraints_like_the_snapshot() {
-    let sql = NamedConstraintChildren::create_table_sql();
+fn ddl_sql_names_constraints_like_the_snapshot() {
+    let sql = NamedConstraintChildren::ddl_sql();
     // A column CHECK naming another column is only valid as a table
     // constraint (MySQL error 3813), and every constraint carries the name
     // generate and push use, so db.create() agrees with both.
@@ -943,7 +940,7 @@ fn numeric_metadata_preserves_arguments_unsigned_and_real() {
         ]
     );
 
-    let sql = NumericDeclarations::create_table_sql();
+    let sql = NumericDeclarations::ddl_sql();
     assert!(sql.contains("`decimal_unsigned` DECIMAL(20, 8) UNSIGNED NOT NULL"));
     assert!(sql.contains("`float_unsigned` FLOAT(10, 2) UNSIGNED NOT NULL"));
     assert!(sql.contains("`double_unsigned` DOUBLE UNSIGNED NOT NULL"));
@@ -961,16 +958,16 @@ fn column_metadata_distinguishes_database_and_application_defaults() {
 #[test]
 fn referenced_and_indexed_identifiers_escape_embedded_backticks() {
     assert_eq!(EscapedParent::new().to_sql().sql(), "`odd``db`.`par``ents`");
-    assert!(EscapedChild::create_table_sql().contains("REFERENCES `odd``db`.`par``ents` (`i``d`)"));
+    assert!(EscapedChild::ddl_sql().contains("REFERENCES `odd``db`.`par``ents` (`i``d`)"));
     assert_eq!(
-        EscapedParentIdIdx::DDL_SQL,
-        "CREATE INDEX `escaped_parent_id_idx` ON `odd``db`.`par``ents`(`i``d`);"
+        EscapedParentIdIdx::ddl_sql(),
+        "CREATE INDEX `escaped_parent_id_idx` ON `odd``db`.`par``ents` (`i``d`);"
     );
 }
 
 #[test]
 fn fixed_array_capacities_are_preserved_in_inferred_mysql_types() {
-    let sql = InferredFixedArrayStorage::create_table_sql();
+    let sql = InferredFixedArrayStorage::ddl_sql();
     assert!(sql.contains("`bytes` BINARY(16) NOT NULL"));
     assert!(sql.contains("`chars` CHAR(8) NOT NULL"));
 
@@ -1000,7 +997,7 @@ fn fixed_array_capacities_are_preserved_in_inferred_mysql_types() {
 
 #[test]
 fn zero_length_fixed_arrays_preserve_valid_mysql_lengths() {
-    let sql = InferredZeroLengthArrayStorage::create_table_sql();
+    let sql = InferredZeroLengthArrayStorage::ddl_sql();
     assert!(sql.contains("`bytes` BINARY(0) NOT NULL"));
     assert!(sql.contains("`chars` CHAR(0) NOT NULL"));
 }
@@ -1008,7 +1005,7 @@ fn zero_length_fixed_arrays_preserve_valid_mysql_lengths() {
 #[cfg(feature = "uuid")]
 #[test]
 fn uuid_inference_uses_exact_sixteen_byte_storage() {
-    assert!(InferredUuidStorage::create_table_sql().contains("`id` BINARY(16) NOT NULL"));
+    assert!(InferredUuidStorage::ddl_sql().contains("`id` BINARY(16) NOT NULL"));
     let insert = InsertInferredUuidStorage::new(uuid::Uuid::nil());
     let _owned = insert.into_owned();
 }
@@ -1016,7 +1013,7 @@ fn uuid_inference_uses_exact_sixteen_byte_storage() {
 #[cfg(feature = "arrayvec")]
 #[test]
 fn bounded_arrayvec_types_infer_bounded_mysql_columns() {
-    let sql = InferredArrayVecStorage::create_table_sql();
+    let sql = InferredArrayVecStorage::ddl_sql();
     assert!(sql.contains("`name` VARCHAR(32) NOT NULL"));
     assert!(sql.contains("`payload` VARBINARY(24) NOT NULL"));
     assert_mysql_expr::<arrayvec::ArrayString<32>>();
@@ -1028,7 +1025,7 @@ fn bounded_arrayvec_types_infer_bounded_mysql_columns() {
 #[cfg(feature = "arrayvec")]
 #[test]
 fn zero_capacity_arrayvec_types_preserve_valid_mysql_lengths() {
-    let sql = InferredZeroCapacityArrayVecStorage::create_table_sql();
+    let sql = InferredZeroCapacityArrayVecStorage::ddl_sql();
     assert!(sql.contains("`name` VARCHAR(0) NOT NULL"));
     assert!(sql.contains("`payload` VARBINARY(0) NOT NULL"));
 }
@@ -1036,14 +1033,14 @@ fn zero_capacity_arrayvec_types_preserve_valid_mysql_lengths() {
 #[cfg(feature = "compact-str")]
 #[test]
 fn compact_strings_infer_unbounded_text_storage() {
-    assert!(InferredCompactStringStorage::create_table_sql().contains("`value` TEXT NOT NULL"));
+    assert!(InferredCompactStringStorage::ddl_sql().contains("`value` TEXT NOT NULL"));
     assert_mysql_expr::<compact_str::CompactString>();
 }
 
 #[cfg(feature = "bytes")]
 #[test]
 fn growable_bytes_types_infer_blob_storage() {
-    let sql = InferredBytesStorage::create_table_sql();
+    let sql = InferredBytesStorage::ddl_sql();
     assert!(sql.contains("`bytes` BLOB NOT NULL"));
     assert!(sql.contains("`bytes_mut` BLOB NOT NULL"));
     assert_mysql_expr::<bytes::Bytes>();
@@ -1053,7 +1050,7 @@ fn growable_bytes_types_infer_blob_storage() {
 #[cfg(feature = "smallvec-types")]
 #[test]
 fn spillable_smallvec_types_infer_blob_storage() {
-    assert!(InferredSmallVecStorage::create_table_sql().contains("`value` BLOB NOT NULL"));
+    assert!(InferredSmallVecStorage::ddl_sql().contains("`value` BLOB NOT NULL"));
     assert_mysql_expr::<smallvec::SmallVec<[u8; 16]>>();
 }
 
@@ -1102,8 +1099,7 @@ struct MacroCycleSchema {
 fn schema_creates_a_reference_cycle_with_foreign_key_checks_off() {
     let statements: Vec<_> = MacroCycleSchema::new()
         .create_statements()
-        .expect("a cyclic schema is valid")
-        .collect();
+        .expect("a cyclic schema is valid");
     let position = |needle: &str| {
         statements
             .iter()
@@ -1111,8 +1107,8 @@ fn schema_creates_a_reference_cycle_with_foreign_key_checks_off() {
             .unwrap_or_else(|| panic!("{needle} missing: {statements:#?}"))
     };
     let root = position("CREATE TABLE `macro_cycle_root`");
-    let save = position(drizzle::mysql::common::SAVE_FOREIGN_KEY_CHECKS);
-    let disable = position(drizzle::mysql::common::DISABLE_FOREIGN_KEY_CHECKS);
+    let save = position(drizzle::mysql::schema::SAVE_FOREIGN_KEY_CHECKS);
+    let disable = position(drizzle::mysql::schema::DISABLE_FOREIGN_KEY_CHECKS);
     let a = position("CREATE TABLE `macro_cycle_a`");
     let b = position("CREATE TABLE `macro_cycle_b`");
     let leaf = position("CREATE TABLE `macro_cycle_leaf`");
@@ -1121,4 +1117,23 @@ fn schema_creates_a_reference_cycle_with_foreign_key_checks_off() {
     // A table that needs a cycle table exists only after the cycle does.
     assert!(disable < leaf && leaf < restore);
     assert_eq!(restore, statements.len() - 1);
+}
+
+/// The type and the length in a `macro_rules!` fragment.
+macro_rules! bytes_table {
+    ($table:ident, $ty:ty, $len:expr) => {
+        #[MySQLTable]
+        struct $table {
+            whole: $ty,
+            sized: [u8; $len],
+        }
+    };
+}
+bytes_table!(FragmentBytes, [u8; 4], 8);
+
+#[test]
+fn fragments_have_the_length_of_the_column() {
+    let sql = FragmentBytes::ddl_sql();
+    assert!(sql.contains("`whole` BINARY(4)"), "{sql}");
+    assert!(sql.contains("`sized` BINARY(8)"), "{sql}");
 }

@@ -56,8 +56,8 @@ fn numeric_ddl_is_accepted_and_introspected(db: &mut TestDb<RuntimeMigrationSche
     result!(db.execute(SQL::raw("DROP TABLE IF EXISTS mysql_numeric_ddl")))
         .expect("clean up the numeric DDL fixture");
 
-    let create_sql = NumericDdl::create_table_sql();
-    result!(db.execute(SQL::raw(&create_sql))).expect("MySQL accepts generated numeric DDL");
+    let create_sql = NumericDdl::ddl_sql();
+    result!(db.execute(SQL::raw(create_sql))).expect("MySQL accepts generated numeric DDL");
 
     let snapshot = result!(db.introspect()).expect("introspect generated numeric DDL");
     let Snapshot::MySQL(snapshot) = snapshot else {

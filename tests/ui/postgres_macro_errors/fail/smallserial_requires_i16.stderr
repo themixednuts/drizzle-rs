@@ -1,5 +1,5 @@
-error: #[column(smallserial)] requires the field type to be i16
- --> tests/ui/postgres_macro_errors/fail/smallserial_requires_i16.rs:6:5
+error: a SMALLSERIAL column needs a field of type `i16`
+ --> tests/ui/postgres_macro_errors/fail/smallserial_requires_i16.rs:6:9
   |
 6 |     id: i32,
-  |     ^^
+  |         ^^^

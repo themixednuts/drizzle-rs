@@ -103,7 +103,8 @@
 use core::marker::PhantomData;
 
 use crate::expr::{Agg, AggregateKind, NonNull, Null, Nullability, Scalar};
-use crate::{Cons, Nil};
+use crate::row::GroupedBy;
+use crate::{Cons, DrizzleTable, Nil, SQLTableInfo};
 
 // Bound-free `Clone`/`Copy`/`Default`/`Debug` for type-level markers, so user
 // tag and table types need not implement them.
@@ -233,6 +234,64 @@ impl<Tag> ScopeEntry for AliasKey<Tag> {
     type Key = Self;
     type Nullable = NonNull;
     type Sources = ();
+}
+
+// Column types derive these for an alias as for the table itself.
+impl<Tag> PartialEq for AliasKey<Tag> {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl<Tag> Eq for AliasKey<Tag> {}
+impl<Tag> PartialOrd for AliasKey<Tag> {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl<Tag> Ord for AliasKey<Tag> {
+    fn cmp(&self, _: &Self) -> core::cmp::Ordering {
+        core::cmp::Ordering::Equal
+    }
+}
+impl<Tag> core::hash::Hash for AliasKey<Tag> {
+    fn hash<H: core::hash::Hasher>(&self, _: &mut H) {}
+}
+
+/// What the columns of `Table` are read from: the table itself, which is `()`,
+/// or an [`AliasKey`]. Each generated column type takes one as its parameter.
+#[doc(hidden)]
+pub trait ColumnSource<Table>: Copy + Default + 'static {
+    /// The source in the query's scope.
+    type Source: ScopeEntry;
+    /// What `group_by` groups by when `Column` is the table's primary key. The
+    /// other columns of an alias are not selectable then, because Rust cannot
+    /// tell that two aliases differ.
+    type GroupedByKey<Column>;
+    /// The table or alias name that qualifies the column.
+    const NAME: &'static str;
+
+    /// The table that declares the column.
+    fn table() -> &'static dyn SQLTableInfo;
+}
+
+impl<Table: DrizzleTable + ScopeEntry> ColumnSource<Table> for () {
+    type Source = Table;
+    type GroupedByKey<Column> = GroupedBy<Cons<Table, Nil>>;
+    const NAME: &'static str = Table::NAME;
+
+    fn table() -> &'static dyn SQLTableInfo {
+        const { &Table::TABLE_REF }
+    }
+}
+
+impl<Table: DrizzleTable, Name: crate::Tag> ColumnSource<Table> for AliasKey<Name> {
+    type Source = Self;
+    type GroupedByKey<Column> = GroupedBy<Nil, Cons<Column, Nil>>;
+    const NAME: &'static str = Name::NAME;
+
+    fn table() -> &'static dyn SQLTableInfo {
+        const { &Table::TABLE_REF }
+    }
 }
 
 /// Scope entry for a source on the nullable side of an outer join.

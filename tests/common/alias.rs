@@ -60,9 +60,9 @@ macro_rules! shared_alias_suite {
             type PersonSeed = InsertSharedAliasPerson<
                 'static,
                 (
-                    shared_alias_person::IdSet,
-                    shared_alias_person::NameSet,
-                    shared_alias_person::EmailSet,
+                    drizzle::core::ColumnSet<shared_alias_person::Id>,
+                    drizzle::core::ColumnSet<shared_alias_person::Name>,
+                    drizzle::core::ColumnSet<shared_alias_person::Email>,
                 ),
             >;
 

@@ -180,10 +180,7 @@ mod postgres_and_mysql {
 
         #[test]
         fn enum_is_an_inline_mysql_enum() {
-            assert!(
-                MySqlPost::create_table_sql()
-                    .contains("`status` ENUM('Draft', 'Published') NOT NULL")
-            );
+            assert!(MySqlPost::ddl_sql().contains("`status` ENUM('Draft', 'Published') NOT NULL"));
         }
     }
 }

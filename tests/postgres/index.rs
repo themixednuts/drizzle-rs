@@ -157,3 +157,52 @@ fn query_large_dataset(db: &mut TestDb<SimpleSchema>) {
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].name, "User_025");
 }
+
+#[PostgresTable(name = "odd\"names", schema = "in\"side")]
+struct OddNames {
+    #[column(primary, name = "i\"d")]
+    id: i32,
+}
+
+#[PostgresIndex(name = "by\"id", unique, concurrent, method = "btree", where = "true")]
+struct OddNamesIdx(OddNames::id);
+
+#[test]
+fn index_ddl_places_every_option_and_quotes_names() {
+    assert_eq!(
+        OddNamesIdx::ddl_sql(),
+        r#"CREATE UNIQUE INDEX CONCURRENTLY "by""id" ON "in""side"."odd""names" USING btree ("i""d") WHERE true;"#
+    );
+}
+
+#[PostgresTable(name = "chi\"ld")]
+struct OddChild {
+    #[column(primary, references = OddNames::id)]
+    id: i32,
+}
+
+#[PostgresView(
+    name = "odd\"view",
+    query(
+        select(OddNames::id),
+        from(OddNames),
+        filter(not(is_null(OddNames::id)))
+    )
+)]
+struct OddView {
+    #[column(name = "a\"s")]
+    id: i32,
+}
+
+#[test]
+fn names_from_other_macros_are_quoted() {
+    let sql = OddChild::ddl_sql();
+    assert!(
+        sql.contains(r#"REFERENCES "in""side"."odd""names"("i""d")"#),
+        "{sql}"
+    );
+    assert_eq!(
+        OddView::ddl_sql(),
+        r#"CREATE VIEW "odd""view" AS SELECT "in""side"."odd""names"."i""d" AS "a""s" FROM "in""side"."odd""names" WHERE NOT ("in""side"."odd""names"."i""d" IS NULL);"#
+    );
+}

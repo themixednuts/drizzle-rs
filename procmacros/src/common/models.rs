@@ -2,13 +2,9 @@
 //! or view, shared by every dialect.
 //!
 //! An insert model tracks which columns were set in its type parameter: a
-//! tuple with a `{Column}Set` or `{Column}NotSet` marker per column. The
-//! markers live in the table's column module (see [`super::column_types`]),
-//! because `new()` and the setters name them in their signatures.
+//! tuple with `ColumnSet<Column>` or `ColumnNotSet<Column>` per column.
 
-use super::column_types::{insert_state_param, not_set_marker, set_marker};
 use super::generators::model_std_impls;
-use crate::paths::{core as core_paths, std as std_paths};
 use proc_macro2::{Ident, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::Visibility;
@@ -32,6 +28,8 @@ pub struct Models<'a> {
 
 pub struct ModelField<'a> {
     pub ident: &'a Ident,
+    /// The type of the field's column.
+    pub column: TokenStream,
     pub column_name: &'a str,
     /// The declared type without its `Option`.
     pub base_type: &'a syn::Type,
@@ -80,7 +78,6 @@ fn select_models(models: &Models) -> TokenStream {
         fields,
         ..
     } = models;
-    let sql_partial = core_paths::sql_partial();
 
     let names: Vec<_> = fields.iter().map(|field| field.ident).collect();
     let types: Vec<_> = fields.iter().map(|field| &field.select_type).collect();
@@ -124,7 +121,7 @@ fn select_models(models: &Models) -> TokenStream {
         }
         #partial_std_impls
 
-        impl<'a> #sql_partial<'a, #value<'a>> for #select {
+        impl<'a> drizzle::core::SQLPartial<'a, #value<'a>> for #select {
             type Partial = #partial_select;
         }
     }
@@ -144,25 +141,17 @@ fn insert_model(models: &Models) -> TokenStream {
         fields,
         ..
     } = models;
-    let phantom_data = std_paths::phantom_data();
-    let sql = core_paths::sql();
-    let sql_model = core_paths::sql_model();
-    let token = core_paths::token();
-    let drizzle_table = core_paths::drizzle_table();
-    let column_ref = core_paths::column_ref();
 
     let names: Vec<_> = fields.iter().map(|field| field.ident).collect();
     let types = fields.iter().map(|field| &field.insert_type);
     let indices: Vec<_> = (0..fields.len()).collect();
-    let nothing_set: Vec<_> = names
-        .iter()
-        .map(|name| not_set_marker(struct_ident, name))
-        .collect();
+    let std_impls = state_model_std_impls(insert, &names, "_pattern");
+    let nothing_set: Vec<_> = fields.iter().map(ModelField::not_set).collect();
     let required_set = fields.iter().map(|field| {
         if field.required {
-            set_marker(struct_ident, field.ident)
+            field.set()
         } else {
-            not_set_marker(struct_ident, field.ident)
+            field.not_set()
         }
     });
     let defaults = fields
@@ -186,24 +175,25 @@ fn insert_model(models: &Models) -> TokenStream {
         .map(|(index, field)| insert_setter(models, index, field));
 
     quote! {
-        #[derive(Debug, Clone)]
-        #vis struct #insert<'a, T = (#(#nothing_set),*)> {
+        #std_impls
+
+        #vis struct #insert<'a, __State = (#(#nothing_set,)*)> {
             #(#names: #types,)*
-            _pattern: #phantom_data<T>,
+            _pattern: ::core::marker::PhantomData<__State>,
         }
 
-        impl<'a, T> ::core::default::Default for #insert<'a, T> {
+        impl<'a, __State> ::core::default::Default for #insert<'a, __State> {
             fn default() -> Self {
                 Self {
                     #(#names: #defaults,)*
-                    _pattern: #phantom_data,
+                    _pattern: ::core::marker::PhantomData,
                 }
             }
         }
 
-        impl<'a> #insert<'a, (#(#nothing_set),*)> {
+        impl<'a> #insert<'a, (#(#nothing_set,)*)> {
             #[allow(clippy::too_many_arguments)]
-            pub fn new(#(#required_params),*) -> #insert<'a, (#(#required_set),*)> {
+            pub fn new(#(#required_params),*) -> #insert<'a, (#(#required_set,)*)> {
                 #insert {
                     #(#required_values,)*
                     ..::core::default::Default::default()
@@ -211,35 +201,35 @@ fn insert_model(models: &Models) -> TokenStream {
             }
         }
 
-        impl<'a, T> #insert<'a, T> {
+        impl<'a, __State> #insert<'a, __State> {
             /// Copies the values this model borrows, so it can be kept.
-            pub fn into_owned(self) -> #insert<'static, T> {
+            pub fn into_owned(self) -> #insert<'static, __State> {
                 #insert {
                     #(#names: self.#names.into_owned(),)*
-                    _pattern: #phantom_data,
+                    _pattern: ::core::marker::PhantomData,
                 }
             }
         }
 
         #(#setters)*
 
-        impl<'a, T> #sql_model<'a, #value<'a>> for #insert<'a, T> {
-            const COLUMNS: &'static [#column_ref] = <#struct_ident as #drizzle_table>::TABLE_REF.columns;
+        impl<'a, __State> drizzle::core::SQLModel<'a, #value<'a>> for #insert<'a, __State> {
+            const COLUMNS: &'static [drizzle::core::ColumnRef] = <#struct_ident as drizzle::core::DrizzleTable>::TABLE_REF.columns;
 
             fn mark_columns(&self, set: &mut [bool]) {
                 #(set[#indices] |= !::core::matches!(self.#names, #insert_value::Omit);)*
             }
 
-            fn write_values(self, set: &[bool], sql: &mut #sql<'a, #value<'a>>) {
+            fn write_values(self, set: &[bool], sql: &mut drizzle::core::SQL<'a, #value<'a>>) {
                 let mut first = true;
                 #(
                     if set[#indices] {
                         if !::core::mem::take(&mut first) {
-                            sql.push_mut(#token::COMMA);
+                            sql.push_mut(drizzle::core::Token::COMMA);
                         }
                         match self.#names {
-                            #insert_value::Omit => sql.push_default(&<#struct_ident as #drizzle_table>::TABLE_REF, #indices),
-                            #insert_value::Null => sql.append_mut(#sql::param(#value::Null)),
+                            #insert_value::Omit => sql.push_default(&<#struct_ident as drizzle::core::DrizzleTable>::TABLE_REF, #indices),
+                            #insert_value::Null => sql.append_mut(drizzle::core::SQL::param(#value::Null)),
                             #insert_value::Value(wrapper) => sql.append_mut(wrapper.value),
                         }
                     }
@@ -287,13 +277,7 @@ fn insert_expression(field: &ModelField, argument: &Ident) -> TokenStream {
 
 /// `with_{field}` of the insert model, which marks the column as set.
 fn insert_setter(models: &Models, index: usize, field: &ModelField) -> TokenStream {
-    let Models {
-        struct_ident,
-        insert,
-        fields,
-        ..
-    } = models;
-    let phantom_data = std_paths::phantom_data();
+    let Models { insert, fields, .. } = models;
     let method = format_ident!("with_{}", field.ident);
     let name = field.ident;
     let insert_type = &field.insert_type;
@@ -306,22 +290,20 @@ fn insert_setter(models: &Models, index: usize, field: &ModelField) -> TokenStre
     } else {
         // A column that `new()` does not take may be left out, so its setter
         // accepts an `Option` too.
-        let insert_arg = core_paths::insert_arg();
         (
-            quote!(<V: #insert_arg<#insert_type, Via>, Via>),
-            quote!(V),
-            quote!(#insert_arg::into_insert_value(value)),
+            quote!(<__V: drizzle::core::InsertArg<#insert_type, __Via>, __Via>),
+            quote!(__V),
+            quote!(drizzle::core::InsertArg::into_insert_value(value)),
         )
     };
 
-    // One type parameter per column; this one's state becomes `Set`.
-    let states: Vec<_> = fields
-        .iter()
-        .map(|field| insert_state_param(struct_ident, field.ident))
+    // One type parameter per column; this one's state becomes `ColumnSet`.
+    let states: Vec<_> = (0..fields.len())
+        .map(|index| format_ident!("__State{index}"))
         .collect();
     let new_states = states.iter().enumerate().map(|(i, state)| {
         if i == index {
-            set_marker(struct_ident, name)
+            field.set()
         } else {
             quote!(#state)
         }
@@ -329,12 +311,51 @@ fn insert_setter(models: &Models, index: usize, field: &ModelField) -> TokenStre
     let others = other_fields(fields, name);
 
     quote! {
-        impl<'a, #(#states),*> #insert<'a, (#(#states),*)> {
-            pub fn #method #generics(self, value: #argument) -> #insert<'a, (#(#new_states),*)> {
+        impl<'a, #(#states),*> #insert<'a, (#(#states,)*)> {
+            pub fn #method #generics(self, value: #argument) -> #insert<'a, (#(#new_states,)*)> {
                 #insert {
                     #name: #value,
                     #(#others: self.#others,)*
-                    _pattern: #phantom_data,
+                    _pattern: ::core::marker::PhantomData,
+                }
+            }
+        }
+    }
+}
+
+impl ModelField<'_> {
+    /// The insert model's state when the field has a value.
+    fn set(&self) -> TokenStream {
+        let column = &self.column;
+        quote!(drizzle::core::ColumnSet<#column>)
+    }
+
+    /// The insert model's state when the field has no value yet.
+    fn not_set(&self) -> TokenStream {
+        let column = &self.column;
+        quote!(drizzle::core::ColumnNotSet<#column>)
+    }
+}
+
+/// `Debug` and `Clone` of an insert or update model in any state. A derive
+/// would require the traits of the state's markers. `state` is the field that
+/// holds the state.
+fn state_model_std_impls(model: &Ident, names: &[&Ident], state: &str) -> TokenStream {
+    let state = format_ident!("{state}");
+    quote! {
+        impl<__State> ::core::fmt::Debug for #model<'_, __State> {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.debug_struct(::core::stringify!(#model))
+                    #(.field(::core::stringify!(#names), &self.#names))*
+                    .finish()
+            }
+        }
+
+        impl<__State> ::core::clone::Clone for #model<'_, __State> {
+            fn clone(&self) -> Self {
+                Self {
+                    #(#names: ::core::clone::Clone::clone(&self.#names),)*
+                    #state: ::core::marker::PhantomData,
                 }
             }
         }
@@ -362,14 +383,10 @@ fn update_model(models: &Models) -> TokenStream {
         fields,
         ..
     } = models;
-    let phantom_data = std_paths::phantom_data();
-    let empty = core_paths::empty_marker();
-    let non_empty = core_paths::non_empty_marker();
-    let sql = core_paths::sql();
-    let to_sql = core_paths::to_sql();
 
     let names: Vec<_> = fields.iter().map(|field| field.ident).collect();
     let types = fields.iter().map(|field| &field.update_type);
+    let std_impls = state_model_std_impls(update, &names, "_state");
     let column_names = fields.iter().map(|field| field.column_name);
     let setters = fields
         .iter()
@@ -377,39 +394,40 @@ fn update_model(models: &Models) -> TokenStream {
         .map(|field| update_setter(models, field));
 
     quote! {
-        // `S` is `Empty` until a field is set.
-        #[derive(Debug, Clone)]
-        #vis struct #update<'a, S = #empty> {
+        #std_impls
+
+        // `__State` is `Empty` until a field is set.
+        #vis struct #update<'a, __State = drizzle::core::Empty> {
             #(pub(crate) #names: #types,)*
-            pub(crate) _state: #phantom_data<S>,
+            pub(crate) _state: ::core::marker::PhantomData<__State>,
         }
 
         impl<'a> ::core::default::Default for #update<'a> {
             fn default() -> Self {
                 Self {
                     #(#names: #update_value::Skip,)*
-                    _state: #phantom_data,
+                    _state: ::core::marker::PhantomData,
                 }
             }
         }
 
         #(#setters)*
 
-        impl<'a> #to_sql<'a, #value<'a>> for #update<'a, #non_empty> {
-            fn to_sql(&self) -> #sql<'a, #value<'a>> {
-                let mut assignments = ::std::vec::Vec::new();
+        impl<'a> drizzle::core::ToSQL<'a, #value<'a>> for #update<'a, drizzle::core::NonEmpty> {
+            fn to_sql(&self) -> drizzle::core::SQL<'a, #value<'a>> {
+                let mut assignments = drizzle::core::alloc::vec::Vec::new();
                 #(
                     match &self.#names {
                         #update_value::Skip => {}
                         #update_value::Null => {
-                            assignments.push((#column_names, #sql::param(#value::Null)));
+                            assignments.push((#column_names, drizzle::core::SQL::param(#value::Null)));
                         }
                         #update_value::Value(wrapper) => {
                             assignments.push((#column_names, wrapper.value.clone()));
                         }
                     }
                 )*
-                #sql::assignments_sql(assignments)
+                drizzle::core::SQL::assignments_sql(assignments)
             }
         }
     }
@@ -418,8 +436,6 @@ fn update_model(models: &Models) -> TokenStream {
 /// `with_{field}` of the update model, which makes it `NonEmpty`.
 fn update_setter(models: &Models, field: &ModelField) -> TokenStream {
     let Models { update, fields, .. } = models;
-    let phantom_data = std_paths::phantom_data();
-    let non_empty = core_paths::non_empty_marker();
     let method = format_ident!("with_{}", field.ident);
     let name = field.ident;
     let update_type = &field.update_type;
@@ -429,25 +445,25 @@ fn update_setter(models: &Models, field: &ModelField) -> TokenStream {
     // operand (placeholder, expression, EXCLUDED reference, or update value).
     let (generics, argument, value) = if field.from_json.is_some() {
         (
-            quote!(<V: drizzle::core::json::JsonColumnArg<#update_type, M>, M>),
-            quote!(V),
+            quote!(<__V: drizzle::core::json::JsonColumnArg<#update_type, __Via>, __Via>),
+            quote!(__V),
             quote!(drizzle::core::json::JsonColumnArg::into_json_column(value)),
         )
     } else {
         (
-            quote!(<V: ::core::convert::Into<#update_type>>),
-            quote!(V),
+            quote!(<__V: ::core::convert::Into<#update_type>>),
+            quote!(__V),
             quote!(::core::convert::Into::into(value)),
         )
     };
 
     quote! {
-        impl<'a, S> #update<'a, S> {
-            pub fn #method #generics(self, value: #argument) -> #update<'a, #non_empty> {
+        impl<'a, __State> #update<'a, __State> {
+            pub fn #method #generics(self, value: #argument) -> #update<'a, drizzle::core::NonEmpty> {
                 #update {
                     #name: #value,
                     #(#others: self.#others,)*
-                    _state: #phantom_data,
+                    _state: ::core::marker::PhantomData,
                 }
             }
         }

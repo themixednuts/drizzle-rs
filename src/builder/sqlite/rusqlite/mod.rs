@@ -298,7 +298,7 @@ impl<Schema> common::Drizzle<Connection, Schema> {
 
 impl<Schema> common::Drizzle<Connection, Schema>
 where
-    Schema: drizzle_core::traits::SQLSchemaImpl + Default,
+    Schema: drizzle_migrations::Schema,
 {
     /// Creates every table, index, and view in the schema.
     ///
@@ -310,8 +310,7 @@ where
     ///
     /// Returns an error when SQLite rejects one of the statements.
     pub fn create(&self) -> drizzle_core::error::Result<()> {
-        let schema = Schema::default();
-        let statements: Vec<_> = schema.create_statements()?.collect();
+        let statements = crate::builder::create_statements::<Schema>()?;
         if !statements.is_empty() {
             let batch_sql = statements.join(";");
             self.conn.execute_batch(&batch_sql)?;

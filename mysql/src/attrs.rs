@@ -99,6 +99,30 @@ pub const RELATION: AttributeMarker = AttributeMarker;
 /// Requires a `REFERENCES` attribute on the same column.
 pub const MANY_TO_MANY: AttributeMarker = AttributeMarker;
 
+/// Names the foreign key constraint of a column.
+///
+/// # Examples
+/// ```rust
+/// # let _ = r####"
+/// #[column(references = User::id, fk_name = "post_author")]
+/// user_id: u64,
+/// # "####;
+/// ```
+///
+/// Requires a `references` attribute on the same column.
+pub const FK_NAME: AttributeMarker = AttributeMarker;
+
+/// Defines a view by a query that the macro checks and renders to SQL.
+///
+/// # Examples
+/// ```rust
+/// # let _ = r####"
+/// #[MySQLView(query(select(User::id, User::name), from(User)))]
+/// struct UserName { ... }
+/// # "####;
+/// ```
+pub const QUERY: AttributeMarker = AttributeMarker;
+
 markers!(
     NAME,
     DATABASE,
@@ -108,7 +132,7 @@ markers!(
     UNIQUE,
     NOT_NULL,
     AUTO_INCREMENT,
-    AUTOINCREMENT,
+    SERIAL,
     GENERATED,
     VIRTUAL,
     STORED,
@@ -132,6 +156,8 @@ markers!(
     DEFINITION,
     EXISTING,
     ALGORITHM,
+    USING,
+    LOCK,
     SQL_SECURITY,
     CHECK_OPTION,
     FOREIGN_KEY,

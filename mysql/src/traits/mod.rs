@@ -2,9 +2,9 @@ mod column;
 mod table;
 mod value;
 
-#[doc(hidden)]
-pub use column::optional_str_eq;
 pub use column::{MySQLColumn, MySQLIndexColumn};
+#[doc(hidden)]
+pub use column::{check_enum_default, same_if_declared};
 pub use table::MySQLTable;
 #[cfg(feature = "query")]
 #[doc(hidden)]

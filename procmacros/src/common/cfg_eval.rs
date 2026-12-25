@@ -6,21 +6,14 @@
 //! attribute. A derive, though, receives its input with every `cfg`
 //! evaluated. So a table or view macro whose fields carry a `cfg` hands the
 //! struct to the hidden `__DrizzleCfgEval` derive on a carrier struct, and
-//! the derive runs the macro on the evaluated fields.
+//! the derive runs the macro on the evaluated fields. The carrier keeps the
+//! `column` attributes, which the derive registers as its helper.
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::parse::{ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::{Attribute, Data, DeriveInput, Fields, Ident, Meta, Result, Token};
-
-/// Field attributes the table and view macros read; the `__DrizzleCfgEval`
-/// derive registers each as a helper so the carrier can hold them. Besides
-/// `column`, these are the SQLite column-type shorthands (`#[text]`, ...).
-pub const FIELD_HELPERS: &[&str] = &[
-    "column", "integer", "text", "blob", "real", "number", "numeric", "boolean", "any", "INTEGER",
-    "TEXT", "BLOB", "REAL", "NUMBER", "NUMERIC", "BOOLEAN", "ANY",
-];
 
 /// Whether a field carries a `cfg` or `cfg_attr` the macro would receive
 /// unevaluated. Generic structs are left to the macro, which rejects them.
@@ -40,11 +33,11 @@ pub fn has_field_cfg(input: &DeriveInput) -> bool {
 /// Re-emit `input` as a carrier struct deriving `__DrizzleCfgEval`, which
 /// runs `macro_name` with `args` on the struct once its `cfg`s are
 /// evaluated. The struct's own attributes travel with the arguments; the
-/// carrier fields keep only `cfg`, `doc` and the attributes the macros read.
+/// carrier fields keep only `cfg`, `doc` and `column`.
 pub fn defer(macro_name: &str, args: TokenStream, input: &DeriveInput) -> TokenStream {
     let macro_name = format_ident!("{macro_name}");
     let ident = &input.ident;
-    let carrier = format_ident!("__DrizzleCfgEval{ident}");
+    let carrier = format_ident!("__DrizzleCfgEval{}", ident);
     let attrs = &input.attrs;
     let vis = &input.vis;
     let Data::Struct(data) = &input.data else {
@@ -101,7 +94,7 @@ pub fn undefer(mut input: DeriveInput) -> Result<(Ident, TokenStream, DeriveInpu
 /// dropped (the macros ignore it, and the carrier could not hold it).
 fn carrier_attr(attr: &Attribute) -> Option<Attribute> {
     let path = attr.path();
-    if path.is_ident("cfg") || path.is_ident("doc") || is_helper(path) {
+    if path.is_ident("cfg") || path.is_ident("doc") || path.is_ident("column") {
         return Some(attr.clone());
     }
     if !path.is_ident("cfg_attr") {
@@ -126,7 +119,7 @@ fn carrier_cfg_attr(meta: &Meta) -> Option<Meta> {
     let kept: Vec<Meta> = nested
         .filter_map(|inner| {
             let path = inner.path();
-            if path.is_ident("doc") || is_helper(path) {
+            if path.is_ident("doc") || path.is_ident("column") {
                 Some(inner)
             } else if path.is_ident("cfg_attr") {
                 carrier_cfg_attr(&inner)
@@ -140,11 +133,6 @@ fn carrier_cfg_attr(meta: &Meta) -> Option<Meta> {
     }
     let path = &list.path;
     Some(syn::parse_quote!(#path(#predicate, #(#kept),*)))
-}
-
-fn is_helper(path: &syn::Path) -> bool {
-    path.get_ident()
-        .is_some_and(|ident| FIELD_HELPERS.iter().any(|helper| ident == helper))
 }
 
 #[cfg(test)]

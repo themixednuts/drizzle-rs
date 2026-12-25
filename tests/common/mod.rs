@@ -24,6 +24,7 @@ pub mod group_by;
 pub mod helpers;
 #[cfg(feature = "serde")]
 pub mod json;
+pub mod names;
 pub mod prepared;
 #[cfg(feature = "query")]
 pub mod query;

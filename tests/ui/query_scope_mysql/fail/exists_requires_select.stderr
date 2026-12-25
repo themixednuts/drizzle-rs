@@ -15,7 +15,7 @@ help: the following other types implement trait `SelectQuery`
   --> core/src/expr/set.rs
    |
    |   impl<V: SQLParam> SelectQuery for SQL<'_, V> {}
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle::core::SQL<'_, V>`
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SQL<'_, V>`
    |   impl<T: SelectQuery + ?Sized> SelectQuery for &T {}
    |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&T`
    |

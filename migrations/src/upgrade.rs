@@ -499,11 +499,11 @@ pub fn upgrade_mysql_v5_to_v6(json: Value) -> Value {
                 name: Cow::Owned(str_of(index, "name").unwrap_or(index_key).to_string()),
                 columns: mysql_index_columns(index.get("columns")),
                 unique: bool_of(index, "isUnique") || bool_of(index, "unique"),
-                using: mysql_index_method(
-                    str_of(index, "using").or_else(|| str_of(index, "method")),
-                ),
-                algorithm: mysql_index_algorithm(str_of(index, "algorithm")),
-                lock: mysql_index_lock(str_of(index, "lock")),
+                using: str_of(index, "using")
+                    .or_else(|| str_of(index, "method"))
+                    .and_then(mysql::IndexMethod::from_sql),
+                algorithm: str_of(index, "algorithm").and_then(mysql::IndexAlgorithm::from_sql),
+                lock: str_of(index, "lock").and_then(mysql::IndexLock::from_sql),
                 comment: mysql_optional_string(index, "comment"),
                 visible: index
                     .get("visible")
@@ -541,8 +541,11 @@ pub fn upgrade_mysql_v5_to_v6(json: Value) -> Value {
                 } else {
                     string_list(foreign_key, "foreignColumns")
                 }),
-                on_delete: mysql_referential_action(str_of(foreign_key, "onDelete")),
-                on_update: mysql_referential_action(str_of(foreign_key, "onUpdate")),
+                // MySQL has no `SET DEFAULT`; it becomes no action.
+                on_delete: str_of(foreign_key, "onDelete")
+                    .and_then(mysql::ReferentialAction::from_sql),
+                on_update: str_of(foreign_key, "onUpdate")
+                    .and_then(mysql::ReferentialAction::from_sql),
             }));
         }
 
@@ -573,12 +576,12 @@ pub fn upgrade_mysql_v5_to_v6(json: Value) -> Value {
             database: mysql_database(view, selected_database.as_deref().or(key_database)),
             name: Cow::Owned(str_of(view, "name").unwrap_or(key_name).to_string()),
             definition: mysql_optional_string(view, "definition"),
-            algorithm: mysql_view_algorithm(str_of(view, "algorithm")),
+            algorithm: str_of(view, "algorithm").and_then(mysql::ViewAlgorithm::from_sql),
             definer: mysql_optional_string(view, "definer"),
-            sql_security: mysql_view_security(
-                str_of(view, "sqlSecurity").or_else(|| str_of(view, "security")),
-            ),
-            check_option: mysql_view_check_option(str_of(view, "checkOption")),
+            sql_security: str_of(view, "sqlSecurity")
+                .or_else(|| str_of(view, "security"))
+                .and_then(mysql::ViewSqlSecurity::from_sql),
+            check_option: str_of(view, "checkOption").and_then(mysql::ViewCheckOption::from_sql),
             charset: mysql_optional_string_any(view, &["charset", "characterSet"]),
             collation: mysql_optional_string_any(view, &["collation", "collate"]),
             is_existing: bool_of(view, "isExisting"),
@@ -877,75 +880,6 @@ fn mysql_index_columns(value: Option<&Value>) -> Vec<mysql::IndexColumn> {
             _ => None,
         })
         .collect()
-}
-
-fn mysql_index_method(value: Option<&str>) -> Option<mysql::IndexMethod> {
-    match value?.trim().to_ascii_lowercase().as_str() {
-        "btree" => Some(mysql::IndexMethod::Btree),
-        "hash" => Some(mysql::IndexMethod::Hash),
-        _ => None,
-    }
-}
-
-fn mysql_index_algorithm(value: Option<&str>) -> Option<mysql::IndexAlgorithm> {
-    match value?.trim().to_ascii_lowercase().as_str() {
-        "default" => Some(mysql::IndexAlgorithm::Default),
-        "inplace" => Some(mysql::IndexAlgorithm::Inplace),
-        "copy" => Some(mysql::IndexAlgorithm::Copy),
-        _ => None,
-    }
-}
-
-fn mysql_index_lock(value: Option<&str>) -> Option<mysql::IndexLock> {
-    match value?.trim().to_ascii_lowercase().as_str() {
-        "default" => Some(mysql::IndexLock::Default),
-        "none" => Some(mysql::IndexLock::None),
-        "shared" => Some(mysql::IndexLock::Shared),
-        "exclusive" => Some(mysql::IndexLock::Exclusive),
-        _ => None,
-    }
-}
-
-fn mysql_referential_action(value: Option<&str>) -> Option<mysql::ReferentialAction> {
-    match value?
-        .trim()
-        .to_ascii_uppercase()
-        .replace('_', " ")
-        .as_str()
-    {
-        "CASCADE" => Some(mysql::ReferentialAction::Cascade),
-        "SET NULL" => Some(mysql::ReferentialAction::SetNull),
-        "RESTRICT" => Some(mysql::ReferentialAction::Restrict),
-        "NO ACTION" => Some(mysql::ReferentialAction::NoAction),
-        // MySQL does not support SET DEFAULT. The v6 typed model deliberately
-        // has no variant, so an invalid historical value cannot be emitted.
-        _ => None,
-    }
-}
-
-fn mysql_view_algorithm(value: Option<&str>) -> Option<mysql::ViewAlgorithm> {
-    match value?.trim().to_ascii_lowercase().as_str() {
-        "undefined" => Some(mysql::ViewAlgorithm::Undefined),
-        "merge" => Some(mysql::ViewAlgorithm::Merge),
-        "temptable" | "temp_table" => Some(mysql::ViewAlgorithm::Temptable),
-        _ => None,
-    }
-}
-
-fn mysql_view_security(value: Option<&str>) -> Option<mysql::ViewSqlSecurity> {
-    match value?.trim().to_ascii_lowercase().as_str() {
-        "definer" => Some(mysql::ViewSqlSecurity::Definer),
-        "invoker" => Some(mysql::ViewSqlSecurity::Invoker),
-        _ => None,
-    }
-}
-
-fn mysql_view_check_option(value: Option<&str>) -> Option<mysql::ViewCheckOption> {
-    match value?.trim().to_ascii_lowercase().as_str() {
-        "cascaded" => Some(mysql::ViewCheckOption::Cascaded),
-        "local" => Some(mysql::ViewCheckOption::Local),
-        _ => None,
-    }
 }
 
 fn mysql_table_options(table: &Map<String, Value>) -> Vec<mysql::TableOption> {

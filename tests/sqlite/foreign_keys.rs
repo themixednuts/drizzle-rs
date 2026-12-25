@@ -105,7 +105,7 @@ struct ChildDefaultResult {
 
 #[test]
 fn test_on_delete_set_default_sql() {
-    let sql = FkSetDefault::create_table_sql();
+    let sql = FkSetDefault::ddl_sql();
     assert!(
         sql.contains("ON DELETE SET DEFAULT"),
         "Should contain ON DELETE SET DEFAULT. Got: {}",
@@ -115,7 +115,7 @@ fn test_on_delete_set_default_sql() {
 
 #[test]
 fn test_foreign_key_reference_sql() {
-    let post_sql = Post::create_table_sql();
+    let post_sql = Post::ddl_sql();
     assert!(post_sql.contains("CREATE TABLE"));
     assert!(post_sql.contains("posts"));
 

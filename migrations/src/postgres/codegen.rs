@@ -908,7 +908,8 @@ fn generate_column_field(
 
     // Serial columns: drizzle-kit records the `serial` type; a database
     // reports the integer type with a default reading the column's own
-    // sequence. A default on a standalone sequence stays a default.
+    // sequence. A default on a standalone sequence stays a default, as does
+    // that of a column that can be NULL, which `serial` cannot.
     let serial_kind = serial_attr(&column.sql_type).or_else(|| {
         let default = column.default.as_deref()?;
         let owned = is_serial_expression(default, &column.schema)
@@ -916,7 +917,7 @@ fn generate_column_field(
                 ctx.standalone_sequences
                     .contains(&(column.schema.to_string(), sequence))
             });
-        if !owned || column.identity.is_some() {
+        if !owned || column.identity.is_some() || !(column.not_null || is_pk) {
             return None;
         }
         match column.sql_type.trim().to_ascii_lowercase().as_str() {

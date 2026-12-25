@@ -1683,9 +1683,9 @@ struct NamedKeySchema {
 
 #[cfg(feature = "rusqlite")]
 #[test]
-fn constraint_names_reach_the_create_table_sql() {
+fn constraint_names_reach_the_ddl_sql() {
     assert_eq!(
-        NamedKeyChild::create_table_sql(),
+        NamedKeyChild::ddl_sql(),
         "CREATE TABLE `named_key_children` (\n\t`id` INTEGER NOT NULL,\n\t`tenant` INTEGER NOT NULL,\n\t`parent` INTEGER NOT NULL,\n\t`owner` INTEGER NOT NULL,\n\tCONSTRAINT `named_key_children_key` PRIMARY KEY(`id`),\n\tCONSTRAINT `named_key_children_owner_fk` FOREIGN KEY (`owner`) REFERENCES `named_key_owners`(`id`),\n\tCONSTRAINT `named_key_children_parent_fk` FOREIGN KEY (`tenant`, `parent`) REFERENCES `named_key_parents`(`tenant`, `id`)\n);"
     );
 }

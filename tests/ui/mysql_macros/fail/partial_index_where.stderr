@@ -1,4 +1,4 @@
-error: MySQL does not support partial indexes; remove `where = ...`
+error: MySQL has no partial indexes
   --> tests/ui/mysql_macros/fail/partial_index_where.rs:11:22
    |
 11 | #[MySQLIndex(unique, where = "email <> ''")]

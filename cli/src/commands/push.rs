@@ -96,7 +96,7 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &PushOptions) -> Result
     println!("  {}: {}", output::label("Driver"), connection.driver);
 
     // Parse schema files
-    let parse_result = parse_schema_files(db, opts.schema.as_deref())?;
+    let parse_result = crate::snapshot::parse_schema_files(db, opts.schema.as_deref())?;
 
     if parse_result.tables.is_empty() && parse_result.indexes.is_empty() {
         println!(
@@ -250,38 +250,4 @@ fn print_missing_credentials_help(effective_dialect: Dialect) {
     println!();
     println!("  {}", output::muted("[dbCredentials]"));
     println!("  {}", output::muted("url = { env = \"DATABASE_URL\" }"));
-}
-
-/// Resolve and parse schema files into a [`ParseResult`].
-fn parse_schema_files(
-    db: &crate::config::DatabaseConfig,
-    schema_override: Option<&[String]>,
-) -> Result<drizzle_migrations::parser::ParseResult, CliError> {
-    use drizzle_migrations::parser::SchemaParser;
-
-    let schema_files = overrides::resolve_schema_files(db, schema_override)?;
-    if schema_files.is_empty() {
-        return Err(CliError::NoSchemaFiles(overrides::resolve_schema_display(
-            db,
-            schema_override,
-        )));
-    }
-
-    println!(
-        "  {} {} schema file(s)",
-        output::label("Parsing"),
-        schema_files.len()
-    );
-
-    let mut combined_code = String::new();
-    for path in &schema_files {
-        let code = std::fs::read_to_string(path)
-            .map_err(|e| CliError::IoError(format!("Failed to read {}: {}", path.display(), e)))?;
-        combined_code.push_str(&code);
-        combined_code.push('\n');
-    }
-
-    let parse_result = SchemaParser::parse(&combined_code);
-    crate::snapshot::surface_parse_diagnostics(&parse_result)?;
-    Ok(parse_result)
 }

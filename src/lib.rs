@@ -354,7 +354,6 @@
     clippy::single_component_path_imports
 )]
 
-#[cfg(any(feature = "std", feature = "alloc"))]
 extern crate alloc;
 
 #[macro_use]
@@ -439,10 +438,10 @@ pub mod core {
     #[doc(inline)]
     pub use drizzle_core::{
         ColumnDialect, ColumnFlags, ColumnRef, ConstraintRef, Derived, DerivedField,
-        EnumVariantRef, ForeignKeyRef, OrderBy, OrderExpr, OrderTerm, Ordered, OutputAlias, Param,
-        ParamBind, ParamSet, Placeholder, PrimaryKeyRef, SQL, SQLChunk, SQLEnumVariants,
-        TableDialect, TableRef, TableSqlRef, Tag, Token, TypedPlaceholder, asc, desc,
-        enum_default_literal, output_alias,
+        EnumVariantRef, ForeignKeyRef, MySQLValues, OrderBy, OrderExpr, OrderTerm, Ordered,
+        OutputAlias, Param, ParamBind, ParamSet, Placeholder, PrimaryKeyRef, SQL, SQLChunk,
+        SQLEnumVariants, TableDialect, TableRef, TableSqlRef, Tag, Token, TypedPlaceholder, asc,
+        desc, enum_default_literal, output_alias,
     };
 
     /// Conversion trait for SQL generation.
@@ -480,7 +479,7 @@ pub mod core {
     pub use drizzle_core::expr;
 
     #[doc(hidden)]
-    pub use drizzle_core::impl_try_from_int;
+    pub use drizzle_core::{alloc, impl_try_from_int};
 
     #[doc(hidden)]
     pub use drizzle_core::schema::SQLEnumInfo;
@@ -489,7 +488,9 @@ pub mod core {
     #[doc(hidden)]
     pub use drizzle_core::AnyNullProbe;
     #[doc(hidden)]
-    pub use drizzle_core::{InsertColumn, InsertSelectAllColumns, InsertSelectTable, ProjectionIn};
+    pub use drizzle_core::{
+        ColumnSource, InsertColumn, InsertSelectAllColumns, InsertSelectTable, ProjectionIn,
+    };
 
     /// Type-level query scope: which sources a query reads, and how outer
     /// joins make them nullable.
@@ -565,6 +566,8 @@ pub mod sqlite {
     pub use drizzle_macros::{
         SQLiteEnum, SQLiteFromRow, SQLiteIndex, SQLiteSchema, SQLiteTable, SQLiteView,
     };
+    #[doc(hidden)]
+    pub use drizzle_sqlite::schema;
     #[doc(inline)]
     pub use drizzle_sqlite::{
         SQLiteTransactionType, TransactionConfig, attrs, builder, common, connection, expr, pragma,
@@ -676,6 +679,8 @@ pub mod postgres {
     };
     #[doc(hidden)]
     pub use drizzle_postgres::driver_types;
+    #[doc(hidden)]
+    pub use drizzle_postgres::schema;
     #[doc(inline)]
     pub use drizzle_postgres::{
         AccessMode, IsolationLevel, SnapshotId, TransactionConfig, attrs, builder, common, expr,
@@ -783,7 +788,9 @@ pub mod postgres {
         };
         // PostgreSQL types
         pub use drizzle_postgres::attrs::*;
-        pub use drizzle_postgres::common::PostgresSchemaType;
+        pub use drizzle_postgres::common::{
+            MaterializedView, PostgresIndexInfo, PostgresSchemaType, PostgresViewInfo,
+        };
         pub use drizzle_postgres::traits::{DrizzlePostgresColumn, PostgresColumn, PostgresTable};
         pub use drizzle_postgres::values::{
             PostgresInsertValue, PostgresUpdateValue, PostgresValue,
@@ -830,13 +837,16 @@ pub mod mysql {
     pub use drizzle_macros::{
         MySQLEnum, MySQLFromRow, MySQLIndex, MySQLSchema, MySQLTable, MySQLView,
     };
+    #[doc(hidden)]
+    pub use drizzle_mysql::schema;
     #[doc(inline)]
     pub use drizzle_mysql::values::MySQLValue;
     #[doc(inline)]
     pub use drizzle_mysql::{
-        AccessMode, IndexKeyPart, IndexOrder, IsolationLevel, MySQLDialect, MySQLMutationResult,
-        ParamBind, TransactionConfig, ViewAlgorithm, ViewCheckOption, ViewSqlSecurity, attrs,
-        builder, common, driver, index, index_hint, traits, transaction, types, values, variable,
+        AccessMode, IndexAlgorithm, IndexColumn, IndexLock, IndexMethod, IsolationLevel,
+        MySQLDialect, MySQLMutationResult, ParamBind, TransactionConfig, ViewAlgorithm,
+        ViewCheckOption, ViewSqlSecurity, attrs, builder, common, driver, index, index_hint,
+        traits, transaction, types, values, variable,
     };
 
     /// Blocking adapter backed by the `mysql` crate.
@@ -890,14 +900,13 @@ pub mod mysql {
         pub use drizzle_mysql::attrs::*;
         pub use drizzle_mysql::common::MySQLSchemaType;
         pub use drizzle_mysql::common::MySQLViewInfo;
+        pub use drizzle_mysql::index::MySQLIndexInfo;
         pub use drizzle_mysql::traits::{
             DrizzleMySQLColumn, MySQLColumn, MySQLEnum, MySQLIndexColumn, MySQLTable,
         };
         pub use drizzle_mysql::values::{MySQLInsertValue, MySQLUpdateValue, MySQLValue};
         pub use drizzle_mysql::{AccessMode, IsolationLevel, TransactionConfig};
-        pub use drizzle_mysql::{
-            IndexKeyPart, IndexOrder, MySQLIndexAlgorithm, MySQLIndexLock, MySQLIndexMethod,
-        };
+        pub use drizzle_mysql::{IndexAlgorithm, IndexColumn, IndexLock, IndexMethod};
         pub use drizzle_mysql::{ViewAlgorithm, ViewCheckOption, ViewSqlSecurity};
     }
 }

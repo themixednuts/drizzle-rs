@@ -1,0 +1,37 @@
+error[E0080]: evaluation panicked: a table that is not `unlogged` cannot reference one that is
+ --> tests/ui/postgres_macro_errors/fail/references_to_other_kinds_of_tables.rs:9:1
+  |
+9 | #[PostgresTable]
+  | ^^^^^^^^^^^^^^^^ evaluation of `_` failed inside this call
+  |
+note: inside `drizzle::core::check_foreign_key_tables`
+ --> $RUST/core/src/panic.rs
+  |
+  = note: the failure occurred here
+  |
+ ::: core/src/traits/constraint.rs
+  |
+  | /     assert!(
+  | |         is_unlogged || !is_target_unlogged,
+  | |         "a table that is not `unlogged` cannot reference one that is"
+  | |     );
+  | |_____- in this macro invocation
+
+error[E0080]: evaluation panicked: a temporary table can only reference temporary tables, and no other table can
+  --> tests/ui/postgres_macro_errors/fail/references_to_other_kinds_of_tables.rs:15:1
+   |
+15 | #[PostgresTable(temporary)]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed inside this call
+   |
+note: inside `drizzle::core::check_foreign_key_tables`
+  --> $RUST/core/src/panic.rs
+   |
+   = note: the failure occurred here
+   |
+  ::: core/src/traits/constraint.rs
+   |
+   | /     assert!(
+   | |         is_temporary == is_target_temporary,
+   | |         "a temporary table can only reference temporary tables, and no other table can"
+   | |     );
+   | |_____- in this macro invocation

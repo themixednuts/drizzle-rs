@@ -76,7 +76,6 @@ impl Enum {
     }
 
     /// Creates an enum from owned strings.
-    #[cfg(feature = "std")]
     #[must_use]
     pub fn from_strings(schema: String, name: String, values: Vec<String>) -> Self {
         Self {

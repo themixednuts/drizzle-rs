@@ -70,6 +70,7 @@ impl<'a, S, T> OnConflictOutput<'a, PostgresValue<'a>, S, T> for PostgresOnConfl
 /// # Examples
 ///
 /// ```rust
+#[doc = include_str!("../doctest_crate.txt")]
 #[doc = include_str!("../doctest_setup.txt")]
 /// let query = db
 ///     .insert(user)
@@ -91,6 +92,7 @@ drizzle_core::builder_methods! {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("../doctest_crate.txt")]
     #[doc = include_str!("../doctest_setup.txt")]
     /// let query = db
     ///     .insert(user)
@@ -106,6 +108,7 @@ drizzle_core::builder_methods! {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("../doctest_crate.txt")]
     #[doc = include_str!("../doctest_setup.txt")]
     /// let query = db
     ///     .insert(post)
@@ -123,6 +126,7 @@ drizzle_core::builder_methods! {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("../doctest_crate.txt")]
     #[doc = include_str!("../doctest_setup.txt")]
     /// let query = db
     ///     .insert(user)
@@ -148,6 +152,7 @@ impl<'a, S, T> InsertBuilder<'a, S, InsertValuesSet, T> {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("../doctest_crate.txt")]
     #[doc = include_str!("../doctest_setup.txt")]
     /// let query = db
     ///     .insert(user)
@@ -180,6 +185,7 @@ impl<'a, S, T> InsertBuilder<'a, S, InsertValuesSet, T> {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("../doctest_crate.txt")]
     #[doc = include_str!("../doctest_setup.txt")]
     /// let query = db
     ///     .insert(user)

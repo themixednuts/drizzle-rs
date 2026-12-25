@@ -142,11 +142,11 @@ fn test_table_generation() {
 #[test]
 fn repr_enum_without_column_marker_uses_integer_ddl_in_multiple_tables() {
     assert!(
-        PrimaryJob::create_table_sql().contains("`status` INTEGER NOT NULL"),
+        PrimaryJob::ddl_sql().contains("`status` INTEGER NOT NULL"),
         "primary table must use the enum's INTEGER storage authority"
     );
     assert!(
-        SecondaryJob::create_table_sql().contains("`status` INTEGER NOT NULL"),
+        SecondaryJob::ddl_sql().contains("`status` INTEGER NOT NULL"),
         "secondary table must use the same enum's INTEGER storage authority"
     );
     assert_eq!(
@@ -402,5 +402,5 @@ fn column_type_does_not_take_the_name_of_its_enum(db: &mut TestDb<UserSchema>) {
     assert_eq!(rows[0].role, UserRole::Admin);
 
     let column: user::Role = user.role;
-    assert_eq!(column, user::Role);
+    assert_eq!(column, User::role);
 }

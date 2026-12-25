@@ -76,6 +76,10 @@ no-std target="thumbv7em-none-eabihf":
         echo "=== $crate"
         cargo check -p "$crate" --no-default-features --target "{{target}}"
     done
+    for features in sqlite postgres mysql sqlite,postgres,mysql,serde; do
+        echo "=== schema and queries: $features"
+        cargo check -p drizzle-no-std-tests --features "$features" --target "{{target}}"
+    done
 
 # Run bench-runner tests once outside feature-matrix unification
 bench-runner *ARGS:

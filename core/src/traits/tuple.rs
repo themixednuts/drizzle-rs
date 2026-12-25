@@ -15,15 +15,6 @@ macro_rules! seq_types {
     };
 }
 
-/// Recursive accumulator for dual-type callbacks.
-macro_rules! seq_dual {
-    (@acc $callback:ident [$($sa:ident),*] [$($da:ident),*]) => {};
-    (@acc $callback:ident [$($sa:ident),*] [$($da:ident),*] ($s:ident, $d:ident) $($rest:tt)*) => {
-        $callback!($($sa,)* $s; $($da,)* $d);
-        seq_dual!(@acc $callback [$($sa,)* $s] [$($da,)* $d] $($rest)*);
-    };
-}
-
 /// Recursive accumulator for type+index callbacks.
 macro_rules! seq_tuples {
     (@acc $callback:ident [$($aT:ident),*] [$($ai:tt),*]) => {};
@@ -36,24 +27,6 @@ macro_rules! seq_tuples {
     };
     (@from $callback:ident [$($aT:ident),*] [$($ai:tt),*]; $($pairs:tt)+) => {
         seq_tuples!(@acc $callback [$($aT),*] [$($ai),*] $($pairs)+);
-    };
-}
-
-// =============================================================================
-// Constraint tuple macros (used by constraint.rs)
-// =============================================================================
-
-/// Calls `$callback!(T0)`, ..., `$callback!(T0, ..., T15)` for arities 1..16.
-macro_rules! with_tuple_sizes {
-    ($callback:ident) => {
-        seq_types!(@acc $callback [] T0 T1 T2 T3 T4 T5 T6 T7 T8 T9 T10 T11 T12 T13 T14 T15);
-    };
-}
-
-/// Calls `$callback!(S0; D0)`, ..., `$callback!(S0..S15; D0..D15)` for arities 1..16.
-macro_rules! with_dual_tuple_sizes {
-    ($callback:ident) => {
-        seq_dual!(@acc $callback [] [] (S0,D0) (S1,D1) (S2,D2) (S3,D3) (S4,D4) (S5,D5) (S6,D6) (S7,D7) (S8,D8) (S9,D9) (S10,D10) (S11,D11) (S12,D12) (S13,D13) (S14,D14) (S15,D15));
     };
 }
 

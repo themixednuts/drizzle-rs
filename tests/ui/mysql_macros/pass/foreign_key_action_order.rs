@@ -13,6 +13,6 @@ struct Children {
 }
 
 fn main() {
-    let sql = Children::create_table_sql();
+    let sql = Children::ddl_sql();
     assert!(sql.contains("ON DELETE CASCADE ON UPDATE RESTRICT"));
 }

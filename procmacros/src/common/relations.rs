@@ -25,16 +25,17 @@
 //! Accessors two tables give a third clash in rustc, which reports the
 //! duplicate at both declaring columns.
 
-use heck::{ToSnakeCase, ToUpperCamelCase};
+use heck::ToSnakeCase;
 use proc_macro2::{Ident, Span, TokenStream};
-use quote::{format_ident, quote, quote_spanned};
-use syn::Visibility;
+use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
+use syn::{Path, Visibility};
 
-use super::constraints::{
-    CompositeForeignKeyRef, ConstraintFieldInfo, DialectTypes, ForeignKeyRef, RelationNames,
-    cross_table_column_name_const,
-};
+use drizzle_migrations::attributes::{self, RelationNames, type_name};
+
+use super::column_types::escape_keyword;
+use super::table::columns::name_const;
+use super::table::{FieldInfo, Table, TableDialect};
 
 /// One foreign key, from a column's `references` or a table's
 /// `foreign_key(...)`.
@@ -43,8 +44,8 @@ struct ForeignKey {
     /// declaring column's SQL name, and a constant expression for the
     /// referenced one, which reads the name that column declares.
     columns: Vec<(String, TokenStream)>,
-    /// The referenced table.
-    target: Ident,
+    /// The path of the referenced table.
+    target: Path,
     /// Whether a declaring column is nullable, so the referenced row may be
     /// absent.
     is_nullable: bool,
@@ -67,7 +68,7 @@ impl ForeignKey {
     /// it references: `author` for `author_id` to `Users`, but none for
     /// `user_id`, or for `user_id` to `AppUsers`.
     fn role(&self) -> Option<&str> {
-        let target = singular(&self.target.to_string().to_snake_case());
+        let target = singular(&table_word(&self.target));
         let forward = singular(&self.forward);
         let named_after_target = target == forward || target.ends_with(&format!("_{forward}"));
         (!named_after_target).then_some(self.forward.as_str())
@@ -96,7 +97,9 @@ impl ForeignKey {
 
 /// What relation planning needs from a table: its columns, foreign keys and
 /// the column sets that identify a row.
-pub struct TableKeys {
+struct TableKeys {
+    /// The declaring table.
+    table: Path,
     /// Every column by SQL name, in declaration order.
     columns: Vec<String>,
     /// Column-level keys in field order, then table-level ones.
@@ -108,120 +111,73 @@ pub struct TableKeys {
 }
 
 impl TableKeys {
-    /// Collects the keys of a table's fields, its table-level foreign keys
-    /// and its table-level unique constraints.
-    ///
-    /// A table-level column that names no field is skipped here; the
-    /// constraint generation reports it.
-    ///
-    /// `dialect` resolves referenced columns' SQL names at compile time.
-    pub fn new<'c, F: ConstraintFieldInfo, C: CompositeForeignKeyRef>(
-        fields: &[F],
-        composite_foreign_keys: &[C],
-        unique_constraints: impl IntoIterator<Item = &'c [Ident]>,
-        dialect: &DialectTypes,
-    ) -> Self {
-        let field = |ident: &Ident| fields.iter().find(|field| field.ident() == ident);
-        let column_names = |idents: &[Ident]| -> Option<Vec<String>> {
-            idents
-                .iter()
-                .map(|ident| field(ident).map(|field| field.column_name().to_owned()))
-                .collect()
+    fn new<D: TableDialect>(table: &Table<D>) -> Self {
+        let owned = |names: Vec<&str>| -> Vec<String> {
+            names.into_iter().map(ToOwned::to_owned).collect()
         };
-
-        let mut foreign_keys: Vec<ForeignKey> = fields
+        let mut foreign_keys: Vec<ForeignKey> = table
+            .foreign_keys
             .iter()
-            .filter_map(|field| {
-                let reference = field.foreign_key()?;
-                let column = field.column_name().to_owned();
-                Some(ForeignKey {
-                    forward: forward_name(&column),
-                    columns: vec![(
-                        column,
-                        cross_table_column_name_const(
-                            reference.ref_table(),
-                            reference.ref_column(),
-                            dialect,
-                        ),
-                    )],
-                    target: reference.ref_table().clone(),
-                    is_nullable: field.is_nullable(),
-                    names: field.relation_names(),
-                    span: field.ident().span(),
-                })
-            })
-            .collect();
-        foreign_keys.extend(composite_foreign_keys.iter().filter_map(|key| {
-            let sources = column_names(key.source_columns())?;
-            let is_nullable = key
-                .source_columns()
-                .iter()
-                .any(|ident| field(ident).is_some_and(ConstraintFieldInfo::is_nullable));
-            let (forward, _) = composite_forward_names(key);
-            Some(ForeignKey {
-                columns: sources
+            .map(|key| ForeignKey {
+                columns: owned(table.column_names(&key.columns))
                     .into_iter()
-                    .zip(key.target_columns().iter().map(|column| {
-                        cross_table_column_name_const(key.target_table(), column, dialect)
-                    }))
+                    .zip(
+                        key.target_columns
+                            .iter()
+                            .map(|column| name_const::<D>(&key.target, column)),
+                    )
                     .collect(),
-                target: key.target_table().clone(),
-                is_nullable,
-                names: key.relation_names().clone(),
-                forward,
+                target: key.target.clone(),
+                is_nullable: table.columns(&key.columns).any(|field| field.is_nullable),
+                names: key.options.relations.clone(),
+                forward: match table.column_names(&key.columns).as_slice() {
+                    [column] => forward_name(column),
+                    _ => composite_forward_names(key).0,
+                },
                 span: key
-                    .source_columns()
+                    .columns
                     .first()
                     .map_or_else(Span::call_site, Ident::span),
             })
-        }));
+            .collect();
         // A composite key whose name another key already has takes its full
         // column names instead, so single-column names never move.
-        let column_keys = foreign_keys.len() - composite_foreign_keys.len();
-        for (index, key) in composite_foreign_keys.iter().enumerate() {
-            let position = column_keys + index;
-            let Some(current) = foreign_keys.get(position).map(|key| key.forward.clone()) else {
-                continue;
-            };
-            let taken = foreign_keys
+        for (index, key) in table.foreign_keys.iter().enumerate() {
+            let forward = &foreign_keys[index].forward;
+            let is_taken = foreign_keys
                 .iter()
                 .enumerate()
-                .any(|(other, key)| other != position && key.forward == current);
-            if taken {
-                foreign_keys[position].forward = composite_forward_names(key).1;
+                .any(|(other, key)| other != index && key.forward == *forward);
+            if is_taken && key.columns.len() > 1 {
+                foreign_keys[index].forward = composite_forward_names(key).1;
             }
         }
 
-        let primary_key: Vec<String> = fields
-            .iter()
-            .filter(|field| field.is_primary())
-            .map(|field| field.column_name().to_owned())
+        let primary_key = owned(table.primary_key_names());
+        let unique_fields = table.fields.iter().filter(|field| field.is_unique());
+        let row_keys = (!primary_key.is_empty())
+            .then(|| primary_key.clone())
+            .into_iter()
+            .chain(unique_fields.map(|field| vec![field.column_name.clone()]))
+            .chain(
+                table
+                    .attrs
+                    .unique
+                    .iter()
+                    .map(|unique| owned(table.column_names(&unique.columns))),
+            )
             .collect();
-        let unique_columns = fields
-            .iter()
-            .filter(|field| field.is_unique())
-            .map(|field| vec![field.column_name().to_owned()]);
-        let unique_constraints = unique_constraints.into_iter().filter_map(column_names);
-        let row_keys = std::iter::once(primary_key.clone())
-            .filter(|key| !key.is_empty())
-            .chain(unique_columns)
-            .chain(unique_constraints)
-            .collect();
-
         Self {
-            columns: fields
+            table: table.ident.clone().into(),
+            columns: table
+                .fields
                 .iter()
-                .map(|field| field.column_name().to_owned())
+                .map(|field: &FieldInfo<D>| field.column_name.clone())
                 .collect(),
             foreign_keys,
             primary_key,
             row_keys,
         }
-    }
-
-    /// Every column by SQL name, in declaration order.
-    pub fn columns(&self) -> &[String] {
-        &self.columns
     }
 
     /// Whether `columns` identify a row: they are the primary key or a
@@ -243,26 +199,23 @@ impl TableKeys {
     /// and a single-column primary key. Neither key may be unique alone,
     /// which would make the table a one-to-one extension of that side.
     /// `many_to_many` on either key makes a table with two keys a link.
-    fn link_pair(&self, struct_ident: &Ident) -> Result<Option<[&ForeignKey; 2]>, TokenStream> {
+    fn link_pair(&self) -> Result<Option<[&ForeignKey; 2]>, TokenStream> {
         let opted_in = self
             .foreign_keys
             .iter()
             .find(|key| key.names.many_to_many.is_some());
         let pair = match self.foreign_keys.as_slice() {
-            [a, b] if a.target != *struct_ident && b.target != *struct_ident => [a, b],
+            [a, b] if a.target != self.table && b.target != self.table => [a, b],
             _ => {
                 let Some(key) = opted_in else {
                     return Ok(None);
                 };
                 let msg = format!(
                     "many_to_many needs a link table: exactly two foreign keys, both to other \
-                     tables. `{struct_ident}` has {} foreign key(s){}.",
+                     tables. `{}` has {} foreign key(s){}.",
+                    table_ident(&self.table),
                     self.foreign_keys.len(),
-                    if self
-                        .foreign_keys
-                        .iter()
-                        .any(|key| key.target == *struct_ident)
-                    {
+                    if self.foreign_keys.iter().any(|key| key.target == self.table) {
                         ", one of them to itself"
                     } else {
                         ""
@@ -301,19 +254,22 @@ impl TableKeys {
 /// Generates the relations a table's keys give the query API: forward and
 /// reverse accessors per foreign key, and the many-to-many pair of a link
 /// table.
-pub fn generate_relations(struct_ident: &Ident, vis: &Visibility, keys: &TableKeys) -> TokenStream {
+pub fn generate_relations<D: TableDialect>(table: &Table<D>) -> TokenStream {
+    let struct_ident = &table.ident;
+    let vis = &table.vis;
+    let keys = &TableKeys::new(table);
     let mut tokens = TokenStream::new();
 
-    let mut accessors = plan_forward(struct_ident, keys);
-    accessors.extend(plan_reverse(struct_ident, keys));
-    match keys.link_pair(struct_ident) {
+    let mut accessors = plan_forward(keys);
+    accessors.extend(plan_reverse(keys));
+    match keys.link_pair() {
         Ok(Some(pair)) => accessors.extend(plan_many_to_many(struct_ident, pair)),
         Ok(None) => {}
         Err(error) => tokens.extend(error),
     }
     tokens.extend(drop_duplicates(&mut accessors));
 
-    let rels_struct = format_ident!("__{struct_ident}ForwardRels");
+    let rels_struct = format_ident!("__{}ForwardRels", struct_ident);
     if accessors
         .iter()
         .any(|accessor| matches!(accessor.direction, Direction::Forward))
@@ -327,7 +283,7 @@ pub fn generate_relations(struct_ident: &Ident, vis: &Visibility, keys: &TableKe
             #[doc(hidden)]
             #vis struct #rels_struct;
 
-            impl ::std::ops::Deref for #struct_ident {
+            impl ::core::ops::Deref for #struct_ident {
                 type Target = #rels_struct;
                 fn deref(&self) -> &#rels_struct {
                     &#rels_struct
@@ -336,7 +292,7 @@ pub fn generate_relations(struct_ident: &Ident, vis: &Visibility, keys: &TableKe
         });
     }
     for accessor in &accessors {
-        tokens.extend(accessor.emit(struct_ident, &rels_struct, vis));
+        tokens.extend(accessor.emit(&keys.table, &rels_struct, vis));
     }
     tokens
 }
@@ -359,7 +315,7 @@ struct Accessor<'k> {
     key: &'k ForeignKey,
     direction: Direction<'k>,
     /// The table that gets the accessor.
-    receiver: &'k Ident,
+    receiver: &'k Path,
     /// The accessor's name.
     method: String,
 }
@@ -408,9 +364,9 @@ impl Accessor<'_> {
         }
     }
 
-    /// Emits the accessor's relation; `struct_ident` declares the key, and
+    /// Emits the accessor's relation; `declaring` declares the key, and
     /// `rels_struct` holds its forward accessors.
-    fn emit(&self, struct_ident: &Ident, rels_struct: &Ident, vis: &Visibility) -> TokenStream {
+    fn emit(&self, declaring: &Path, rels_struct: &Ident, vis: &Visibility) -> TokenStream {
         let key = self.key;
         let referenced = &key.target;
         let (loads, card, fk_columns, junction) = match self.direction {
@@ -425,7 +381,7 @@ impl Accessor<'_> {
                 None,
             ),
             Direction::Reverse { one } => (
-                struct_ident,
+                declaring,
                 if one {
                     Cardinality::OptionalOne
                 } else {
@@ -443,7 +399,7 @@ impl Accessor<'_> {
                     quote!(&[]),
                     Some(quote! {
                         Some(drizzle::core::relation::JunctionMeta {
-                            table: <#struct_ident as drizzle::core::query::QueryTable>::TABLE,
+                            table: <#declaring as drizzle::core::query::QueryTable>::TABLE,
                             source_fk: #source_fk,
                             target_fk: #target_fk,
                         })
@@ -452,13 +408,13 @@ impl Accessor<'_> {
             }
         };
         let accessor_receiver = if matches!(self.direction, Direction::Forward) {
-            rels_struct
+            rels_struct.to_token_stream()
         } else {
-            self.receiver
+            self.receiver.to_token_stream()
         };
         RelEmitter {
             vis,
-            declaring: struct_ident,
+            declaring,
             receiver: self.receiver,
             method: &self.method,
             loads,
@@ -473,13 +429,13 @@ impl Accessor<'_> {
 }
 
 /// Names the forward accessor of each key.
-fn plan_forward<'k>(struct_ident: &'k Ident, keys: &'k TableKeys) -> Vec<Accessor<'k>> {
+fn plan_forward(keys: &TableKeys) -> Vec<Accessor<'_>> {
     keys.foreign_keys
         .iter()
         .map(|key| Accessor {
             key,
             direction: Direction::Forward,
-            receiver: struct_ident,
+            receiver: &keys.table,
             method: key.forward.clone(),
         })
         .collect()
@@ -488,8 +444,8 @@ fn plan_forward<'k>(struct_ident: &'k Ident, keys: &'k TableKeys) -> Vec<Accesso
 /// Names the reverse accessor each key gives its referenced table:
 /// `relation = "..."`, or the declaring struct's plural (its singular when
 /// the key alone is unique), prefixed with the key's role.
-fn plan_reverse<'k>(struct_ident: &Ident, keys: &'k TableKeys) -> Vec<Accessor<'k>> {
-    let base = struct_ident.to_string().to_snake_case();
+fn plan_reverse(keys: &TableKeys) -> Vec<Accessor<'_>> {
+    let base = table_word(&keys.table);
     keys.foreign_keys
         .iter()
         .map(|key| {
@@ -543,13 +499,13 @@ fn link_name(struct_ident: &Ident, [a, b]: [&ForeignKey; 2]) -> Option<String> {
     let linked: Vec<String> = [a, b]
         .into_iter()
         .flat_map(|key| {
-            let target = key.target.to_string().to_snake_case();
+            let target = table_word(&key.target);
             let forward = key.forward.clone();
             [target, forward]
         })
         .flat_map(|name| name.split('_').map(singular).collect::<Vec<_>>())
         .collect();
-    let link = struct_ident.to_string().to_snake_case();
+    let link = struct_ident.unraw().to_string().to_snake_case();
     let own: Vec<&str> = link
         .split('_')
         .filter(|word| !CONNECTORS.contains(word) && !linked.contains(&singular(word)))
@@ -579,7 +535,7 @@ fn drop_duplicates(accessors: &mut Vec<Accessor<'_>>) -> TokenStream {
             "duplicate relation accessor `{}` on `{}`: the {} relation through {} and the {} \
              relation through {}. {advice}",
             accessor.method,
-            accessor.receiver,
+            table_ident(accessor.receiver),
             prev.kind(),
             prev.columns(),
             accessor.kind(),
@@ -605,21 +561,21 @@ struct RelEmitter<'a> {
     /// `pub` / `pub(crate)` from the host struct.
     vis: &'a Visibility,
     /// The table whose macro generates the relation.
-    declaring: &'a Ident,
+    declaring: &'a Path,
     /// The table that gets the accessor.
-    receiver: &'a Ident,
+    receiver: &'a Path,
     /// The accessor's name, also the row struct's field and the relation's
     /// JSON key.
     method: &'a str,
     /// The table the relation loads.
-    loads: &'a Ident,
+    loads: &'a Path,
     card: Cardinality,
     /// Body of `fn fk_columns()`.
     fk_columns: TokenStream,
     /// Body of `fn junction()` for a many-to-many relation.
     junction: Option<TokenStream>,
     /// The type whose inherent impl holds the accessor method.
-    accessor_receiver: &'a Ident,
+    accessor_receiver: TokenStream,
     /// The key's declaration; duplicate definitions are reported here.
     span: Span,
 }
@@ -639,7 +595,7 @@ impl RelEmitter<'_> {
             span,
         } = self;
         let span = Span::call_site().located_at(*span);
-        let pascal = method.to_upper_camel_case();
+        let type_name = type_name(method);
         // The ZST and row struct name the declaring table when it is not the
         // receiver, so they stay unique. When two tables give the receiver
         // one name, only the accessor and the public alias clash, at both
@@ -647,30 +603,27 @@ impl RelEmitter<'_> {
         let by = if declaring == receiver {
             String::new()
         } else {
-            format!("_By{declaring}")
+            format!("_By{}", table_ident(declaring).unraw())
         };
-        let rel_zst = format_ident!("__Rel_{receiver}_{pascal}{by}");
-        let row_struct = format_ident!("__Row_{receiver}_{pascal}{by}");
-        let row_name = format!("{receiver}With{pascal}");
+        let name = table_ident(receiver);
+        let rel_zst = format_ident!("__Rel_{}_{type_name}{by}", name);
+        let row_struct = format_ident!("__Row_{}_{type_name}{by}", name);
+        let row_name = format!("{}With{type_name}", name.unraw());
         let row_alias = Ident::new(&row_name, span);
         // A column such as `type_id` gives the keyword `type`.
-        let method_ident = if syn::parse_str::<Ident>(method).is_ok() {
-            Ident::new(method, span)
-        } else {
-            Ident::new_raw(method, span)
-        };
-        let receiver_select = format_ident!("Select{receiver}");
-        let loads_select = format_ident!("Select{loads}");
+        let method_ident = escape_keyword(method, span);
+        let [receiver_select, loads_select] = [receiver, loads]
+            .map(|table| quote!(<#table as drizzle::core::query::QueryTable>::Select));
 
         let (card, field_ty) = match card {
             Cardinality::Many => (
                 quote!(drizzle::core::relation::Many),
-                quote!(::std::vec::Vec<Child>),
+                quote!(drizzle::core::alloc::vec::Vec<__Child>),
             ),
-            Cardinality::One => (quote!(drizzle::core::relation::One), quote!(Child)),
+            Cardinality::One => (quote!(drizzle::core::relation::One), quote!(__Child)),
             Cardinality::OptionalOne => (
                 quote!(drizzle::core::relation::OptionalOne),
-                quote!(::std::option::Option<Child>),
+                quote!(::core::option::Option<__Child>),
             ),
         };
         let junction_fn = junction.as_ref().map(|body| {
@@ -706,21 +659,22 @@ impl RelEmitter<'_> {
             }
 
             #[doc = #row_doc]
-            #vis type #row_alias<Inner = #receiver_select, Child = #loads_select> =
-                #row_struct<Inner, Child>;
+            #[allow(dead_code)]
+            #vis type #row_alias<__Inner = #receiver_select, __Child = #loads_select> =
+                #row_struct<__Inner, __Child>;
 
             #[doc(hidden)]
             #[derive(Clone)]
             #[allow(non_camel_case_types)]
-            #vis struct #row_struct<Inner, Child> {
-                /// Inner row — the root select model, or a previously composed with-row.
-                pub inner: Inner,
+            #vis struct #row_struct<__Inner, __Child> {
+                /// The root select model, or the row of the relations loaded before.
+                pub inner: __Inner,
                 #[doc = #field_doc]
                 pub #method_ident: #field_ty,
             }
 
-            impl<Inner: ::core::fmt::Debug, Child: ::core::fmt::Debug> ::core::fmt::Debug
-                for #row_struct<Inner, Child>
+            impl<__Inner: ::core::fmt::Debug, __Child: ::core::fmt::Debug> ::core::fmt::Debug
+                for #row_struct<__Inner, __Child>
             {
                 fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
                     f.debug_struct(#row_name)
@@ -730,22 +684,22 @@ impl RelEmitter<'_> {
                 }
             }
 
-            impl<Inner, Child> ::core::ops::Deref for #row_struct<Inner, Child> {
-                type Target = Inner;
+            impl<__Inner, __Child> ::core::ops::Deref for #row_struct<__Inner, __Child> {
+                type Target = __Inner;
                 #[inline]
-                fn deref(&self) -> &Inner {
+                fn deref(&self) -> &__Inner {
                     &self.inner
                 }
             }
 
             impl drizzle::core::relation::AssembleRel for #rel_zst {
-                type Row<Inner, Child> = #row_struct<Inner, Child>;
+                type Row<__Inner, __Child> = #row_struct<__Inner, __Child>;
 
                 #[inline]
-                fn assemble_row<Inner, Child>(
-                    inner: Inner,
-                    data: <Self::Card as drizzle::core::relation::CardWrap>::Wrap<Child>,
-                ) -> Self::Row<Inner, Child> {
+                fn assemble_row<__Inner, __Child>(
+                    inner: __Inner,
+                    data: <Self::Card as drizzle::core::relation::CardWrap>::Wrap<__Child>,
+                ) -> Self::Row<__Inner, __Child> {
                     #row_struct {
                         inner,
                         #method_ident: data,
@@ -773,6 +727,20 @@ fn const_pairs(pairs: impl Iterator<Item = TokenStream>) -> TokenStream {
     }
 }
 
+/// The name of the struct that `table` is the path of.
+fn table_ident(table: &Path) -> &Ident {
+    &table
+        .segments
+        .last()
+        .expect("a path has at least one segment")
+        .ident
+}
+
+/// The struct's name as the accessors spell it.
+fn table_word(table: &Path) -> String {
+    table_ident(table).unraw().to_string().to_snake_case()
+}
+
 /// The forward accessor names of a composite key: the name it takes, and the
 /// longer one it falls back to when another key on the table has that name.
 ///
@@ -782,12 +750,12 @@ fn const_pairs(pairs: impl Iterator<Item = TokenStream>) -> TokenStream {
 /// `parent_code` to `code` gives `parent`. With nothing left, the key takes
 /// the referenced struct's singular name. The fallback keeps those columns
 /// whole (`parent_code`).
-fn composite_forward_names<C: CompositeForeignKeyRef>(key: &C) -> (String, String) {
-    let target_name = singular(&key.target_table().to_string().to_snake_case());
+fn composite_forward_names(key: &attributes::ForeignKey) -> (String, String) {
+    let target_name = singular(&table_word(&key.target));
     let distinct: Vec<(String, String)> = key
-        .source_columns()
+        .columns
         .iter()
-        .zip(key.target_columns())
+        .zip(&key.target_columns)
         .map(|(source, target)| (source.unraw().to_string(), target.unraw().to_string()))
         .filter(|(source, target)| source != target)
         .collect();

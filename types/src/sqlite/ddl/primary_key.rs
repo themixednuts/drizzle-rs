@@ -121,7 +121,6 @@ impl PrimaryKey {
     }
 
     /// Creates a primary key from owned strings.
-    #[cfg(feature = "std")]
     #[must_use]
     pub fn from_strings(table: String, name: String, columns: Vec<String>) -> Self {
         Self {

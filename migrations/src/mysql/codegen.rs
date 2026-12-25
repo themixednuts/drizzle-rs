@@ -7,15 +7,15 @@
 
 use super::collection::{MySQLDDL, TableEntities, ValidationError};
 use super::ddl::{
-    CheckConstraint, Column, ForeignKey, GeneratedType, Index, IndexAlgorithm, IndexLock,
-    IndexMethod, InlineType, ReferentialAction, Table, UniqueConstraint, View, ViewAlgorithm,
-    ViewCheckOption, ViewSqlSecurity,
+    CheckConstraint, Column, ForeignKey, GeneratedType, Index, InlineType, ReferentialAction,
+    Table, UniqueConstraint, View,
 };
 use crate::utils::{
     ViewSelectItem, default_expression_with, escape_for_rust_literal, unsupported_default_comment,
     view_select_columns,
 };
 use drizzle_types::mysql::{MySQLType, MySQLTypeCategory};
+use drizzle_types::{Dialect, parens::strip_parentheses};
 use heck::{ToLowerCamelCase, ToPascalCase, ToSnakeCase};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -531,7 +531,11 @@ fn generate_table_struct(
         attrs.push(check_attribute(check, table, warnings));
     }
 
-    let single_table_uniques = single_table_unique_columns(entities);
+    let uniques = &entities.uniques;
+    let uniquely_keyed: HashSet<_> = uniques
+        .iter()
+        .filter_map(|unique| unique.columns.first())
+        .collect();
 
     let mut code = String::new();
     write_table_attribute(&mut code, &attrs);
@@ -542,7 +546,7 @@ fn generate_table_struct(
     );
     for column in &entities.columns {
         let is_primary = primary_columns.contains(column.name.as_ref());
-        let has_table_unique = single_table_uniques.contains(column.name.as_ref());
+        let has_table_unique = uniquely_keyed.contains(&column.name);
         code.push_str(&generate_column_field(
             table,
             column,
@@ -643,22 +647,12 @@ fn generate_column_field(
         }
     }
 
-    if emit_autoincrement && !(emit_primary || inline_unique) {
-        if has_table_unique {
-            // The macro validates this at the field level. Keep the emitted
-            // code valid, but make the duplicated physical uniqueness visible.
-            inline_unique = true;
-            warnings.push(format!(
-                "AUTO_INCREMENT column {}.{} is keyed only by a table-level UNIQUE constraint; emitted field UNIQUE too because MySQLTable requires it",
-                table.name, column.name
-            ));
-        } else {
-            warnings.push(format!(
-                "AUTO_INCREMENT column {}.{} is not primary or unique; omitting AUTO_INCREMENT because MySQLTable rejects it",
-                table.name, column.name
-            ));
-            emit_autoincrement = false;
-        }
+    if emit_autoincrement && !(emit_primary || inline_unique || has_table_unique) {
+        warnings.push(format!(
+            "AUTO_INCREMENT column {}.{} is not primary or unique; omitting AUTO_INCREMENT because MySQLTable rejects it",
+            table.name, column.name
+        ));
+        emit_autoincrement = false;
     }
 
     if inline_unique {
@@ -873,13 +867,16 @@ fn generate_index_struct(
         attrs.push("unique".to_string());
     }
     if let Some(using) = index.using {
-        attrs.push(format!("using = \"{}\"", index_method(using)));
+        attrs.push(format!("using = \"{}\"", using.sql().to_ascii_lowercase()));
     }
     if let Some(algorithm) = index.algorithm {
-        attrs.push(format!("algorithm = \"{}\"", index_algorithm(algorithm)));
+        attrs.push(format!(
+            "algorithm = \"{}\"",
+            algorithm.sql().to_ascii_lowercase()
+        ));
     }
     if let Some(lock) = index.lock {
-        attrs.push(format!("lock = \"{}\"", index_lock(lock)));
+        attrs.push(format!("lock = \"{}\"", lock.sql().to_ascii_lowercase()));
     }
 
     let mut code = String::new();
@@ -1043,15 +1040,21 @@ fn generate_view_struct(
     }
 
     if let Some(algorithm) = view.algorithm {
-        attrs.push(format!("ALGORITHM = \"{}\"", view_algorithm(algorithm)));
+        attrs.push(format!(
+            "ALGORITHM = \"{}\"",
+            algorithm.sql().to_lowercase()
+        ));
     }
     if let Some(security) = view.sql_security {
-        attrs.push(format!("SQL_SECURITY = \"{}\"", view_security(security)));
+        attrs.push(format!(
+            "SQL_SECURITY = \"{}\"",
+            security.sql().to_lowercase()
+        ));
     }
     if let Some(check_option) = view.check_option {
         attrs.push(format!(
             "CHECK_OPTION = \"{}\"",
-            view_check_option(check_option)
+            check_option.sql().to_lowercase()
         ));
     }
     if view.definer.is_some() {
@@ -1214,15 +1217,6 @@ fn primary_columns(
     primary
 }
 
-fn single_table_unique_columns(entities: &TableEntities<'_>) -> HashSet<String> {
-    entities
-        .uniques
-        .iter()
-        .filter(|unique| unique.columns.len() == 1)
-        .map(|unique| unique.columns[0].to_string())
-        .collect()
-}
-
 fn foreign_key_attribute(
     foreign_key: &ForeignKey,
     table: &Table,
@@ -1317,10 +1311,10 @@ fn foreign_key_attribute(
         ));
     }
     if let Some(action) = foreign_key.on_delete {
-        args.push(format!("on_delete = \"{}\"", referential_action(action)));
+        args.push(format!("on_delete = \"{}\"", action.sql()));
     }
     if let Some(action) = foreign_key.on_update {
-        args.push(format!("on_update = \"{}\"", referential_action(action)));
+        args.push(format!("on_update = \"{}\"", action.sql()));
     }
     Some(format!("FOREIGN_KEY({})", args.join(", ")))
 }
@@ -1797,10 +1791,7 @@ fn default_attribute(default: &str) -> Option<String> {
     // Canonical snapshot defaults wrap expressions (and literals on
     // TEXT/BLOB/JSON columns) in one pair of parentheses; the table macro
     // adds them back, so the attribute carries the bare literal or call.
-    let mut sql = default.trim();
-    if drizzle_types::mysql::default::is_parenthesized(sql) {
-        sql = sql[1..sql.len() - 1].trim();
-    }
+    let sql = strip_parentheses(Dialect::MySQL, default).unwrap_or(default.trim());
     if let Some(bytes) = hex_literal_bytes(sql) {
         let escaped: String = bytes
             .iter()
@@ -1930,61 +1921,6 @@ fn is_mysql_option_identifier(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-}
-
-fn index_method(method: IndexMethod) -> &'static str {
-    match method {
-        IndexMethod::Btree => "btree",
-        IndexMethod::Hash => "hash",
-    }
-}
-
-fn index_algorithm(algorithm: IndexAlgorithm) -> &'static str {
-    match algorithm {
-        IndexAlgorithm::Default => "default",
-        IndexAlgorithm::Inplace => "inplace",
-        IndexAlgorithm::Copy => "copy",
-    }
-}
-
-fn index_lock(lock: IndexLock) -> &'static str {
-    match lock {
-        IndexLock::Default => "default",
-        IndexLock::None => "none",
-        IndexLock::Shared => "shared",
-        IndexLock::Exclusive => "exclusive",
-    }
-}
-
-fn referential_action(action: ReferentialAction) -> &'static str {
-    match action {
-        ReferentialAction::Cascade => "CASCADE",
-        ReferentialAction::SetNull => "SET NULL",
-        ReferentialAction::Restrict => "RESTRICT",
-        ReferentialAction::NoAction => "NO ACTION",
-    }
-}
-
-fn view_algorithm(algorithm: ViewAlgorithm) -> &'static str {
-    match algorithm {
-        ViewAlgorithm::Undefined => "undefined",
-        ViewAlgorithm::Merge => "merge",
-        ViewAlgorithm::Temptable => "temptable",
-    }
-}
-
-fn view_security(security: ViewSqlSecurity) -> &'static str {
-    match security {
-        ViewSqlSecurity::Definer => "definer",
-        ViewSqlSecurity::Invoker => "invoker",
-    }
-}
-
-fn view_check_option(option: ViewCheckOption) -> &'static str {
-    match option {
-        ViewCheckOption::Cascaded => "cascaded",
-        ViewCheckOption::Local => "local",
-    }
 }
 
 fn nullable_type(base: String, not_null: bool) -> String {

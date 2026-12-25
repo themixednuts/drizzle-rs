@@ -1,4 +1,4 @@
-error[E0599]: no method named `with_email_length` found for struct `UpdateAccounts<'a, S>` in the current scope
+error[E0599]: no method named `with_email_length` found for struct `UpdateAccounts<'a, __State>` in the current scope
   --> tests/ui/mysql_macros/fail/generated_update_setter.rs:13:39
    |
  3 | #[MySQLTable]

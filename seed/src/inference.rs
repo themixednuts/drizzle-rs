@@ -715,6 +715,8 @@ mod tests {
                 charset: None,
                 collate: None,
                 on_update: None,
+                comment: None,
+                values: None,
             },
         }
     }

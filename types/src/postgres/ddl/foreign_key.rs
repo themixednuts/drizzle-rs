@@ -295,7 +295,6 @@ impl ForeignKey {
     }
 
     /// Creates a foreign key from owned strings.
-    #[cfg(feature = "std")]
     #[must_use]
     pub fn from_strings(
         schema: String,

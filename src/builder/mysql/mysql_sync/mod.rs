@@ -663,7 +663,7 @@ impl<Schema> Drizzle<mysql::PooledConn, Schema> {
 
 impl<Connection: Queryable, Schema> Drizzle<Connection, Schema>
 where
-    Schema: drizzle_core::traits::SQLSchemaImpl + Default,
+    Schema: drizzle_migrations::Schema,
 {
     /// Creates every schema object in dependency order.
     ///
@@ -672,12 +672,12 @@ where
     /// Returns an error if schema rendering, session initialization, or DDL
     /// execution fails.
     pub fn create(&mut self) -> Result<()> {
-        for statement in Schema::default().create_statements()? {
+        for statement in crate::builder::create_statements::<Schema>()? {
             self.ensure_session()?;
             if let Err(error) = execute_request(&mut self.connection, &statement, &[]) {
                 // Tables in a reference cycle are created with foreign-key
                 // checks off; never leave the session that way.
-                let restore = drizzle_mysql::common::RESTORE_FOREIGN_KEY_CHECKS;
+                let restore = drizzle_mysql::schema::RESTORE_FOREIGN_KEY_CHECKS;
                 let _ = execute_request(&mut self.connection, restore, &[]);
                 return Err(error);
             }

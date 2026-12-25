@@ -140,26 +140,26 @@ macro_rules! shared_foreign_key_suite {
             #[test]
             fn referential_actions_render_in_create_table() {
                 for (sql, expected) in [
-                    (FkCascade::create_table_sql(), "ON DELETE CASCADE"),
-                    (FkSetNull::create_table_sql(), "ON DELETE SET NULL"),
-                    (FkRestrict::create_table_sql(), "ON DELETE RESTRICT"),
-                    (FkUpdateCascade::create_table_sql(), "ON UPDATE CASCADE"),
-                    (FkUpdateSetNull::create_table_sql(), "ON UPDATE SET NULL"),
-                    (FkBothActions::create_table_sql(), "ON DELETE CASCADE"),
-                    (FkBothActions::create_table_sql(), "ON UPDATE SET NULL"),
+                    (FkCascade::ddl_sql(), "ON DELETE CASCADE"),
+                    (FkSetNull::ddl_sql(), "ON DELETE SET NULL"),
+                    (FkRestrict::ddl_sql(), "ON DELETE RESTRICT"),
+                    (FkUpdateCascade::ddl_sql(), "ON UPDATE CASCADE"),
+                    (FkUpdateSetNull::ddl_sql(), "ON UPDATE SET NULL"),
+                    (FkBothActions::ddl_sql(), "ON DELETE CASCADE"),
+                    (FkBothActions::ddl_sql(), "ON UPDATE SET NULL"),
                 ] {
                     assert!(sql.contains(expected), "expected `{expected}` in: {sql}");
                 }
 
                 // NO ACTION is the default and may be left implicit; the
                 // constraint itself must still be there.
-                let no_action = FkNoAction::create_table_sql();
+                let no_action = FkNoAction::ddl_sql();
                 assert!(
                     no_action.contains("FOREIGN KEY") && no_action.contains("REFERENCES"),
                     "missing foreign key: {no_action}"
                 );
 
-                let composite = CompositeFkChild::create_table_sql();
+                let composite = CompositeFkChild::ddl_sql();
                 for expected in [
                     "FOREIGN KEY",
                     "parent_a",

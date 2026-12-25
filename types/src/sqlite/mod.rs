@@ -2,7 +2,6 @@
 //!
 //! - [`types`]: zero-sized SQL type markers used for compile-time checks.
 //! - [`SQLiteType`]: column storage types as written in DDL.
-//! - [`TypeCategory`]: how a Rust field type maps to a `SQLite` column.
 //! - [`SQLTypeCategory`]: type affinity categories, used when parsing.
 //! - [`ddl`]: schema objects (tables, columns, indexes, ...) for migrations.
 
@@ -42,4 +41,4 @@ pub mod types {
 }
 
 pub use sql_type::{SQLiteAffinity, SQLiteType};
-pub use type_category::{SQLTypeCategory, TypeCategory};
+pub use type_category::SQLTypeCategory;

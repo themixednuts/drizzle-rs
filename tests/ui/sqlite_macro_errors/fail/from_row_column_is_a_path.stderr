@@ -1,0 +1,11 @@
+error: expected `#[column(Table::field)]`
+  --> tests/ui/sqlite_macro_errors/fail/from_row_column_is_a_path.rs:11:5
+   |
+11 |     #[column(name = "id")]
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+
+error: a field reads one column
+  --> tests/ui/sqlite_macro_errors/fail/from_row_column_is_a_path.rs:18:14
+   |
+18 |     #[column(Users::id)]
+   |              ^^^^^^^^^

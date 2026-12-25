@@ -9,9 +9,9 @@ note: expected this to be `drizzle::sqlite::types::Text`
    |
 10 |     type SQLType = drizzle::sqlite::types::Blob;
    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-note: required by a bound in `assert_column_storage`
+note: required by a bound in `stores`
   --> tests/ui/sqlite_enum_storage/fail/blob_codec_forced_text.rs:24:1
    |
 24 | #[SQLiteTable]
-   | ^^^^^^^^^^^^^^ required by this bound in `assert_column_storage`
+   | ^^^^^^^^^^^^^^ required by this bound in `stores`
    = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)

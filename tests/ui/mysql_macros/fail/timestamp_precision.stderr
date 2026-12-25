@@ -1,0 +1,11 @@
+error: `default` must have the precision of the column: `CURRENT_TIMESTAMP(3)`
+ --> tests/ui/mysql_macros/fail/timestamp_precision.rs:6:5
+  |
+6 |     created_at: String,
+  |     ^^^^^^^^^^
+
+error: `on_update` must have the precision of the column: `CURRENT_TIMESTAMP(6)`
+ --> tests/ui/mysql_macros/fail/timestamp_precision.rs:8:5
+  |
+8 |     updated_at: String,
+  |     ^^^^^^^^^^

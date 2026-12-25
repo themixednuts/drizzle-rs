@@ -1,4 +1,4 @@
-error[E0599]: no method named `with_email_length` found for struct `InsertAccounts<'a, T>` in the current scope
+error[E0599]: no method named `with_email_length` found for struct `InsertAccounts<'a, __State>` in the current scope
   --> tests/ui/mysql_macros/fail/generated_insert_setter.rs:13:55
    |
  3 | #[MySQLTable]

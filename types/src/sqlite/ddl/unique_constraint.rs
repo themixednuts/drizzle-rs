@@ -121,7 +121,6 @@ impl UniqueConstraint {
     }
 
     /// Creates a unique constraint from owned strings.
-    #[cfg(feature = "std")]
     #[must_use]
     pub fn from_strings(table: String, name: String, columns: Vec<String>) -> Self {
         Self {

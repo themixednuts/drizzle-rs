@@ -9,6 +9,9 @@ use core::any::Any;
 ///
 /// Implemented by `#[PostgresEnum]`.
 pub trait SQLEnumInfo: Any + Send + Sync {
+    /// The schema the type is created in, if it is not the default one.
+    fn schema(&self) -> Option<&'static str>;
+
     /// The type name in the database.
     fn name(&self) -> &'static str;
 

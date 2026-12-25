@@ -315,6 +315,53 @@ mod sync {
         generate_apply_and_push::<TicketSchema>();
     }
 
+    /// `create()` declares the index with its table too, without the options
+    /// that only `CREATE INDEX` has.
+    #[test]
+    fn a_schema_creates_an_auto_increment_column_with_its_index() {
+        #[MySQLTable(NAME = "mysql_regress_orders")]
+        pub struct RegressOrders {
+            #[column(PRIMARY)]
+            pub tenant: u64,
+            #[column(PRIMARY, AUTO_INCREMENT)]
+            pub id: u64,
+        }
+
+        #[MySQLIndex(unique, using = "btree", algorithm = "inplace", lock = "none")]
+        pub struct RegressOrdersId(RegressOrders::id);
+
+        #[MySQLIndex]
+        pub struct RegressOrdersTenant(RegressOrders::tenant);
+
+        #[derive(MySQLSchema)]
+        pub struct WithIndex {
+            pub orders: RegressOrders,
+            pub by_id: RegressOrdersId,
+            pub by_tenant: RegressOrdersTenant,
+        }
+
+        #[derive(MySQLSchema)]
+        pub struct WithoutIndex {
+            pub orders: RegressOrders,
+            pub by_tenant: RegressOrdersTenant,
+        }
+
+        let mut connection = connect();
+        drop_all(&mut connection, &["mysql_regress_orders"]);
+        let statements = WithIndex::new().create_statements().unwrap();
+        assert_eq!(statements.len(), 2, "{statements:?}");
+        apply(&mut connection, &statements);
+        drop_all(&mut connection, &["mysql_regress_orders"]);
+
+        let error = WithoutIndex::new().create_statements().unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("must come first in a key or an index"),
+            "{error}"
+        );
+    }
+
     fn snapshot(source: &str) -> Snapshot {
         let parsed = SchemaParser::parse(source);
         assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
@@ -346,6 +393,57 @@ mod sync {
             )
             .expect("count indexes")
             .unwrap_or_default()
+    }
+
+    /// The index of an `AUTO_INCREMENT` column can be the one of a foreign
+    /// key, which comes and goes with other keys.
+    #[test]
+    fn a_foreign_key_that_indexes_an_auto_increment_column_can_change() {
+        let _guard = mysql_sync_setup::acquire_lock();
+        let mut connection = connect();
+        let tables = ["mysql_regress_seats", "mysql_regress_seat_users"];
+
+        let users = "#[MySQLTable(NAME = \"mysql_regress_seat_users\")]
+             pub struct Users { #[column(PRIMARY)] pub id: u64 }";
+        let seats = |keys: &str, id: &str, rest: &str| {
+            format!(
+                "{users} #[MySQLTable(NAME = \"mysql_regress_seats\")]
+                 pub struct Seats {{ #[column({keys})] pub tenant: u64, {id} }} {rest}"
+            )
+        };
+        let by_id = "#[MySQLIndex] pub struct ById(Seats::id);";
+        let both = "PRIMARY, AUTO_INCREMENT, REFERENCES = Users::id";
+        let with_key = seats("PRIMARY", &format!("#[column({both})] pub id: u64"), "");
+        let with_both = seats("PRIMARY", &format!("#[column({both})] pub id: u64"), by_id);
+        let id_first = seats(
+            "NAME = \"tenant\"",
+            &format!("#[column({both})] pub id: u64"),
+            "",
+        );
+        let auto = "#[column(PRIMARY, AUTO_INCREMENT)] pub id: u64";
+        let with_index = seats("PRIMARY", auto, by_id);
+        let without = seats("PRIMARY", "#[column(PRIMARY)] pub id: u64", "");
+        let moved = seats(
+            "PRIMARY, name = \"tenant\"",
+            "#[column(PRIMARY)] pub id: u64, #[column(REFERENCES = Users::id)] pub user: u64",
+            "",
+        );
+        let gone = seats("PRIMARY", "", "");
+
+        for versions in [
+            &[&with_key, &with_both, &with_key, &with_index, &with_key][..],
+            &[&with_key, &id_first, &with_key, &with_both],
+            &[&with_key, &without, &with_key, &gone, &with_key],
+            &[&with_index, &with_key, &moved, &with_both, &gone],
+        ] {
+            drop_all(&mut connection, &tables);
+            let versions: Vec<_> = versions
+                .iter()
+                .map(|source| (source.as_str(), DiffOptions::new()))
+                .collect();
+            migrate(&mut connection, Snapshot::empty(Dialect::MySQL), &versions);
+        }
+        drop_all(&mut connection, &tables);
     }
 
     #[test]

@@ -152,7 +152,7 @@ error[E0277]: SQL type `Int4` is not compatible with `drizzle::postgres::types::
              Compatible<drizzle::postgres::types::Any>
              Compatible<drizzle::postgres::types::Numeric>
              Compatible
-   = note: required for `&str` to implement `ComparisonOperand<'_, drizzle::postgres::prelude::PostgresValue<'_>, Id>`
+   = note: required for `&str` to implement `ComparisonOperand<'_, PostgresValue<'_>, Id>`
 
 error[E0277]: SQL type `drizzle::postgres::types::Text` is not compatible with `Int4`
   --> tests/ui/pg_operators/fail/text_ops_require_text.rs:15:13
@@ -173,4 +173,4 @@ error[E0277]: SQL type `drizzle::postgres::types::Text` is not compatible with `
              Compatible<drizzle::postgres::types::Timestamptz>
              Compatible<drizzle::postgres::types::Varchar>
              Compatible
-   = note: required for `i32` to implement `ComparisonOperand<'_, drizzle::postgres::prelude::PostgresValue<'_>, Name>`
+   = note: required for `i32` to implement `ComparisonOperand<'_, PostgresValue<'_>, Name>`

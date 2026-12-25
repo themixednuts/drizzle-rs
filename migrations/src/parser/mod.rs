@@ -6,8 +6,7 @@
 //! `#[SQLiteTable]` and `#[drizzle::SQLiteTable]` forms work. Supports
 //! `SQLite`, `PostgreSQL`, and `MySQL` schema code.
 //!
-//! Attribute *interpretation* lives in the private `attrs` module and mirrors the procedural
-//! macros' semantics exactly — see that module for the ground rules.
+//! Attributes are read by [`crate::attributes`], as the macros read them.
 //!
 //! # Failure model
 //!
@@ -43,16 +42,24 @@
 
 mod attrs;
 mod cfg;
-mod default;
+mod names;
 mod types;
 
 pub use types::*;
 
-pub(crate) use attrs::{mysql_index_name, postgres_index_name, sqlite_index_name};
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
 
-use attrs::{Diags, attr_last_segment, spanned_source};
+use crate::attributes::{
+    ViewAttributes, ViewSelect, default_name, mysql, postgres, sqlite, variant_label,
+};
+use crate::snapshot_builder::Duplicate;
+use attrs::{Diags, is_cfg_gated, source_text};
 use cfg::{CfgContext, gated_metas};
 use drizzle_types::Dialect;
+use drizzle_types::mysql::ddl::{InlineEnum, InlineType};
+pub(crate) use names::split;
+use names::{Imports, Named, ident_text, join, path_text};
 
 // =============================================================================
 // Schema Parser
@@ -68,190 +75,768 @@ impl SchemaParser {
     /// attributes. Never panics; problems are reported in
     /// [`ParseResult::errors`] and [`ParseResult::warnings`].
     ///
-    /// The input may be a concatenation of several schema files (the
-    /// build-time and CLI flows join files with newlines); inner doc
-    /// comments (`//!`) and single-line inner attributes (`#![...]`) from
-    /// non-leading files are ignored so the concatenation stays parseable.
     #[must_use]
     pub fn parse(code: &str) -> ParseResult {
+        Self::parse_files([("", code)])
+    }
+
+    /// Parses the files of one schema, each with its path.
+    ///
+    /// The path says which module a file is: `src/schema/auth.rs` is
+    /// `schema::auth`. So several files can have a `Users` struct, and a path
+    /// such as `auth::Users::id` finds the right one.
+    #[must_use]
+    pub fn parse_files<P: AsRef<Path>, C: AsRef<str>>(
+        files: impl IntoIterator<Item = (P, C)>,
+    ) -> ParseResult {
         let mut result = ParseResult::default();
-        let source = prepare_source(code);
+        let mut diags = Diags::default();
+        let mut parsed = Vec::new();
+        for (path, source) in files {
+            let path = path.as_ref();
+            let file = match syn::parse_file(source.as_ref()) {
+                Ok(file) => file,
+                Err(error) => {
+                    let start = error.span().start();
+                    let file = match path.display().to_string() {
+                        path if path.is_empty() => "schema source".to_owned(),
+                        path => format!("`{path}`"),
+                    };
+                    diags.errors.push(format!(
+                        "failed to parse {file} as Rust (line {}, column {}): {error}",
+                        start.line,
+                        start.column + 1
+                    ));
+                    continue;
+                }
+            };
+            parsed.push((normalized(path), source, file));
+        }
 
-        let file = match syn::parse_file(&source) {
-            Ok(file) => file,
-            Err(err) => {
-                let span = err.span().start();
-                result.errors.push(format!(
-                    "failed to parse schema source as Rust (line {}, column {}): {err}",
-                    span.line,
-                    span.column + 1
-                ));
-                return result;
+        let files = parsed.iter().map(|(path, _, file)| (path.as_path(), file));
+        let modules = Modules::new(files);
+        let mut imports = Imports::default();
+        let mut next_order = 0;
+        for (path, source, file) in parsed {
+            let (module, gate) = modules.of_file(&path);
+            if gate == Gate::Closed {
+                continue;
             }
-        };
+            let source = source.as_ref();
+            let mut walker = Walker {
+                source: source.strip_prefix('\u{feff}').unwrap_or(source),
+                result: &mut result,
+                diags: &mut diags,
+                imports: &mut imports,
+                next_order: &mut next_order,
+                module,
+                is_gated: gate == Gate::Unknown,
+            };
+            walker.walk_items(&file.items);
+        }
 
-        let mut walker = Walker {
-            source: &source,
-            result: &mut result,
-            diags: Diags::new(),
-            next_order: 0,
-        };
-        walker.walk_items(&file.items);
-
-        let Walker { diags, .. } = walker;
+        resolve_paths(&mut result, &imports, &mut diags);
+        let replaced = drop_gated_duplicates(&mut result, &mut diags);
+        resolve_column_types(&mut result, &imports, &replaced, &mut diags);
         result.warnings.extend(diags.warnings);
         result.errors.extend(diags.errors);
-        resolve_enum_columns(&mut result);
         validate_mysql_database_scope(&mut result);
+        if result.errors.is_empty() {
+            result.errors = crate::snapshot_builder::conflicts(&result);
+        }
         result
     }
 }
 
-/// Give each `#[column(enum)]` column its enum's storage type and default,
-/// once every enum is known (an enum may be declared after the table using
-/// it, or in a later schema file).
-///
-/// On PostgreSQL a native enum keeps its name as the column type; a text- or
-/// integer-stored enum is a `text` / integer column, like the derive's
-/// `DrizzlePostgresColumn::SQL_TYPE`. On SQLite an integer-stored enum is an
-/// `INTEGER` column. A `default` naming a variant is what the column stores:
-/// the discriminant for an integer-stored enum, the label otherwise, as the
-/// derive's `SQLEnumVariants::DEFAULT_LITERALS` writes it.
-fn resolve_enum_columns(result: &mut ParseResult) {
-    let enums: std::collections::HashMap<(Dialect, String), ParsedEnum> = result
-        .enums
-        .values()
-        .map(|e| ((e.dialect, e.name.clone()), e.clone()))
-        .collect();
-    let mut tables: Vec<_> = result.tables.values_mut().collect();
-    tables.sort_by_key(|t| t.order);
-    for table in tables {
-        let dialect = table.dialect;
-        for field in &mut table.fields {
-            let spec = &mut field.spec;
-            // A SQLite enum column may leave out the `enum` marker; it is then
-            // a custom type, and the macro still reads its storage from the
-            // enum's derive.
-            let marker_free = !spec.enum_marker
-                && spec.is_custom_type
-                && dialect == Dialect::SQLite
-                && enum_type_name(&field.ty)
-                    .is_some_and(|name| enums.contains_key(&(dialect, name)));
-            if !spec.enum_marker && !marker_free {
-                continue;
-            }
-            if dialect == Dialect::MySQL {
-                // A MySQL ENUM column stores the label.
-                if let Some(label) = spec.default_variant.take() {
-                    let label = label.trim_start_matches("r#").to_string();
-                    spec.default = Some(ParsedDefault::Str(label));
-                }
-                continue;
-            }
-            if dialect == Dialect::PostgreSQL
-                && (spec.serial.is_some() || spec.pg_dimensions.is_some())
-            {
-                continue;
-            }
-            let Some(enum_name) = enum_type_name(&field.ty) else {
-                continue;
-            };
-            let Some(parsed) = enums.get(&(dialect, enum_name.clone())) else {
-                if dialect == Dialect::PostgreSQL {
-                    let pg_type = spec.pg_type.as_deref().unwrap_or(&enum_name);
-                    result.warnings.push(format!(
-                        "table `{}`.{}: `{pg_type}` is not a #[derive(PostgresEnum)] enum in the \
-                         parsed schema files; the column is typed as a native enum `{pg_type}`, \
-                         but no CREATE TYPE is generated for it. Add the file declaring the enum \
-                         to the schema paths",
-                        table.name, field.name
-                    ));
-                }
-                continue;
-            };
-            let integer = matches!(parsed.storage, PgEnumStorage::Integer(_));
-            match dialect {
-                Dialect::PostgreSQL => {
-                    spec.pg_type = Some(
-                        parsed
-                            .storage
-                            .column_type()
-                            .map_or_else(|| enum_name.clone(), str::to_string),
-                    );
-                }
-                _ => {
-                    if integer && (spec.sqlite_enum_storage || marker_free) {
-                        spec.sqlite_type = Some("INTEGER".to_string());
-                    } else if marker_free {
-                        spec.sqlite_type = Some("TEXT".to_string());
-                    }
-                }
-            }
-            if marker_free {
-                spec.is_custom_type = false;
-                let unknown = format!("table `{}`.{}: unknown Rust type", table.name, field.name);
-                result.warnings.retain(|w| !w.starts_with(&unknown));
-            }
-            if let Some(label) = &spec.default_variant
-                && let Some(index) = parsed.variants.iter().position(|v| v == label)
-            {
-                spec.default = Some(if integer {
-                    ParsedDefault::Int(parsed.discriminants[index].to_string())
-                } else {
-                    ParsedDefault::Str(label.clone())
-                });
-            }
+/// Whether the compiler sees the code under some attributes.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Gate {
+    Open,
+    /// It is behind a `#[cfg(...)]` that the parser cannot decide.
+    Unknown,
+    Closed,
+}
+
+impl Gate {
+    fn of(attrs: &[syn::Attribute]) -> Self {
+        if !CfgContext::default().is_active(attrs) {
+            Self::Closed
+        } else if is_cfg_gated(attrs) {
+            Self::Unknown
+        } else {
+            Self::Open
         }
     }
 }
 
-/// The enum a column's Rust type names: the last path segment, with an
-/// `Option<...>` unwrapped.
-fn enum_type_name(ty: &str) -> Option<String> {
-    let mut ty = syn::parse_str::<syn::Type>(ty).ok()?;
-    loop {
-        let syn::Type::Path(path) = &ty else {
-            return None;
+/// The modules that the parsed files declare. A file is known by its path, as
+/// the files can be of several crates, which have modules of the same names.
+#[derive(Default)]
+struct Modules {
+    /// The gate that `#![cfg(...)]` puts each parsed file behind.
+    files: HashMap<PathBuf, Gate>,
+    /// Where each file is declared, also those that are not parsed.
+    declared: HashMap<PathBuf, Vec<Declaration>>,
+}
+
+/// `mod name;` somewhere in a file.
+struct Declaration {
+    file: PathBuf,
+    /// The name, after those of the inline modules around it.
+    module: String,
+    gate: Gate,
+    /// Whether `#[path = "..."]` names the file.
+    has_path: bool,
+}
+
+impl Modules {
+    fn new<'a>(files: impl Iterator<Item = (&'a Path, &'a syn::File)>) -> Self {
+        let files: Vec<_> = files.collect();
+        let mut modules = Self {
+            files: files
+                .iter()
+                .map(|(path, file)| ((*path).to_owned(), Gate::of(&file.attrs)))
+                .collect(),
+            declared: HashMap::new(),
         };
-        let last = path.path.segments.last()?;
-        if last.ident == "Option"
-            && let syn::PathArguments::AngleBracketed(args) = &last.arguments
-            && let Some(syn::GenericArgument::Type(inner)) = args.args.first()
+        // Where a file's modules are depends on how the file is declared, by
+        // another one whose modules have to be found first.
+        let mut dirs = Vec::new();
+        for _ in 0..=files.len() {
+            let known = files.iter().map(|(path, _)| modules.dir_of(path));
+            let known: Vec<_> = known.collect();
+            if known == dirs {
+                break;
+            }
+            modules.declared.clear();
+            for ((path, file), dir) in files.iter().zip(&known) {
+                modules.declare(path, "", Gate::Open, dir, &file.items);
+            }
+            dirs = known;
+        }
+        modules
+    }
+
+    /// The directory of the modules that the file declares without a `#[path]`.
+    fn dir_of(&self, path: &Path) -> PathBuf {
+        let beside = path.parent().unwrap_or(Path::new(""));
+        let declared = self.declared.get(path).into_iter().flatten();
+        let by_others = declared.filter(|declaration| declaration.file != path);
+        let is_beside = match by_others.map(|declaration| declaration.has_path).min() {
+            _ if path.file_stem().is_some_and(|name| name == "mod") => true,
+            Some(has_path) => has_path,
+            None => is_module_root(path) || is_target_root(path),
+        };
+        if is_beside {
+            beside.to_owned()
+        } else {
+            path.with_extension("")
+        }
+    }
+
+    /// Adds the modules in `outer`, an inline module of `file` or the file
+    /// itself, which has its files in `dir`.
+    fn declare(
+        &mut self,
+        file: &Path,
+        outer: &str,
+        outer_gate: Gate,
+        dir: &Path,
+        items: &[syn::Item],
+    ) {
+        for item in items {
+            let syn::Item::Mod(item) = item else { continue };
+            let name = ident_text(&item.ident);
+            let module = join(outer, &name);
+            let gate = Gate::of(&item.attrs).max(outer_gate);
+            let path = item.attrs.iter().find_map(|attr| match &attr.meta {
+                syn::Meta::NameValue(meta) if meta.path.is_ident("path") => string(&meta.value),
+                _ => None,
+            });
+            let has_path = path.is_some();
+            let paths = match (&item.content, path) {
+                (Some((_, nested)), path) => {
+                    let dir = match path {
+                        // Beside the file, as below.
+                        Some(path) if outer.is_empty() => file.parent().unwrap_or(dir).join(path),
+                        path => dir.join(path.unwrap_or_else(|| name.clone())),
+                    };
+                    self.declare(file, &module, gate, &dir, nested);
+                    // No such file exists, but those in the directory are in
+                    // the module.
+                    vec![dir.with_extension("rs")]
+                }
+                // Beside the file, but in the directory of an inline module.
+                (None, Some(path)) if outer.is_empty() => {
+                    vec![file.parent().unwrap_or(dir).join(path)]
+                }
+                (None, Some(path)) => vec![dir.join(path)],
+                (None, None) => {
+                    let dir = dir.join(name);
+                    vec![dir.with_extension("rs"), dir.join("mod.rs")]
+                }
+            };
+            for path in paths {
+                self.declared
+                    .entry(normalized(&path))
+                    .or_default()
+                    .push(Declaration {
+                        file: file.to_owned(),
+                        module: module.clone(),
+                        gate,
+                        has_path,
+                    });
+            }
+        }
+    }
+
+    /// The module that the file is, and its gate. Of several declarations, the
+    /// most open one counts.
+    fn of_file(&self, path: &Path) -> (String, Gate) {
+        self.follow(path, &mut Vec::new())
+            .unwrap_or_else(|| (file_module(path), Gate::Open))
+    }
+
+    /// [`of_file`](Self::of_file), or `None` if the file declares itself
+    /// through the `inner` ones.
+    fn follow(&self, path: &Path, inner: &mut Vec<PathBuf>) -> Option<(String, Gate)> {
+        if inner.iter().any(|file| file == path) {
+            return None;
+        }
+        inner.push(path.to_owned());
+        let declared = self.declared.get(path).into_iter().flatten();
+        let declared = declared.filter_map(|declaration| {
+            let (outer, gate) = self.follow(&declaration.file, inner)?;
+            let module = join(&outer, &declaration.module);
+            Some((gate.max(declaration.gate), declaration.has_path, module))
+        });
+        let first = declared.min_by_key(|(gate, has_path, _)| (*gate, *has_path));
+        let (module, gate) = match first {
+            // Cargo also builds the file by itself.
+            Some((gate, _, module)) if is_target_root(path) => (module, gate.min(Gate::Unknown)),
+            Some((gate, _, module)) => (module, gate),
+            // Nothing declares it, so its directory tells.
+            None => {
+                let outer = self.outer_files(path).into_iter();
+                let gates = outer.filter_map(|file| Some(self.follow(&file, inner)?.1));
+                (file_module(path), gates.min().unwrap_or(Gate::Open))
+            }
+        };
+        inner.pop();
+        let own = self.files.get(path).copied().unwrap_or(Gate::Open);
+        Some((module, gate.max(own)))
+    }
+
+    /// The known files of the module that the file must be in, going by its
+    /// directory.
+    fn outer_files(&self, path: &Path) -> Vec<PathBuf> {
+        let is_mod = path.file_stem().is_some_and(|name| name == "mod");
+        if !is_mod && is_module_root(path) || is_target_root(path) {
+            return Vec::new();
+        }
+        let dirs = path.ancestors().skip(if is_mod { 2 } else { 1 });
+        for dir in dirs {
+            let is_src = dir.ends_with("src");
+            let mut files: Vec<_> = ["mod.rs", "lib.rs", "main.rs"]
+                .map(|name| dir.join(name))
+                .into();
+            if !is_src {
+                files.push(dir.with_extension("rs"));
+            }
+            files.retain(|file| self.files.contains_key(file) || self.declared.contains_key(file));
+            if is_src || !files.is_empty() {
+                return files;
+            }
+        }
+        Vec::new()
+    }
+}
+
+fn string(expr: &syn::Expr) -> Option<String> {
+    match expr {
+        syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Str(text),
+            ..
+        }) => Some(text.value()),
+        _ => None,
+    }
+}
+
+/// The path without `.` and `..`, as far as it says what they mean.
+fn normalized(path: &Path) -> PathBuf {
+    let mut normal = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if normal.file_name().is_some() => {
+                normal.pop();
+            }
+            part => normal.push(part),
+        }
+    }
+    normal
+}
+
+/// Whether the modules in the file have their files beside it.
+fn is_module_root(path: &Path) -> bool {
+    let name = path.file_stem().and_then(|name| name.to_str());
+    matches!(name, Some("mod" | "lib" | "main"))
+}
+
+/// Whether the file is the root of a test, an example, a benchmark or one of
+/// several programs of a package, whose modules have their files beside it.
+fn is_target_root(path: &Path) -> bool {
+    let Some(dir) = path.parent() else {
+        return false;
+    };
+    let is_in_src = || dir.components().any(|part| part.as_os_str() == "src");
+    dir.ends_with("src/bin")
+        || ["tests", "examples", "benches"]
+            .iter()
+            .any(|name| dir.ends_with(name))
+            && !is_in_src()
+}
+
+/// The path of the module that a file is.
+fn file_module(path: &Path) -> String {
+    let is_root = is_module_root(path);
+    let path = path.with_extension("");
+    let mut modules: Vec<_> = path
+        .components()
+        .filter_map(|part| match part {
+            Component::Normal(name) => Some(name.to_string_lossy().replace('-', "_")),
+            _ => None,
+        })
+        .collect();
+    if let Some(src) = modules.iter().rposition(|part| part == "src") {
+        modules.drain(..=src);
+    }
+    if is_root {
+        modules.pop();
+    }
+    modules.join("::")
+}
+
+/// The items of `dialect`, in the order of the source.
+fn items_of<T: Item>(result: &mut ParseResult, dialect: Dialect) -> Vec<&mut T> {
+    let items = T::all(result).values_mut();
+    let mut items: Vec<_> = items.filter(|item| item.dialect() == dialect).collect();
+    items.sort_by_key(|item| item.order());
+    items
+}
+
+fn paths_of<T: Item>(result: &mut ParseResult, dialect: Dialect) -> Vec<String> {
+    let items = items_of::<T>(result, dialect).into_iter();
+    items.map(|item| item.path().to_owned()).collect()
+}
+
+/// Which of `items` the code in `module` means by `path`; it is an error if
+/// that is unclear.
+fn find_item<'a>(
+    imports: &Imports,
+    dialect: Dialect,
+    items: &'a [String],
+    module: &str,
+    path: &str,
+    desc: &str,
+    diags: &mut Diags,
+) -> Option<&'a str> {
+    match imports.resolve(items, module, path) {
+        Named::Item(item) => Some(item),
+        Named::Unknown => None,
+        Named::Several(items) => {
+            // Of items behind mutually exclusive predicates, a build has one.
+            let mut certain = items.iter().filter(|item| !diags.is_gated(dialect, item));
+            match (certain.next(), certain.next()) {
+                (Some(item), None) => return Some(item),
+                (None, _) => return items.first().copied(),
+                _ => {}
+            }
+            diags.errors.push(format!(
+                "{desc}: `{path}` could be `{}`; write or import the path of the one you mean",
+                items.join("` or `")
+            ));
+            None
+        }
+    }
+}
+
+/// Puts the path of the item in place of each path that names one, once every
+/// item is known.
+fn resolve_paths(result: &mut ParseResult, imports: &Imports, diags: &mut Diags) {
+    for dialect in [Dialect::SQLite, Dialect::PostgreSQL, Dialect::MySQL] {
+        let tables = paths_of::<ParsedTable>(result, dialect);
+        let fields: HashMap<String, Vec<String>> = items_of::<ParsedTable>(result, dialect)
+            .into_iter()
+            .map(|table| {
+                let fields = table.fields.iter().map(|field| field.name.clone());
+                (table.path.clone(), fields.collect())
+            })
+            .collect();
+        // The table's path, or its name if it is in no parsed file.
+        let resolve = |path: &mut String,
+                       columns: &mut dyn Iterator<Item = &String>,
+                       module: &str,
+                       desc: &str,
+                       diags: &mut Diags| {
+            let Some(table) = find_item(imports, dialect, &tables, module, path, desc, diags)
+            else {
+                *path = split(path).1.to_owned();
+                return false;
+            };
+            for column in columns.filter(|column| !fields[table].contains(column)) {
+                diags
+                    .errors
+                    .push(format!("{desc}: `{path}` has no field `{column}`"));
+            }
+            table.clone_into(path);
+            true
+        };
+
+        for table in items_of::<ParsedTable>(result, dialect) {
+            let desc = format!("table `{}`", table.name);
+            let module = split(&table.path).0;
+            let on_fields = table.fields.iter_mut().filter_map(|field| {
+                let desc = format!("{desc}.{}", field.name);
+                Some((desc, field.spec.references.as_mut()?))
+            });
+            let on_table = table.spec.foreign_keys.iter_mut();
+            let on_table = on_table.map(|key| (desc.clone(), key));
+            for (desc, key) in on_fields.chain(on_table) {
+                let columns = &mut key.target_columns.iter();
+                if key.target == "Self" {
+                    key.target.clone_from(&table.name);
+                }
+                resolve(&mut key.target, columns, module, &desc, diags);
+            }
+        }
+        for index in items_of::<ParsedIndex>(result, dialect) {
+            let desc = format!("index `{}`", index.name);
+            let columns = &mut index.spec.columns.iter().map(|column| &column.column);
+            let table = &mut index.spec.table;
+            let is_known = resolve(table, columns, split(&index.path).0, &desc, diags);
+            if !is_known && !table.is_empty() {
+                diags.warnings.push(format!(
+                    "{desc}: no table `{table}` in the parsed schema files, so migrations leave \
+                     the index out"
+                ));
+            }
+        }
+        for policy in items_of::<ParsedPolicy>(result, dialect) {
+            let desc = format!("policy `{}`", policy.name);
+            let module = split(&policy.path).0;
+            resolve(&mut policy.table, &mut [].iter(), module, &desc, diags);
+        }
+
+        let mut items = tables;
+        items.extend(paths_of::<ParsedView>(result, dialect));
+        items.extend(paths_of::<ParsedIndex>(result, dialect));
+        items.extend(paths_of::<ParsedPolicy>(result, dialect));
+        items.extend(paths_of::<ParsedEnum>(result, dialect));
+        let Some(schema) = result.schemas.get_mut(&dialect) else {
+            continue;
+        };
+        let desc = format!("schema `{}`", schema.name);
+        let module = split(&schema.path).0;
+        for member in &mut schema.member_types {
+            *member = find_item(imports, dialect, &items, module, member, &desc, diags)
+                .unwrap_or_else(|| split(member).1)
+                .to_owned();
+        }
+        if let Some(first) = &mut result.schema
+            && first.dialect == dialect
         {
-            ty = inner.clone();
+            first.clone_from(schema);
+        }
+    }
+}
+
+/// The items that are left out for another of their name in the database: the
+/// [key](entity_key) of each, and the path of the one that stands for it.
+type Replaced = HashMap<String, String>;
+
+/// Drops the items behind a `#[cfg(...)]` whose name in the database another
+/// item has, and lets that one stand for them: a build has one of the two. The
+/// first is kept, unless only the other is in every build.
+fn drop_gated_duplicates(result: &mut ParseResult, diags: &mut Diags) -> Replaced {
+    let mut replaced = Replaced::new();
+    for dialect in [Dialect::SQLite, Dialect::PostgreSQL, Dialect::MySQL] {
+        let mut dropped_tables = Vec::new();
+        for Duplicate { kept, dropped } in gated_duplicates(result, dialect, diags) {
+            let key = entity_key(dialect, &dropped);
+            result.views.remove(&key);
+            result.enums.remove(&key);
+            if result.tables.remove(&key).is_some() {
+                dropped_tables.push(dropped.clone());
+            } else if result.indexes.contains_key(&key) || result.policies.contains_key(&key) {
+                // Which one is kept depends on the tables.
+                continue;
+            }
+            diags.warnings.push(duplicate_warning(&kept, &dropped));
+            // The one that was kept so far can be dropped as well.
+            for by in replaced.values_mut().filter(|by| **by == dropped) {
+                by.clone_from(&kept);
+            }
+            replaced.insert(key, kept);
+        }
+        for table in dropped_tables {
+            let kept = &replaced[&entity_key(dialect, &table)];
+            replace_table(result, dialect, kept, &table, diags);
+        }
+        for Duplicate { kept, dropped } in gated_duplicates(result, dialect, diags) {
+            let key = entity_key(dialect, &dropped);
+            result.indexes.remove(&key);
+            result.policies.remove(&key);
+            diags.warnings.push(duplicate_warning(&kept, &dropped));
+        }
+    }
+    replaced
+}
+
+fn gated_duplicates(result: &ParseResult, dialect: Dialect, diags: &Diags) -> Vec<Duplicate> {
+    let is_gated = |path: &str| diags.is_gated(dialect, path);
+    crate::snapshot_builder::gated_duplicates(result, dialect, is_gated)
+}
+
+fn duplicate_warning(kept: &str, dropped: &str) -> String {
+    format!(
+        "`{kept}` and `{dropped}` have the same name in the database; keeping `{kept}` (the \
+         parser cannot evaluate the #[cfg] predicates they are behind)"
+    )
+}
+
+/// Lets the table `kept` stand for `dropped`, which is gone, in what refers to
+/// it. An index or a policy behind a `#[cfg(...)]` goes too when `kept` has its
+/// own of that name.
+fn replace_table(
+    result: &mut ParseResult,
+    dialect: Dialect,
+    kept: &str,
+    dropped: &str,
+    diags: &mut Diags,
+) {
+    let table = result.tables.get(&entity_key(dialect, kept));
+    let fields: HashSet<String> = table
+        .into_iter()
+        .flat_map(|table| table.fields.iter().map(|field| field.name.clone()))
+        .collect();
+    let missing = |columns: Vec<&String>| {
+        let mut columns = columns.into_iter();
+        columns.find(|column| !fields.contains(*column)).cloned()
+    };
+    let no_field = |column: &str| {
+        format!(
+            "`{dropped}::{column}`, but migrations have `{kept}` in place of that table, which \
+             has no such field"
+        )
+    };
+
+    for table in items_of::<ParsedTable>(result, dialect) {
+        let desc = format!("table `{}`", table.path);
+        for key in table.foreign_keys_mut() {
+            if key.target != dropped {
+                continue;
+            }
+            kept.clone_into(&mut key.target);
+            if let Some(column) = missing(key.target_columns.iter().collect()) {
+                let uses = no_field(&column);
+                diags.errors.push(format!("{desc} uses {uses}"));
+            }
+        }
+    }
+
+    let mut gone = Vec::new();
+    // Only PostgreSQL tells `ix` from `IX`.
+    let index_key = |name: &str| match dialect {
+        Dialect::PostgreSQL => name.to_owned(),
+        Dialect::SQLite | Dialect::MySQL => name.to_lowercase(),
+    };
+    let indexes = items_of::<ParsedIndex>(result, dialect);
+    let own: HashMap<String, String> = indexes
+        .iter()
+        .filter(|index| index.spec.table == kept)
+        .map(|index| (index_key(&index.spec.name), index.path.clone()))
+        .collect();
+    for index in indexes {
+        if index.spec.table != dropped {
             continue;
         }
-        return Some(last.ident.to_string());
+        let is_gated = diags.is_gated(dialect, &index.path);
+        if let Some(own) = own.get(&index_key(&index.spec.name)).filter(|_| is_gated) {
+            diags.warnings.push(duplicate_warning(own, &index.path));
+            gone.push(entity_key(dialect, &index.path));
+            continue;
+        }
+        kept.clone_into(&mut index.spec.table);
+        let columns = index.spec.columns.iter().map(|column| &column.column);
+        if let Some(column) = missing(columns.collect()) {
+            let uses = no_field(&column);
+            if is_gated {
+                diags.warnings.push(format!(
+                    "migrations leave out index `{}`: it uses {uses}",
+                    index.path
+                ));
+                gone.push(entity_key(dialect, &index.path));
+            } else {
+                diags
+                    .errors
+                    .push(format!("index `{}` uses {uses}", index.path));
+            }
+        }
+    }
+    let policies = items_of::<ParsedPolicy>(result, dialect);
+    let own: HashMap<String, String> = policies
+        .iter()
+        .filter(|policy| policy.table == kept)
+        .map(|policy| (policy.sql_name.clone(), policy.path.clone()))
+        .collect();
+    for policy in policies {
+        if policy.table != dropped {
+            continue;
+        }
+        let own = own.get(&policy.sql_name);
+        if let Some(own) = own.filter(|_| diags.is_gated(dialect, &policy.path)) {
+            diags.warnings.push(duplicate_warning(own, &policy.path));
+            gone.push(entity_key(dialect, &policy.path));
+        } else {
+            kept.clone_into(&mut policy.table);
+        }
+    }
+    for key in gone {
+        result.indexes.remove(&key);
+        result.policies.remove(&key);
     }
 }
 
-/// Strip a UTF-8 BOM and blank out inner doc comments / single-line inner
-/// attributes so concatenated schema files still parse. Replaced spans keep
-/// their byte length, so source slicing by span stays correct.
-fn prepare_source(code: &str) -> String {
-    let code = code.strip_prefix('\u{feff}').unwrap_or(code);
-    let mut out = String::with_capacity(code.len());
-    for line in code.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        let is_inner_doc = trimmed.starts_with("//!");
-        let is_inner_attr = trimmed.starts_with("#![") && trimmed.trim_end().ends_with(']');
-        if is_inner_doc || is_inner_attr {
-            // Preserve byte offsets: replace the content with spaces, keep
-            // the trailing newline.
-            let (content, newline) = match line.strip_suffix("\r\n") {
-                Some(content) => (content, "\r\n"),
-                None => match line.strip_suffix('\n') {
-                    Some(content) => (content, "\n"),
-                    None => (line, ""),
-                },
-            };
-            out.extend(std::iter::repeat_n(' ', content.len()));
-            out.push_str(newline);
-        } else {
-            out.push_str(line);
+/// Gives each column that stores an enum the type and the default that follow
+/// from the enum, once every enum is known: an enum may be declared after the
+/// table that uses it. A type that is no enum has an impl the parser cannot
+/// run, so its column gets a type that takes any value.
+///
+/// A column can name an enum that is `replaced`.
+fn resolve_column_types(
+    result: &mut ParseResult,
+    imports: &Imports,
+    replaced: &Replaced,
+    diags: &mut Diags,
+) {
+    for dialect in [Dialect::SQLite, Dialect::PostgreSQL, Dialect::MySQL] {
+        let mut enums = paths_of::<ParsedEnum>(result, dialect);
+        let of_dialect = entity_key(dialect, "");
+        enums.extend(
+            replaced
+                .iter()
+                .filter(|(_, by)| result.enums.contains_key(&entity_key(dialect, by)))
+                .filter_map(|(key, _)| key.strip_prefix(&of_dialect).map(str::to_owned)),
+        );
+        let parsed_enums = std::mem::take(&mut result.enums);
+        for table in items_of::<ParsedTable>(result, dialect) {
+            let module = split(&table.path).0.to_owned();
+            for field in &mut table.fields {
+                let desc = format!("table `{}`.{}", table.name, field.name);
+                let path = field.type_path().unwrap_or_else(|| field.ty.clone());
+                let spec = &mut field.spec;
+                if spec.sql_type.is_none() || spec.is_enum {
+                    let item = find_item(imports, dialect, &enums, &module, &path, &desc, diags);
+                    let item = item.map(|item| {
+                        let key = entity_key(dialect, item);
+                        let by = replaced.get(&key).map(|by| entity_key(dialect, by));
+                        &parsed_enums[&by.unwrap_or(key)]
+                    });
+                    if item.is_none() {
+                        diags
+                            .warnings
+                            .push(unknown_type(&desc, &path, spec, dialect));
+                    }
+                    if let (Some(parsed), Some(variant)) = (item, &spec.default_variant)
+                        && parsed.index_of(variant).is_none()
+                    {
+                        diags.errors.push(format!(
+                            "{desc}: the default `{variant}` is not a variant of `{}`",
+                            parsed.path
+                        ));
+                    }
+                    store_type(spec, split(&path).1, item, dialect);
+                }
+                spec.default_variant = None;
+            }
+        }
+        result.enums = parsed_enums;
+    }
+}
+
+/// Warns that no parsed enum has the type `path` of a column.
+fn unknown_type(desc: &str, path: &str, spec: &ColumnSpec, dialect: Dialect) -> String {
+    if spec.is_enum {
+        format!(
+            "{desc}: no enum `{path}` in the parsed schema files, so its values and storage are \
+             unknown; add the file that declares it to the schema paths"
+        )
+    } else {
+        format!(
+            "{desc}: unknown Rust type `{path}`; only its column trait knows how it is stored, so \
+             the column is recorded as {}",
+            any_type(dialect)
+        )
+    }
+}
+
+/// Completes the column of a field whose type is the enum `parsed`, or a type
+/// that only has the `name`.
+fn store_type(spec: &mut ColumnSpec, name: &str, parsed: Option<&ParsedEnum>, dialect: Dialect) {
+    let Some(parsed) = parsed else {
+        let is_enum = spec.is_enum;
+        spec.sql_type
+            .get_or_insert_with(|| match (dialect, is_enum) {
+                // The enum has a type of its name unless it is stored as text or
+                // a number.
+                (Dialect::PostgreSQL, true) => name.to_owned(),
+                (Dialect::SQLite, true) => "TEXT".to_owned(),
+                _ => any_type(dialect).to_owned(),
+            });
+        if dialect == Dialect::PostgreSQL && is_enum {
+            spec.type_schema = Some("public".to_owned());
+        }
+        return;
+    };
+
+    let is_integer = matches!(parsed.storage, PgEnumStorage::Integer(_));
+    match dialect {
+        Dialect::SQLite => {
+            let stored = if is_integer { "INTEGER" } else { "TEXT" };
+            spec.sql_type.get_or_insert_with(|| stored.to_owned());
+        }
+        Dialect::PostgreSQL => {
+            let stored = parsed.storage.column_type().unwrap_or(&parsed.name);
+            spec.sql_type = Some(stored.to_owned());
+            if parsed.storage == PgEnumStorage::Native {
+                let schema = parsed.schema.clone();
+                spec.type_schema = Some(schema.unwrap_or_else(|| "public".to_owned()));
+            }
+        }
+        Dialect::MySQL => {
+            let values: Vec<_> = parsed.variants.iter().map(|v| format!("'{v}'")).collect();
+            spec.sql_type = Some(format!("ENUM({})", values.join(", ")));
+            let values = InlineEnum::new(parsed.variants.iter().cloned());
+            spec.mysql_values = Some(InlineType::Enum(values));
         }
     }
-    out
+    let Some(variant) = spec.default_variant.take() else {
+        return;
+    };
+    if !is_integer {
+        spec.default = Some(format!("'{variant}'"));
+    } else if let Some(index) = parsed.index_of(&variant) {
+        spec.default = Some(parsed.discriminants[index].to_string());
+    }
+}
+
+/// The type of a column that may hold any value.
+const fn any_type(dialect: Dialect) -> &'static str {
+    match dialect {
+        Dialect::SQLite => "ANY",
+        Dialect::PostgreSQL | Dialect::MySQL => "TEXT",
+    }
 }
 
 /// MySQL migration snapshots represent one selected database at a time. The
@@ -266,7 +851,7 @@ fn validate_mysql_database_scope(result: &mut ParseResult) {
             .member_types
             .iter()
             .map(String::as_str)
-            .collect::<std::collections::HashSet<_>>()
+            .collect::<HashSet<_>>()
     });
     let mut databases: Vec<&str> = result
         .tables
@@ -275,7 +860,7 @@ fn validate_mysql_database_scope(result: &mut ParseResult) {
         .filter(|table| {
             selected
                 .as_ref()
-                .is_none_or(|members| members.contains(table.name.as_str()))
+                .is_none_or(|members| members.contains(table.path.as_str()))
         })
         .filter_map(|table| table.spec.database.as_deref())
         .collect();
@@ -287,7 +872,7 @@ fn validate_mysql_database_scope(result: &mut ParseResult) {
             .filter(|view| {
                 selected
                     .as_ref()
-                    .is_none_or(|members| members.contains(view.name.as_str()))
+                    .is_none_or(|members| members.contains(view.path.as_str()))
             })
             .filter_map(|view| view.database.as_deref()),
     );
@@ -301,17 +886,23 @@ fn validate_mysql_database_scope(result: &mut ParseResult) {
     }
 }
 
+/// Collects the items of one file.
 struct Walker<'a> {
     source: &'a str,
     result: &'a mut ParseResult,
-    diags: Diags,
-    next_order: usize,
+    diags: &'a mut Diags,
+    imports: &'a mut Imports,
+    next_order: &'a mut usize,
+    /// The path of the module around the current item.
+    module: String,
+    /// Whether that module is behind such a `#[cfg(...)]`.
+    is_gated: bool,
 }
 
 impl Walker<'_> {
     fn next_order(&mut self) -> usize {
-        let order = self.next_order;
-        self.next_order += 1;
+        let order = *self.next_order;
+        *self.next_order += 1;
         order
     }
 
@@ -320,13 +911,57 @@ impl Walker<'_> {
             match item {
                 syn::Item::Struct(item_struct) => self.visit_struct(item_struct),
                 syn::Item::Enum(item_enum) => self.visit_enum(item_enum),
+                syn::Item::Use(item_use) => self.imports.add(&self.module, &item_use.tree),
                 syn::Item::Mod(item_mod) => {
-                    if let Some((_, nested)) = &item_mod.content {
+                    let gate = Gate::of(&item_mod.attrs);
+                    if let Some((_, nested)) = &item_mod.content
+                        && gate != Gate::Closed
+                    {
+                        let inner = join(&self.module, &ident_text(&item_mod.ident));
+                        let is_gated = self.is_gated || gate == Gate::Unknown;
+                        let outer = std::mem::replace(&mut self.module, inner);
+                        let was_gated = std::mem::replace(&mut self.is_gated, is_gated);
                         self.walk_items(nested);
+                        self.module = outer;
+                        self.is_gated = was_gated;
                     }
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Adds an item. Of several definitions with one path, the first is kept.
+    ///
+    /// That is how items behind mutually exclusive `#[cfg(...)]` predicates
+    /// look here, since the parser reads the source before the compiler drops
+    /// some. If they differ, a warning says which one the snapshot has.
+    /// Without a `#[cfg(...)]`, two files declare the item.
+    fn add<T: Item>(&mut self, desc: &str, attrs: &[syn::Attribute], item: T) {
+        let key = entity_key(item.dialect(), item.path());
+        let is_gated = self.is_gated || is_cfg_gated(attrs);
+        let Some(existing) = T::all(self.result).get(&key) else {
+            if is_gated {
+                self.diags.gated.insert(key.clone());
+            }
+            T::all(self.result).insert(key, item);
+            return;
+        };
+        let item = item.with_order(existing.order());
+        if format!("{existing:?}") == format!("{item:?}") {
+            return;
+        }
+        if is_gated || self.diags.gated.contains(&key) {
+            self.diags.warnings.push(format!(
+                "{desc}: duplicate definition differs from the first one; keeping the first (the \
+                 parser cannot evaluate the #[cfg] predicates they are behind)"
+            ));
+        } else {
+            self.diags.errors.push(format!(
+                "{desc}: another item has the path `{}`; rename one, or parse the files under \
+                 different paths",
+                item.path()
+            ));
         }
     }
 
@@ -345,7 +980,7 @@ impl Walker<'_> {
                 let Some(attr) = view
                     .attrs
                     .iter()
-                    .find(|attr| attr_last_segment(attr).as_deref() == Some(name))
+                    .find(|attr| last_segment(attr.path()).is_some_and(|last| last == name))
                     .cloned()
                 else {
                     continue;
@@ -376,168 +1011,134 @@ impl Walker<'_> {
     }
 
     fn visit_table(&mut self, item: &syn::ItemStruct, attr: &syn::Attribute, dialect: Dialect) {
-        let name = item.ident.to_string();
+        let name = ident_text(&item.ident);
         let desc = format!("table `{name}`");
-        let spec = attrs::table_spec(attr, dialect, &item.attrs, &desc, &mut self.diags);
-
-        let syn::Fields::Named(named) = &item.fields else {
-            self.diags
-                .errors
-                .push(format!("{desc}: table structs must have named fields"));
-            return;
-        };
-
-        let mut fields: Vec<ParsedField> = Vec::with_capacity(named.named.len());
-        for field in &named.named {
-            let Some(ident) = &field.ident else { continue };
-            // Fields behind mutually exclusive `#[cfg(...)]` predicates the
-            // parser cannot decide may share a name; the struct has only one.
-            if fields.iter().any(|parsed| *ident == parsed.name) {
-                self.diags.warnings.push(format!(
-                    "{desc}.{ident}: more than one field is named `{ident}` (behind #[cfg] \
-                     predicates the parser cannot evaluate); keeping the first"
-                ));
-                continue;
+        let (source, diags) = (self.source, &mut *self.diags);
+        let table = match dialect {
+            Dialect::SQLite => attrs::table::<sqlite::Column>(attr, item, source, &desc, diags),
+            Dialect::PostgreSQL => {
+                attrs::table::<postgres::Column>(attr, item, source, &desc, diags)
             }
-            let column_spec = match dialect {
-                Dialect::PostgreSQL => {
-                    attrs::postgres_column_spec(field, self.source, &desc, &mut self.diags)
-                }
-                Dialect::SQLite => {
-                    attrs::sqlite_column_spec(field, self.source, &desc, &mut self.diags)
-                }
-                Dialect::MySQL => {
-                    attrs::mysql_column_spec(field, self.source, &desc, &mut self.diags)
-                }
-            };
-            fields.push(ParsedField {
-                name: ident.to_string(),
-                ty: spanned_source(self.source, &field.ty),
-                attrs: field_attr_texts(self.source, &field.attrs),
-                spec: column_spec,
-            });
-        }
-
+            Dialect::MySQL => attrs::table::<mysql::Column>(attr, item, source, &desc, diags),
+        };
+        let Some((spec, fields)) = table else { return };
         let table = ParsedTable {
-            name: name.clone(),
-            attr: spanned_source(self.source, attr),
+            path: join(&self.module, &name),
+            name,
+            attr: source_text(source, attr),
             fields,
             dialect,
             spec,
             order: self.next_order(),
         };
-
-        let key = entity_key(dialect, &name);
-        if let Some(existing) = self.result.tables.get(&key) {
-            self.note_duplicate(
-                &desc,
-                &item.attrs,
-                format!(
-                    "{:?}|{:?}|{:?}",
-                    existing.attr, existing.fields, existing.spec
-                ),
-                format!("{:?}|{:?}|{:?}", table.attr, table.fields, table.spec),
-            );
-            return;
-        }
-
         if self.result.dialect == Dialect::default() {
             self.result.dialect = dialect;
         }
-        self.result.tables.insert(key, table);
+        self.add(&desc, &item.attrs, table);
     }
 
     fn visit_index(&mut self, item: &syn::ItemStruct, attr: &syn::Attribute, dialect: Dialect) {
-        let name = item.ident.to_string();
+        let name = ident_text(&item.ident);
         let desc = format!("index `{name}`");
-        let spec = attrs::index_spec(attr, item, dialect, &desc, &mut self.diags);
-
+        let spec = attrs::index_spec(attr, item, dialect, &desc, self.diags);
         let index = ParsedIndex {
-            name: name.clone(),
-            attr: spanned_source(self.source, attr),
+            path: join(&self.module, &name),
+            name,
+            attr: source_text(self.source, attr),
             columns: spec
-                .column_refs
+                .columns
                 .iter()
-                .map(|(table, column)| format!("{table}::{column}"))
+                .map(|column| format!("{}::{}", spec.table, column.column))
                 .collect(),
             dialect,
             spec,
             order: self.next_order(),
         };
-
-        let key = entity_key(dialect, &name);
-        if let Some(existing) = self.result.indexes.get(&key) {
-            self.note_duplicate(
-                &desc,
-                &item.attrs,
-                format!("{:?}|{:?}", existing.attr, existing.spec),
-                format!("{:?}|{:?}", index.attr, index.spec),
-            );
-            return;
-        }
-        self.result.indexes.insert(key, index);
+        self.add(&desc, &item.attrs, index);
     }
 
     fn visit_view(&mut self, item: &syn::ItemStruct, attr: &syn::Attribute, dialect: Dialect) {
-        let name = item.ident.to_string();
+        let name = ident_text(&item.ident);
         let desc = format!("view `{name}`");
-        let data = attrs::view_spec(attr, dialect, &desc, &mut self.diags);
-
-        if data.definition.is_none() && !data.has_opaque_definition && !data.existing {
-            self.diags.errors.push(format!(
-                "{desc}: views require a DEFINITION attribute unless marked EXISTING"
-            ));
-        }
-
-        let view = ParsedView {
-            name: name.clone(),
-            attr: spanned_source(self.source, attr),
-            dialect,
-            explicit_name: data.name,
-            schema: data.schema,
-            database: data.database,
-            definition: data.definition,
-            has_opaque_definition: data.has_opaque_definition,
-            materialized: data.materialized,
-            existing: data.existing,
-            with_no_data: data.with_no_data,
-            using: data.using,
-            tablespace: data.tablespace,
-            mysql_algorithm: data.mysql_algorithm,
-            mysql_sql_security: data.mysql_sql_security,
-            mysql_check_option: data.mysql_check_option,
-            order: self.next_order(),
+        let view = match dialect {
+            Dialect::SQLite => {
+                let attrs = attrs::view_attributes(attr, &desc, self.diags);
+                self.view::<sqlite::View>(item, attr, dialect, attrs).0
+            }
+            Dialect::PostgreSQL => {
+                let attrs = attrs::view_attributes(attr, &desc, self.diags);
+                let (view, keys) = self.view::<postgres::View>(item, attr, dialect, attrs);
+                if keys.with_options.is_some() {
+                    self.diags.warnings.push(format!(
+                        "{desc}: its `with` options are an expression, which only runs in the \
+                         program; migrations leave them out"
+                    ));
+                }
+                ParsedView {
+                    schema: keys.schema,
+                    materialized: keys.materialized,
+                    with_no_data: keys.with_no_data,
+                    using: keys.using,
+                    tablespace: keys.tablespace,
+                    ..view
+                }
+            }
+            Dialect::MySQL => {
+                let attrs = attrs::view_attributes(attr, &desc, self.diags);
+                let (view, keys) = self.view::<mysql::View>(item, attr, dialect, attrs);
+                ParsedView {
+                    database: keys.database,
+                    mysql_algorithm: keys.algorithm,
+                    mysql_sql_security: keys.sql_security,
+                    mysql_check_option: keys.check_option,
+                    ..view
+                }
+            }
         };
 
-        let key = entity_key(dialect, &name);
-        if let Some(existing) = self.result.views.get(&key) {
-            self.note_duplicate(
-                &desc,
-                &item.attrs,
-                format!("{existing:?}"),
-                format!("{view:?}"),
-            );
-            return;
-        }
-        self.result.views.insert(key, view);
+        self.add(&desc, &item.attrs, view);
+    }
+
+    /// The view without the keys only its dialect has, which come with it.
+    fn view<D>(
+        &mut self,
+        item: &syn::ItemStruct,
+        attr: &syn::Attribute,
+        dialect: Dialect,
+        attrs: ViewAttributes<D>,
+    ) -> (ParsedView, D) {
+        let (definition, has_opaque_definition) = match attrs.select {
+            Some(ViewSelect::SQL(sql)) => (Some(sql), false),
+            Some(ViewSelect::Expr(_) | ViewSelect::Query(_)) => (None, true),
+            None => (None, false),
+        };
+        let view = ParsedView {
+            path: join(&self.module, &ident_text(&item.ident)),
+            name: ident_text(&item.ident),
+            attr: source_text(self.source, attr),
+            dialect,
+            sql_name: attrs.name.unwrap_or_else(|| default_name(&item.ident)),
+            definition,
+            has_opaque_definition,
+            existing: attrs.existing,
+            order: self.next_order(),
+            ..ParsedView::default()
+        };
+        (view, attrs.dialect)
     }
 
     fn visit_policy(&mut self, item: &syn::ItemStruct, attr: &syn::Attribute) {
-        let name = item.ident.to_string();
+        let name = ident_text(&item.ident);
         let desc = format!("policy `{name}`");
-        let data = attrs::policy_spec(attr, &desc, &mut self.diags);
+        let data = attrs::policy_attributes(attr, &desc, self.diags);
 
         // The policy macro requires a tuple struct with exactly one table
         // reference.
         let table = match &item.fields {
             syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
                 let field = fields.unnamed.first().expect("one field");
-                if let syn::Type::Path(p) = &field.ty {
-                    p.path
-                        .segments
-                        .last()
-                        .map(|s| s.ident.to_string())
-                        .unwrap_or_default()
+                if let syn::Type::Path(path) = &field.ty {
+                    path_text(&path.path)
                 } else {
                     self.diags.errors.push(format!(
                         "{desc}: PostgresPolicy must reference a table type, e.g. \
@@ -555,11 +1156,12 @@ impl Walker<'_> {
         };
 
         let policy = ParsedPolicy {
-            name: name.clone(),
-            attr: spanned_source(self.source, attr),
+            path: join(&self.module, &name),
+            name,
+            attr: source_text(self.source, attr),
             dialect: Dialect::PostgreSQL,
             table,
-            explicit_name: data.name,
+            sql_name: data.name.unwrap_or_else(|| default_name(&item.ident)),
             as_clause: data.as_clause,
             for_clause: data.for_clause,
             to: data.to,
@@ -568,21 +1170,11 @@ impl Walker<'_> {
             order: self.next_order(),
         };
 
-        let key = entity_key(Dialect::PostgreSQL, &name);
-        if let Some(existing) = self.result.policies.get(&key) {
-            self.note_duplicate(
-                &desc,
-                &item.attrs,
-                format!("{existing:?}"),
-                format!("{policy:?}"),
-            );
-            return;
-        }
-        self.result.policies.insert(key, policy);
+        self.add(&desc, &item.attrs, policy);
     }
 
     fn visit_schema(&mut self, item: &syn::ItemStruct, dialect: Dialect) {
-        let name = item.ident.to_string();
+        let name = ident_text(&item.ident);
         let syn::Fields::Named(named) = &item.fields else {
             self.diags.errors.push(format!(
                 "schema `{name}`: schema structs must have named fields"
@@ -594,15 +1186,14 @@ impl Walker<'_> {
         let mut member_types = Vec::new();
         for field in &named.named {
             let Some(ident) = &field.ident else { continue };
-            members.insert(ident.to_string(), spanned_source(self.source, &field.ty));
-            if let syn::Type::Path(p) = &field.ty
-                && let Some(last) = p.path.segments.last()
-            {
-                member_types.push(last.ident.to_string());
+            members.insert(ident.to_string(), source_text(self.source, &field.ty));
+            if let syn::Type::Path(path) = &field.ty {
+                member_types.push(path_text(&path.path));
             }
         }
 
         let schema = ParsedSchema {
+            path: join(&self.module, &name),
             name,
             members,
             dialect,
@@ -628,7 +1219,7 @@ impl Walker<'_> {
                 continue;
             }
             let item = &enum_view(item, &cx);
-            let name = item.ident.to_string();
+            let name = ident_text(&item.ident);
             if dialect == Dialect::MySQL {
                 if item.variants.is_empty() {
                     self.diags.errors.push(format!(
@@ -651,8 +1242,7 @@ impl Walker<'_> {
                             "enum `{name}`: MySQLEnum variants cannot have explicit discriminants"
                         ));
                     }
-                    let label = variant.ident.to_string();
-                    let label = label.trim_start_matches("r#");
+                    let label = variant_label(&variant.ident);
                     if label.contains(['\'', '\\']) {
                         self.diags.errors.push(format!(
                             "enum `{name}`: MySQLEnum label `{label}` contains a quote or backslash"
@@ -683,63 +1273,25 @@ impl Walker<'_> {
             };
             let parsed = ParsedEnum {
                 discriminants: enum_discriminants(item),
+                path: join(&self.module, &name),
                 name: name.clone(),
                 variants: item
                     .variants
                     .iter()
-                    .map(|variant| {
-                        let variant = variant.ident.to_string();
-                        if dialect == Dialect::MySQL {
-                            variant.trim_start_matches("r#").to_string()
-                        } else {
-                            variant
-                        }
-                    })
+                    .map(|variant| variant_label(&variant.ident))
                     .collect(),
                 dialect,
                 schema,
                 storage,
                 order: self.next_order(),
             };
-            let key = entity_key(dialect, &name);
-            if let Some(existing) = self.result.enums.get(&key) {
-                self.note_duplicate(
-                    &format!("enum `{name}`"),
-                    &item.attrs,
-                    format!("{existing:?}"),
-                    format!("{parsed:?}"),
-                );
-                continue;
-            }
-            self.result.enums.insert(key, parsed);
+            self.add(&format!("enum `{name}`"), &item.attrs, parsed);
         }
     }
+}
 
-    /// Duplicate definitions keep the first occurrence. This is how
-    /// mutually-exclusive `#[cfg(...)]`-gated variants surface to the parser
-    /// (it sees pre-cfg source; the macros see post-cfg source, so perfect
-    /// fidelity is impossible). If the duplicates differ, warn so the user
-    /// knows which variant the snapshot is based on.
-    fn note_duplicate(
-        &mut self,
-        desc: &str,
-        attrs_of_new: &[syn::Attribute],
-        existing_fingerprint: String,
-        new_fingerprint: String,
-    ) {
-        if existing_fingerprint == new_fingerprint {
-            return;
-        }
-        let cfg_note = if attrs::has_cfg(attrs_of_new) {
-            " (the duplicate is #[cfg]-gated; the parser cannot evaluate cfg predicates and \
-             keeps the first definition)"
-        } else {
-            ""
-        };
-        self.diags.warnings.push(format!(
-            "{desc}: duplicate definition differs from the first one; keeping the first{cfg_note}"
-        ));
-    }
+fn last_segment(path: &syn::Path) -> Option<&syn::Ident> {
+    path.segments.last().map(|segment| &segment.ident)
 }
 
 /// `#[postgres_enum(schema = "...", text)]` helper-attribute values on an
@@ -967,21 +1519,6 @@ fn enum_view(item: &syn::ItemEnum, cx: &CfgContext) -> syn::ItemEnum {
     view
 }
 
-/// Textual attribute list for the compat surface: every attribute except doc
-/// comments and `cfg`/`cfg_attr` (whose text would otherwise pollute the
-/// substring-based `has_attr`).
-fn field_attr_texts(source: &str, attrs: &[syn::Attribute]) -> Vec<String> {
-    attrs
-        .iter()
-        .filter(|attr| {
-            !attr.path().is_ident("doc")
-                && !attr.path().is_ident("cfg")
-                && !attr.path().is_ident("cfg_attr")
-        })
-        .map(|attr| spanned_source(source, attr))
-        .collect()
-}
-
 // =============================================================================
 // Tests
 // =============================================================================
@@ -989,6 +1526,9 @@ fn field_attr_texts(source: &str, attrs: &[syn::Attribute]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use drizzle_types::mysql::ddl::{
+        IndexAlgorithm, IndexLock, IndexMethod, ViewAlgorithm, ViewCheckOption, ViewSqlSecurity,
+    };
 
     #[test]
     fn test_parse_simple_table() {
@@ -1099,9 +1639,9 @@ struct IdxUsersEmail(Users::email);
         assert!(result.errors.is_empty(), "{:?}", result.errors);
         let idx = result.index("IdxUsersEmail", Dialect::MySQL).unwrap();
         assert!(idx.is_unique());
-        assert_eq!(idx.mysql_using().as_deref(), Some("hash"));
-        assert_eq!(idx.mysql_algorithm().as_deref(), Some("inplace"));
-        assert_eq!(idx.mysql_lock().as_deref(), Some("none"));
+        assert_eq!(idx.spec.mysql_using, Some(IndexMethod::Hash));
+        assert_eq!(idx.spec.mysql_algorithm, Some(IndexAlgorithm::Inplace));
+        assert_eq!(idx.spec.mysql_lock, Some(IndexLock::None));
     }
 
     #[test]
@@ -1148,34 +1688,41 @@ struct Users {
         let id = users.field("id").unwrap();
         assert!(id.spec.primary);
         assert!(id.spec.autoincrement);
-        assert_eq!(id.spec.mysql_type.as_deref(), Some("BIGINT"));
+        assert_eq!(id.spec.sql_type.as_deref(), Some("BIGINT"));
 
         let status = users.field("status").unwrap();
-        assert_eq!(status.spec.mysql_type.as_deref(), Some("ENUM"));
-        assert!(status.spec.mysql_inline_enum);
+        assert_eq!(
+            status.spec.sql_type.as_deref(),
+            Some("ENUM('Draft', 'Published')")
+        );
+        assert!(status.spec.is_enum);
+        assert_eq!(
+            status.spec.mysql_values,
+            Some(InlineType::Enum(InlineEnum::new(["Draft", "Published"])))
+        );
         assert_eq!(status.spec.charset.as_deref(), Some("utf8mb4"));
         assert_eq!(status.spec.collate.as_deref(), Some("utf8mb4_bin"));
         assert_eq!(status.spec.comment.as_deref(), Some("lifecycle"));
 
         let roles = users.field("roles").unwrap();
         assert_eq!(
-            roles.spec.mysql_type.as_deref(),
+            roles.spec.sql_type.as_deref(),
             Some("SET('admin', 'editor')")
         );
         assert_eq!(
-            roles.spec.mysql_set_values,
-            Some(vec!["admin".to_string(), "editor".to_string()])
+            roles.spec.mysql_values,
+            Some(InlineType::Set(InlineEnum::new(["admin", "editor"])))
         );
 
         let updated_at = users.field("updated_at").unwrap();
-        assert_eq!(updated_at.spec.mysql_type.as_deref(), Some("DATETIME(6)"));
+        assert_eq!(updated_at.spec.sql_type.as_deref(), Some("DATETIME(6)"));
         assert_eq!(
             updated_at.spec.mysql_on_update.as_deref(),
             Some("CURRENT_TIMESTAMP(6)")
         );
         assert_eq!(
             users.field("derived_id").unwrap().spec.generated,
-            Some(ParsedGenerated {
+            Some(GeneratedColumn {
                 expression: "id + 1".to_string(),
                 stored: true,
             })
@@ -1267,10 +1814,11 @@ struct Posts {
         let user_id = posts.field("user_id").unwrap();
 
         assert_eq!(user_id.references(), Some("Users::id".to_string()));
-        // Compat accessor returns the raw spelling; the normalized action
-        // lives in the structured spec.
         assert_eq!(user_id.on_delete(), Some("Cascade".to_string()));
-        assert_eq!(user_id.spec.on_delete.as_deref(), Some("CASCADE"));
+        assert_eq!(
+            user_id.spec.references.as_ref().unwrap().on_delete,
+            Some("CASCADE")
+        );
     }
 
     #[test]
@@ -1308,15 +1856,9 @@ struct Config {
         let count = config.field("count").unwrap();
         assert_eq!(count.default_value(), Some("42".to_string()));
 
-        // The parser-level accessor deliberately returns the raw Rust
-        // literal (quotes included); SQL quoting is the snapshot builder's
-        // job. The structured spec carries the unquoted value.
         let message = config.field("message").unwrap();
         assert_eq!(message.default_value(), Some("\"hello\"".to_string()));
-        assert_eq!(
-            message.spec.default,
-            Some(ParsedDefault::Str("hello".to_string()))
-        );
+        assert_eq!(message.spec.default, Some("'hello'".to_string()));
     }
 
     #[test]
@@ -1381,7 +1923,7 @@ struct Users {
 "#;
         let result = SchemaParser::parse(code);
         let users = result.table("Users", Dialect::SQLite).unwrap();
-        assert_eq!(users.spec.explicit_name.as_deref(), Some("users"));
+        assert_eq!(users.spec.name, "users");
     }
 
     #[test]
@@ -1392,12 +1934,105 @@ struct Users {
     }
 
     #[test]
-    fn test_bom_and_inner_docs() {
-        let code = "\u{feff}//! module docs\n#[SQLiteTable]\nstruct Users { id: i64 }\n//! inner doc from a concatenated file\n#[SQLiteTable]\nstruct Posts { id: i64 }\n";
+    fn each_file_is_its_own_module() {
+        let users = "\u{feff}//! Users.\nuse drizzle::sqlite::prelude::*;\n#[SQLiteTable]\npub struct Users { #[column(primary)] id: i64 }\n";
+        let posts = "//! Posts.\nuse super::users::Users;\n#[SQLiteTable]\npub struct Posts { #[column(primary)] id: i64, #[column(references = Users::id)] author: i64 }\n";
+        let result = SchemaParser::parse_files([
+            ("app/src/schema/users.rs", users),
+            ("app/src/schema/posts.rs", posts),
+        ]);
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(
+            result.table("Users", Dialect::SQLite).unwrap().path,
+            "schema::users::Users"
+        );
+        assert_eq!(
+            result.table("Posts", Dialect::SQLite).unwrap().path,
+            "schema::posts::Posts"
+        );
+    }
+
+    #[test]
+    fn a_syntax_error_names_its_file() {
+        let result = SchemaParser::parse_files([("src/good.rs", ""), ("src/bad.rs", "struct {")]);
+        let errors = result.errors.join("\n");
+        assert!(errors.contains("src/bad.rs"), "{errors}");
+    }
+
+    #[test]
+    fn a_string_that_looks_like_a_doc_comment_is_kept() {
+        let code = "#[SQLiteTable(check(expr = r#\"x > 0\n//! kept\n\"#))]\nstruct T { #[column(primary)] x: i64 }";
         let result = SchemaParser::parse(code);
         assert!(result.errors.is_empty(), "{:?}", result.errors);
-        assert!(result.table("Users", Dialect::SQLite).is_some());
-        assert!(result.table("Posts", Dialect::SQLite).is_some());
+        let table = result.table("T", Dialect::SQLite).unwrap();
+        assert!(format!("{table:?}").contains("//! kept"), "{table:?}");
+    }
+
+    #[test]
+    fn same_named_structs_are_told_apart_by_their_module() {
+        let code = r#"
+mod shop {
+    #[PostgresTable(name = "shop_users")]
+    pub struct Users { #[column(primary)] pub id: i32 }
+    #[PostgresTable]
+    pub struct Orders { #[column(primary)] id: i32, #[column(references = Users::id)] buyer: i32 }
+}
+mod staff {
+    #[PostgresTable(name = "staff_users")]
+    pub struct Users { #[column(primary)] pub id: i32 }
+}
+mod audit {
+    use crate::staff;
+    #[PostgresTable]
+    pub struct Entries { #[column(primary)] id: i32, #[column(references = staff::Users::id)] author: i32 }
+}
+"#;
+        let result = SchemaParser::parse(code);
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let snapshot =
+            crate::schema::Snapshot::from_parse_result(&result, Dialect::PostgreSQL, None);
+        let crate::schema::Snapshot::Postgres(snapshot) = snapshot else {
+            panic!("a PostgreSQL snapshot")
+        };
+        let mut targets: Vec<_> = snapshot
+            .ddl
+            .iter()
+            .filter_map(|entity| match entity {
+                crate::postgres::ddl::PostgresEntity::ForeignKey(key) => {
+                    Some((key.table.as_ref(), key.table_to.as_ref()))
+                }
+                _ => None,
+            })
+            .collect();
+        targets.sort_unstable();
+        assert_eq!(
+            targets,
+            [("entries", "staff_users"), ("orders", "shop_users")]
+        );
+    }
+
+    #[test]
+    fn an_ambiguous_name_is_an_error() {
+        let code = r#"
+mod a { #[SQLiteTable(name = "a_users")] pub struct Users { #[column(primary)] pub id: i64 } }
+mod b { #[SQLiteTable(name = "b_users")] pub struct Users { #[column(primary)] pub id: i64 } }
+#[SQLiteTable]
+struct Posts { #[column(primary)] id: i64, #[column(references = Users::id)] author: i64 }
+"#;
+        let errors = SchemaParser::parse(code).errors.join("\n");
+        assert!(errors.contains("Users"), "{errors}");
+    }
+
+    #[test]
+    fn two_items_cannot_have_one_database_name() {
+        let code = r#"
+#[SQLiteTable(name = "users")]
+struct Users { #[column(primary)] id: i64 }
+#[SQLiteTable(name = "users")]
+struct Accounts { #[column(primary)] id: i64 }
+"#;
+        let errors = SchemaParser::parse(code).errors.join("\n");
+        assert!(errors.contains("users"), "{errors}");
     }
 
     #[test]
@@ -1567,7 +2202,7 @@ struct Ones {
     DATABASE = "app",
     NAME = "active_accounts",
     DEFINITION = "SELECT id FROM accounts WHERE active = 1",
-    ALGORITHM = "TEMP_TABLE",
+    ALGORITHM = "TEMPTABLE",
     SECURITY = "INVOKER",
     WITH_CHECK_OPTION = "LOCAL"
 )]
@@ -1586,56 +2221,37 @@ struct ActiveAccounts {
         assert!(ones.materialized);
         assert_eq!(ones.schema.as_deref(), Some("app"));
         let accounts = result.view("ActiveAccounts", Dialect::MySQL).unwrap();
-        assert_eq!(accounts.explicit_name.as_deref(), Some("active_accounts"));
+        assert_eq!(accounts.sql_name, "active_accounts");
         assert_eq!(accounts.database.as_deref(), Some("app"));
-        assert_eq!(accounts.mysql_algorithm.as_deref(), Some("temptable"));
-        assert_eq!(accounts.mysql_sql_security.as_deref(), Some("invoker"));
-        assert_eq!(accounts.mysql_check_option.as_deref(), Some("local"));
+        assert_eq!(accounts.mysql_algorithm, Some(ViewAlgorithm::Temptable));
+        assert_eq!(accounts.mysql_sql_security, Some(ViewSqlSecurity::Invoker));
+        assert_eq!(accounts.mysql_check_option, Some(ViewCheckOption::Local));
     }
 
     #[test]
-    fn mysql_view_rejects_conflicting_definition_sources() {
-        let result = SchemaParser::parse(
-            r#"
-#[MySQLView(EXISTING, DEFINITION = "SELECT 1", query(Accounts::id))]
-struct InvalidView { id: u64 }
-"#,
-        );
-        assert!(
-            result
-                .errors
-                .iter()
-                .any(|error| error.contains("mutually exclusive"))
-        );
-        assert!(
-            result
-                .errors
-                .iter()
-                .any(|error| error.contains("EXISTING cannot be combined"))
-        );
-    }
-
-    #[test]
-    fn mysql_view_rejects_non_rc_source_options() {
-        let result = SchemaParser::parse(
-            r#"
-#[MySQLView(
-    DEFINITION = "SELECT 1",
-    DEFINER = "root@localhost",
-    CHARSET = "utf8mb4",
-    COLLATE = "utf8mb4_bin"
-)]
-struct InvalidView { one: i32 }
-"#,
-        );
-        assert_eq!(
-            result
-                .errors
-                .iter()
-                .filter(|error| error.contains("unrecognized view attribute"))
-                .count(),
-            3
-        );
+    fn view_errors() {
+        for (attribute, expected) in [
+            (
+                r#"EXISTING, DEFINITION = "SELECT 1""#,
+                "an `existing` view takes no `definition`",
+            ),
+            (
+                r#"DEFINITION = "SELECT 1", query(Accounts::id)"#,
+                "a view has one `definition` or `query(...)`",
+            ),
+            ("NAME = \"accounts\"", "a view needs a `definition"),
+            // MySQL has these, but nothing renders them.
+            (
+                r#"EXISTING, DEFINER = "root@localhost""#,
+                "unknown MySQL view attribute `DEFINER`",
+            ),
+        ] {
+            let result = SchemaParser::parse(&format!(
+                "#[MySQLView({attribute})]\nstruct Accounts {{ id: u64 }}"
+            ));
+            let errors = result.errors.join("; ");
+            assert!(errors.contains(expected), "{attribute}: {errors}");
+        }
     }
 
     #[test]
@@ -1647,9 +2263,9 @@ struct UsersPolicy(Users);
         let result = SchemaParser::parse(code);
         let policy = result.policy("UsersPolicy", Dialect::PostgreSQL).unwrap();
         assert_eq!(policy.table, "Users");
-        assert_eq!(policy.explicit_name.as_deref(), Some("user_isolation"));
-        assert_eq!(policy.as_clause.as_deref(), Some("PERMISSIVE"));
-        assert_eq!(policy.for_clause.as_deref(), Some("SELECT"));
+        assert_eq!(policy.sql_name, "user_isolation");
+        assert_eq!(policy.as_clause, Some("PERMISSIVE"));
+        assert_eq!(policy.for_clause, Some("SELECT"));
         assert_eq!(policy.to, vec!["authenticated"]);
     }
 

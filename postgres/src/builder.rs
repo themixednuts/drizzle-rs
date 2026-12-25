@@ -66,6 +66,7 @@ pub use drizzle_core::traits::SQLViewInfo;
 /// # Examples
 ///
 /// ```rust
+#[doc = include_str!("doctest_crate.txt")]
 #[doc = include_str!("doctest_setup.txt")]
 /// use drizzle::core::expr::eq;
 ///
@@ -138,6 +139,7 @@ impl<'a> QueryBuilder<'a> {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("doctest_crate.txt")]
     #[doc = include_str!("doctest_setup.txt")]
     /// let db = QueryBuilder::new::<Schema>();
     /// let query = db.select(()).from(user);
@@ -163,6 +165,7 @@ impl<'a, Schema, State: StartState> QueryBuilder<'a, Schema, State> {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("doctest_crate.txt")]
     #[doc = include_str!("doctest_setup.txt")]
     /// let query = db
     ///     .select_distinct_on(user.email, (user.id, user.email))
@@ -204,6 +207,7 @@ drizzle_core::builder_methods! {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("doctest_crate.txt")]
     #[doc = include_str!("doctest_setup.txt")]
     /// use drizzle::core::expr::eq;
     ///
@@ -222,6 +226,7 @@ drizzle_core::builder_methods! {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("doctest_crate.txt")]
     #[doc = include_str!("doctest_setup.txt")]
     /// let query = db.insert(user).values([InsertUser::new("Alice")]);
     /// assert_eq!(query.to_sql().sql(), r#"INSERT INTO "users" ("name") VALUES ($1)"#);
@@ -232,6 +237,7 @@ drizzle_core::builder_methods! {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("doctest_crate.txt")]
     #[doc = include_str!("doctest_setup.txt")]
     /// let query = db.select(user.id).from(user).comment("list-users");
     /// assert_eq!(query.to_sql().sql(), r#"/*list-users*/ SELECT "users"."id" FROM "users""#);
@@ -242,6 +248,7 @@ drizzle_core::builder_methods! {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("doctest_crate.txt")]
     #[doc = include_str!("doctest_setup.txt")]
     /// use drizzle::core::expr::eq;
     ///

@@ -9,9 +9,9 @@ note: expected this to be `drizzle::sqlite::types::Integer`
    |
  3 | #[derive(SQLiteEnum, Clone, Debug, Default, PartialEq)]
    |          ^^^^^^^^^^
-note: required by a bound in `assert_column_storage`
+note: required by a bound in `stores`
   --> tests/ui/sqlite_enum_storage/fail/text_enum_forced_integer.rs:10:1
    |
 10 | #[SQLiteTable]
-   | ^^^^^^^^^^^^^^ required by this bound in `assert_column_storage`
+   | ^^^^^^^^^^^^^^ required by this bound in `stores`
    = note: this error originates in the derive macro `SQLiteEnum` which comes from the expansion of the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)

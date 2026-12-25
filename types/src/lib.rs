@@ -55,7 +55,10 @@ mod migration;
 #[cfg(any(feature = "std", feature = "alloc"))]
 pub mod mysql;
 #[cfg(any(feature = "std", feature = "alloc"))]
-mod names;
+pub mod names;
+#[cfg(any(feature = "std", feature = "alloc"))]
+#[doc(hidden)]
+pub mod parens;
 #[cfg(any(feature = "std", feature = "alloc"))]
 pub mod postgres;
 #[cfg(any(feature = "std", feature = "alloc"))]
@@ -77,9 +80,9 @@ pub use sql::*;
 pub mod prelude {
     pub use crate::Dialect;
     #[cfg(any(feature = "std", feature = "alloc"))]
-    pub use crate::mysql::{MySQLType, MySQLTypeCategory, TypeCategory as MySQLRustTypeCategory};
+    pub use crate::mysql::{MySQLType, MySQLTypeCategory};
     #[cfg(any(feature = "std", feature = "alloc"))]
-    pub use crate::postgres::{PgTypeCategory, PostgreSQLType, TypeCategory as PgRustTypeCategory};
+    pub use crate::postgres::{PgTypeCategory, PostgreSQLType};
     #[cfg(any(feature = "std", feature = "alloc"))]
-    pub use crate::sqlite::{SQLTypeCategory, SQLiteType, TypeCategory as SqliteRustTypeCategory};
+    pub use crate::sqlite::{SQLTypeCategory, SQLiteType};
 }

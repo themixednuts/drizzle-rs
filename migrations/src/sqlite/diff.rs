@@ -303,6 +303,17 @@ pub fn compute_migration_with_inference(
     // - detect exact table renames (same schema, identical entities)
     // - detect exact column renames (same table, identical column properties)
     let mut prev_normalized = prev.clone();
+    // Older snapshots have the space around a check that the attribute has.
+    for check in prev_normalized.checks.list_mut() {
+        let same_check = cur.checks.list().iter().find(|wanted| {
+            wanted.table == check.table
+                && wanted.name == check.name
+                && wanted.value.trim() == check.value.trim()
+        });
+        if let Some(wanted) = same_check {
+            check.value = wanted.value.clone();
+        }
+    }
     let mut rename_statements: Vec<JsonStatement> = Vec::new();
     let mut table_renames: Vec<TableRename> = Vec::new();
     let mut column_renames: Vec<ColumnRename> = Vec::new();
@@ -1057,7 +1068,9 @@ pub fn prepare_migration_renames(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sqlite::ddl::{Column, ForeignKey, Index, IndexColumn, SqliteEntity, Table};
+    use crate::sqlite::ddl::{
+        CheckConstraint, Column, ForeignKey, Index, IndexColumn, SqliteEntity, Table,
+    };
     use std::borrow::Cow;
 
     fn ddl(entities: Vec<SqliteEntity>) -> SQLiteDDL {
@@ -1286,6 +1299,20 @@ mod tests {
         ddl.columns
             .push(Column::new(table.to_string(), "id", "integer").not_null());
         ddl
+    }
+
+    #[test]
+    fn space_around_a_check_is_no_change() {
+        let mut prev = sqlite_table_with_id("users");
+        let mut check = CheckConstraint::new("users", "users_check", " id > 0 ");
+        prev.checks.push(check.clone());
+        check.value = "id > 0".into();
+        let mut cur = sqlite_table_with_id("users");
+        cur.checks.push(check);
+        assert!(compute_migration(&prev, &cur).statements.is_empty());
+
+        cur.checks.list_mut()[0].value = "id > 1".into();
+        assert!(!compute_migration(&prev, &cur).statements.is_empty());
     }
 
     #[test]

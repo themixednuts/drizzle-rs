@@ -1,4 +1,4 @@
-error[E0599]: no method named `with_doubled` found for struct `UpdateOrders<'a, S>` in the current scope
+error[E0599]: no method named `with_doubled` found for struct `UpdateOrders<'a, __State>` in the current scope
   --> tests/ui/sqlite_macro_errors/fail/generated_update_setter.rs:14:51
    |
  3 | #[SQLiteTable]

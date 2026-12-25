@@ -1,57 +1,33 @@
-//! Schema snapshot builder from parsed schema files.
+//! Builds the snapshot that migrations are diffed with from parsed schema
+//! files.
 //!
-//! This module converts [`ParseResult`] from the schema parser into
-//! [`Snapshot`] values used for migration diffing.
-//!
-//! It is shared by runtime/build-time migration generation flows that do not
-//! rely on the CLI.
-//!
-//! # Producer parity
-//!
-//! The entities built here mirror what the derive macros' runtime
-//! `Schema::to_snapshot()` produces for the same source (see
-//! `procmacros/src/{sqlite,postgres}/schema.rs` and `table/traits.rs`): the
-//! same SQL type spellings, the same default rendering, and the same
-//! constraint-name derivations (`{table}_pk` / `fk_..._fk` for `SQLite`,
-//! `{table}_pkey` / `{table}_{col}_fkey` / `{table}_{col}_key` for
-//! `PostgreSQL`). Foreign-key targets resolve through the referenced table's
-//! metadata (explicit `name = "..."` renames included), primary keys are ONE
-//! entity per table, `PostgreSQL` identity sequence options / index
-//! `method`-`where`-`concurrently` / `NULLS NOT DISTINCT` are preserved, and
-//! enum types carry their declared `#[postgres_enum(schema = "...")]` schema
-//! — all matching the runtime producer. Remaining deliberate divergence:
-//!
-//! * Custom (non-enum) column types are recorded as `TEXT` with a warning;
-//!   the runtime reads `DrizzlePostgresColumn`, but the parser cannot
-//!   evaluate user trait impls.
+//! The snapshot has the entities that `Schema::to_snapshot()` has when the
+//! program runs: the same SQL types, defaults and constraint names. What only
+//! the running program knows, such as the type behind a `Drizzle*Column` impl,
+//! comes with a warning from the [parser](crate::parser).
+
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+
+use drizzle_types::parens::parenthesize;
+use drizzle_types::{Casing, Dialect};
+use heck::ToSnakeCase;
 
 use crate::mysql::MySQLSnapshot;
 use crate::parser::{
-    ColumnSpec, ParseResult, ParsedDefault, ParsedEnum, ParsedField, ParsedIndex, ParsedTable,
-    PgEnumStorage,
+    ForeignKeySpec, ParseResult, ParsedEnum, ParsedField, ParsedIndex, ParsedPolicy, ParsedTable,
+    ParsedView, PgEnumStorage, UniqueSpec, split,
 };
 use crate::postgres::PostgresSnapshot;
 use crate::schema::Snapshot;
 use crate::sqlite::SQLiteSnapshot;
-use drizzle_types::{Casing, Dialect};
-use heck::ToSnakeCase;
-use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
 
 impl Snapshot {
-    /// Build a snapshot from a parsed schema file, for migration diffing.
+    /// Builds the snapshot of the items that `dialect` has in the parsed
+    /// files, which may declare several dialects' schemas.
     ///
-    /// Uses the provided `dialect` from config rather than the parser-detected
-    /// dialect, allowing users to have multi-dialect schema files and select
-    /// which to use via config.
-    ///
-    /// `casing` is accepted for API compatibility but is ignored for name
-    /// derivation: the table macros unconditionally snake-case inferred names
-    /// (`procmacros/src/common/table_pipeline.rs`), so honoring a camelCase
-    /// casing here would produce names the runtime never uses. The casing
-    /// config still affects introspection codegen (field naming), which is a
-    /// separate flow.
-    ///
+    /// `casing` changes nothing: the macros always name tables and columns in
+    /// snake case.
     #[must_use]
     pub fn from_parse_result(
         result: &ParseResult,
@@ -59,1361 +35,884 @@ impl Snapshot {
         casing: Option<Casing>,
     ) -> Self {
         let _ = casing;
+        let schema = Schema::new(result, dialect);
         match dialect {
-            Dialect::SQLite => Self::Sqlite(build_sqlite_snapshot(result)),
-            Dialect::PostgreSQL => Self::Postgres(build_postgres_snapshot(result)),
-            Dialect::MySQL => Self::MySQL(build_mysql_snapshot(result)),
+            Dialect::SQLite => Self::Sqlite(sqlite_snapshot(&schema)),
+            Dialect::PostgreSQL => Self::Postgres(postgres_snapshot(&schema)),
+            Dialect::MySQL => Self::MySQL(mysql_snapshot(&schema)),
         }
     }
 }
 
-// =============================================================================
-// Shared name resolution
-// =============================================================================
-
-fn resolve_table_name(table: &ParsedTable) -> String {
-    table
-        .spec
-        .explicit_name
-        .clone()
-        .unwrap_or_else(|| table.name.to_snake_case())
-}
-
-fn resolve_field_name(field: &ParsedField) -> String {
-    field
-        .spec
-        .explicit_name
-        .clone()
-        .unwrap_or_else(|| unraw(&field.name).to_snake_case())
-}
-
-/// An identifier without its `r#` prefix, as the table macros name columns
-/// (`r#type` is the column `type`).
-fn unraw(ident: &str) -> &str {
-    ident.strip_prefix("r#").unwrap_or(ident)
-}
-
-/// Name maps built once per snapshot: struct ident -> resolved table name and
-/// (struct ident, field ident) -> resolved column name.
-struct NameMaps {
-    tables: HashMap<String, String>,
-    fields: HashMap<(String, String), String>,
-}
-
-impl NameMaps {
-    fn build(tables: &[&ParsedTable]) -> Self {
-        let mut table_map = HashMap::new();
-        let mut field_map = HashMap::new();
-        for table in tables {
-            table_map.insert(table.name.clone(), resolve_table_name(table));
-            for field in &table.fields {
-                field_map.insert(
-                    (table.name.clone(), field.name.clone()),
-                    resolve_field_name(field),
-                );
-            }
-        }
-        Self {
-            tables: table_map,
-            fields: field_map,
-        }
-    }
-
-    fn table(&self, struct_name: &str) -> String {
-        self.tables
-            .get(struct_name)
-            .cloned()
-            .unwrap_or_else(|| struct_name.to_snake_case())
-    }
-
-    fn field(&self, struct_name: &str, field_name: &str) -> String {
-        self.fields
-            .get(&(struct_name.to_string(), field_name.to_string()))
-            .cloned()
-            .unwrap_or_else(|| unraw(field_name).to_snake_case())
-    }
-}
-
-/// Member-type filter when a schema struct of the matching dialect exists.
+/// The items of one dialect, in the order of the source.
 ///
-/// Mirrors runtime semantics: only schema members end up in
-/// `Schema::to_snapshot()`. Applied to tables (and transitively to the
-/// indexes/policies that target them). SQLite/PostgreSQL views and enums pass
-/// through because their introspection codegen omits them from generated
-/// schema structs. MySQL views are schema items and are filtered separately.
-fn schema_members(result: &ParseResult, dialect: Dialect) -> Option<HashSet<&str>> {
-    result
-        .schemas
-        .get(&dialect)
-        .map(|schema| schema.member_types.iter().map(String::as_str).collect())
-}
-
-fn tables_for(result: &ParseResult, dialect: Dialect) -> Vec<&ParsedTable> {
-    let members = schema_members(result, dialect);
-    let mut tables: Vec<&ParsedTable> = result
-        .tables
-        .values()
-        .filter(|t| t.dialect == dialect)
-        .filter(|t| {
-            members
-                .as_ref()
-                .is_none_or(|members| members.contains(t.name.as_str()))
-        })
-        .collect();
-    tables.sort_by_key(|t| t.order);
-    tables
-}
-
-fn indexes_for<'a>(
+/// A schema struct selects its tables and their indexes. It selects MySQL
+/// views too; the other dialects' generated schemas do not list views and
+/// enums, so all of those are kept.
+struct Schema<'a> {
     result: &'a ParseResult,
     dialect: Dialect,
-    kept_tables: &HashSet<&str>,
-) -> Vec<&'a ParsedIndex> {
-    let mut indexes: Vec<&ParsedIndex> = result
-        .indexes
-        .values()
-        .filter(|i| i.dialect == dialect)
-        .filter(|i| {
-            i.table_name()
-                .is_none_or(|table| kept_tables.contains(table))
-        })
-        .collect();
-    indexes.sort_by_key(|i| i.order);
-    indexes
+    members: Option<HashSet<&'a str>>,
+    tables: Vec<&'a ParsedTable>,
+    by_path: HashMap<&'a str, &'a ParsedTable>,
 }
 
-fn views_for(result: &ParseResult, dialect: Dialect) -> Vec<&crate::parser::ParsedView> {
-    let members = (dialect == Dialect::MySQL)
-        .then(|| schema_members(result, dialect))
-        .flatten();
-    let mut views: Vec<_> = result
-        .views
-        .values()
-        .filter(|view| view.dialect == dialect)
-        .filter(|view| {
-            members
-                .as_ref()
-                .is_none_or(|members| members.contains(view.name.as_str()))
-        })
-        .collect();
-    views.sort_by_key(|view| view.order);
-    views
+/// A foreign key with the names the database knows.
+struct ForeignKey<'a> {
+    spec: &'a ForeignKeySpec,
+    name: String,
+    columns: Vec<String>,
+    target: String,
+    target_columns: Vec<String>,
 }
 
-// =============================================================================
-// SQLite
-// =============================================================================
+/// A unique constraint with the names the database knows.
+struct Unique<'a> {
+    /// The table-level constraint; `None` for a column's.
+    spec: Option<&'a UniqueSpec>,
+    name: String,
+    columns: Vec<String>,
+}
 
-/// `sqlite::field::parenthesized_sql_expression`.
-fn parenthesized_sql_expression(expression: &str) -> String {
-    let trimmed = expression.trim();
-    if trimmed.starts_with('(') && trimmed.ends_with(')') {
-        trimmed.to_string()
-    } else {
-        format!("({trimmed})")
+impl Unique<'_> {
+    fn is_named(&self) -> bool {
+        self.spec.is_some_and(|spec| spec.name.is_some())
     }
 }
 
-/// `sqlite::field::normalize_default_sql` — bare `CURRENT_*` keywords stay
-/// verbatim, everything else gets parenthesized.
-fn normalize_sqlite_default_sql(expression: &str) -> String {
-    let trimmed = expression.trim();
-    match trimmed.to_ascii_uppercase().as_str() {
-        "CURRENT_TIME" | "CURRENT_DATE" | "CURRENT_TIMESTAMP" => trimmed.to_string(),
-        _ => parenthesized_sql_expression(trimmed),
+impl<'a> Schema<'a> {
+    fn new(result: &'a ParseResult, dialect: Dialect) -> Self {
+        let mut schema = Self {
+            result,
+            dialect,
+            members: result.schemas.get(&dialect).map(|schema| {
+                let members = schema.member_types.iter();
+                members.map(String::as_str).collect()
+            }),
+            tables: Vec::new(),
+            by_path: HashMap::new(),
+        };
+        let mut tables = in_order(result.tables.values(), |table| table.order);
+        tables.retain(|table| table.dialect == dialect && schema.members_have(&table.path));
+        schema.by_path = tables
+            .iter()
+            .map(|table| (table.path.as_str(), *table))
+            .collect();
+        schema.tables = tables;
+        schema
+    }
+
+    fn members_have(&self, item: &str) -> bool {
+        let members = self.members.as_ref();
+        members.is_none_or(|members| members.contains(item))
+    }
+
+    /// The indexes of the schema's tables.
+    fn indexes(&self) -> Vec<&'a ParsedIndex> {
+        let mut indexes = in_order(self.result.indexes.values(), |index| index.order);
+        indexes.retain(|index| {
+            index.dialect == self.dialect && self.by_path.contains_key(index.spec.table.as_str())
+        });
+        indexes
+    }
+
+    fn views(&self) -> Vec<&'a ParsedView> {
+        let mut views = in_order(self.result.views.values(), |view| view.order);
+        views.retain(|view| {
+            view.dialect == self.dialect
+                && (self.dialect != Dialect::MySQL || self.members_have(&view.path))
+        });
+        views
+    }
+
+    /// The enums that are PostgreSQL types of their own, not stored as text
+    /// or a number.
+    fn native_enums(&self) -> Vec<&'a ParsedEnum> {
+        let mut enums = in_order(self.result.enums.values(), |item| item.order);
+        enums.retain(|item| item.dialect == self.dialect && item.storage == PgEnumStorage::Native);
+        enums
+    }
+
+    /// The policies, without those on a table that the schema struct leaves
+    /// out.
+    fn policies(&self) -> Vec<&'a ParsedPolicy> {
+        let mut policies = in_order(self.result.policies.values(), |policy| policy.order);
+        policies.retain(|policy| {
+            let is_declared = self.result.table(&policy.table, self.dialect).is_some();
+            policy.dialect == self.dialect
+                && (!is_declared || self.by_path.contains_key(policy.table.as_str()))
+        });
+        policies
+    }
+
+    /// The name in the database of the table at `path`, or of one that is in no
+    /// parsed file.
+    fn table_name(&self, path: &str) -> String {
+        self.by_path.get(path).map_or_else(
+            || split(path).1.to_snake_case(),
+            |table| table.spec.name.clone(),
+        )
+    }
+
+    /// The names in the database of the table's `fields`.
+    fn column_names<'f>(
+        &self,
+        path: &str,
+        fields: impl IntoIterator<Item = &'f String>,
+    ) -> Vec<String> {
+        let table = self.by_path.get(path);
+        let name = |field: &String| {
+            let column = table.and_then(|table| table.field(field));
+            column.map_or_else(
+                || field.trim_start_matches("r#").to_snake_case(),
+                |column| column.spec.name.clone(),
+            )
+        };
+        fields.into_iter().map(name).collect()
+    }
+
+    fn postgres_schema(&self, path: &str) -> String {
+        let table = self.by_path.get(path);
+        let schema = table.and_then(|table| table.spec.schema.clone());
+        schema.unwrap_or_else(public)
+    }
+
+    fn mysql_database(&self, path: &str) -> Option<Cow<'static, str>> {
+        let table = self.by_path.get(path)?;
+        table.spec.database.clone().map(Cow::Owned)
+    }
+
+    /// The foreign keys of the table's fields, then its own.
+    fn foreign_keys(&self, table: &'a ParsedTable) -> Vec<ForeignKey<'a>> {
+        let keys = table.foreign_keys();
+        keys.clone()
+            .map(|spec| {
+                let columns = self.column_names(&table.path, &spec.columns);
+                let target = self.table_name(&spec.target);
+                let target_columns = self.column_names(&spec.target, &spec.target_columns);
+                let name = spec.name.clone().unwrap_or_else(|| {
+                    if self.dialect == Dialect::SQLite {
+                        return format!(
+                            "fk_{}_{}_{target}_{}_fk",
+                            table.spec.name,
+                            columns.join("_"),
+                            target_columns.join("_")
+                        );
+                    }
+                    // Another key that starts with the same column takes the
+                    // shorter name.
+                    let collides = keys.clone().any(|other| {
+                        !std::ptr::eq(other, spec) && other.columns.first() == spec.columns.first()
+                    });
+                    let columns: Vec<_> = columns.iter().map(String::as_str).collect();
+                    let columns = drizzle_types::names::composite_foreign_key_name_columns(
+                        &columns, collides,
+                    );
+                    if self.dialect == Dialect::MySQL {
+                        drizzle_types::mysql::names::foreign_key_name(&table.spec.name, columns)
+                    } else {
+                        drizzle_types::postgres::names::foreign_key_name(&table.spec.name, columns)
+                    }
+                });
+                ForeignKey {
+                    spec,
+                    name,
+                    columns,
+                    target,
+                    target_columns,
+                }
+            })
+            .collect()
+    }
+
+    /// The unique constraints of the table's fields, then its own. A
+    /// `unique(columns(email), deferrable)` of the table replaces the
+    /// constraint of the same name on the field.
+    fn uniques(&self, table: &'a ParsedTable) -> Vec<Unique<'a>> {
+        let suffix = match self.dialect {
+            Dialect::SQLite => "unique",
+            Dialect::PostgreSQL | Dialect::MySQL => "key",
+        };
+        let default_name =
+            |columns: &[String]| format!("{}_{}_{suffix}", table.spec.name, columns.join("_"));
+        let on_table: Vec<_> = table
+            .spec
+            .uniques
+            .iter()
+            .map(|spec| {
+                let columns = self.column_names(&table.path, &spec.columns);
+                let name = spec.name.clone();
+                Unique {
+                    spec: Some(spec),
+                    name: name.unwrap_or_else(|| default_name(&columns)),
+                    columns,
+                }
+            })
+            .collect();
+        let mut uniques: Vec<_> = table
+            .unique_columns()
+            .map(|column| {
+                let columns = vec![column.name.clone()];
+                Unique {
+                    spec: None,
+                    name: default_name(&columns),
+                    columns,
+                }
+            })
+            .filter(|unique| on_table.iter().all(|other| other.name != unique.name))
+            .collect();
+        uniques.extend(on_table);
+        uniques
+    }
+
+    /// The columns of the primary key.
+    fn primary_key(&self, table: &ParsedTable) -> Vec<String> {
+        let columns = table.fields.iter().map(|field| &field.spec);
+        columns
+            .filter(|column| column.primary)
+            .map(|column| column.name.clone())
+            .collect()
+    }
+
+    /// The name and the expression of each check, of the fields, then of the
+    /// table.
+    fn checks(&self, table: &'a ParsedTable) -> Vec<(String, String)> {
+        let name = &table.spec.name;
+        let on_fields = table.fields.iter().filter_map(|field| {
+            let check = field.spec.check.as_deref()?;
+            Some((format!("{name}_{}_check", field.spec.name), check))
+        });
+        let count = table.spec.checks.len();
+        let on_table = table.spec.checks.iter().enumerate().map(|(index, check)| {
+            let default_name = || match count {
+                1 => format!("{name}_check"),
+                _ => format!("{name}_check{}", index + 1),
+            };
+            let name = check.name.clone().unwrap_or_else(default_name);
+            (name, check.expr.as_str())
+        });
+        on_fields
+            .chain(on_table)
+            .map(|(name, expr)| (name, expr.trim().to_owned()))
+            .collect()
     }
 }
 
-/// SQL default string for a `SQLite` column, matching
-/// SQLite macro rendering (string defaults become
-/// SQL-quoted `'...'` with `''` doubling; booleans become `1`/`0`).
-fn sqlite_default(spec: &ColumnSpec) -> Option<String> {
-    if spec.generated.is_some() {
-        // The macro rejects generated + default combinations at compile time.
-        return None;
-    }
-    match spec.default.as_ref()? {
-        ParsedDefault::Int(token) | ParsedDefault::Float(token) => Some(token.clone()),
-        ParsedDefault::Bool(b) => Some(if *b { "1" } else { "0" }.to_string()),
-        ParsedDefault::Str(s) => Some(format!("'{}'", s.replace('\'', "''"))),
-        ParsedDefault::Sql(sql) => Some(normalize_sqlite_default_sql(sql)),
+/// A name in the database, with the schema it is in.
+type SQLName = (String, String);
+
+/// An item that takes a name in the database: what it is, its path and the
+/// name.
+struct Relation<'a> {
+    kind: &'static str,
+    path: &'a str,
+    name: &'a str,
+    key: SQLName,
+}
+
+impl<'a> Schema<'a> {
+    /// The items that share one space of names: tables, views, indexes and the
+    /// types of PostgreSQL enums.
+    fn relations(&self) -> Vec<Relation<'a>> {
+        let relation = |kind, path: &'a str, of: Option<&str>, name: &'a str| {
+            let of = of.unwrap_or_default();
+            let key = match self.dialect {
+                Dialect::SQLite => (String::new(), name.to_ascii_lowercase()),
+                Dialect::PostgreSQL if of == "public" => (String::new(), name.to_owned()),
+                // MySQL snapshots have one database, so its name says nothing.
+                Dialect::MySQL => (String::new(), name.to_owned()),
+                Dialect::PostgreSQL => (of.to_owned(), name.to_owned()),
+            };
+            Relation {
+                kind,
+                path,
+                name,
+                key,
+            }
+        };
+        let mut relations = Vec::new();
+        for table in &self.tables {
+            let of = table.spec.schema.as_deref();
+            relations.push(relation("table", &table.path, of, &table.spec.name));
+        }
+        for view in self.views() {
+            relations.push(relation(
+                "view",
+                &view.path,
+                view.schema.as_deref(),
+                &view.sql_name,
+            ));
+        }
+        if self.dialect == Dialect::PostgreSQL {
+            for item in self.native_enums() {
+                relations.push(relation(
+                    "enum",
+                    &item.path,
+                    item.schema.as_deref(),
+                    &item.name,
+                ));
+            }
+        }
+        // MySQL's index names are the table's.
+        if self.dialect != Dialect::MySQL {
+            for index in self.indexes() {
+                let table = self.by_path.get(index.spec.table.as_str());
+                let of = table.and_then(|table| table.spec.schema.as_deref());
+                relations.push(relation("index", &index.path, of, &index.spec.name));
+            }
+        }
+        for policy in self.policies() {
+            // Its name is its table's.
+            let of = format!("policy of {}", policy.table);
+            relations.push(Relation {
+                kind: "policy",
+                path: &policy.path,
+                name: &policy.sql_name,
+                key: (of, policy.sql_name.clone()),
+            });
+        }
+        relations
     }
 }
 
-/// Build an `SQLite` snapshot from parsed schema
-#[allow(clippy::too_many_lines)]
-fn build_sqlite_snapshot(result: &ParseResult) -> SQLiteSnapshot {
+/// Two items with one name in the database, of which a build has one.
+pub(crate) struct Duplicate {
+    /// The path of the one the snapshot has.
+    pub kept: String,
+    pub dropped: String,
+}
+
+/// The items of one kind that share a name with another, where either one
+/// `is_gated`: it is behind a `#[cfg(...)]` the parser could not decide.
+pub(crate) fn gated_duplicates(
+    result: &ParseResult,
+    dialect: Dialect,
+    is_gated: impl Fn(&str) -> bool,
+) -> Vec<Duplicate> {
+    let schema = Schema::new(result, dialect);
+    let mut duplicates = Vec::new();
+    let mut taken: HashMap<(&str, SQLName), &str> = HashMap::new();
+    for Relation {
+        kind, path, key, ..
+    } in schema.relations()
+    {
+        let first = taken.entry((kind, key)).or_insert(path);
+        let dropped = match (*first == path, is_gated(first), is_gated(path)) {
+            (true, ..) | (_, false, false) => continue,
+            (_, true, false) => std::mem::replace(first, path),
+            (_, _, true) => path,
+        };
+        duplicates.push(Duplicate {
+            kept: (*first).to_owned(),
+            dropped: dropped.to_owned(),
+        });
+    }
+    duplicates
+}
+
+/// Why the items cannot be one schema: tables, views and indexes that take
+/// the same name, foreign keys to a table that is not always there, or, on
+/// MySQL, whatever else its snapshots do not allow.
+pub(crate) fn conflicts(result: &ParseResult) -> Vec<String> {
+    let dialects = [Dialect::SQLite, Dialect::PostgreSQL, Dialect::MySQL];
+    let mut errors = Vec::new();
+    for dialect in dialects {
+        let schema = Schema::new(result, dialect);
+        let mut references = Vec::new();
+        let mut taken: HashMap<SQLName, String> = HashMap::new();
+        for relation in schema.relations() {
+            let Relation {
+                kind, path, name, ..
+            } = relation;
+            let item = format!("{kind} `{path}`");
+            if let Some(first) = taken.get(&relation.key) {
+                errors.push(format!(
+                    "{item} and {first} are both named `{name}` in the database"
+                ));
+            } else {
+                taken.insert(relation.key, item);
+            }
+        }
+        for table in &schema.tables {
+            for key in table.foreign_keys() {
+                let Some(target) = schema.by_path.get(key.target.as_str()) else {
+                    continue;
+                };
+                let problem = if table.spec.temporary != target.spec.temporary {
+                    "only temporary tables can, and must, reference temporary tables"
+                } else if target.spec.unlogged && !table.spec.unlogged {
+                    "only an `unlogged` table can reference an `unlogged` one"
+                } else {
+                    continue;
+                };
+                references.push(format!(
+                    "table `{}` references `{}`: {problem}",
+                    table.path, target.path
+                ));
+            }
+        }
+        if dialect == Dialect::MySQL
+            && errors.is_empty()
+            && let Err(error) =
+                crate::mysql::MySQLDDL::try_from_entities(mysql_snapshot(&schema).ddl)
+        {
+            errors.push(error.to_string());
+        }
+        errors.extend(references);
+    }
+    errors
+}
+
+/// The items in the order of the source.
+fn in_order<'a, T>(items: impl Iterator<Item = &'a T>, order: impl Fn(&T) -> usize) -> Vec<&'a T> {
+    let mut items: Vec<&T> = items.collect();
+    items.sort_by_key(|item| order(item));
+    items
+}
+
+fn owned(value: &Option<String>) -> Option<Cow<'static, str>> {
+    value.clone().map(Cow::Owned)
+}
+
+fn owned_all(values: Vec<String>) -> Vec<Cow<'static, str>> {
+    values.into_iter().map(Cow::Owned).collect()
+}
+
+fn public() -> String {
+    "public".to_owned()
+}
+
+fn sqlite_snapshot(schema: &Schema<'_>) -> SQLiteSnapshot {
     use crate::sqlite::{
-        CheckConstraint, ForeignKey, Generated, GeneratedType, Index, IndexColumn, IndexOrigin,
-        PrimaryKey, SqliteEntity, Table, UniqueConstraint, View,
+        CheckConstraint, Column, ForeignKey, Generated, GeneratedType, Index, IndexColumn,
+        IndexOrigin, PrimaryKey, SqliteEntity, Table, UniqueConstraint, View,
     };
 
     let mut snapshot = SQLiteSnapshot::new();
-
-    let tables = tables_for(result, Dialect::SQLite);
-    let kept: HashSet<&str> = tables.iter().map(|t| t.name.as_str()).collect();
-    let maps = NameMaps::build(&tables);
-
-    for table in &tables {
-        let table_name = maps.table(&table.name);
-
-        let mut sqlite_table = Table::new(table_name.clone());
-        sqlite_table.strict = table.spec.strict;
-        sqlite_table.without_rowid = table.spec.without_rowid;
-        snapshot.add_entity(SqliteEntity::Table(sqlite_table));
-
-        let mut pk_columns = Vec::new();
+    for table in &schema.tables {
+        let spec = &table.spec;
+        let name = || spec.name.clone();
+        let mut entity = Table::new(name());
+        entity.strict = spec.strict;
+        entity.without_rowid = spec.without_rowid;
+        snapshot.add_entity(SqliteEntity::Table(entity));
 
         for field in &table.fields {
-            let col_name = maps.field(&table.name, &field.name);
             let spec = &field.spec;
-
-            let mut col = crate::sqlite::Column::new(
-                table_name.clone(),
-                col_name.clone(),
-                spec.sqlite_type.clone().unwrap_or_default(),
-            );
-            if !spec.nullable {
-                col = col.not_null();
-            }
+            let sql_type = spec.sql_type.clone().unwrap_or_default();
+            let mut column = Column::new(name(), spec.name.clone(), sql_type);
+            column.not_null = !spec.nullable;
             if spec.autoincrement {
-                col = col.autoincrement();
+                column = column.autoincrement();
             }
-            if let Some(default) = sqlite_default(spec) {
-                col = col.default_value(default);
-            }
-            if let Some(generated) = &spec.generated {
-                col.generated = Some(Generated {
-                    expression: Cow::Owned(parenthesized_sql_expression(&generated.expression)),
-                    gen_type: if generated.stored {
-                        GeneratedType::Stored
-                    } else {
-                        GeneratedType::Virtual
-                    },
-                });
-            }
-            if let Some(collate) = &spec.collate {
-                col.collate = Some(Cow::Owned(collate.clone()));
-            }
-            snapshot.add_entity(SqliteEntity::Column(col));
-
-            if spec.primary {
-                pk_columns.push(col_name.clone());
-            }
-
-            // Column-level UNIQUE (macro: only when not also primary).
-            if spec.unique && !spec.primary {
-                snapshot.add_entity(SqliteEntity::UniqueConstraint(
-                    UniqueConstraint::from_strings(
-                        table_name.clone(),
-                        format!("{table_name}_{col_name}_unique"),
-                        vec![col_name.clone()],
-                    ),
-                ));
-            }
-
-            // Column-level CHECK, named like the macro's constraint refs.
-            if let Some(check) = &spec.check {
-                snapshot.add_entity(SqliteEntity::CheckConstraint(CheckConstraint::new(
-                    table_name.clone(),
-                    format!("{table_name}_{col_name}_check"),
-                    check.clone(),
-                )));
-            }
-
-            // Column-level foreign key. Name, target table, and target
-            // column all resolve through the referenced table's actual
-            // names (the macro resolves them via the target's `NAME`
-            // consts, honoring explicit `name = "..."` renames).
-            if let Some(reference) = &spec.references {
-                let target_table = maps.table(&reference.table);
-                let target_column = maps.field(&reference.table, &reference.column);
-                let name = spec.fk_name.clone().unwrap_or_else(|| {
-                    format!("fk_{table_name}_{col_name}_{target_table}_{target_column}_fk")
-                });
-                let mut fk = ForeignKey::from_strings(
-                    table_name.clone(),
-                    name,
-                    vec![col_name.clone()],
-                    target_table,
-                    vec![target_column],
-                );
-                fk.name_explicit = spec.fk_name.is_some();
-                fk.on_delete = spec.on_delete.clone().map(Cow::Owned);
-                fk.on_update = spec.on_update.clone().map(Cow::Owned);
-                snapshot.add_entity(SqliteEntity::ForeignKey(fk));
-            }
-        }
-
-        // ONE PrimaryKey entity, `{table}_pk` unless `primary_key(name)`.
-        if !pk_columns.is_empty() {
-            let mut pk = PrimaryKey::from_strings(
-                table_name.clone(),
-                table
-                    .spec
-                    .primary_key_name
-                    .clone()
-                    .unwrap_or_else(|| format!("{table_name}_pk")),
-                pk_columns,
-            );
-            pk.name_explicit = table.spec.primary_key_name.is_some();
-            snapshot.add_entity(SqliteEntity::PrimaryKey(pk));
-        }
-
-        // Composite FOREIGN_KEY(...) attributes. Source and target columns
-        // resolve through the respective tables' field metadata (matching
-        // the macro, which honors explicit `name = "..."` renames on both
-        // sides); actions pass through verbatim.
-        for cfk in &table.spec.composite_fks {
-            let source_columns: Vec<String> = cfk
-                .source_columns
-                .iter()
-                .map(|field| maps.field(&table.name, field))
-                .collect();
-            let target_table = maps.table(&cfk.target_table);
-            let target_columns: Vec<String> = cfk
-                .target_columns
-                .iter()
-                .map(|c| maps.field(&cfk.target_table, c))
-                .collect();
-            let fk_name = cfk.name.clone().unwrap_or_else(|| {
-                format!(
-                    "fk_{table_name}_{}_{}_{}_fk",
-                    source_columns.join("_"),
-                    target_table,
-                    target_columns.join("_")
-                )
-            });
-            let mut fk = ForeignKey::from_strings(
-                table_name.clone(),
-                fk_name,
-                source_columns,
-                target_table,
-                target_columns,
-            );
-            fk.name_explicit = cfk.name.is_some();
-            fk.on_delete = cfk.on_delete.clone().map(Cow::Owned);
-            fk.on_update = cfk.on_update.clone().map(Cow::Owned);
-            snapshot.add_entity(SqliteEntity::ForeignKey(fk));
-        }
-
-        // Table-level UNIQUE(...) attributes (columns resolve through field
-        // names, like the macro's constraint refs).
-        for unique in &table.spec.unique_constraints {
-            let columns: Vec<String> = unique
-                .columns
-                .iter()
-                .map(|field| maps.field(&table.name, field))
-                .collect();
-            let name = unique
-                .name
-                .clone()
-                .unwrap_or_else(|| format!("{table_name}_{}_unique", columns.join("_")));
-            let mut constraint = UniqueConstraint::from_strings(table_name.clone(), name, columns);
-            constraint.name_explicit = unique.name.is_some();
-            snapshot.add_entity(SqliteEntity::UniqueConstraint(constraint));
-        }
-
-        // Table-level CHECK(...) attributes with the macro's naming: a single
-        // check is `{table}_check`, several are `{table}_check{N}`.
-        let check_count = table.spec.check_constraints.len();
-        for (idx, check) in table.spec.check_constraints.iter().enumerate() {
-            let name = check.name.clone().unwrap_or_else(|| {
-                if check_count == 1 {
-                    format!("{table_name}_check")
-                } else {
-                    format!("{table_name}_check{}", idx + 1)
-                }
-            });
-            snapshot.add_entity(SqliteEntity::CheckConstraint(CheckConstraint::new(
-                table_name.clone(),
-                name,
-                check.expr.clone(),
-            )));
-        }
-    }
-
-    // Indexes targeting kept tables. Index names derive from the struct
-    // ident with the macro's fold; an explicit `name = "..."` (parser
-    // extension) wins.
-    for index in indexes_for(result, Dialect::SQLite, &kept) {
-        let table_struct = index.table_name().unwrap_or_default();
-        let index_name = index
-            .spec
-            .explicit_name
-            .clone()
-            .unwrap_or_else(|| crate::parser::sqlite_index_name(&index.name));
-        let columns: Vec<IndexColumn> = index
-            .spec
-            .column_refs
-            .iter()
-            .map(|(table, field)| IndexColumn::new(maps.field(table, field)))
-            .collect();
-
-        snapshot.add_entity(SqliteEntity::Index(Index {
-            table: maps.table(table_struct).into(),
-            name: index_name.into(),
-            columns,
-            is_unique: index.spec.unique,
-            where_clause: index.spec.where_clause.clone().map(Cow::Owned),
-            origin: IndexOrigin::Manual,
-        }));
-    }
-
-    // Views (never scoped by schema membership; see `schema_members`).
-    let mut views: Vec<_> = result
-        .views
-        .values()
-        .filter(|v| v.dialect == Dialect::SQLite)
-        .collect();
-    views.sort_by_key(|v| v.order);
-    for parsed in views {
-        let name = parsed
-            .explicit_name
-            .clone()
-            .unwrap_or_else(|| parsed.name.to_snake_case());
-        let mut view = View::new(name);
-        view.definition = parsed.definition.clone().map(Cow::Owned);
-        view.is_existing = parsed.existing || parsed.has_opaque_definition;
-        snapshot.add_entity(SqliteEntity::View(view));
-    }
-
-    snapshot
-}
-
-// =============================================================================
-// PostgreSQL
-// =============================================================================
-
-/// SQL default string for a `PostgreSQL` column, matching
-/// `postgres::field::parse_column_attribute` / `default_to_string` (string
-/// defaults become `'...'` with `''` doubling; serial/identity/generated
-/// columns have no default).
-fn postgres_default(spec: &ColumnSpec) -> Option<String> {
-    if spec.serial.is_some() || spec.identity.is_some() || spec.generated.is_some() {
-        return None;
-    }
-    match spec.default.as_ref()? {
-        ParsedDefault::Int(token) | ParsedDefault::Float(token) => Some(token.clone()),
-        ParsedDefault::Bool(b) => Some(if *b { "TRUE" } else { "FALSE" }.to_string()),
-        ParsedDefault::Str(s) => Some(format!("'{}'", s.replace('\'', "''"))),
-        ParsedDefault::Sql(sql) => Some(sql.clone()),
-    }
-}
-
-/// A `PostgresEnum` stored as its own type (`CREATE TYPE ... AS ENUM`), not
-/// in a text or integer column.
-fn is_native_postgres_enum(parsed: &ParsedEnum) -> bool {
-    parsed.dialect == Dialect::PostgreSQL && parsed.storage == PgEnumStorage::Native
-}
-
-/// Build a `PostgreSQL` snapshot from parsed schema
-#[allow(clippy::too_many_lines)]
-fn build_postgres_snapshot(result: &ParseResult) -> PostgresSnapshot {
-    use crate::postgres::ddl::{GeneratedType, IdentityType};
-    use crate::postgres::{
-        CheckConstraint, Column, Enum as PgEnum, ForeignKey, Generated, Identity, Index,
-        IndexColumn, Policy, PostgresEntity, PrimaryKey, Schema as PgSchema, Table,
-        UniqueConstraint, View,
-    };
-
-    let mut snapshot = PostgresSnapshot::new();
-
-    let tables = tables_for(result, Dialect::PostgreSQL);
-    let kept: HashSet<&str> = tables.iter().map(|t| t.name.as_str()).collect();
-    let maps = NameMaps::build(&tables);
-
-    let mut table_schemas: HashMap<String, String> = HashMap::new();
-    for table in &tables {
-        let schema = table
-            .spec
-            .schema
-            .clone()
-            .unwrap_or_else(|| "public".to_string());
-        table_schemas.insert(table.name.clone(), schema);
-    }
-    let schema_of = |struct_name: &str| -> String {
-        table_schemas
-            .get(struct_name)
-            .cloned()
-            .unwrap_or_else(|| "public".to_string())
-    };
-
-    // Enum ident -> declared schema (`#[postgres_enum(schema = "...")]`),
-    // used to resolve `type_schema` on custom/enum columns the way the
-    // macros do (`DrizzlePostgresColumn::SCHEMA`, default `public`).
-    let enum_schemas: HashMap<&str, &str> = result
-        .enums
-        .values()
-        .filter(|e| is_native_postgres_enum(e))
-        .map(|e| (e.name.as_str(), e.schema.as_deref().unwrap_or("public")))
-        .collect();
-    let type_schema_of = |sql_type: &str| -> String {
-        enum_schemas
-            .get(sql_type)
-            .map_or("public", |schema| *schema)
-            .to_string()
-    };
-
-    // Schema entities appear when the first table, policy target, enum, or
-    // view in that schema appears, mirroring the runtime producer — an enum
-    // or view may be a schema's only occupant, and its CREATE needs the
-    // CREATE SCHEMA first.
-    let mut seen_schemas: HashSet<String> = HashSet::new();
-    let mut schema_entities: Vec<String> = Vec::new();
-    for table in &tables {
-        let schema = schema_of(&table.name);
-        if seen_schemas.insert(schema.clone()) {
-            schema_entities.push(schema);
-        }
-    }
-    let mut policies: Vec<_> = result
-        .policies
-        .values()
-        .filter(|p| p.dialect == Dialect::PostgreSQL)
-        .filter(|p| kept.contains(p.table.as_str()) || !table_schemas.contains_key(&p.table))
-        .collect();
-    policies.sort_by_key(|p| p.order);
-    for policy in &policies {
-        let schema = schema_of(&policy.table);
-        if seen_schemas.insert(schema.clone()) {
-            schema_entities.push(schema);
-        }
-    }
-    let mut enum_decls: Vec<_> = result
-        .enums
-        .values()
-        .filter(|e| is_native_postgres_enum(e))
-        .collect();
-    enum_decls.sort_by_key(|e| e.order);
-    for parsed in enum_decls {
-        let schema = parsed
-            .schema
-            .clone()
-            .unwrap_or_else(|| "public".to_string());
-        if seen_schemas.insert(schema.clone()) {
-            schema_entities.push(schema);
-        }
-    }
-    let mut view_decls: Vec<_> = result
-        .views
-        .values()
-        .filter(|v| v.dialect == Dialect::PostgreSQL)
-        .collect();
-    view_decls.sort_by_key(|v| v.order);
-    for parsed in view_decls {
-        let schema = parsed
-            .schema
-            .clone()
-            .unwrap_or_else(|| "public".to_string());
-        if seen_schemas.insert(schema.clone()) {
-            schema_entities.push(schema);
-        }
-    }
-    // `public` always exists; drizzle-kit never models it as a schema
-    // entity (it would render `CREATE SCHEMA "public"`).
-    for schema in schema_entities.into_iter().filter(|s| s != "public") {
-        snapshot.add_entity(PostgresEntity::Schema(PgSchema::new(schema)));
-    }
-
-    for table in &tables {
-        let table_name = maps.table(&table.name);
-        let schema_name = schema_of(&table.name);
-
-        let mut pg_table = Table::new(schema_name.clone(), table_name.clone());
-        // Mirror the builder interplay in the DDL type: TEMPORARY and
-        // UNLOGGED are mutually exclusive; temporary wins when both are set.
-        if table.spec.temporary {
-            pg_table = pg_table.temporary();
-        } else if table.spec.unlogged {
-            pg_table = pg_table.unlogged();
-        }
-        if let Some(inherits) = &table.spec.inherits {
-            pg_table = pg_table.inherits(inherits.clone());
-        }
-        if let Some(tablespace) = &table.spec.tablespace {
-            pg_table = pg_table.tablespace(tablespace.clone());
-        }
-        if table.spec.rls {
-            pg_table = pg_table.rls_enabled();
-        }
-        if let Some(comment) = &table.spec.comment {
-            pg_table = pg_table.comment(comment.clone());
-        }
-        snapshot.add_entity(PostgresEntity::Table(pg_table));
-
-        let mut pk_columns = Vec::new();
-
-        for field in &table.fields {
-            let col_name = maps.field(&table.name, &field.name);
-            let spec = &field.spec;
-            let sql_type = spec.pg_type.clone().unwrap_or_default();
-
-            let identity = if spec.serial.is_none() {
-                spec.identity.as_ref().map(|parsed| Identity {
-                    name: Cow::Owned(format!("{table_name}_{col_name}_seq")),
-                    schema: Some(Cow::Owned(schema_name.clone())),
-                    type_: if parsed.always {
-                        IdentityType::Always
-                    } else {
-                        IdentityType::ByDefault
-                    },
-                    increment: parsed.increment.clone().map(Cow::Owned),
-                    min_value: parsed.min_value.clone().map(Cow::Owned),
-                    max_value: parsed.max_value.clone().map(Cow::Owned),
-                    start_with: parsed.start.clone().map(Cow::Owned),
-                    cache: parsed.cache,
-                    cycle: if parsed.cycle { Some(true) } else { None },
-                })
-            } else {
-                None
-            };
-
-            let generated = spec.generated.as_ref().map(|parsed| Generated {
-                expression: Cow::Owned(parsed.expression.clone()),
-                gen_type: if parsed.stored {
+            column.default = owned(&spec.default);
+            column.generated = spec.generated.as_ref().map(|generated| Generated {
+                expression: parenthesize(Dialect::SQLite, &generated.expression)
+                    .into_owned()
+                    .into(),
+                gen_type: if generated.stored {
                     GeneratedType::Stored
                 } else {
                     GeneratedType::Virtual
                 },
             });
-
-            // Enum/custom types carry the TYPE's own schema: for enums the
-            // declared `#[postgres_enum(schema = "...")]`, otherwise (an
-            // enum missing from the parsed files) the
-            // `DrizzlePostgresColumn::SCHEMA` default of `public`. A declared
-            // enum is an enum whatever its name looks like (`TimeUnit`,
-            // `LineItemStatus` start like built-in type names). Every other
-            // column type the parser records is built in (`BYTEA`, `BOX`) and
-            // has no schema, as in the macros.
-            let type_schema = if enum_schemas.contains_key(sql_type.as_str())
-                || (spec.enum_marker
-                    && matches!(
-                        crate::postgres::grammar::PgTypeCategory::from_sql_type(&sql_type),
-                        crate::postgres::grammar::PgTypeCategory::Custom
-                    )) {
-                Some(Cow::Owned(type_schema_of(&sql_type)))
-            } else {
-                None
-            };
-
-            let column = Column {
-                schema: schema_name.clone().into(),
-                table: table_name.clone().into(),
-                name: col_name.clone().into(),
-                sql_type: sql_type.into(),
-                type_schema,
-                not_null: !spec.nullable,
-                default: postgres_default(spec).map(Cow::Owned),
-                generated,
-                identity,
-                dimensions: spec.pg_dimensions,
-                comment: spec.comment.clone().map(Cow::Owned),
-                collate: spec.collate.clone().map(Cow::Owned),
-                ordinal_position: None,
-            };
-            snapshot.add_entity(PostgresEntity::Column(column));
-
-            if spec.primary {
-                pk_columns.push(col_name.clone());
-            }
-
-            // A table-level `unique(columns(col))` of the same name is this
-            // constraint again, with its options; the table's one stands.
-            let unique_name = format!("{table_name}_{col_name}_key");
-            let repeated_on_table = table.spec.unique_constraints.iter().any(|unique| {
-                unique.columns.len() == 1
-                    && maps.field(&table.name, &unique.columns[0]) == col_name
-                    && unique
-                        .name
-                        .as_ref()
-                        .is_none_or(|explicit| *explicit == unique_name)
-            });
-            if spec.unique && !spec.primary && !repeated_on_table {
-                snapshot.add_entity(PostgresEntity::UniqueConstraint(
-                    UniqueConstraint::from_strings(
-                        schema_name.clone(),
-                        table_name.clone(),
-                        unique_name,
-                        vec![col_name.clone()],
-                    ),
-                ));
-            }
-
-            if let Some(check) = &spec.check {
-                snapshot.add_entity(PostgresEntity::CheckConstraint(CheckConstraint::new(
-                    schema_name.clone(),
-                    table_name.clone(),
-                    format!("{table_name}_{col_name}_check"),
-                    check.clone(),
-                )));
-            }
-
-            // Column-level foreign key: `{table}_{col}_fkey` naming; target
-            // schema/table/column resolve through the referenced table's
-            // metadata (the macro resolves the target column via its `NAME`
-            // const, honoring explicit `name = "..."` renames).
-            if let Some(reference) = &spec.references {
-                let mut fk = ForeignKey::from_strings(
-                    schema_name.clone(),
-                    table_name.clone(),
-                    spec.fk_name.clone().unwrap_or_else(|| {
-                        drizzle_types::postgres::names::foreign_key_name(
-                            &table_name,
-                            &[col_name.as_str()],
-                        )
-                    }),
-                    vec![col_name.clone()],
-                    schema_of(&reference.table),
-                    maps.table(&reference.table),
-                    vec![maps.field(&reference.table, &reference.column)],
-                );
-                if let Some(on_delete) = &spec.on_delete {
-                    fk = fk.on_delete(on_delete.clone());
-                }
-                if let Some(on_update) = &spec.on_update {
-                    fk = fk.on_update(on_update.clone());
-                }
-                if spec.deferrable {
-                    fk = fk.deferrable();
-                }
-                if spec.initially_deferred {
-                    fk = fk.initially_deferred();
-                }
-                fk.name_explicit = spec.fk_name.is_some();
-                snapshot.add_entity(PostgresEntity::ForeignKey(fk));
-            }
+            column.collate = owned(&spec.collate);
+            snapshot.add_entity(SqliteEntity::Column(column));
         }
 
-        // ONE PrimaryKey entity covering all PK columns. (The runtime
-        // producer emits one per column for composite PKs; single entity is
-        // the spec-correct shape and matches the macro's compile-time
-        // metadata.)
-        if !pk_columns.is_empty() {
-            let mut pk = PrimaryKey::from_strings(
-                schema_name.clone(),
-                table_name.clone(),
-                table
-                    .spec
-                    .primary_key_name
-                    .clone()
-                    .unwrap_or_else(|| format!("{table_name}_pkey")),
-                pk_columns,
+        let primary_key = schema.primary_key(table);
+        if !primary_key.is_empty() {
+            let key_name = spec.primary_key_name.clone();
+            let is_named = key_name.is_some();
+            let key_name = key_name.unwrap_or_else(|| format!("{}_pk", spec.name));
+            let mut key = PrimaryKey::from_strings(name(), key_name, primary_key);
+            key.name_explicit = is_named;
+            snapshot.add_entity(SqliteEntity::PrimaryKey(key));
+        }
+        for unique in schema.uniques(table) {
+            let is_named = unique.is_named();
+            let mut entity = UniqueConstraint::from_strings(name(), unique.name, unique.columns);
+            entity.name_explicit = is_named;
+            snapshot.add_entity(SqliteEntity::UniqueConstraint(entity));
+        }
+        for (check, expr) in schema.checks(table) {
+            let check = CheckConstraint::new(name(), check, expr);
+            snapshot.add_entity(SqliteEntity::CheckConstraint(check));
+        }
+        for key in schema.foreign_keys(table) {
+            let mut entity = ForeignKey::from_strings(
+                name(),
+                key.name,
+                key.columns,
+                key.target,
+                key.target_columns,
             );
-            pk.name_explicit = table.spec.primary_key_name.is_some();
-            snapshot.add_entity(PostgresEntity::PrimaryKey(pk));
-        }
-
-        // Composite FOREIGN_KEY(...) attributes, with source columns resolved
-        // through field names; actions pass through verbatim.
-        let composite_columns: Vec<Vec<String>> = table
-            .spec
-            .composite_fks
-            .iter()
-            .map(|cfk| {
-                cfk.source_columns
-                    .iter()
-                    .map(|field| maps.field(&table.name, field))
-                    .collect()
-            })
-            .collect();
-        for (fk_index, cfk) in table.spec.composite_fks.iter().enumerate() {
-            let source_columns = composite_columns[fk_index].clone();
-            // Same rule as the table macro: `{table}_{first_col}_fkey`, or
-            // after all columns when another foreign key on this table
-            // starts with the same column.
-            let fk_name = cfk.name.clone().unwrap_or_else(|| {
-                let first = source_columns.first();
-                let collides = table.fields.iter().any(|field| {
-                    field.spec.references.is_some()
-                        && Some(&maps.field(&table.name, &field.name)) == first
-                }) || composite_columns.iter().enumerate().any(
-                    |(other, other_columns)| other != fk_index && other_columns.first() == first,
-                );
-                let name_columns: Vec<&str> = source_columns.iter().map(String::as_str).collect();
-                drizzle_types::postgres::names::foreign_key_name(
-                    &table_name,
-                    drizzle_types::postgres::names::composite_foreign_key_name_columns(
-                        &name_columns,
-                        collides,
-                    ),
-                )
-            });
-            let mut fk = ForeignKey::from_strings(
-                schema_name.clone(),
-                table_name.clone(),
-                fk_name,
-                source_columns,
-                schema_of(&cfk.target_table),
-                maps.table(&cfk.target_table),
-                cfk.target_columns
-                    .iter()
-                    .map(|c| maps.field(&cfk.target_table, c))
-                    .collect(),
-            );
-            if let Some(on_delete) = &cfk.on_delete {
-                fk = fk.on_delete(on_delete.clone());
-            }
-            if let Some(on_update) = &cfk.on_update {
-                fk = fk.on_update(on_update.clone());
-            }
-            if cfk.deferrable {
-                fk = fk.deferrable();
-            }
-            if cfk.initially_deferred {
-                fk = fk.initially_deferred();
-            }
-            fk.name_explicit = cfk.name.is_some();
-            snapshot.add_entity(PostgresEntity::ForeignKey(fk));
-        }
-
-        // Table-level UNIQUE(...) attributes: `{table}_{cols}_key` naming.
-        for unique in &table.spec.unique_constraints {
-            let columns: Vec<String> = unique
-                .columns
-                .iter()
-                .map(|field| maps.field(&table.name, field))
-                .collect();
-            let name = unique
-                .name
-                .clone()
-                .unwrap_or_else(|| format!("{table_name}_{}_key", columns.join("_")));
-            let mut constraint = UniqueConstraint::from_strings(
-                schema_name.clone(),
-                table_name.clone(),
-                name,
-                columns,
-            );
-            constraint.name_explicit = unique.name.is_some();
-            constraint.nulls_not_distinct = unique.nulls_not_distinct;
-            constraint.deferrable = unique.deferrable;
-            constraint.initially_deferred = unique.initially_deferred;
-            snapshot.add_entity(PostgresEntity::UniqueConstraint(constraint));
-        }
-
-        // Table-level CHECK(...) attributes, macro naming (see SQLite twin).
-        let check_count = table.spec.check_constraints.len();
-        for (idx, check) in table.spec.check_constraints.iter().enumerate() {
-            let name = check.name.clone().unwrap_or_else(|| {
-                if check_count == 1 {
-                    format!("{table_name}_check")
-                } else {
-                    format!("{table_name}_check{}", idx + 1)
-                }
-            });
-            snapshot.add_entity(PostgresEntity::CheckConstraint(CheckConstraint::new(
-                schema_name.clone(),
-                table_name.clone(),
-                name,
-                check.expr.clone(),
-            )));
+            entity.name_explicit = key.spec.name.is_some();
+            entity.on_delete = key.spec.on_delete.map(Cow::Borrowed);
+            entity.on_update = key.spec.on_update.map(Cow::Borrowed);
+            snapshot.add_entity(SqliteEntity::ForeignKey(entity));
         }
     }
 
-    // Indexes targeting kept tables.
-    for index in indexes_for(result, Dialect::PostgreSQL, &kept) {
-        let table_struct = index.table_name().unwrap_or_default();
-        let index_name = index
-            .spec
-            .explicit_name
-            .clone()
-            .unwrap_or_else(|| crate::parser::postgres_index_name(&index.name));
-        let columns: Vec<IndexColumn> = index
-            .spec
-            .column_refs
-            .iter()
-            .map(|(table, field)| IndexColumn::new(maps.field(table, field)))
-            .collect();
-
-        snapshot.add_entity(PostgresEntity::Index(Index {
-            schema: schema_of(table_struct).into(),
-            table: maps.table(table_struct).into(),
-            name: index_name.into(),
-            name_explicit: false,
-            columns,
-            is_unique: index.spec.unique,
-            where_clause: index.spec.where_clause.clone().map(Cow::Owned),
-            method: index.spec.method.clone().map(Cow::Owned),
-            with: None,
-            concurrently: index.spec.concurrent,
+    for index in schema.indexes() {
+        let spec = &index.spec;
+        let columns = spec.columns.iter().map(|column| &column.column);
+        let columns = schema.column_names(&spec.table, columns);
+        snapshot.add_entity(SqliteEntity::Index(Index {
+            table: schema.table_name(&spec.table).into(),
+            name: spec.name.clone().into(),
+            columns: columns.into_iter().map(IndexColumn::new).collect(),
+            is_unique: spec.unique,
+            where_clause: owned(&spec.where_clause),
+            origin: IndexOrigin::Manual,
         }));
     }
 
-    // Enums: created in the schema from `#[postgres_enum(schema = "...")]`
-    // (default `public`), matching the derive's `ENUM_SCHEMA` const. Text-
-    // and integer-stored enums create no type.
-    let mut enums: Vec<_> = result
-        .enums
-        .values()
-        .filter(|e| is_native_postgres_enum(e))
-        .collect();
-    enums.sort_by_key(|e| e.order);
-    for parsed in enums {
-        snapshot.add_entity(PostgresEntity::Enum(PgEnum::from_strings(
-            parsed
-                .schema
-                .clone()
-                .unwrap_or_else(|| "public".to_string()),
-            parsed.name.clone(),
-            parsed.variants.clone(),
-        )));
+    for view in schema.views() {
+        let mut entity = View::new(view.sql_name.clone());
+        entity.definition = owned(&view.definition);
+        entity.is_existing = view.existing || view.has_opaque_definition;
+        snapshot.add_entity(SqliteEntity::View(entity));
     }
-
-    // Views.
-    let mut views: Vec<_> = result
-        .views
-        .values()
-        .filter(|v| v.dialect == Dialect::PostgreSQL)
-        .collect();
-    views.sort_by_key(|v| v.order);
-    for parsed in views {
-        let schema = parsed
-            .schema
-            .clone()
-            .unwrap_or_else(|| "public".to_string());
-        let name = parsed
-            .explicit_name
-            .clone()
-            .unwrap_or_else(|| parsed.name.to_snake_case());
-        let mut view = View::new(schema, name);
-        view.definition = parsed.definition.clone().map(Cow::Owned);
-        view.materialized = parsed.materialized;
-        view.is_existing = parsed.existing || parsed.has_opaque_definition;
-        view.with_no_data = if parsed.with_no_data {
-            Some(true)
-        } else {
-            None
-        };
-        view.using = parsed.using.clone().map(Cow::Owned);
-        view.tablespace = parsed.tablespace.clone().map(Cow::Owned);
-        snapshot.add_entity(PostgresEntity::View(view));
-    }
-
-    // Policies (RLS) targeting kept tables.
-    for parsed in policies {
-        let schema = schema_of(&parsed.table);
-        let table = maps.table(&parsed.table);
-        let name = parsed
-            .explicit_name
-            .clone()
-            .unwrap_or_else(|| heck::AsSnakeCase(parsed.name.as_str()).to_string());
-        let mut policy = Policy::new(schema, table, name);
-        policy.as_clause = parsed.as_clause.clone().map(Cow::Owned);
-        policy.for_clause = parsed.for_clause.clone().map(Cow::Owned);
-        if !parsed.to.is_empty() {
-            policy.to = Some(parsed.to.iter().cloned().map(Cow::Owned).collect());
-        }
-        policy.using = parsed.using.clone().map(Cow::Owned);
-        policy.with_check = parsed.with_check.clone().map(Cow::Owned);
-        snapshot.add_entity(PostgresEntity::Policy(policy));
-    }
-
     snapshot
 }
 
-// =============================================================================
-// MySQL
-// =============================================================================
-
-/// SQL default string for a `MySQL` column, matching the table macro's
-/// snapshot default (`drizzle_types::mysql::canonical_default` of the
-/// rendered literal or expression). Generated and auto-increment columns have
-/// no SQL default.
-fn mysql_default(spec: &ColumnSpec) -> Option<String> {
-    if spec.generated.is_some() || spec.autoincrement {
-        return None;
-    }
-    let sql = match spec.default.as_ref()? {
-        ParsedDefault::Int(token) | ParsedDefault::Float(token) => token.clone(),
-        ParsedDefault::Bool(value) => if *value { "TRUE" } else { "FALSE" }.to_string(),
-        ParsedDefault::Str(value) => {
-            format!("'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
-        }
-        ParsedDefault::Sql(sql) => sql.clone(),
+fn postgres_snapshot(schema: &Schema<'_>) -> PostgresSnapshot {
+    use crate::postgres::{
+        CheckConstraint, Enum, ForeignKey, Index, IndexColumn, Policy, PostgresEntity, PrimaryKey,
+        Schema as DatabaseSchema, Table, UniqueConstraint, View,
     };
-    Some(drizzle_types::mysql::canonical_default(
-        spec.mysql_type.as_deref().unwrap_or_default(),
-        &sql,
-    ))
-}
 
-fn mysql_referential_action(action: Option<&str>) -> Option<crate::mysql::ReferentialAction> {
-    use crate::mysql::ReferentialAction;
+    let mut snapshot = PostgresSnapshot::new();
+    let enums = schema.native_enums();
+    let views = schema.views();
 
-    action.and_then(|action| match action.to_ascii_uppercase().as_str() {
-        "CASCADE" => Some(ReferentialAction::Cascade),
-        "SET NULL" => Some(ReferentialAction::SetNull),
-        "RESTRICT" => Some(ReferentialAction::Restrict),
-        "NO ACTION" => Some(ReferentialAction::NoAction),
-        // The parser reports any other spelling. Keeping this match total
-        // makes a directly-constructed ParseResult harmless as well.
-        _ => None,
-    })
-}
-
-/// Return the final segment of `T`, including the inner `T` in `Option<T>`.
-/// It is deliberately small because parser input is already valid Rust type
-/// syntax; only enum-name lookup needs this textual bridge.
-fn mysql_rust_type_name(field_type: &str) -> &str {
-    let mut ty = field_type.trim();
-    if let Some(inner) = ty
-        .strip_prefix("Option")
-        .and_then(|rest| rest.trim_start().strip_prefix('<'))
-        .and_then(|inner| inner.trim_end().strip_suffix('>'))
-    {
-        ty = inner.trim();
+    // Every database has the schema `public`.
+    let mut created = HashSet::from([public()]);
+    let schemas = schema
+        .tables
+        .iter()
+        .map(|table| table.spec.schema.as_ref())
+        .chain(enums.iter().map(|item| item.schema.as_ref()))
+        .chain(views.iter().map(|view| view.schema.as_ref()));
+    for name in schemas.flatten() {
+        if created.insert(name.clone()) {
+            let entity = DatabaseSchema::new(name.clone());
+            snapshot.add_entity(PostgresEntity::Schema(entity));
+        }
     }
-    ty.rsplit("::").next().unwrap_or(ty).trim()
+
+    for table in &schema.tables {
+        let spec = &table.spec;
+        let schema_name = || schema.postgres_schema(&table.path);
+        let name = || spec.name.clone();
+
+        let mut entity = Table::new(schema_name(), name());
+        // A temporary table is not written to the log either way.
+        if spec.temporary {
+            entity = entity.temporary();
+        } else if spec.unlogged {
+            entity = entity.unlogged();
+        }
+        if spec.rls {
+            entity = entity.rls_enabled();
+        }
+        entity.inherits = owned(&spec.inherits);
+        entity.tablespace = owned(&spec.tablespace);
+        entity.comment = owned(&spec.comment);
+        snapshot.add_entity(PostgresEntity::Table(entity));
+
+        for field in &table.fields {
+            let column = postgres_column(schema, table, field);
+            snapshot.add_entity(PostgresEntity::Column(column));
+        }
+
+        let primary_key = schema.primary_key(table);
+        if !primary_key.is_empty() {
+            let key_name = spec.primary_key_name.clone();
+            let is_named = key_name.is_some();
+            let key_name = key_name.unwrap_or_else(|| format!("{}_pkey", spec.name));
+            let mut key = PrimaryKey::from_strings(schema_name(), name(), key_name, primary_key);
+            key.name_explicit = is_named;
+            snapshot.add_entity(PostgresEntity::PrimaryKey(key));
+        }
+        for unique in schema.uniques(table) {
+            let is_named = unique.is_named();
+            let mut entity =
+                UniqueConstraint::from_strings(schema_name(), name(), unique.name, unique.columns);
+            entity.name_explicit = is_named;
+            if let Some(spec) = unique.spec {
+                entity.nulls_not_distinct = spec.nulls_not_distinct;
+                entity.deferrable = spec.deferrable;
+                entity.initially_deferred = spec.initially_deferred;
+            }
+            snapshot.add_entity(PostgresEntity::UniqueConstraint(entity));
+        }
+        for (check, expr) in schema.checks(table) {
+            let check = CheckConstraint::new(schema_name(), name(), check, expr);
+            snapshot.add_entity(PostgresEntity::CheckConstraint(check));
+        }
+        for key in schema.foreign_keys(table) {
+            let mut entity = ForeignKey::from_strings(
+                schema_name(),
+                name(),
+                key.name,
+                key.columns,
+                schema.postgres_schema(&key.spec.target),
+                key.target,
+                key.target_columns,
+            );
+            entity.name_explicit = key.spec.name.is_some();
+            entity.on_delete = key.spec.on_delete.map(Cow::Borrowed);
+            entity.on_update = key.spec.on_update.map(Cow::Borrowed);
+            entity.deferrable = key.spec.deferrable;
+            entity.initially_deferred = key.spec.initially_deferred;
+            snapshot.add_entity(PostgresEntity::ForeignKey(entity));
+        }
+    }
+
+    for index in schema.indexes() {
+        let spec = &index.spec;
+        let columns = spec.columns.iter().map(|column| &column.column);
+        let columns = schema.column_names(&spec.table, columns);
+        snapshot.add_entity(PostgresEntity::Index(Index {
+            schema: schema.postgres_schema(&spec.table).into(),
+            table: schema.table_name(&spec.table).into(),
+            name: spec.name.clone().into(),
+            name_explicit: false,
+            columns: columns.into_iter().map(IndexColumn::new).collect(),
+            is_unique: spec.unique,
+            where_clause: owned(&spec.where_clause),
+            method: owned(&spec.method),
+            with: None,
+            concurrently: spec.concurrent,
+        }));
+    }
+
+    for item in enums {
+        let schema_name = item.schema.clone().unwrap_or_else(public);
+        let entity = Enum::from_strings(schema_name, item.name.clone(), item.variants.clone());
+        snapshot.add_entity(PostgresEntity::Enum(entity));
+    }
+
+    for view in views {
+        let schema_name = view.schema.clone().unwrap_or_else(public);
+        let mut entity = View::new(schema_name, view.sql_name.clone());
+        entity.definition = owned(&view.definition);
+        entity.materialized = view.materialized;
+        entity.is_existing = view.existing || view.has_opaque_definition;
+        entity.with_no_data = view.with_no_data.then_some(true);
+        entity.using = owned(&view.using);
+        entity.tablespace = owned(&view.tablespace);
+        snapshot.add_entity(PostgresEntity::View(entity));
+    }
+
+    for policy in schema.policies() {
+        let mut entity = Policy::new(
+            schema.postgres_schema(&policy.table),
+            schema.table_name(&policy.table),
+            policy.sql_name.clone(),
+        );
+        entity.as_clause = policy.as_clause.map(Cow::Borrowed);
+        entity.for_clause = policy.for_clause.map(Cow::Borrowed);
+        entity.to = (!policy.to.is_empty()).then(|| owned_all(policy.to.clone()));
+        entity.using = owned(&policy.using);
+        entity.with_check = owned(&policy.with_check);
+        snapshot.add_entity(PostgresEntity::Policy(entity));
+    }
+    snapshot
 }
 
-fn mysql_index_method(value: Option<&str>) -> Option<crate::mysql::IndexMethod> {
-    match value.map(|value| value.to_ascii_lowercase())?.as_str() {
-        "btree" => Some(crate::mysql::IndexMethod::Btree),
-        "hash" => Some(crate::mysql::IndexMethod::Hash),
-        _ => None,
+fn postgres_column(
+    schema: &Schema<'_>,
+    table: &ParsedTable,
+    field: &ParsedField,
+) -> crate::postgres::Column {
+    use crate::postgres::ddl::{GeneratedType, IdentityType};
+    use crate::postgres::{Column, Generated, Identity};
+
+    let spec = &field.spec;
+    let schema_name = schema.postgres_schema(&table.path);
+    let identity = spec.identity.as_ref().map(|identity| Identity {
+        name: format!("{}_{}_seq", table.spec.name, spec.name).into(),
+        schema: Some(schema_name.clone().into()),
+        type_: if identity.by_default {
+            IdentityType::ByDefault
+        } else {
+            IdentityType::Always
+        },
+        increment: owned(&identity.increment),
+        min_value: owned(&identity.min_value),
+        max_value: owned(&identity.max_value),
+        start_with: owned(&identity.start),
+        cache: identity.cache,
+        cycle: identity.cycle.then_some(true),
+    });
+    let generated = spec.generated.as_ref().map(|generated| Generated {
+        expression: generated.expression.clone().into(),
+        gen_type: if generated.stored {
+            GeneratedType::Stored
+        } else {
+            GeneratedType::Virtual
+        },
+    });
+    Column {
+        schema: schema_name.into(),
+        table: table.spec.name.clone().into(),
+        name: spec.name.clone().into(),
+        sql_type: spec.sql_type.clone().unwrap_or_default().into(),
+        type_schema: owned(&spec.type_schema),
+        not_null: !spec.nullable,
+        default: owned(&spec.default),
+        generated,
+        identity,
+        dimensions: spec.is_array.then_some(1),
+        comment: owned(&spec.comment),
+        collate: owned(&spec.collate),
+        ordinal_position: None,
     }
 }
 
-fn mysql_index_algorithm(value: Option<&str>) -> Option<crate::mysql::IndexAlgorithm> {
-    match value.map(|value| value.to_ascii_lowercase())?.as_str() {
-        "default" => Some(crate::mysql::IndexAlgorithm::Default),
-        "inplace" => Some(crate::mysql::IndexAlgorithm::Inplace),
-        "copy" => Some(crate::mysql::IndexAlgorithm::Copy),
-        _ => None,
-    }
-}
-
-fn mysql_index_lock(value: Option<&str>) -> Option<crate::mysql::IndexLock> {
-    match value.map(|value| value.to_ascii_lowercase())?.as_str() {
-        "default" => Some(crate::mysql::IndexLock::Default),
-        "none" => Some(crate::mysql::IndexLock::None),
-        "shared" => Some(crate::mysql::IndexLock::Shared),
-        "exclusive" => Some(crate::mysql::IndexLock::Exclusive),
-        _ => None,
-    }
-}
-
-fn mysql_view_algorithm(value: Option<&str>) -> Option<crate::mysql::ViewAlgorithm> {
-    match value?.to_ascii_lowercase().as_str() {
-        "undefined" => Some(crate::mysql::ViewAlgorithm::Undefined),
-        "merge" => Some(crate::mysql::ViewAlgorithm::Merge),
-        "temptable" => Some(crate::mysql::ViewAlgorithm::Temptable),
-        _ => None,
-    }
-}
-
-fn mysql_view_sql_security(value: Option<&str>) -> Option<crate::mysql::ViewSqlSecurity> {
-    match value?.to_ascii_lowercase().as_str() {
-        "definer" => Some(crate::mysql::ViewSqlSecurity::Definer),
-        "invoker" => Some(crate::mysql::ViewSqlSecurity::Invoker),
-        _ => None,
-    }
-}
-
-fn mysql_view_check_option(value: Option<&str>) -> Option<crate::mysql::ViewCheckOption> {
-    match value?.to_ascii_lowercase().as_str() {
-        "cascaded" => Some(crate::mysql::ViewCheckOption::Cascaded),
-        "local" => Some(crate::mysql::ViewCheckOption::Local),
-        _ => None,
-    }
-}
-
-/// Build a `MySQL` v6 entity-array snapshot from parsed schema source.
-///
-/// Every entity carries the table's selected database. The parser rejects a
-/// schema that names more than one database; the collection validation below
-/// is a second, structured boundary that also prevents a cross-database FK
-/// from entering a snapshot produced outside normal parsing.
-#[allow(clippy::too_many_lines)]
-fn build_mysql_snapshot(result: &ParseResult) -> MySQLSnapshot {
+fn mysql_snapshot(schema: &Schema<'_>) -> MySQLSnapshot {
     use crate::mysql::{
         CheckConstraint, Column, ForeignKey, Generated, GeneratedType, Index, IndexColumn,
-        InlineEnum, InlineType, MySQLDDL, MySQLEntity, PrimaryKey, Table, UniqueConstraint, View,
+        MySQLDDL, MySQLEntity, PrimaryKey, ReferentialAction, Table, UniqueConstraint, View,
     };
 
     let mut snapshot = MySQLSnapshot::new();
-    let tables = tables_for(result, Dialect::MySQL);
-    let kept: HashSet<&str> = tables.iter().map(|table| table.name.as_str()).collect();
-    let maps = NameMaps::build(&tables);
+    for table in &schema.tables {
+        let spec = &table.spec;
+        let database = || owned(&spec.database);
+        let name = || Cow::Owned(spec.name.clone());
 
-    // Struct ident -> explicit selected database. An absent table definition
-    // deliberately remains absent: the collection validation then reports a
-    // missing FK target rather than fabricating a cross-database reference.
-    let table_databases: HashMap<&str, Option<&str>> = tables
-        .iter()
-        .map(|table| (table.name.as_str(), table.spec.database.as_deref()))
-        .collect();
-    let enum_values: HashMap<&str, Vec<String>> = result
-        .enums
-        .values()
-        .filter(|parsed| parsed.dialect == Dialect::MySQL)
-        .map(|parsed| (parsed.name.as_str(), parsed.variants.clone()))
-        .collect();
+        let mut entity = Table::new(name());
+        entity.database = database();
+        entity.temporary = spec.temporary;
+        entity.engine = owned(&spec.engine);
+        entity.charset = owned(&spec.charset);
+        entity.collation = owned(&spec.collate);
+        entity.comment = owned(&spec.comment);
+        snapshot.add_entity(MySQLEntity::Table(entity));
 
-    for table in &tables {
-        let table_name = maps.table(&table.name);
-        let database = table.spec.database.clone();
-
-        let mut mysql_table = Table::new(table_name.clone());
-        mysql_table.database = database.clone().map(Cow::Owned);
-        mysql_table.temporary = table.spec.temporary;
-        mysql_table.engine = table.spec.engine.clone().map(Cow::Owned);
-        mysql_table.charset = table.spec.charset.clone().map(Cow::Owned);
-        mysql_table.collation = table.spec.collate.clone().map(Cow::Owned);
-        mysql_table.comment = table.spec.comment.clone().map(Cow::Owned);
-        snapshot.add_entity(MySQLEntity::Table(mysql_table));
-
-        let mut pk_columns = Vec::new();
-
+        let unique_columns: Vec<_> = table.unique_columns().map(|column| &column.name).collect();
         for field in &table.fields {
-            let column_name = maps.field(&table.name, &field.name);
             let spec = &field.spec;
-            let mut column = Column::new(
-                table_name.clone(),
-                column_name.clone(),
-                spec.mysql_type.clone().unwrap_or_default(),
-            );
-            column.database = database.clone().map(Cow::Owned);
-            column.not_null = !spec.nullable || spec.not_null;
+            let sql_type = spec.sql_type.clone().unwrap_or_default();
+            let default = spec.default.as_deref().map(|default| {
+                Cow::Owned(drizzle_types::mysql::canonical_default(&sql_type, default))
+            });
+            let mut column = Column::new(name(), spec.name.clone(), sql_type);
+            column.database = database();
+            column.not_null = !spec.nullable;
             column.autoincrement = spec.autoincrement;
             column.primary_key = spec.primary;
-            column.unique = spec.unique && !spec.primary;
-            column.default = mysql_default(spec).map(Cow::Owned);
-            column.on_update = spec.mysql_on_update.clone().map(Cow::Owned);
+            column.unique = unique_columns.contains(&&spec.name);
+            column.default = default;
+            column.on_update = owned(&spec.mysql_on_update);
             column.generated = spec.generated.as_ref().map(|generated| Generated {
-                expression: Cow::Owned(generated.expression.clone()),
+                expression: generated.expression.clone().into(),
                 generation_type: if generated.stored {
                     GeneratedType::Stored
                 } else {
                     GeneratedType::Virtual
                 },
             });
-            column.inline_type = if spec.mysql_inline_enum {
-                enum_values
-                    .get(mysql_rust_type_name(&field.ty))
-                    .cloned()
-                    .map(InlineEnum::new)
-                    .map(InlineType::Enum)
-            } else {
-                spec.mysql_set_values
-                    .clone()
-                    .map(InlineEnum::new)
-                    .map(InlineType::Set)
-            };
-            if let Some(InlineType::Enum(values)) = &column.inline_type {
-                column.sql_type = Cow::Owned(format!(
-                    "ENUM({})",
-                    values
-                        .values
-                        .iter()
-                        .map(|value| format!("'{value}'"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-            }
-            column.charset = spec.charset.clone().map(Cow::Owned);
-            column.collation = spec.collate.clone().map(Cow::Owned);
-            column.comment = spec.comment.clone().map(Cow::Owned);
+            column.inline_type = spec.mysql_values.clone();
+            column.charset = owned(&spec.charset);
+            column.collation = owned(&spec.collate);
+            column.comment = owned(&spec.comment);
             snapshot.add_entity(MySQLEntity::Column(column));
-
-            if spec.primary {
-                pk_columns.push(column_name.clone());
-            }
-
-            if let Some(check) = &spec.check {
-                snapshot.add_entity(MySQLEntity::CheckConstraint(CheckConstraint {
-                    database: database.clone().map(Cow::Owned),
-                    table: Cow::Owned(table_name.clone()),
-                    name: Cow::Owned(format!("{table_name}_{column_name}_check")),
-                    expression: Cow::Owned(check.clone()),
-                    enforced: None,
-                }));
-            }
-
-            if let Some(reference) = &spec.references {
-                let foreign_database = table_databases
-                    .get(reference.table.as_str())
-                    .and_then(|database| *database)
-                    .map(|database| Cow::Owned(database.to_string()));
-                snapshot.add_entity(MySQLEntity::ForeignKey(ForeignKey {
-                    database: database.clone().map(Cow::Owned),
-                    table: Cow::Owned(table_name.clone()),
-                    name: Cow::Owned(drizzle_types::mysql::names::foreign_key_name(
-                        &table_name,
-                        &[column_name.as_str()],
-                    )),
-                    columns: vec![Cow::Owned(column_name.clone())],
-                    foreign_database,
-                    foreign_table: Cow::Owned(maps.table(&reference.table)),
-                    foreign_columns: vec![Cow::Owned(
-                        maps.field(&reference.table, &reference.column),
-                    )],
-                    on_delete: mysql_referential_action(spec.on_delete.as_deref()),
-                    on_update: mysql_referential_action(spec.on_update.as_deref()),
-                }));
-            }
         }
 
-        if !pk_columns.is_empty() {
+        let primary_key = schema.primary_key(table);
+        if !primary_key.is_empty() {
             snapshot.add_entity(MySQLEntity::PrimaryKey(PrimaryKey {
-                database: database.clone().map(Cow::Owned),
-                table: Cow::Owned(table_name.clone()),
+                database: database(),
+                table: name(),
                 name: None,
-                columns: pk_columns.into_iter().map(Cow::Owned).collect(),
+                columns: owned_all(primary_key),
             }));
         }
-
-        let composite_columns: Vec<Vec<String>> = table
-            .spec
-            .composite_fks
-            .iter()
-            .map(|foreign_key| {
-                foreign_key
-                    .source_columns
-                    .iter()
-                    .map(|column| maps.field(&table.name, column))
-                    .collect()
-            })
-            .collect();
-        for (fk_index, foreign_key) in table.spec.composite_fks.iter().enumerate() {
-            let columns = composite_columns[fk_index].clone();
-            let foreign_database = table_databases
-                .get(foreign_key.target_table.as_str())
-                .and_then(|database| *database)
-                .map(|database| Cow::Owned(database.to_string()));
-            // An explicit name wins.
-            let name = foreign_key.name.clone().unwrap_or_else(|| {
-                // Same rule as the table macro: name after the first column unless
-                // another foreign key on this table would get the same name.
-                let first = columns.first();
-                let collides = table.fields.iter().any(|field| {
-                    field.spec.references.is_some()
-                        && Some(&maps.field(&table.name, &field.name)) == first
-                }) || composite_columns.iter().enumerate().any(
-                    |(other, other_columns)| other != fk_index && other_columns.first() == first,
-                );
-                let name_columns: Vec<&str> = columns.iter().map(String::as_str).collect();
-                drizzle_types::mysql::names::foreign_key_name(
-                    &table_name,
-                    drizzle_types::mysql::names::composite_foreign_key_name_columns(
-                        &name_columns,
-                        collides,
-                    ),
-                )
-            });
-            snapshot.add_entity(MySQLEntity::ForeignKey(ForeignKey {
-                database: database.clone().map(Cow::Owned),
-                table: Cow::Owned(table_name.clone()),
-                name: Cow::Owned(name),
-                columns: columns.into_iter().map(Cow::Owned).collect(),
-                foreign_database,
-                foreign_table: Cow::Owned(maps.table(&foreign_key.target_table)),
-                foreign_columns: foreign_key
-                    .target_columns
-                    .iter()
-                    .map(|column| Cow::Owned(maps.field(&foreign_key.target_table, column)))
-                    .collect(),
-                on_delete: mysql_referential_action(foreign_key.on_delete.as_deref()),
-                on_update: mysql_referential_action(foreign_key.on_update.as_deref()),
-            }));
-        }
-
-        for unique in &table.spec.unique_constraints {
-            let columns: Vec<String> = unique
-                .columns
-                .iter()
-                .map(|column| maps.field(&table.name, column))
-                .collect();
-            let name = unique
-                .name
-                .clone()
-                .unwrap_or_else(|| format!("{table_name}_{}_key", columns.join("_")));
+        // A column's own `UNIQUE` is part of the column.
+        let uniques = schema.uniques(table).into_iter();
+        for unique in uniques.filter(|unique| unique.spec.is_some()) {
             snapshot.add_entity(MySQLEntity::UniqueConstraint(UniqueConstraint {
-                database: database.clone().map(Cow::Owned),
-                table: Cow::Owned(table_name.clone()),
-                name: Cow::Owned(name),
-                columns: columns.into_iter().map(Cow::Owned).collect(),
+                database: database(),
+                table: name(),
+                name: unique.name.into(),
+                columns: owned_all(unique.columns),
             }));
         }
-
-        let check_count = table.spec.check_constraints.len();
-        for (index, check) in table.spec.check_constraints.iter().enumerate() {
-            let name = check.name.clone().unwrap_or_else(|| {
-                if check_count == 1 {
-                    format!("{table_name}_check")
-                } else {
-                    format!("{table_name}_check{}", index + 1)
-                }
-            });
+        for (check, expr) in schema.checks(table) {
             snapshot.add_entity(MySQLEntity::CheckConstraint(CheckConstraint {
-                database: database.clone().map(Cow::Owned),
-                table: Cow::Owned(table_name.clone()),
-                name: Cow::Owned(name),
-                expression: Cow::Owned(check.expr.clone()),
+                database: database(),
+                table: name(),
+                name: check.into(),
+                expression: expr.into(),
                 enforced: None,
+            }));
+        }
+        for key in schema.foreign_keys(table) {
+            snapshot.add_entity(MySQLEntity::ForeignKey(ForeignKey {
+                database: database(),
+                table: name(),
+                name: key.name.into(),
+                columns: owned_all(key.columns),
+                foreign_database: schema.mysql_database(&key.spec.target),
+                foreign_table: key.target.into(),
+                foreign_columns: owned_all(key.target_columns),
+                on_delete: key.spec.on_delete.and_then(ReferentialAction::from_sql),
+                on_update: key.spec.on_update.and_then(ReferentialAction::from_sql),
             }));
         }
     }
 
-    for index in indexes_for(result, Dialect::MySQL, &kept) {
-        let table_struct = index.table_name().unwrap_or_default();
-        let table_name = maps.table(table_struct);
-        let database = table_databases
-            .get(table_struct)
-            .and_then(|database| *database)
-            .map(|database| Cow::Owned(database.to_string()));
-        let name = index
-            .spec
-            .explicit_name
-            .clone()
-            .unwrap_or_else(|| crate::parser::mysql_index_name(&index.name));
-        let columns = index
-            .spec
-            .mysql_key_parts
-            .iter()
-            .map(|part| {
-                let mut column = part.expression.as_ref().map_or_else(
-                    || IndexColumn::column(maps.field(&part.table, &part.column)),
-                    |expression| IndexColumn::expression(expression.clone()),
-                );
-                column.length = part.prefix;
-                column.ascending = part.ascending;
-                column
-            })
-            .collect();
+    for index in schema.indexes() {
+        let spec = &index.spec;
+        let names = spec.columns.iter().map(|column| &column.column);
+        let names = schema.column_names(&spec.table, names);
+        let columns = spec.columns.iter().zip(names).map(|(column, name)| {
+            let options = &column.mysql;
+            let mut column = match &options.expression {
+                Some(expression) => IndexColumn::expression(expression.clone()),
+                None => IndexColumn::column(name),
+            };
+            column.length = options.prefix;
+            column.ascending = options.ascending;
+            column
+        });
         snapshot.add_entity(MySQLEntity::Index(Index {
-            database,
-            table: Cow::Owned(table_name),
-            name: Cow::Owned(name),
-            columns,
-            unique: index.spec.unique,
-            using: mysql_index_method(index.spec.mysql_using.as_deref()),
-            algorithm: mysql_index_algorithm(index.spec.mysql_algorithm.as_deref()),
-            lock: mysql_index_lock(index.spec.mysql_lock.as_deref()),
+            database: schema.mysql_database(&spec.table),
+            table: schema.table_name(&spec.table).into(),
+            name: spec.name.clone().into(),
+            columns: columns.collect(),
+            unique: spec.unique,
+            using: spec.mysql_using,
+            algorithm: spec.mysql_algorithm,
+            lock: spec.mysql_lock,
             comment: None,
             visible: None,
         }));
     }
 
-    for parsed in views_for(result, Dialect::MySQL) {
-        let name = parsed
-            .explicit_name
-            .clone()
-            .unwrap_or_else(|| parsed.name.to_snake_case());
-        let mut view = View::new(name, parsed.definition.clone().unwrap_or_default());
-        view.database = parsed.database.clone().map(Cow::Owned);
-        view.definition = parsed.definition.clone().map(Cow::Owned);
-        view.algorithm = mysql_view_algorithm(parsed.mysql_algorithm.as_deref());
-        view.sql_security = mysql_view_sql_security(parsed.mysql_sql_security.as_deref());
-        view.check_option = mysql_view_check_option(parsed.mysql_check_option.as_deref());
-        view.is_existing = parsed.existing || parsed.has_opaque_definition;
-        snapshot.add_entity(MySQLEntity::View(view));
+    for view in schema.views() {
+        let mut entity = View::new(
+            view.sql_name.clone(),
+            view.definition.clone().unwrap_or_default(),
+        );
+        entity.database = owned(&view.database);
+        entity.definition = owned(&view.definition);
+        entity.algorithm = view.mysql_algorithm;
+        entity.sql_security = view.mysql_sql_security;
+        entity.check_option = view.mysql_check_option;
+        entity.is_existing = view.existing || view.has_opaque_definition;
+        snapshot.add_entity(MySQLEntity::View(entity));
     }
 
-    let ddl = MySQLDDL::try_from_entities(snapshot.ddl.clone()).expect(
-        "parser-produced MySQL snapshots must contain one database scope and complete table parents",
-    );
-    snapshot.ddl = ddl.to_entities();
+    // The parser reports entities that make no valid schema.
+    if let Ok(ddl) = MySQLDDL::try_from_entities(snapshot.ddl.clone()) {
+        snapshot.ddl = ddl.to_entities();
+    }
     snapshot
 }
 
@@ -1543,7 +1042,6 @@ pub struct Tenants {
 #[MySQLTable(
     DATABASE = "app",
     NAME = "account_records",
-    TEMPORARY,
     ENGINE = "InnoDB",
     DEFAULT_CHARSET = "utf8mb4",
     COLLATE = "utf8mb4_0900_ai_ci",
@@ -1566,6 +1064,12 @@ pub struct AccountRecords {
     pub updated_at: String,
     #[column(generated(STORED, "CHAR_LENGTH(roles)"))]
     pub roles_length: u32,
+}
+
+#[MySQLTable(DATABASE = "app", NAME = "account_imports", TEMPORARY)]
+pub struct AccountImports {
+    #[column(PRIMARY)]
+    pub id: u64,
 }
 
 #[MySQLIndex(unique, using = "hash", algorithm = "inplace", lock = "none")]
@@ -1596,7 +1100,11 @@ pub struct ActiveAccounts {
             })
             .expect("account_records table");
         assert_eq!(table.database.as_deref(), Some("app"));
-        assert!(table.temporary);
+        assert!(!table.temporary);
+        assert!(snapshot.ddl.iter().any(|entity| matches!(
+            entity,
+            MySQLEntity::Table(table) if table.name.as_ref() == "account_imports" && table.temporary
+        )));
         assert_eq!(table.engine.as_deref(), Some("InnoDB"));
         assert_eq!(table.charset.as_deref(), Some("utf8mb4"));
         assert_eq!(table.collation.as_deref(), Some("utf8mb4_0900_ai_ci"));
@@ -1801,10 +1309,6 @@ pub struct UuidStorage {
     pub blob_uuid: uuid::Uuid,
     #[column(text)]
     pub text_uuid: uuid::Uuid,
-    #[blob]
-    pub legacy_blob_uuid: uuid::Uuid,
-    #[text]
-    pub legacy_text_uuid: uuid::Uuid,
 }
 "#;
 
@@ -1826,8 +1330,6 @@ pub struct UuidStorage {
 
         assert_eq!(column_type("blob_uuid"), "BLOB");
         assert_eq!(column_type("text_uuid"), "TEXT");
-        assert_eq!(column_type("legacy_blob_uuid"), "BLOB");
-        assert_eq!(column_type("legacy_text_uuid"), "TEXT");
     }
 
     #[test]
@@ -1930,7 +1432,7 @@ pub struct Posts {
     #[column(primary)]
     pub id: i64,
     #[column(references = Users::id, on_delete = SET_NULL, on_update = Cascade)]
-    pub author_id: i64,
+    pub author_id: Option<i64>,
 }
 "#;
 
@@ -2166,7 +1668,7 @@ pub struct Sessions {
     #[column(primary)]
     pub id: i32,
     #[column(references = Users::id, deferrable, initially_deferred, on_delete = SET_NULL)]
-    pub user_id: i32,
+    pub user_id: Option<i32>,
 }
 "#;
 
@@ -2487,7 +1989,7 @@ pub struct Members {
             result
                 .warnings
                 .iter()
-                .any(|w| w.contains("`Members`.role") && w.contains("no CREATE TYPE")),
+                .any(|w| w.contains("`Members`.role") && w.contains("no enum `Role`")),
             "{:?}",
             result.warnings
         );

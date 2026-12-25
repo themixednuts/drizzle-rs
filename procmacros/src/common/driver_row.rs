@@ -1,6 +1,5 @@
 //! Decoding impls for the driver row types that generated models read.
 
-use crate::paths::core as core_paths;
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
 use syn::Ident;
@@ -24,35 +23,66 @@ impl DriverRow {
         decoded: &TokenStream,
     ) -> TokenStream {
         let Self { generics, ty } = self;
-        let drizzle_error = core_paths::drizzle_error();
-        let row_column_list = core_paths::row_column_list();
         let column_count = columns.len();
         let columns = column_list(columns);
         quote! {
             impl #generics drizzle::core::FromDrizzleRow<#ty> for #name {
                 const COLUMN_COUNT: usize = #column_count;
 
-                fn from_row_at(row: &#ty, offset: usize) -> ::std::result::Result<Self, #drizzle_error> {
+                fn from_row_at(row: &#ty, offset: usize) -> ::core::result::Result<Self, drizzle::error::DrizzleError> {
                     #decoded
                 }
             }
 
-            impl #generics #row_column_list<#ty> for #name {
+            impl #generics drizzle::core::RowColumnList<#ty> for #name {
                 type Columns = #columns;
+            }
+        }
+    }
+
+    /// Implements `NullProbeRow` for `name`, which reads `columns` columns.
+    /// `is_null` tells whether the row's `column` is NULL; it may use `?`.
+    ///
+    /// An outer join without a match leaves every column NULL, and a match may
+    /// have NULL in some, so the value is absent only if all of them are.
+    #[cfg(any(feature = "postgres", feature = "mysql"))]
+    pub fn null_probe_impl(
+        &self,
+        name: &Ident,
+        columns: usize,
+        is_null: &TokenStream,
+    ) -> TokenStream {
+        let Self { generics, ty } = self;
+        if columns == 0 {
+            return TokenStream::new();
+        }
+        quote! {
+            impl #generics drizzle::core::NullProbeRow<#ty> for #name {
+                fn is_null_at(
+                    row: &#ty,
+                    offset: usize,
+                ) -> ::core::result::Result<bool, drizzle::error::DrizzleError> {
+                    for column in offset..offset + #columns {
+                        if !#is_null {
+                            return ::core::result::Result::Ok(false);
+                        }
+                    }
+                    ::core::result::Result::Ok(true)
+                }
             }
         }
     }
 
     /// Implements `TryFrom<&Row>` for `name`. `decoded` is an expression of type
     /// `Result<Self, DrizzleError>` that reads `row`; it may use `?`.
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
     pub fn try_from_impl(&self, name: &Ident, decoded: &TokenStream) -> TokenStream {
         let Self { generics, ty } = self;
-        let drizzle_error = core_paths::drizzle_error();
         quote! {
-            impl #generics ::std::convert::TryFrom<&#ty> for #name {
-                type Error = #drizzle_error;
+            impl #generics ::core::convert::TryFrom<&#ty> for #name {
+                type Error = drizzle::error::DrizzleError;
 
-                fn try_from(row: &#ty) -> ::std::result::Result<Self, Self::Error> {
+                fn try_from(row: &#ty) -> ::core::result::Result<Self, Self::Error> {
                     #decoded
                 }
             }
@@ -62,10 +92,8 @@ impl DriverRow {
 
 /// The `Cons` list of `types`.
 pub fn column_list(types: &[impl ToTokens]) -> TokenStream {
-    let type_set_nil = core_paths::type_set_nil();
-    let type_set_cons = core_paths::type_set_cons();
     types.iter().rev().fold(
-        quote!(#type_set_nil),
-        |list, ty| quote!(#type_set_cons<#ty, #list>),
+        quote!(drizzle::core::Nil),
+        |list, ty| quote!(drizzle::core::Cons<#ty, #list>),
     )
 }

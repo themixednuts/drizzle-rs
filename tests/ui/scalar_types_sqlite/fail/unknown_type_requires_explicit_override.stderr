@@ -48,56 +48,6 @@ help: the trait `DrizzleSQLiteColumn` is not implemented for `Opaque`
   = note: add #[derive(SQLiteEnum)] for enum types, or use a supported primitive type
   = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: the trait bound `Opaque: TryInto<SQLiteValue<'a>>` is not satisfied
- --> tests/ui/scalar_types_sqlite/fail/unknown_type_requires_explicit_override.rs:6:1
-  |
-6 | #[SQLiteTable]
-  | ^^^^^^^^^^^^^^ unsatisfied trait bound
-  |
-help: the trait `DrizzleSQLiteColumn` is not implemented for `Opaque`
- --> tests/ui/scalar_types_sqlite/fail/unknown_type_requires_explicit_override.rs:4:1
-  |
-4 | struct Opaque;
-  | ^^^^^^^^^^^^^
-  = note: required for `SQLiteValue<'a>` to implement `From<Opaque>`
-  = note: required for `Opaque` to implement `Into<SQLiteValue<'a>>`
-  = note: required for `SQLiteValue<'a>` to implement `TryFrom<Opaque>`
-  = note: required for `Opaque` to implement `TryInto<SQLiteValue<'a>>`
-note: required by a bound in `drizzle::core::SQLColumn::Type`
- --> core/src/traits/column.rs
-  |
-  | pub trait SQLColumn<'a, Value: SQLParam + 'a>:
-...
-  |     type Type: TryInto<Value>;
-  |                ^^^^^^^^^^^^^^ required by this bound in `SQLColumn::Type`
-  = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0277]: `Opaque` cannot be used as a SQLite column type
- --> tests/ui/scalar_types_sqlite/fail/unknown_type_requires_explicit_override.rs:6:1
-  |
-6 | #[SQLiteTable]
-  | ^^^^^^^^^^^^^^ unsatisfied trait bound
-  |
-help: the trait `DrizzleSQLiteColumn` is not implemented for `Opaque`
- --> tests/ui/scalar_types_sqlite/fail/unknown_type_requires_explicit_override.rs:4:1
-  |
-4 | struct Opaque;
-  | ^^^^^^^^^^^^^
-  = note: add #[derive(SQLiteEnum)] for enum types, or use a supported primitive type
-
-error[E0277]: `Opaque` cannot be used as a SQLite column type
- --> tests/ui/scalar_types_sqlite/fail/unknown_type_requires_explicit_override.rs:6:1
-  |
-6 | #[SQLiteTable]
-  | ^^^^^^^^^^^^^^ unsatisfied trait bound
-  |
-help: the trait `DrizzleSQLiteColumn` is not implemented for `Opaque`
- --> tests/ui/scalar_types_sqlite/fail/unknown_type_requires_explicit_override.rs:4:1
-  |
-4 | struct Opaque;
-  | ^^^^^^^^^^^^^
-  = note: add #[derive(SQLiteEnum)] for enum types, or use a supported primitive type
-
 error[E0277]: the trait bound `Opaque: FromSQLiteValue` is not satisfied
  --> tests/ui/scalar_types_sqlite/fail/unknown_type_requires_explicit_override.rs:9:14
   |
@@ -113,11 +63,11 @@ help: the trait `DrizzleSQLiteColumn` is not implemented for `Opaque`
             Arc<Vec<u8>>
             Arc<std::string::String>
             Arc<str>
-            Box<Vec<u8>>
-            Box<std::string::String>
-            Box<str>
             Rc<Vec<u8>>
             Rc<std::string::String>
+            Rc<str>
+            Vec<u8>
+            arrayvec::array_string::ArrayString<N>
           and $N others
   = note: required for `Opaque` to implement `FromSQLiteValue`
 note: required by a bound in `get_column`

@@ -18,5 +18,5 @@ help: `users::Id` implements trait `drizzle::core::InsertColumn<Table>`
    | `drizzle::core::InsertColumn<&Users>`
    | `drizzle::core::InsertColumn<Users>`
    = note: required for `Cons<users::Id, Cons<posts::Title, Nil>>` to implement `drizzle_core::builder::insert_select::InsertTargetColumnList<Posts>`
-   = note: required for `(users::Id, posts::Title)` to implement `drizzle_core::builder::insert_select::InsertTargetColumns<'_, drizzle::mysql::MySQLValue<'_>, Posts>`
+   = note: required for `(users::Id, posts::Title)` to implement `drizzle_core::builder::insert_select::InsertTargetColumns<'_, MySQLValue<'_>, Posts>`
    = note: this error originates in the attribute macro `MySQLTable` (in Nightly builds, run with -Z macro-backtrace for more info)

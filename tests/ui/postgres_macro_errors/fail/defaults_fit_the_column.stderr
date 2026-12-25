@@ -1,0 +1,17 @@
+error: `enabled` is BOOLEAN, which cannot hold the default `1`
+ --> tests/ui/postgres_macro_errors/fail/defaults_fit_the_column.rs:5:24
+  |
+5 |     #[column(default = 1)]
+  |                        ^
+
+error: `size` is SMALLINT, which cannot hold the default `40000`
+ --> tests/ui/postgres_macro_errors/fail/defaults_fit_the_column.rs:7:24
+  |
+7 |     #[column(default = 40000)]
+  |                        ^^^^^
+
+error: `code` is VARCHAR(3), which cannot hold the default `"four"`
+ --> tests/ui/postgres_macro_errors/fail/defaults_fit_the_column.rs:9:36
+  |
+9 |     #[column(varchar(3), default = "four")]
+  |                                    ^^^^^^
