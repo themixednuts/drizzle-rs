@@ -33,7 +33,7 @@ macro_rules! mutation_builder_methods {
                             ScopeProof,
                         >,
                 {
-                    $builder::from_sql(self.sql.append(drizzle_core::helpers::order_by(order.into_sql())))
+                    $builder::from_sql(drizzle_core::helpers::order_by(self.sql, order.into_sql()))
                 }
             }
         )+
@@ -45,7 +45,7 @@ macro_rules! mutation_builder_methods {
                 where
                     P: drizzle_core::PaginationArg<'a, crate::values::MySQLValue<'a>>,
                 {
-                    $builder::from_sql(self.sql.append(drizzle_core::helpers::limit(limit)))
+                    $builder::from_sql(drizzle_core::helpers::limit(self.sql, limit))
                 }
             }
         )+

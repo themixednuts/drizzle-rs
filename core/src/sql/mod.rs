@@ -17,6 +17,14 @@ pub use tokens::*;
 #[cfg(feature = "profiling")]
 use crate::profile_sql;
 
+/// How many chunks an [`SQL`] holds without an allocation. Builders pass
+/// fragments by value, so a larger number makes every step copy more.
+const INLINE_CHUNKS: usize = 3;
+
+/// The room a fragment gets when it outgrows its inline storage: enough for
+/// the statement or condition it most likely grows into.
+const FIRST_ALLOCATION: usize = 16;
+
 /// A SQL fragment: tokens, identifiers, raw text, and bound parameters.
 ///
 /// Every query builder and expression renders to a `SQL`. `V` is the
@@ -24,7 +32,7 @@ use crate::profile_sql;
 /// fixes the dialect used to render placeholders: `?` for SQLite and MySQL,
 /// `$1, $2, ...` for PostgreSQL.
 ///
-/// Chunks are stored inline for short fragments (up to 8) without a heap
+/// Chunks are stored inline for short fragments (up to 3) without a heap
 /// allocation.
 ///
 /// # Examples
@@ -58,7 +66,7 @@ use crate::profile_sql;
 #[derive(Debug, Clone)]
 pub struct SQL<'a, V: SQLParam> {
     /// The fragment's chunks, in order.
-    pub chunks: SmallVec<[SQLChunk<'a, V>; 8]>,
+    pub chunks: SmallVec<[SQLChunk<'a, V>; INLINE_CHUNKS]>,
 }
 
 impl<'a, V: SQLParam> SQL<'a, V> {
@@ -286,18 +294,7 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     #[inline]
     #[must_use]
     pub fn append(mut self, other: impl Into<Self>) -> Self {
-        #[cfg(feature = "profiling")]
-        profile_sql!("append");
-        let other = other.into();
-
-        if self.chunks.is_empty() {
-            return other;
-        }
-        if other.chunks.is_empty() {
-            return self;
-        }
-
-        self.chunks.extend(other.chunks);
+        self.append_mut(other);
         self
     }
 
@@ -305,31 +302,49 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     #[inline]
     pub fn append_mut(&mut self, other: impl Into<Self>) {
         #[cfg(feature = "profiling")]
-        profile_sql!("append_mut");
-        let other = other.into();
-
-        if self.chunks.is_empty() {
-            self.chunks = other.chunks;
+        profile_sql!("append");
+        let mut other = other.into();
+        if self.chunks.is_empty() && self.chunks.capacity() <= other.chunks.capacity() {
+            *self = other;
             return;
         }
-        if other.chunks.is_empty() {
-            return;
-        }
+        self.make_room(other.chunks.len());
+        self.chunks.append(&mut other.chunks);
+    }
 
-        self.chunks.extend(other.chunks);
+    /// Makes room for `additional` chunks. A fragment that outgrows its inline
+    /// storage gets [`FIRST_ALLOCATION`], so that growing it step by step
+    /// moves it seldom.
+    #[inline]
+    fn make_room(&mut self, additional: usize) {
+        if self.chunks.capacity() - self.chunks.len() < additional {
+            self.grow(additional);
+        }
+    }
+
+    #[cold]
+    fn grow(&mut self, additional: usize) {
+        let len = self.chunks.len() + additional;
+        let room = if self.chunks.spilled() {
+            len.next_power_of_two()
+        } else {
+            len.max(FIRST_ALLOCATION)
+        };
+        self.chunks.grow(room);
     }
 
     /// Appends one chunk (a [`Token`], parameter, ...) and returns the result.
     #[inline]
     #[must_use]
     pub fn push(mut self, chunk: impl Into<SQLChunk<'a, V>>) -> Self {
-        self.chunks.push(chunk.into());
+        self.push_mut(chunk);
         self
     }
 
     /// Appends one chunk in place.
     #[inline]
     pub fn push_mut(&mut self, chunk: impl Into<SQLChunk<'a, V>>) {
+        self.make_room(1);
         self.chunks.push(chunk.into());
     }
 
@@ -457,59 +472,6 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     #[must_use]
     pub fn alias(self, name: impl Into<Cow<'a, str>>) -> Self {
         self.push(Token::AS).push(SQLChunk::Ident(name.into()))
-    }
-
-    /// Creates comma-separated assignments with bound values:
-    /// `"col" = ?, "other" = ?`.
-    #[inline]
-    pub fn assignments<I, T>(pairs: I) -> Self
-    where
-        I: IntoIterator<Item = (&'static str, T)>,
-        T: Into<Cow<'a, V>>,
-    {
-        let iter = pairs.into_iter();
-        let (lower, upper) = iter.size_hint();
-        let count = upper.unwrap_or(lower);
-        // Each assignment: Ident + EQ + Param = 3 chunks, plus commas
-        let mut chunks = SmallVec::with_capacity(count.saturating_mul(4).saturating_sub(1));
-        for (i, (col, val)) in iter.enumerate() {
-            if i > 0 {
-                chunks.push(SQLChunk::Token(Token::COMMA));
-            }
-            chunks.push(SQLChunk::Ident(Cow::Borrowed(col)));
-            chunks.push(SQLChunk::Token(Token::EQ));
-            chunks.push(SQLChunk::Param(Param {
-                value: Some(val.into()),
-                placeholder: Self::POSITIONAL_PLACEHOLDER,
-            }));
-        }
-        SQL { chunks }
-    }
-
-    /// Creates comma-separated assignments from fragments:
-    /// `"col" = <expression>`.
-    ///
-    /// Unlike [`SQL::assignments`], which binds each value as a parameter,
-    /// this keeps each fragment as-is, so placeholders and raw expressions
-    /// survive.
-    #[inline]
-    pub fn assignments_sql<I>(pairs: I) -> Self
-    where
-        I: IntoIterator<Item = (&'static str, Self)>,
-    {
-        let iter = pairs.into_iter();
-        let (lower, upper) = iter.size_hint();
-        let count = upper.unwrap_or(lower);
-        let mut chunks = SmallVec::with_capacity(count.saturating_mul(4).saturating_sub(1));
-        for (i, (col, sql)) in iter.enumerate() {
-            if i > 0 {
-                chunks.push(SQLChunk::Token(Token::COMMA));
-            }
-            chunks.push(SQLChunk::Ident(Cow::Borrowed(col)));
-            chunks.push(SQLChunk::Token(Token::EQ));
-            chunks.extend(sql.chunks);
-        }
-        SQL { chunks }
     }
 
     // ==================== output methods ====================
@@ -1113,7 +1075,7 @@ where
 
 impl<'a, V: SQLParam> IntoIterator for SQL<'a, V> {
     type Item = SQLChunk<'a, V>;
-    type IntoIter = smallvec::IntoIter<[SQLChunk<'a, V>; 8]>;
+    type IntoIter = smallvec::IntoIter<[SQLChunk<'a, V>; INLINE_CHUNKS]>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.chunks.into_iter()

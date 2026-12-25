@@ -6,16 +6,15 @@
 
 mod conversions;
 mod drivers;
-mod insert;
 #[cfg(feature = "serde")]
 mod json;
+mod model;
 #[cfg(any(feature = "chrono", feature = "time", feature = "jiff"))]
 pub(crate) mod temporal_text;
-mod update;
 
-pub use insert::*;
 #[cfg(feature = "serde")]
 pub use json::PostgresJsonType;
+pub use model::*;
 #[cfg(any(feature = "chrono", feature = "time", feature = "jiff"))]
 #[doc(hidden)]
 pub use temporal_text::FromTemporalText;
@@ -25,7 +24,6 @@ pub use temporal_text::FromTemporalText;
 ))]
 #[doc(hidden)]
 pub use temporal_text::decode_projected_temporal;
-pub use update::*;
 
 use drizzle_core::{
     error::DrizzleError,

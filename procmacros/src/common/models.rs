@@ -227,11 +227,7 @@ fn insert_model(models: &Models) -> TokenStream {
                         if !::core::mem::take(&mut first) {
                             sql.push_mut(drizzle::core::Token::COMMA);
                         }
-                        match self.#names {
-                            #insert_value::Omit => sql.push_default(&<#struct_ident as drizzle::core::DrizzleTable>::TABLE_REF, #indices),
-                            #insert_value::Null => sql.append_mut(drizzle::core::SQL::param(#value::Null)),
-                            #insert_value::Value(wrapper) => sql.append_mut(wrapper.value),
-                        }
+                        self.#names.write_value(&<#struct_ident as drizzle::core::DrizzleTable>::TABLE_REF, #indices, sql);
                     }
                 )*
             }
@@ -415,19 +411,13 @@ fn update_model(models: &Models) -> TokenStream {
 
         impl<'a> drizzle::core::ToSQL<'a, #value<'a>> for #update<'a, drizzle::core::NonEmpty> {
             fn to_sql(&self) -> drizzle::core::SQL<'a, #value<'a>> {
-                let mut assignments = drizzle::core::alloc::vec::Vec::new();
-                #(
-                    match &self.#names {
-                        #update_value::Skip => {}
-                        #update_value::Null => {
-                            assignments.push((#column_names, drizzle::core::SQL::param(#value::Null)));
-                        }
-                        #update_value::Value(wrapper) => {
-                            assignments.push((#column_names, wrapper.value.clone()));
-                        }
-                    }
-                )*
-                drizzle::core::SQL::assignments_sql(assignments)
+                <Self as ::core::clone::Clone>::clone(self).into_sql()
+            }
+
+            fn into_sql(self) -> drizzle::core::SQL<'a, #value<'a>> {
+                let mut sql = drizzle::core::SQL::empty();
+                #(self.#names.write_assignment(#column_names, &mut sql);)*
+                sql
             }
         }
     }

@@ -2,13 +2,11 @@
 //! the insert and update field types used by generated models.
 
 mod conversions;
-mod insert;
 #[cfg(feature = "serde")]
 mod json;
-mod update;
+mod model;
 
-pub use insert::{MySQLInsertValue, ValueWrapper};
-pub use update::MySQLUpdateValue;
+pub use model::*;
 
 use crate::prelude::*;
 use drizzle_core::{BorrowedParam, Dialect, MySQLDialect, SQL, SQLParam, ToSQL};

@@ -70,7 +70,14 @@ macro_rules! impl_tosql_tuple {
             /// The items joined with commas. A subquery item is wrapped in
             /// parentheses, as a select list or `VALUES` row needs it.
             fn to_sql(&self) -> SQL<'a, V> {
-                SQL::join([$(self.$idx.to_sql().parens_if_subquery(),)+], Token::COMMA)
+                let mut sql = SQL::with_capacity_chunks(0 $(+ { _ = $idx; 2 })+ - 1);
+                $(
+                    if $idx > 0 {
+                        sql.push_mut(Token::COMMA);
+                    }
+                    sql.append_mut(self.$idx.to_sql().parens_if_subquery());
+                )+
+                sql
             }
         }
     };

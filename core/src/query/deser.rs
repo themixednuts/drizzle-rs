@@ -74,16 +74,16 @@ pub trait DeserializeStore: Sized {
     ///
     /// # Errors
     /// Returns `DrizzleError` if a JSON column is missing or fails to decode.
-    fn from_json_columns<F>(next: &mut F) -> Result<Self, DrizzleError>
+    fn from_json_columns<'r, F>(next: &mut F) -> Result<Self, DrizzleError>
     where
-        F: FnMut() -> Result<Option<String>, DrizzleError>;
+        F: FnMut() -> Result<Option<Cow<'r, str>>, DrizzleError>;
 }
 
 impl DeserializeStore for () {
     #[inline]
-    fn from_json_columns<F>(_next: &mut F) -> Result<Self, DrizzleError>
+    fn from_json_columns<'r, F>(_next: &mut F) -> Result<Self, DrizzleError>
     where
-        F: FnMut() -> Result<Option<String>, DrizzleError>,
+        F: FnMut() -> Result<Option<Cow<'r, str>>, DrizzleError>,
     {
         Ok(())
     }
@@ -118,9 +118,9 @@ where
     Data: FromJsonColumn,
     Rest: DeserializeStore,
 {
-    fn from_json_columns<F>(next: &mut F) -> Result<Self, DrizzleError>
+    fn from_json_columns<'r, F>(next: &mut F) -> Result<Self, DrizzleError>
     where
-        F: FnMut() -> Result<Option<String>, DrizzleError>,
+        F: FnMut() -> Result<Option<Cow<'r, str>>, DrizzleError>,
     {
         let json = next()?;
         let data = Data::from_json_column(json.as_deref(), Rel::NAME)
@@ -316,6 +316,11 @@ where
     }
 }
 
+/// The key of an object, copied only when it has escapes. (serde copies a bare
+/// `Cow` every time.)
+#[derive(Deserialize)]
+struct Key<'a>(#[serde(borrow)] Cow<'a, str>);
+
 impl<'de, Base, Store> Deserialize<'de> for QueryRow<Base, Store>
 where
     Base: JsonObjectDecoder<'de>,
@@ -345,8 +350,8 @@ where
                 let mut base = Base::begin();
                 let mut store = Store::begin();
 
-                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                    let key = key.as_ref();
+                while let Some(key) = map.next_key::<Key<'de>>()? {
+                    let key = &*key.0;
                     if Base::decode_field(&mut base, key, &mut map)? {
                         continue;
                     }
@@ -387,8 +392,8 @@ where
 
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Row, A::Error> {
             let mut state = Row::begin();
-            while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                if !Row::decode_field(&mut state, &key, &mut map)? {
+            while let Some(key) = map.next_key::<Key<'de>>()? {
+                if !Row::decode_field(&mut state, &key.0, &mut map)? {
                     map.next_value::<IgnoredAny>()?;
                 }
             }

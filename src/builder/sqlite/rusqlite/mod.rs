@@ -124,21 +124,22 @@
 //!
 //! # Statement caching
 //!
-//! The builder paths here deliberately call [`Connection::prepare`], not
-//! `prepare_cached`, and that is not an oversight.
+//! Queries run through rusqlite's statement cache
+//! ([`Connection::prepare_cached`]), so SQLite parses and plans a query the
+//! first time only. For a lookup by primary key that is most of the work.
 //!
-//! Unlike the network drivers, where preparing costs a server round trip,
-//! `sqlite3_prepare_v2` is an in-process C call against an already-open
-//! database. Caching was measured on this driver and came out
-//! **net-neutral to negative**: the hash lookup and the `RefCell` bookkeeping
-//! that `prepare_cached` adds cost about as much as the prepare it avoids,
-//! even on the warm path, while pinning statements alive for the connection's
-//! lifetime.
+//! The cache keeps the last 16 statements of a connection. An application
+//! that runs more distinct queries than that gains from a larger one, and one
+//! that seldom repeats a query can turn it off by setting it to 0:
 //!
-//! Do not wire `prepare_cached` into these paths without a fresh measurement
-//! showing a win. The explicit `.prepare()` API
-//! does use `prepare_cached`, because there the caller has already declared
-//! that one statement is going to be reused many times.
+//! ```
+//! # use drizzle::sqlite::rusqlite::Drizzle;
+//! # fn main() -> drizzle::Result<()> {
+//! let conn = ::rusqlite::Connection::open_in_memory()?;
+//! conn.set_prepared_statement_cache_capacity(128);
+//! # let (db, ()) = Drizzle::new(conn);
+//! # Ok(()) }
+//! ```
 
 pub(crate) mod prepared;
 pub(crate) mod run;
@@ -978,8 +979,10 @@ impl common::QueryRowFormat for Connection {}
 
 #[cfg(feature = "query")]
 impl PositionalRow for ::rusqlite::Row<'_> {
-    fn json(&self, index: usize) -> drizzle_core::error::Result<Option<String>> {
-        self.get(index).map_err(Into::into)
+    fn json(&self, index: usize) -> drizzle_core::error::Result<Option<std::borrow::Cow<'_, str>>> {
+        let value = self.get_ref(index)?;
+        let text = value.as_str_or_null().map_err(::rusqlite::Error::from)?;
+        Ok(text.map(std::borrow::Cow::Borrowed))
     }
 }
 

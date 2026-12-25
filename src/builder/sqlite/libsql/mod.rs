@@ -107,13 +107,7 @@
 //! without pinning statements for every query a connection has ever seen.
 //!
 //! Transactions are **not** cached — they run through `Transaction::query` /
-//! `execute`, which prepare per call. For a local database file that follows
-//! the same economics as the [`rusqlite`](crate::sqlite::rusqlite) driver,
-//! where caching measured net-neutral, so the machinery has not been added on
-//! spec. That reasoning does not obviously carry to a remote or
-//! embedded-replica database, where preparing can cost a round trip; if you
-//! run write-heavy transactions against a remote libsql, measure before
-//! assuming this is free.
+//! `execute`, which prepare per call.
 
 pub(crate) mod prepared;
 pub(crate) mod run;
@@ -962,10 +956,11 @@ impl common::QueryRowFormat for Connection {}
 
 #[cfg(feature = "query")]
 impl PositionalRow for Row {
-    fn json(&self, index: usize) -> drizzle_core::error::Result<Option<String>> {
+    fn json(&self, index: usize) -> drizzle_core::error::Result<Option<std::borrow::Cow<'_, str>>> {
         let index = i32::try_from(index)
             .map_err(|_| DrizzleError::Other("column index overflow".into()))?;
-        self.get(index).map_err(Into::into)
+        let text: Option<String> = self.get(index)?;
+        Ok(text.map(std::borrow::Cow::Owned))
     }
 }
 

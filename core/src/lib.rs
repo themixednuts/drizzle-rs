@@ -109,6 +109,8 @@ pub mod helpers;
 pub mod join;
 #[cfg(feature = "serde")]
 pub mod json;
+#[doc(hidden)]
+pub mod model;
 pub mod order;
 pub mod pagination;
 pub mod param;

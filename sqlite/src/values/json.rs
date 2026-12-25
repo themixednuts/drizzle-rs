@@ -8,12 +8,13 @@
 use drizzle_core::error::DrizzleError;
 use drizzle_core::expr::{Expr, NonNull, Nullability, Scalar};
 use drizzle_core::json::{Json, JsonColumnOperand, JsonColumnValue};
+use drizzle_core::model::ColumnValue;
 use drizzle_core::types::DataType;
 use drizzle_core::{SQL, SQLParam, ToSQL};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use super::{SQLiteInsertValue, SQLiteUpdateValue, SQLiteValue, ValueWrapper};
+use super::{SQLiteInsertValue, SQLiteUpdateValue, SQLiteValue};
 use crate::prelude::*;
 use crate::traits::FromSQLiteValue;
 
@@ -81,7 +82,7 @@ impl<'a, T: Serialize> Expr<'a, SQLiteValue<'a>> for Json<T> {
 
 impl<'a, T: Serialize> JsonColumnValue<T> for SQLiteInsertValue<'a, SQLiteValue<'a>, T> {
     fn from_json(value: Json<T>) -> Self {
-        Self::Value(ValueWrapper::<SQLiteValue<'a>, T>::new(json_param(&value)))
+        Self::Value(ColumnValue::sql(json_param(&value)))
     }
 }
 
@@ -93,7 +94,7 @@ where
     TargetNull: Nullability,
 {
     fn from_json(value: Json<T>) -> Self {
-        Self::Value(ValueWrapper::<SQLiteValue<'a>, T>::new(json_param(&value)))
+        Self::Value(ColumnValue::sql(json_param(&value)))
     }
 }
 

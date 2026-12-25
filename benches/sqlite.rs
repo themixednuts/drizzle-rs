@@ -60,8 +60,8 @@ fn bulk_sql(rows: usize) -> String {
     sql
 }
 
-/// drizzle prepares a builder query afresh on rusqlite, so the raw side does
-/// too, except in `by_id_prepared`.
+/// drizzle runs every query through rusqlite's statement cache, so the raw
+/// side does too.
 #[cfg(feature = "rusqlite")]
 mod rusqlite_raw {
     use super::common::Row;
@@ -83,13 +83,11 @@ mod rusqlite_raw {
         }
 
         fn select(&self, conn: &Connection, sql: &str, param: i64) -> Vec<Row> {
-            Self::read(&mut conn.prepare(sql).expect("prepare"), param)
+            Self::read(&mut conn.prepare_cached(sql).expect("prepare"), param)
         }
 
-        /// drizzle's `.prepare()` goes through rusqlite's statement cache.
         pub fn by_id_prepared(&self, conn: &Connection, id: i32) -> Vec<Row> {
-            let mut stmt = conn.prepare_cached(super::BY_ID).expect("prepare");
-            Self::read(&mut stmt, i64::from(id))
+            self.by_id(conn, id)
         }
 
         fn read(stmt: &mut rusqlite::Statement<'_>, param: i64) -> Vec<Row> {
@@ -100,7 +98,7 @@ mod rusqlite_raw {
         }
 
         pub fn join(&self, conn: &Connection, max_id: i32) -> Vec<(String, String)> {
-            conn.prepare(super::JOIN)
+            conn.prepare_cached(super::JOIN)
                 .expect("prepare")
                 .query_map([max_id], |row| Ok((row.get(0)?, row.get(1)?)))
                 .expect("query")
@@ -109,7 +107,7 @@ mod rusqlite_raw {
         }
 
         pub fn insert(&self, conn: &Connection, name: &str, email: &str) -> usize {
-            conn.prepare(super::INSERT)
+            conn.prepare_cached(super::INSERT)
                 .expect("prepare")
                 .execute([name, email])
                 .expect("insert")
@@ -118,14 +116,14 @@ mod rusqlite_raw {
         pub fn insert_bulk(&self, conn: &Connection, rows: Vec<(String, String)>) -> usize {
             let sql = super::bulk_sql(rows.len());
             let values = rows.into_iter().flat_map(|(name, email)| [name, email]);
-            conn.prepare(&sql)
+            conn.prepare_cached(&sql)
                 .expect("prepare")
                 .execute(params_from_iter(values))
                 .expect("bulk insert")
         }
 
         pub fn update(&self, conn: &Connection, id: i32, name: &str) -> usize {
-            conn.prepare(super::UPDATE)
+            conn.prepare_cached(super::UPDATE)
                 .expect("prepare")
                 .execute(params![name, id])
                 .expect("update")
