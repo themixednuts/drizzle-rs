@@ -24,7 +24,7 @@ fn entities_of(result: &ParseResult) -> Vec<SqliteEntity> {
         "parse errors: {:?}",
         result.errors
     );
-    match Snapshot::from_parse_result(result, Dialect::SQLite, None) {
+    match Snapshot::from_parse_result(result, Dialect::SQLite) {
         Snapshot::Sqlite(s) => s.ddl,
         Snapshot::Postgres(_) | Snapshot::MySQL(_) => panic!("expected SQLite snapshot"),
     }
@@ -37,7 +37,7 @@ fn postgres_entities(code: &str) -> Vec<PostgresEntity> {
         "parse errors: {:?}",
         result.errors
     );
-    match Snapshot::from_parse_result(&result, Dialect::PostgreSQL, None) {
+    match Snapshot::from_parse_result(&result, Dialect::PostgreSQL) {
         Snapshot::Postgres(s) => s.ddl,
         Snapshot::Sqlite(_) | Snapshot::MySQL(_) => panic!("expected Postgres snapshot"),
     }
@@ -81,7 +81,7 @@ pub struct Tricky {{
             ["id", "payload", "trailing"]
         );
 
-        let snapshot = Snapshot::from_parse_result(&result, dialect, None);
+        let snapshot = Snapshot::from_parse_result(&result, dialect);
         assert_eq!(snapshot.dialect(), dialect);
         assert!(!snapshot.is_empty());
     }
@@ -151,7 +151,7 @@ pub struct AppSchema {{
         assert_eq!(key.on_delete, Some("CASCADE"));
         assert_eq!(key.on_update, Some("NO ACTION"));
 
-        let snapshot = Snapshot::from_parse_result(&result, dialect, None);
+        let snapshot = Snapshot::from_parse_result(&result, dialect);
         let table_names: Vec<&str> = match &snapshot {
             Snapshot::Sqlite(snapshot) => snapshot
                 .ddl
@@ -630,11 +630,7 @@ pub struct UserAccounts {
 }
 "#;
     let result = SchemaParser::parse(code);
-    let snapshot = Snapshot::from_parse_result(
-        &result,
-        Dialect::SQLite,
-        Some(drizzle_types::Casing::CamelCase),
-    );
+    let snapshot = Snapshot::from_parse_result(&result, Dialect::SQLite);
     let Snapshot::Sqlite(snap) = snapshot else {
         panic!("expected sqlite snapshot")
     };
@@ -778,7 +774,7 @@ pub struct Numbers {{
             "{dialect:?} parse errors: {:?}",
             result.errors
         );
-        let snapshot = Snapshot::from_parse_result(&result, dialect, None);
+        let snapshot = Snapshot::from_parse_result(&result, dialect);
         let sql = drizzle_migrations::diff(&Snapshot::empty(dialect), &snapshot)
             .expect("diff")
             .statements
@@ -802,7 +798,7 @@ fn mysql_entities(code: &str) -> Vec<MySQLEntity> {
         "parse errors: {:?}",
         result.errors
     );
-    match Snapshot::from_parse_result(&result, Dialect::MySQL, None) {
+    match Snapshot::from_parse_result(&result, Dialect::MySQL) {
         Snapshot::MySQL(s) => s.ddl,
         Snapshot::Sqlite(_) | Snapshot::Postgres(_) => panic!("expected MySQL snapshot"),
     }

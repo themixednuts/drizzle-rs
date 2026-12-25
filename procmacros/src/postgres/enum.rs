@@ -618,114 +618,76 @@ pub fn generate_enum_impl(
         }
     };
 
-    // Generate DrizzlePostgresColumn impl (feature-gated on postgres driver availability)
-    #[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
-    let drizzle_postgres_column_impl = if is_text_storage {
-        // Text-stored enum: the variant name in a TEXT column, no type
+    let column_decode = if cfg!(any(feature = "postgres-sync", feature = "tokio-postgres")) {
         quote! {
-            impl drizzle::postgres::traits::DrizzlePostgresColumn for #name {
-                type SQLType = drizzle::postgres::types::Text;
-                const SQL_TYPE: &'static str = "text";
-                const NEEDS_CREATE_TYPE: bool = false;
-
-                fn decode(row: &drizzle::postgres::Row, idx: usize) -> ::core::result::Result<Self, drizzle::error::DrizzleError> {
-                    row.try_get::<_, #name>(idx)
-                        .map_err(|error| drizzle::error::DrizzleError::ConversionError(drizzle::core::alloc::format!("{error}").into()))
-                }
-
-                fn encode(&self) -> drizzle::postgres::values::PostgresValue<'_> {
-                    let text: &'static str = self.into();
-                    drizzle::postgres::values::PostgresValue::Text(drizzle::core::alloc::borrow::Cow::Borrowed(text))
-                }
-            }
-        }
-    } else if is_integer_storage {
-        // Integer-stored enum: the discriminant in the repr-sized column
-        quote! {
-            impl drizzle::postgres::traits::DrizzlePostgresColumn for #name {
-                type SQLType = drizzle::postgres::types::#integer_marker;
-                const SQL_TYPE: &'static str = #integer_sql_type;
-                const NEEDS_CREATE_TYPE: bool = false;
-
-                fn decode(row: &drizzle::postgres::Row, idx: usize) -> ::core::result::Result<Self, drizzle::error::DrizzleError> {
-                    row.try_get::<_, #name>(idx)
-                        .map_err(|error| drizzle::error::DrizzleError::ConversionError(drizzle::core::alloc::format!("{error}").into()))
-                }
-
-                fn encode(&self) -> drizzle::postgres::values::PostgresValue<'_> {
-                    let integer = match self {
-                        #(#postgres_integer_ref_variants,)*
-                    };
-                    drizzle::postgres::values::PostgresValue::#integer_value(integer)
-                }
+            fn decode(row: &drizzle::postgres::Row, idx: usize) -> ::core::result::Result<Self, drizzle::error::DrizzleError> {
+                row.try_get::<_, #name>(idx)
+                    .map_err(|error| drizzle::error::DrizzleError::ConversionError(drizzle::core::alloc::format!("{error}").into()))
             }
         }
     } else {
-        // Native enum: read via FromSql, write as Enum variant
-        quote! {
-            impl drizzle::postgres::traits::DrizzlePostgresColumn for #name {
-                type SQLType = drizzle::postgres::types::Enum;
-                const SQL_TYPE: &'static str = #type_name;
-                const DDL_TYPE: &'static str = #ddl_type_literal;
-                const NEEDS_CREATE_TYPE: bool = true;
-                const SCHEMA: &'static str = #type_schema;
-
-                fn decode(row: &drizzle::postgres::Row, idx: usize) -> ::core::result::Result<Self, drizzle::error::DrizzleError> {
-                    row.try_get::<_, #name>(idx)
-                        .map_err(|error| drizzle::error::DrizzleError::ConversionError(drizzle::core::alloc::format!("{error}").into()))
-                }
-
-                fn encode(&self) -> drizzle::postgres::values::PostgresValue<'_> {
-                    drizzle::postgres::values::PostgresValue::Enum(drizzle::core::alloc::boxed::Box::new(self.clone()))
-                }
-            }
-        }
+        quote!()
     };
-
-    #[cfg(not(any(feature = "postgres-sync", feature = "tokio-postgres")))]
-    let drizzle_postgres_column_impl = if is_text_storage {
-        // Text-stored enum without driver: no decode method
+    let column_decode_json = if cfg!(feature = "query") {
         quote! {
-            impl drizzle::postgres::traits::DrizzlePostgresColumn for #name {
-                type SQLType = drizzle::postgres::types::Text;
-                const SQL_TYPE: &'static str = "text";
-                const NEEDS_CREATE_TYPE: bool = false;
-
-                fn encode(&self) -> drizzle::postgres::values::PostgresValue<'_> {
-                    let text: &'static str = self.into();
-                    drizzle::postgres::values::PostgresValue::Text(drizzle::core::alloc::borrow::Cow::Borrowed(text))
-                }
+            fn decode_json(value: &drizzle::core::serde_json::Value) -> ::core::result::Result<Self, drizzle::error::DrizzleError> {
+                drizzle::core::query::decode_enum(value)
             }
         }
-    } else if !is_integer_storage {
-        // Native enum without driver: no decode method
-        quote! {
-            impl drizzle::postgres::traits::DrizzlePostgresColumn for #name {
+    } else {
+        quote!()
+    };
+    let (column_type, column_encode) = if is_text_storage {
+        // The variant's label in a TEXT column.
+        (
+            quote! {
+                type SQLType = drizzle::postgres::types::Text;
+                const SQL_TYPE: &'static str = "text";
+            },
+            quote! {
+                let text: &'static str = self.into();
+                drizzle::postgres::values::PostgresValue::Text(drizzle::core::alloc::borrow::Cow::Borrowed(text))
+            },
+        )
+    } else if is_integer_storage {
+        // The discriminant in a column as wide as the `repr`.
+        (
+            quote! {
+                type SQLType = drizzle::postgres::types::#integer_marker;
+                const SQL_TYPE: &'static str = #integer_sql_type;
+            },
+            quote! {
+                let integer = match self {
+                    #(#postgres_integer_ref_variants,)*
+                };
+                drizzle::postgres::values::PostgresValue::#integer_value(integer)
+            },
+        )
+    } else {
+        // A type of its own.
+        (
+            quote! {
                 type SQLType = drizzle::postgres::types::Enum;
                 const SQL_TYPE: &'static str = #type_name;
                 const DDL_TYPE: &'static str = #ddl_type_literal;
                 const NEEDS_CREATE_TYPE: bool = true;
                 const SCHEMA: &'static str = #type_schema;
+            },
+            quote! {
+                drizzle::postgres::values::PostgresValue::Enum(drizzle::core::alloc::boxed::Box::new(self.clone()))
+            },
+        )
+    };
+    let drizzle_postgres_column_impl = quote! {
+        impl drizzle::postgres::traits::DrizzlePostgresColumn for #name {
+            #column_type
+            const IS_EXPRESSION: bool = true;
 
-                fn encode(&self) -> drizzle::postgres::values::PostgresValue<'_> {
-                    drizzle::postgres::values::PostgresValue::Enum(drizzle::core::alloc::boxed::Box::new(self.clone()))
-                }
-            }
-        }
-    } else {
-        // Integer-stored enum without driver: no decode method
-        quote! {
-            impl drizzle::postgres::traits::DrizzlePostgresColumn for #name {
-                type SQLType = drizzle::postgres::types::#integer_marker;
-                const SQL_TYPE: &'static str = #integer_sql_type;
-                const NEEDS_CREATE_TYPE: bool = false;
+            #column_decode
+            #column_decode_json
 
-                fn encode(&self) -> drizzle::postgres::values::PostgresValue<'_> {
-                    let integer = match self {
-                        #(#postgres_integer_ref_variants,)*
-                    };
-                    drizzle::postgres::values::PostgresValue::#integer_value(integer)
-                }
+            fn encode(&self) -> drizzle::postgres::values::PostgresValue<'_> {
+                #column_encode
             }
         }
     };
@@ -981,6 +943,27 @@ pub fn generate_enum_impl(
                 type SQLType = drizzle::postgres::types::Enum;
                 type Nullable = drizzle::core::expr::NonNull;
                 type Aggregate = drizzle::core::expr::Scalar;
+
+                // PostgreSQL reads an operand it cannot infer as `text`, as
+                // both of `coalesce(Role::Admin, Role::User)` would be.
+                fn to_expr_sql(&self) -> drizzle::core::SQL<'a, drizzle::postgres::values::PostgresValue<'a>> {
+                    drizzle::core::SQL::func(
+                        "CAST",
+                        drizzle::core::ToSQL::to_sql(self)
+                            .push(drizzle::core::Token::AS)
+                            .append(drizzle::core::SQL::raw(#ddl_type_literal)),
+                    )
+                }
+
+                fn into_expr_sql(self) -> drizzle::core::SQL<'a, drizzle::postgres::values::PostgresValue<'a>> {
+                    self.to_expr_sql()
+                }
+
+                fn to_sql_as<__Target: drizzle::core::types::DataType>(
+                    &self,
+                ) -> ::core::option::Option<drizzle::core::SQL<'a, drizzle::postgres::values::PostgresValue<'a>>> {
+                    ::core::option::Option::Some(drizzle::core::ToSQL::to_sql(self))
+                }
             }
 
             // DrizzlePostgresColumn for native enum
@@ -1030,7 +1013,7 @@ pub fn generate_enum_impl(
             if is_integer_storage {
                 value.to_string()
             } else {
-                format!("'{ident}'")
+                format!("'{}'", variant_label(ident))
             }
         })
         .collect();

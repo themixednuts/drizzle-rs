@@ -20,7 +20,7 @@
 /// Writes `execute`, `all`, `rows` and `get` in an `impl` block of a runner.
 macro_rules! statement_methods {
     (@impl [$($async:ident)?] [$($await:tt)*]
-     $value:ident, for<$r:lifetime> $row:ty;
+     $value:ident, for<$r:lifetime> &$_:lifetime $row:ty;
      $(#[$execute:meta])* execute;
      $(#[$all:meta])* all;
      $(#[$rows:meta])* rows;
@@ -49,10 +49,12 @@ macro_rules! statement_methods {
         /// Runs any SQL value and collects its rows into `C` (for example
         /// `Vec<R>`).
         ///
-        /// Each row is decoded with `R: TryFrom<&Row>`, which the generated
-        /// `Select*` models and the types deriving `FromRow` implement. Prefer
-        /// the builder's own `.all()`: this method skips its compile-time
-        /// scope and `NULL` checks.
+        /// `R` is a generated `Select*` model, a tuple or a single value, which
+        /// read the columns in order, or a struct deriving `FromRow`, which
+        /// reads them by name where the driver knows the names.
+        ///
+        /// Prefer the builder's own `.all()`: this method skips its
+        /// compile-time scope and `NULL` checks.
         ///
         $(#[$all])*
         ///
@@ -63,12 +65,10 @@ macro_rules! statement_methods {
         pub $($async)? fn all<'q, T, R, C>(&self, query: T) -> drizzle_core::error::Result<C>
         where
             T: drizzle_core::ToSQL<'q, $value<'q>>,
-            R: for<$r> TryFrom<$row, Error: Into<drizzle_core::error::DrizzleError>>,
+            R: for<$r> drizzle_core::row::FromDrizzleRow<$row>,
             C: FromIterator<R>,
         {
-            let rows = run::all(self, &query.into_sql(), |row| {
-                R::try_from(row).map_err(Into::into)
-            })$($await)*?;
+            let rows = run::all(self, &query.into_sql(), |row| R::from_row(row))$($await)*?;
             Ok(rows.into_iter().collect())
         }
 
@@ -86,11 +86,9 @@ macro_rules! statement_methods {
         pub $($async)? fn rows<'q, T, R>(&self, query: T) -> drizzle_core::error::Result<Rows<R>>
         where
             T: drizzle_core::ToSQL<'q, $value<'q>>,
-            R: for<$r> TryFrom<$row, Error: Into<drizzle_core::error::DrizzleError>>,
+            R: for<$r> drizzle_core::row::FromDrizzleRow<$row>,
         {
-            run::rows(self, &query.into_sql(), |row| {
-                R::try_from(row).map_err(Into::into)
-            })$($await)*
+            run::rows(self, &query.into_sql(), |row| R::from_row(row))$($await)*
         }
 
         /// Runs any SQL value and decodes one row into `R`, or returns `None`
@@ -108,11 +106,9 @@ macro_rules! statement_methods {
         pub $($async)? fn get<'q, T, R>(&self, query: T) -> drizzle_core::error::Result<Option<R>>
         where
             T: drizzle_core::ToSQL<'q, $value<'q>>,
-            R: for<$r> TryFrom<$row, Error: Into<drizzle_core::error::DrizzleError>>,
+            R: for<$r> drizzle_core::row::FromDrizzleRow<$row>,
         {
-            run::get(self, &query.into_sql(), |row| {
-                R::try_from(row).map_err(Into::into)
-            })$($await)*
+            run::get(self, &query.into_sql(), |row| R::from_row(row))$($await)*
         }
     };
     (async $($rest:tt)*) => {

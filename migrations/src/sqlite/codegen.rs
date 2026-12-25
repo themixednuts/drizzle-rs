@@ -481,6 +481,9 @@ fn format_composite_fk_attr(fk: &ForeignKey, field_casing: FieldCasing) -> Strin
     {
         args.push(format!("on_update = \"{}\"", on_update.to_lowercase()));
     }
+    if fk.initially_deferred {
+        args.push("initially_deferred".to_string());
+    }
     if fk.name_explicit {
         args.push(format!("name = \"{}\"", escape_for_rust_literal(&fk.name)));
     }
@@ -666,6 +669,10 @@ fn generate_column_field(column: &Column, ctx: &TableGenContext<'_>) -> String {
         {
             let action = on_update.replace(' ', "_").to_lowercase();
             attrs.push(format!("on_update = {action}"));
+        }
+
+        if fk.initially_deferred {
+            attrs.push("initially_deferred".to_string());
         }
 
         if fk.name_explicit {
@@ -1075,8 +1082,7 @@ mod tests {
             generated.code,
             parsed.errors
         );
-        let Snapshot::Sqlite(snapshot) =
-            Snapshot::from_parse_result(&parsed, Dialect::SQLite, None)
+        let Snapshot::Sqlite(snapshot) = Snapshot::from_parse_result(&parsed, Dialect::SQLite)
         else {
             panic!("expected generated SQLite schema snapshot");
         };
@@ -1526,8 +1532,7 @@ pub struct AppSchema {
         assert!(generated.code.contains("pub userName: String"));
 
         let parsed = SchemaParser::parse(&generated.code);
-        let Snapshot::Sqlite(snapshot) =
-            Snapshot::from_parse_result(&parsed, Dialect::SQLite, None)
+        let Snapshot::Sqlite(snapshot) = Snapshot::from_parse_result(&parsed, Dialect::SQLite)
         else {
             panic!("expected generated SQLite schema snapshot");
         };

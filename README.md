@@ -288,15 +288,14 @@ db.migrate(
 > [!NOTE]
 > **PostgreSQL transaction scope differs from drizzle-orm.** drizzle-orm's
 > PostgreSQL `migrate` runs every pending migration inside one transaction, so
-> a failure leaves none of them applied. drizzle-rs's PostgreSQL `db.migrate`
-> (`postgres-sync`, `tokio-postgres`) commits each migration in its own
-> transaction together with its tracking row: when a later migration fails, the
-> earlier ones from the same call stay applied, and the next call resumes at
-> the failed one. `drizzle migrate` on PostgreSQL keeps drizzle-orm's single
-> transaction. `CREATE/DROP INDEX CONCURRENTLY` cannot run in a transaction at
-> all: `db.migrate` runs a migration containing it statement by statement
-> behind a dirty marker (and `drizzle migrate` does that for every migration in
-> such a run); finish an interrupted one with `drizzle migrate --repair` or
+> a failure leaves none of them applied. drizzle-rs commits each migration in
+> its own transaction together with its tracking row, in `db.migrate` and in
+> `drizzle migrate`: when a later migration fails, the earlier ones from the
+> same run stay applied, and the next run resumes at the failed one. So a
+> migration can use an enum value that an earlier one added.
+> `CREATE/DROP INDEX CONCURRENTLY` cannot run in a transaction at all: a
+> migration containing it runs statement by statement behind a dirty marker;
+> finish an interrupted one with `drizzle migrate --repair` or
 > `migrate_with_repair`.
 > On SQLite, rusqlite's `db.migrate` also uses one transaction for the batch.
 

@@ -4,7 +4,7 @@
 //! or several under `[databases.<name>]`. Field names follow drizzle-kit, so
 //! a drizzle-kit config translates directly.
 
-pub use drizzle_types::{Casing, ConfigValue, ConfigValueError};
+pub use drizzle_types::{ConfigValue, ConfigValueError};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -1026,11 +1026,6 @@ pub struct DatabaseConfig {
     #[serde(default)]
     pub entities: Option<EntitiesFilter>,
 
-    /// Casing preference for generated names. Currently ignored when
-    /// building snapshots: table macros always snake_case inferred names.
-    #[serde(default)]
-    pub casing: Option<Casing>,
-
     /// Introspection configuration
     #[serde(default)]
     pub introspect: Option<IntrospectConfig>,
@@ -1433,13 +1428,6 @@ impl DatabaseConfig {
             return Err(Error::NoSchemaFiles(self.schema_display()));
         }
         Ok(files)
-    }
-
-    /// Returns `casing`, or `camelCase` when unset.
-    #[inline]
-    #[must_use]
-    pub fn effective_casing(&self) -> Casing {
-        self.casing.unwrap_or_default()
     }
 
     /// Returns `introspect.casing`, or `camel` when unset.
@@ -2180,35 +2168,6 @@ mod tests {
         )
         .unwrap();
         assert!(cfg.is_single_database());
-    }
-
-    #[test]
-    fn casing_options() {
-        let cfg = Config::load_from_str(
-            r#"
-            dialect = "postgresql"
-            casing = "snake_case"
-            [dbCredentials]
-            url = "postgres://localhost/db"
-        "#,
-            Path::new("test.toml"),
-        )
-        .unwrap();
-        let db = cfg.default_database().unwrap();
-        assert_eq!(db.effective_casing(), Casing::SnakeCase);
-
-        // Test default (camelCase)
-        let cfg2 = Config::load_from_str(
-            r#"
-            dialect = "postgresql"
-            [dbCredentials]
-            url = "postgres://localhost/db"
-        "#,
-            Path::new("test.toml"),
-        )
-        .unwrap();
-        let db2 = cfg2.default_database().unwrap();
-        assert_eq!(db2.effective_casing(), Casing::CamelCase);
     }
 
     #[test]

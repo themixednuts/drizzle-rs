@@ -332,10 +332,7 @@ fn for_update_execution(db: &mut TestDb<SimpleSchema>) {
 fn for_update_of_joined_tables(db: &mut TestDb<SimpleSchema>) {
     let SimpleSchema { simple } = schema;
 
-    struct Other;
-    impl drizzle::core::Tag for Other {
-        const NAME: &'static str = "other";
-    }
+    tag!(Other, "other");
     let other = Simple::alias::<Other>();
 
     db.insert(simple)

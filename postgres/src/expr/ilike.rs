@@ -72,7 +72,7 @@ where
     P::SQLType: Textual,
 {
     SQLExpr::new(
-        comparison_operand_sql(expr.to_sql())
+        comparison_operand_sql(expr.into_expr_sql())
             .push(SQLChunk::Raw("ILIKE".into()))
             .append(comparison_operand_sql(pattern.into_comparison_sql())),
     )
@@ -103,7 +103,7 @@ where
     P::SQLType: Textual,
 {
     SQLExpr::new(
-        comparison_operand_sql(expr.to_sql())
+        comparison_operand_sql(expr.into_expr_sql())
             .push(Token::NOT)
             .push(SQLChunk::Raw("ILIKE".into()))
             .append(comparison_operand_sql(pattern.into_comparison_sql())),

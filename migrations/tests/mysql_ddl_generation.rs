@@ -261,7 +261,7 @@ struct Defaults {
 "#,
     );
     assert!(result.errors.is_empty(), "{:?}", result.errors);
-    let snapshot = Snapshot::from_parse_result(&result, Dialect::MySQL, None);
+    let snapshot = Snapshot::from_parse_result(&result, Dialect::MySQL);
     let sql = drizzle_migrations::diff(&Snapshot::empty(Dialect::MySQL), &snapshot)
         .unwrap()
         .statements

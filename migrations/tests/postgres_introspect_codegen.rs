@@ -1099,9 +1099,13 @@ fn test_postgres_numeric_types() {
     assert_eq!(sql_type_to_rust_type("real", true), "f32");
     assert_eq!(sql_type_to_rust_type("float8", true), "f64");
 
-    // Numeric/decimal stored as String for precision
-    assert_eq!(sql_type_to_rust_type("numeric", true), "String");
-    assert_eq!(sql_type_to_rust_type("decimal", true), "String");
+    // Exact numbers.
+    for sql_type in ["numeric", "decimal", "numeric(10,2)"] {
+        assert_eq!(
+            sql_type_to_rust_type(sql_type, true),
+            "rust_decimal::Decimal"
+        );
+    }
 }
 
 #[test]
@@ -2280,7 +2284,7 @@ fn test_materialized_view_codegen() {
         "#[PostgresView(schema = \"analytics\", materialized, definition = \"SELECT * FROM sales WHERE date > now() - interval '30 days'\")]\n",
         "struct MonthlySales {\n",
         "    id: i32,\n",
-        "    amount: String,\n",
+        "    amount: rust_decimal::Decimal,\n",
         "}",
     );
     assert!(

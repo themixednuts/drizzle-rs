@@ -5,7 +5,7 @@ error[E0277]: a field read from the nullable side of an outer join must be an `O
    |                                                                  ^^^ LEFT/RIGHT/FULL JOIN can return NULL for every column of this table
    |
    = note: change the field type to `Option<_>`, or use an inner join
-help: the trait `drizzle_core::row::FieldsAcceptNullability<drizzle::core::expr::Null>` is not implemented for `Cons<std::string::String, Nil>`
+help: the trait `drizzle_core::row::FieldsAcceptNullability<drizzle::core::types::Null>` is not implemented for `Cons<std::string::String, Nil>`
       but it is implemented for `Cons<std::option::Option<_>, _>`
   --> core/src/row/mod.rs
    |

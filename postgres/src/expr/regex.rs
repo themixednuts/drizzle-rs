@@ -33,7 +33,7 @@ where
     E::SQLType: drizzle_types::Textual,
 {
     SQLExpr::new(raw_operator_sql(
-        expr.to_sql(),
+        expr.into_expr_sql(),
         "~",
         SQL::param(PostgresValue::Text(pattern.into())),
     ))
@@ -66,7 +66,7 @@ where
     E::SQLType: drizzle_types::Textual,
 {
     SQLExpr::new(raw_operator_sql(
-        expr.to_sql(),
+        expr.into_expr_sql(),
         "~*",
         SQL::param(PostgresValue::Text(pattern.into())),
     ))
@@ -99,7 +99,7 @@ where
     E::SQLType: drizzle_types::Textual,
 {
     SQLExpr::new(raw_operator_sql(
-        expr.to_sql(),
+        expr.into_expr_sql(),
         "!~",
         SQL::param(PostgresValue::Text(pattern.into())),
     ))
@@ -132,7 +132,7 @@ where
     E::SQLType: drizzle_types::Textual,
 {
     SQLExpr::new(raw_operator_sql(
-        expr.to_sql(),
+        expr.into_expr_sql(),
         "!~*",
         SQL::param(PostgresValue::Text(pattern.into())),
     ))

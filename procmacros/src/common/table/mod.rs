@@ -60,10 +60,6 @@ pub trait TableDialect: Sized + 'static {
     /// The type whose [`Self::column_codec`] converts the column's values,
     /// unless drizzle converts them itself.
     fn codec(field: &FieldInfo<Self>) -> Option<TokenStream>;
-    /// Whether the codec's type is an SQL expression itself.
-    fn is_expression(_field: &FieldInfo<Self>) -> bool {
-        false
-    }
     /// Whether the column has a default in the database.
     fn has_default(field: &FieldInfo<Self>) -> bool {
         field.attrs.default.is_some()

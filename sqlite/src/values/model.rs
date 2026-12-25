@@ -37,60 +37,41 @@ where
     }))
 }
 
-/// Converts an argument to the column's type, then to a bound value.
-///
-/// # Panics
-///
-/// Panics when the argument does not fit the column type (an integer out of
-/// range, a JSON payload that fails to serialize), rather than storing NULL in
-/// its place.
-impl<'a, T, U> From<T> for SQLiteInsertValue<'a, SQLiteValue<'a>, U>
-where
-    T: TryInto<SQLiteValue<'a>> + TryInto<U>,
-    U: TryInto<SQLiteValue<'a>>,
-{
-    fn from(value: T) -> Self {
-        Self::Value(bind::<T, U, _>(value))
-    }
+macro_rules! from_rust_values {
+    ($($Model:ident)*) => {$(
+        /// Converts an argument to the column's type, then to a bound value.
+        ///
+        /// # Panics
+        ///
+        /// Panics when the argument does not fit the column type (an integer
+        /// out of range, a JSON payload that fails to serialize), rather than
+        /// storing NULL in its place.
+        impl<'a, T, U, Target, TargetNull> From<T>
+            for $Model<'a, SQLiteValue<'a>, U, Target, TargetNull>
+        where
+            T: TryInto<SQLiteValue<'a>> + TryInto<U>,
+            U: TryInto<SQLiteValue<'a>>,
+            Target: DataType,
+            TargetNull: Nullability,
+        {
+            fn from(value: T) -> Self {
+                Self::Value(bind::<T, U, _>(value))
+            }
+        }
+
+        impl<'a, const N: usize, Target, TargetNull> From<[u8; N]>
+            for $Model<'a, SQLiteValue<'a>, Vec<u8>, Target, TargetNull>
+        where
+            Target: DataType,
+            TargetNull: Nullability,
+        {
+            fn from(value: [u8; N]) -> Self {
+                Self::Value(ColumnValue::param(SQLiteValue::Blob(Cow::Owned(
+                    value.to_vec(),
+                ))))
+            }
+        }
+    )*};
 }
 
-/// Converts an argument to the column's type, then to a bound value.
-///
-/// # Panics
-///
-/// Panics when the argument does not fit the column type (an integer out of
-/// range, a JSON payload that fails to serialize), rather than storing NULL in
-/// its place.
-impl<'a, T, U, Target, TargetNull> From<T>
-    for SQLiteUpdateValue<'a, SQLiteValue<'a>, U, Target, TargetNull>
-where
-    T: TryInto<SQLiteValue<'a>> + TryInto<U>,
-    U: TryInto<SQLiteValue<'a>>,
-    Target: DataType,
-    TargetNull: Nullability,
-{
-    fn from(value: T) -> Self {
-        Self::Value(bind::<T, U, _>(value))
-    }
-}
-
-impl<'a, const N: usize> From<[u8; N]> for SQLiteInsertValue<'a, SQLiteValue<'a>, Vec<u8>> {
-    fn from(value: [u8; N]) -> Self {
-        Self::Value(ColumnValue::param(SQLiteValue::Blob(Cow::Owned(
-            value.to_vec(),
-        ))))
-    }
-}
-
-impl<'a, const N: usize, Target, TargetNull> From<[u8; N]>
-    for SQLiteUpdateValue<'a, SQLiteValue<'a>, Vec<u8>, Target, TargetNull>
-where
-    Target: DataType,
-    TargetNull: Nullability,
-{
-    fn from(value: [u8; N]) -> Self {
-        Self::Value(ColumnValue::param(SQLiteValue::Blob(Cow::Owned(
-            value.to_vec(),
-        ))))
-    }
-}
+from_rust_values!(SQLiteInsertValue SQLiteUpdateValue);

@@ -37,7 +37,10 @@ fn column_impls<D: TableDialect>(table: &Table<D>, field: &FieldInfo<D>) -> Toke
     };
     let grouped = if field.is_sole_primary_key {
         // The other columns depend on the key (SQL:1999).
-        quote!(__Source::GroupedByKey<Self>)
+        quote!(drizzle::core::GroupedBy<
+            __Source::Keyed,
+            drizzle::core::Cons<Self, drizzle::core::Nil>,
+        >)
     } else {
         quote!(drizzle::core::GroupedBy<
             drizzle::core::Nil,
@@ -214,22 +217,30 @@ fn sql_column_impl<D: TableDialect>(
 
 /// Lets a column with a codec be compared with a value of its Rust type. The
 /// operands of other columns are the types drizzle knows.
+///
+/// An enum is an expression, and those are operands already. As only the
+/// compiler knows whether the type is one, the impl is then for a type that
+/// nothing uses.
 fn operand_impls<D: TableDialect>(
     field: &FieldInfo<D>,
     column: &TokenStream,
     source: &TokenStream,
     value: &TokenStream,
 ) -> TokenStream {
-    let Some(codec) = D::codec(field).filter(|_| !D::is_json(field) && !D::is_expression(field))
-    else {
+    let Some(codec) = D::codec(field).filter(|_| !D::is_json(field)) else {
         return TokenStream::new();
     };
-    let operand = &field.base_type;
+    let ty = &field.base_type;
     let codec_trait = D::column_codec();
-    let operand_impl = |lifetime: TokenStream, operand: TokenStream, encoded: TokenStream| {
+    let is_expression = quote!({ <#codec as #codec_trait>::IS_EXPRESSION });
+    let operand_impl = |lifetime: TokenStream, reference: TokenStream, encoded: TokenStream| {
+        let operand = quote! {
+            <drizzle::core::expr::CodecOperand<#is_expression>
+                as drizzle::core::expr::OperandOf<#reference #ty, #reference __NoOperand>>
+        };
         quote! {
             impl<'a, #lifetime #source> drizzle::core::expr::ComparisonOperand<'a, #value<'a>, #column>
-                for #operand
+                for #operand::Operand
             {
                 type SQLType = <#codec as #codec_trait>::SQLType;
                 type Nullable = drizzle::core::expr::NonNull;
@@ -237,6 +248,7 @@ fn operand_impls<D: TableDialect>(
                 type Sources = ();
 
                 fn into_comparison_sql(self) -> drizzle::core::SQL<'a, #value<'a>> {
+                    let operand = #operand::value(self);
                     let value: #value<'a> = #encoded;
                     drizzle::core::SQL::param(value)
                 }
@@ -245,15 +257,21 @@ fn operand_impls<D: TableDialect>(
     };
     let owned = operand_impl(
         TokenStream::new(),
-        operand.to_token_stream(),
-        quote!(<#codec as #codec_trait>::encode_owned(self)),
+        TokenStream::new(),
+        quote!(<#codec as #codec_trait>::encode_owned(operand)),
     );
     let borrowed = operand_impl(
         quote!('value,),
-        quote!(&'value #operand),
-        quote!(<#codec as #codec_trait>::encode(self).into_owned().into()),
+        quote!(&'value),
+        quote!(<#codec as #codec_trait>::encode(operand).into_owned().into()),
     );
-    quote!(#owned #borrowed)
+    quote! {
+        const _: () = {
+            enum __NoOperand {}
+            #owned
+            #borrowed
+        };
+    }
 }
 
 /// `column + 5` and the other operators of a numeric column.

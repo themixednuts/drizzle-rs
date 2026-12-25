@@ -42,12 +42,6 @@
         }
       ]
     },
-    "casing": {
-      "description": "Casing mode for generated code and SQL identifiers",
-      "type": "string",
-      "enum": ["camelCase", "snake_case"],
-      "default": "camelCase"
-    },
     "introspectCasing": {
       "description": "Casing mode for introspected identifiers",
       "type": "string",
@@ -251,7 +245,6 @@
           "type": "boolean",
           "default": false
         },
-        "casing": { "$ref": "#/definitions/casing" },
         "migrations": { "$ref": "#/definitions/migrations" },
         "introspect": { "$ref": "#/definitions/introspect" },
         "dbCredentials": { "$ref": "#/definitions/urlCredentials" }
@@ -292,7 +285,6 @@
           "type": "boolean",
           "default": false
         },
-        "casing": { "$ref": "#/definitions/casing" },
         "migrations": { "$ref": "#/definitions/migrations" },
         "introspect": { "$ref": "#/definitions/introspect" },
         "dbCredentials": { "$ref": "#/definitions/urlCredentials" }
@@ -333,7 +325,6 @@
           "type": "boolean",
           "default": false
         },
-        "casing": { "$ref": "#/definitions/casing" },
         "migrations": { "$ref": "#/definitions/migrations" },
         "introspect": { "$ref": "#/definitions/introspect" },
         "dbCredentials": { "$ref": "#/definitions/dbCredentials" },
@@ -385,7 +376,6 @@
           "type": "boolean",
           "default": false
         },
-        "casing": { "$ref": "#/definitions/casing" },
         "migrations": { "$ref": "#/definitions/migrations" },
         "introspect": { "$ref": "#/definitions/introspect" },
         "dbCredentials": { "$ref": "#/definitions/mysqlDbCredentials" }

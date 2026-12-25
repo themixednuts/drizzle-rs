@@ -513,7 +513,6 @@ pub fn decode_json_text<T: DeserializeOwned>(raw: RawJson) -> Result<T, DrizzleE
 /// # Errors
 ///
 /// When the value is not hex text.
-#[doc(hidden)]
 pub fn decode_postgres_bytea(raw: RawJson) -> Result<Vec<u8>, DrizzleError> {
     let invalid = || conversion_error("expected bytea hex text");
     let serde_json::Value::String(text) = raw else {
@@ -547,7 +546,7 @@ pub fn decode_postgres_bytea(raw: RawJson) -> Result<Vec<u8>, DrizzleError> {
 ///
 /// When the value is neither form, or names no variant of `T`.
 #[doc(hidden)]
-pub fn decode_enum<T>(raw: RawJson) -> Result<T, DrizzleError>
+pub fn decode_enum<T>(raw: &RawJson) -> Result<T, DrizzleError>
 where
     T: TryFrom<i64> + FromStr,
     <T as FromStr>::Err: fmt::Display,
@@ -659,9 +658,15 @@ mod tests {
 
     #[test]
     fn enums_are_names_or_integers() {
-        assert_eq!(decode("5", decode_enum::<i32>).unwrap(), Some(5));
-        assert_eq!(decode(r#""6""#, decode_enum::<i32>).unwrap(), Some(6));
-        assert!(decode("true", decode_enum::<i32>).is_err());
+        assert_eq!(
+            decode("5", |raw| decode_enum::<i32>(&raw)).unwrap(),
+            Some(5)
+        );
+        assert_eq!(
+            decode(r#""6""#, |raw| decode_enum::<i32>(&raw)).unwrap(),
+            Some(6)
+        );
+        assert!(decode("true", |raw| decode_enum::<i32>(&raw)).is_err());
     }
 
     #[test]

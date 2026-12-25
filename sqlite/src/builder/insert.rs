@@ -9,7 +9,7 @@ use crate::values::SQLiteValue;
 use drizzle_core::builder::{
     ConflictColumnsTarget, OnConflictBuilder as CoreOnConflictBuilder, OnConflictOutput,
 };
-use drizzle_core::{ConflictTarget, SQL, SQLChunk, Token};
+use drizzle_core::{ConflictTarget, SQL, SQLChunk, SQLTable, Token};
 
 //------------------------------------------------------------------------------
 // Type State Markers
@@ -42,9 +42,13 @@ pub type OnConflictBuilder<'a, S, T> = CoreOnConflictBuilder<
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SQLiteOnConflictOutput;
 
-impl<'a, S, T> OnConflictOutput<'a, SQLiteValue<'a>, S, T> for SQLiteOnConflictOutput {
+impl<'a, S, T> OnConflictOutput<'a, SQLiteValue<'a>, S, T> for SQLiteOnConflictOutput
+where
+    T: SQLTable<'a, SQLiteSchemaType, SQLiteValue<'a>>,
+{
     type OnConflictSet = InsertBuilder<'a, S, InsertOnConflictSet, T>;
     type DoUpdateSet = InsertBuilder<'a, S, InsertDoUpdateSet, T>;
+    type Update = T::Update;
 
     fn on_conflict(sql: SQL<'a, SQLiteValue<'a>>) -> Self::OnConflictSet {
         InsertBuilder::from_sql(sql)

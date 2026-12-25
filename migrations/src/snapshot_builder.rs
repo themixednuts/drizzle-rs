@@ -9,8 +9,8 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+use drizzle_types::Dialect;
 use drizzle_types::parens::parenthesize;
-use drizzle_types::{Casing, Dialect};
 use heck::ToSnakeCase;
 
 use crate::mysql::MySQLSnapshot;
@@ -25,16 +25,8 @@ use crate::sqlite::SQLiteSnapshot;
 impl Snapshot {
     /// Builds the snapshot of the items that `dialect` has in the parsed
     /// files, which may declare several dialects' schemas.
-    ///
-    /// `casing` changes nothing: the macros always name tables and columns in
-    /// snake case.
     #[must_use]
-    pub fn from_parse_result(
-        result: &ParseResult,
-        dialect: Dialect,
-        casing: Option<Casing>,
-    ) -> Self {
-        let _ = casing;
+    pub fn from_parse_result(result: &ParseResult, dialect: Dialect) -> Self {
         let schema = Schema::new(result, dialect);
         match dialect {
             Dialect::SQLite => Self::Sqlite(sqlite_snapshot(&schema)),
@@ -550,6 +542,7 @@ fn sqlite_snapshot(schema: &Schema<'_>) -> SQLiteSnapshot {
             entity.name_explicit = key.spec.name.is_some();
             entity.on_delete = key.spec.on_delete.map(Cow::Borrowed);
             entity.on_update = key.spec.on_update.map(Cow::Borrowed);
+            entity.initially_deferred = key.spec.initially_deferred;
             snapshot.add_entity(SqliteEntity::ForeignKey(entity));
         }
     }
@@ -932,7 +925,7 @@ mod tests {
             "parse errors: {:?}",
             result.errors
         );
-        match Snapshot::from_parse_result(&result, Dialect::SQLite, None) {
+        match Snapshot::from_parse_result(&result, Dialect::SQLite) {
             Snapshot::Sqlite(s) => s,
             Snapshot::Postgres(_) | Snapshot::MySQL(_) => panic!("expected SQLite snapshot"),
         }
@@ -945,7 +938,7 @@ mod tests {
             "parse errors: {:?}",
             result.errors
         );
-        match Snapshot::from_parse_result(&result, Dialect::PostgreSQL, None) {
+        match Snapshot::from_parse_result(&result, Dialect::PostgreSQL) {
             Snapshot::Postgres(s) => s,
             Snapshot::Sqlite(_) | Snapshot::MySQL(_) => panic!("expected Postgres snapshot"),
         }
@@ -958,7 +951,7 @@ mod tests {
             "parse errors: {:?}",
             result.errors
         );
-        match Snapshot::from_parse_result(&result, Dialect::MySQL, None) {
+        match Snapshot::from_parse_result(&result, Dialect::MySQL) {
             Snapshot::MySQL(snapshot) => snapshot,
             Snapshot::Sqlite(_) | Snapshot::Postgres(_) => panic!("expected MySQL snapshot"),
         }
@@ -2127,9 +2120,7 @@ pub struct AllUsers {
     }
 
     #[test]
-    fn test_casing_config_is_ignored_for_names() {
-        // P15: the macros always snake-case inferred names; a camelCase
-        // casing config must not change parser output.
+    fn names_are_snake_case_like_the_macros() {
         use crate::sqlite::SqliteEntity;
 
         let code = r#"
@@ -2142,8 +2133,7 @@ pub struct UserAccounts {
 "#;
 
         let result = SchemaParser::parse(code);
-        let snapshot =
-            Snapshot::from_parse_result(&result, Dialect::SQLite, Some(Casing::CamelCase));
+        let snapshot = Snapshot::from_parse_result(&result, Dialect::SQLite);
         let snap = match snapshot {
             Snapshot::Sqlite(s) => s,
             Snapshot::Postgres(_) | Snapshot::MySQL(_) => panic!("expected SQLite snapshot"),
@@ -2278,8 +2268,7 @@ pub struct UsersEmailIdx(UsersTable::emailAddress);
 "#;
 
         let result = SchemaParser::parse(code);
-        let snapshot =
-            Snapshot::from_parse_result(&result, Dialect::SQLite, Some(Casing::SnakeCase));
+        let snapshot = Snapshot::from_parse_result(&result, Dialect::SQLite);
         let snap = match snapshot {
             Snapshot::Sqlite(s) => s,
             Snapshot::Postgres(_) | Snapshot::MySQL(_) => panic!("Expected SQLite snapshot"),
@@ -2349,8 +2338,7 @@ pub struct UsersCreatedIdx(UsersTable::createdAt);
 "#;
 
         let result = SchemaParser::parse(code);
-        let snapshot =
-            Snapshot::from_parse_result(&result, Dialect::PostgreSQL, Some(Casing::SnakeCase));
+        let snapshot = Snapshot::from_parse_result(&result, Dialect::PostgreSQL);
         let snap = match snapshot {
             Snapshot::Postgres(s) => s,
             Snapshot::Sqlite(_) | Snapshot::MySQL(_) => panic!("Expected Postgres snapshot"),

@@ -107,46 +107,34 @@ impl<'a, T: Serialize> Expr<'a, PostgresValue<'a>> for Json<T> {
     type Aggregate = Scalar;
 }
 
-impl<'a, T: Serialize> PostgresInsertValue<'a, PostgresValue<'a>, T> {
-    /// Insert value for a JSON column of type `Target` (`json` or `jsonb`).
-    ///
-    /// # Panics
-    ///
-    /// Panics when `T`'s `Serialize` implementation fails; see
-    /// [`Json`](drizzle_core::Json#panics).
-    #[must_use]
-    pub fn json<Target: PostgresJsonType>(value: Json<T>) -> Self {
-        Self::Value(ColumnValue::param(document::<Target>(
-            value.encode_json_value(),
-        )))
-    }
+macro_rules! json_columns {
+    ($($Model:ident)*) => {$(
+        /// The column's SQL type marker (`Target`) selects `json` or `jsonb`.
+        impl<'a, T, Target, TargetNull> JsonColumnValue<T>
+            for $Model<'a, PostgresValue<'a>, T, Target, TargetNull>
+        where
+            T: Serialize,
+            Target: PostgresJsonType,
+            TargetNull: Nullability,
+        {
+            fn from_json(value: Json<T>) -> Self {
+                Self::Value(ColumnValue::param(document::<Target>(
+                    value.encode_json_value(),
+                )))
+            }
+        }
+
+        impl<V, T, Target, TargetNull> JsonColumnOperand for $Model<'_, V, T, Target, TargetNull>
+        where
+            V: SQLParam,
+            Target: DataType,
+            TargetNull: Nullability,
+        {
+        }
+    )*};
 }
 
-/// The column's SQL type marker (`Target`) selects `json` or `jsonb`.
-impl<'a, T, Target, TargetNull> JsonColumnValue<T>
-    for PostgresUpdateValue<'a, PostgresValue<'a>, T, Target, TargetNull>
-where
-    T: Serialize,
-    Target: PostgresJsonType,
-    TargetNull: Nullability,
-{
-    fn from_json(value: Json<T>) -> Self {
-        Self::Value(ColumnValue::param(document::<Target>(
-            value.encode_json_value(),
-        )))
-    }
-}
-
-impl<V: SQLParam, T> JsonColumnOperand for PostgresInsertValue<'_, V, T> {}
-
-impl<V, T, Target, TargetNull> JsonColumnOperand
-    for PostgresUpdateValue<'_, V, T, Target, TargetNull>
-where
-    V: SQLParam,
-    Target: DataType,
-    TargetNull: Nullability,
-{
-}
+json_columns!(PostgresInsertValue PostgresUpdateValue);
 
 #[cfg(test)]
 mod tests {

@@ -103,7 +103,6 @@
 use core::marker::PhantomData;
 
 use crate::expr::{Agg, AggregateKind, NonNull, Null, Nullability, Scalar};
-use crate::row::GroupedBy;
 use crate::{Cons, DrizzleTable, Nil, SQLTableInfo};
 
 // Bound-free `Clone`/`Copy`/`Default`/`Debug` for type-level markers, so user
@@ -263,10 +262,9 @@ impl<Tag> core::hash::Hash for AliasKey<Tag> {
 pub trait ColumnSource<Table>: Copy + Default + 'static {
     /// The source in the query's scope.
     type Source: ScopeEntry;
-    /// What `group_by` groups by when `Column` is the table's primary key. The
-    /// other columns of an alias are not selectable then, because Rust cannot
-    /// tell that two aliases differ.
-    type GroupedByKey<Column>;
+    /// The list of the sources whose row a primary key column tells: the
+    /// source, unless it is a derived table, where a key can repeat.
+    type Keyed;
     /// The table or alias name that qualifies the column.
     const NAME: &'static str;
 
@@ -276,7 +274,7 @@ pub trait ColumnSource<Table>: Copy + Default + 'static {
 
 impl<Table: DrizzleTable + ScopeEntry> ColumnSource<Table> for () {
     type Source = Table;
-    type GroupedByKey<Column> = GroupedBy<Cons<Table, Nil>>;
+    type Keyed = Cons<Table, Nil>;
     const NAME: &'static str = Table::NAME;
 
     fn table() -> &'static dyn SQLTableInfo {
@@ -286,7 +284,7 @@ impl<Table: DrizzleTable + ScopeEntry> ColumnSource<Table> for () {
 
 impl<Table: DrizzleTable, Name: crate::Tag> ColumnSource<Table> for AliasKey<Name> {
     type Source = Self;
-    type GroupedByKey<Column> = GroupedBy<Nil, Cons<Column, Nil>>;
+    type Keyed = Name::Keyed<Self>;
     const NAME: &'static str = Name::NAME;
 
     fn table() -> &'static dyn SQLTableInfo {
@@ -366,8 +364,8 @@ where
 // Table keys: decidable comparison by SQL name
 // =============================================================================
 
-/// Key of a table or view: its SQL name spelled as a type-level list of
-/// nibbles (see [`name`]), plus the Rust type for error messages.
+/// Key of a table or view: its SQL name as a type-level list of nibbles (see
+/// [`name`]), plus the Rust type for error messages.
 ///
 /// Rust's trait system cannot tell that two different types are *not*
 /// equal, but it can compare two nibble lists digit by digit. Comparing by
@@ -381,10 +379,15 @@ pub struct True;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct False;
 
-/// Type-level hex digits that spell a table's SQL name, two per byte (high
-/// nibble first). `"posts"` is `Cons<H7, Cons<H0, Cons<H6, Cons<HF, ...>>>>`.
+/// Type-level hex digits, by which the names of sources compare: 32 bits of a
+/// hash of the name, such as `Cons<H7, Cons<H0, Cons<H6, Cons<HF, ...>>>>`.
 ///
-/// The table macros generate these lists; users never write them.
+/// The compiler limits how deep types may nest, so the digits do not spell
+/// the name. Should two names of one query have the same hash, a check can
+/// miss a mistake; the SQL is the same either way.
+///
+/// The table macros and [`tag!`](crate::tag) generate these lists; users never
+/// write them.
 pub mod name {
     use super::{False, True};
 
@@ -428,6 +431,60 @@ pub mod name {
     nib_eq!(
         H0, H1, H2, H3, H4, H5, H6, H7, H8, H9, HA, HB, HC, HD, HE, HF
     );
+
+    /// The type of the hex digit `N`.
+    pub struct Digit<const N: u8>;
+
+    /// The type that a [`Digit`] stands for.
+    pub trait IsNibble {
+        type Nibble;
+    }
+
+    macro_rules! digits {
+        ($($value:literal => $nibble:ident),+ $(,)?) => {$(
+            impl IsNibble for Digit<$value> {
+                type Nibble = $nibble;
+            }
+        )+};
+    }
+
+    digits!(
+        0 => H0, 1 => H1, 2 => H2, 3 => H3, 4 => H4, 5 => H5, 6 => H6, 7 => H7,
+        8 => H8, 9 => H9, 10 => HA, 11 => HB, 12 => HC, 13 => HD, 14 => HE, 15 => HF,
+    );
+
+    /// The hex digit at `index` of the 64-bit FNV-1a hash of `name`.
+    #[must_use]
+    pub const fn digit_of(name: &str, index: u32) -> u8 {
+        let bytes = name.as_bytes();
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        let mut position = 0;
+        while position < bytes.len() {
+            hash = (hash ^ bytes[position] as u64).wrapping_mul(0x0100_0000_01b3);
+            position += 1;
+        }
+        ((hash >> (index * 4)) & 0x0f) as u8
+    }
+}
+
+/// The type-level digits of the name of a [`Tag`](crate::Tag).
+///
+/// The table macros compute those of a table themselves. The two are never
+/// compared: an alias hides a table of its name.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! name_digits {
+    ($name:expr) => {
+        $crate::name_digits!(@list $name; 0 1 2 3 4 5 6 7)
+    };
+    (@list $name:expr;) => { $crate::Nil };
+    (@list $name:expr; $index:literal $($rest:literal)*) => {
+        $crate::Cons<
+            <$crate::scope::name::Digit<{ $crate::scope::name::digit_of($name, $index) }>
+                as $crate::scope::name::IsNibble>::Nibble,
+            $crate::name_digits!(@list $name; $($rest)*)
+        >
+    };
 }
 
 /// Type-level equality of two nibble lists: `Out` is [`True`] or [`False`].
@@ -470,37 +527,113 @@ impl<A, B> NameEqRest<A, B> for False {
     type Out = False;
 }
 
-/// The SQL name of a table key.
+/// Whether `Self` and `Key` are the keys of the same source: `Out` is [`True`]
+/// or [`False`].
 #[doc(hidden)]
-pub trait TableName {
-    type Name;
-}
-
-impl<Name, Table> TableName for TableKey<Name, Table> {
-    type Name = Name;
-}
-
-/// Whether a scope entry's key names the same table as `Table`.
-#[doc(hidden)]
-pub trait IsTable<Table> {
+pub trait IsKey<Key> {
     type Out;
 }
 
-impl<Table, Other, T> IsTable<Table> for TableKey<Other, T>
+impl<Name, Table, Other, OtherTable> IsKey<TableKey<Other, OtherTable>> for TableKey<Name, Table>
 where
-    Table: ScopeEntry,
-    Table::Key: TableName,
-    Other: NameEq<<Table::Key as TableName>::Name>,
+    Name: NameEq<Other>,
 {
-    type Out = Other::Out;
+    type Out = Name::Out;
 }
 
-impl<Table, Tag> IsTable<Table> for AliasKey<Tag> {
+impl<Name, Other> IsKey<AliasKey<Other>> for AliasKey<Name>
+where
+    Name: crate::Tag<Digits: NameEq<Other::Digits>>,
+    Other: crate::Tag,
+{
+    type Out = <Name::Digits as NameEq<Other::Digits>>::Out;
+}
+
+// A table under an alias is not read by the table's name, nor the other way
+// round.
+impl<Name, Table, Other> IsKey<AliasKey<Other>> for TableKey<Name, Table> {
     type Out = False;
 }
 
-impl<Table> IsTable<Table> for RawSource {
+impl<Name, Other, Table> IsKey<TableKey<Other, Table>> for AliasKey<Name> {
     type Out = False;
+}
+
+/// Raw SQL has no name to refer to it by.
+impl<Key> IsKey<Key> for RawSource {
+    type Out = False;
+}
+
+/// A column whose identity can be compared at the type level.
+#[doc(hidden)]
+pub trait KeyedColumn {
+    /// A [`ColumnKey`], or [`NoColumn`].
+    type Key;
+}
+
+/// The column at `Index`, in hex digits, of the table or view `Table`, read
+/// from the source `Source`: the table itself, or an alias of it.
+#[doc(hidden)]
+pub struct ColumnKey<Source, Table, Index>(PhantomData<(Source, Table, Index)>);
+
+/// The key of a source as a whole.
+#[doc(hidden)]
+pub struct NoColumn;
+
+impl KeyedColumn for () {
+    type Key = NoColumn;
+}
+
+/// The key of the column with key `Self` in a derived table named `Name`.
+#[doc(hidden)]
+pub trait DerivedKey<Name> {
+    type Key;
+}
+
+impl<Name, Source, Table, Index> DerivedKey<Name> for ColumnKey<Source, Table, Index> {
+    type Key = ColumnKey<AliasKey<crate::derived::DerivedName<Name>>, Table, Index>;
+}
+
+/// Whether two [`KeyedColumn::Key`]s are the same column: `Out` is [`True`] or
+/// [`False`].
+#[doc(hidden)]
+pub trait SameColumn<Other> {
+    type Out;
+}
+
+impl<S, T, I, R, U, J> SameColumn<ColumnKey<R, U, J>> for ColumnKey<S, T, I>
+where
+    I: NameEq<J>,
+    I::Out: AndSameSource<T, U>,
+    <I::Out as AndSameSource<T, U>>::Out: AndSameSource<S, R>,
+{
+    type Out = <<I::Out as AndSameSource<T, U>>::Out as AndSameSource<S, R>>::Out;
+}
+
+impl<S, T, I> SameColumn<NoColumn> for ColumnKey<S, T, I> {
+    type Out = False;
+}
+
+impl<S, T, I> SameColumn<ColumnKey<S, T, I>> for NoColumn {
+    type Out = False;
+}
+
+impl SameColumn<Self> for NoColumn {
+    type Out = True;
+}
+
+/// Compares two sources only when `Self` is [`True`].
+#[doc(hidden)]
+pub trait AndSameSource<A, B> {
+    type Out;
+}
+
+impl<A: ScopeEntry<Key: IsKey<B::Key>>, B: ScopeEntry> AndSameSource<A, B> for True {
+    type Out = <A::Key as IsKey<B::Key>>::Out;
+}
+
+impl<A, B> AndSameSource<A, B> for False {
+    type Out = Self;
 }
 
 /// Finds the first source in a scope list that is the table `Table`,
@@ -517,12 +650,13 @@ pub trait FindTable<Table> {
 
 impl<Table, Head, Tail> FindTable<Table> for Cons<Head, Tail>
 where
+    Table: ScopeEntry,
     Head: ScopeEntry,
-    Head::Key: IsTable<Table>,
-    <Head::Key as IsTable<Table>>::Out: FoundOr<Head::Nullable, Tail, Table>,
+    Head::Key: IsKey<Table::Key>,
+    <Head::Key as IsKey<Table::Key>>::Out: FoundOr<Head::Nullable, Tail, Table>,
 {
     type Nullable =
-        <<Head::Key as IsTable<Table>>::Out as FoundOr<Head::Nullable, Tail, Table>>::Nullable;
+        <<Head::Key as IsKey<Table::Key>>::Out as FoundOr<Head::Nullable, Tail, Table>>::Nullable;
 }
 
 /// Continues a [`FindTable`] search: [`True`] stops at the head, [`False`]
@@ -560,48 +694,61 @@ impl<Table> FindTable<Table> for OuterQuery {
 
 /// Whether a list of sources contains the source with key `Self`: `Out` is
 /// [`True`] or [`False`].
-///
-/// An aliased source is never found, because Rust cannot tell that two alias
-/// types differ. Use [`ScopeContains`] where a proof can be inferred.
 #[doc(hidden)]
 pub trait FoundIn<Sources> {
     type Out;
 }
 
-impl<Name, Table> FoundIn<Nil> for TableKey<Name, Table> {
-    type Out = False;
-}
-
-impl<Name, Table, Head, Tail> FoundIn<Cons<Head, Tail>> for TableKey<Name, Table>
+impl<Name, Table, Sources> FoundIn<Sources> for TableKey<Name, Table>
 where
-    Head: ScopeEntry,
-    Head::Key: IsTable<Table>,
-    <Head::Key as IsTable<Table>>::Out: OrFoundIn<Self, Tail>,
+    Sources: HasKey<Self>,
 {
-    type Out = <<Head::Key as IsTable<Table>>::Out as OrFoundIn<Self, Tail>>::Out;
+    type Out = Sources::Out;
 }
 
-impl<Tag, Sources> FoundIn<Sources> for AliasKey<Tag> {
-    type Out = False;
+impl<Name, Sources> FoundIn<Sources> for AliasKey<Name>
+where
+    Sources: HasKey<Self>,
+{
+    type Out = Sources::Out;
 }
 
 impl<Sources> FoundIn<Sources> for RawSource {
     type Out = False;
 }
 
-/// Continues a [`FoundIn`] search: [`True`] stops at the head, [`False`]
-/// searches the tail.
+/// [`FoundIn`], from the side of the list.
 #[doc(hidden)]
-pub trait OrFoundIn<Key, Tail> {
+pub trait HasKey<Key> {
     type Out;
 }
 
-impl<Key, Tail> OrFoundIn<Key, Tail> for True {
+impl<Key> HasKey<Key> for Nil {
+    type Out = False;
+}
+
+impl<Key, Head, Tail> HasKey<Key> for Cons<Head, Tail>
+where
+    Head: ScopeEntry,
+    Head::Key: IsKey<Key>,
+    <Head::Key as IsKey<Key>>::Out: OrHasKey<Key, Tail>,
+{
+    type Out = <<Head::Key as IsKey<Key>>::Out as OrHasKey<Key, Tail>>::Out;
+}
+
+/// Continues a [`HasKey`] search: [`True`] stops at the head, [`False`]
+/// searches the tail.
+#[doc(hidden)]
+pub trait OrHasKey<Key, Tail> {
+    type Out;
+}
+
+impl<Key, Tail> OrHasKey<Key, Tail> for True {
     type Out = Self;
 }
 
-impl<Key: FoundIn<Tail>, Tail> OrFoundIn<Key, Tail> for False {
-    type Out = Key::Out;
+impl<Key, Tail: HasKey<Key>> OrHasKey<Key, Tail> for False {
+    type Out = Tail::Out;
 }
 
 /// SELECT marker that also carries the query's scope and the sources its
@@ -707,6 +854,17 @@ sources_without! {
     )]
     RowSources
 }
+
+/// The answer to whether the value of an inserted row reads a column.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "the value of an inserted row cannot read a column",
+    label = "there is no row to read it from",
+    note = "insert a selected value with `db.insert(table).select(...)`"
+)]
+pub trait NoColumnRead {}
+
+impl NoColumnRead for True {}
 
 sources_without! {
     /// The sources of an expression without aggregates.
@@ -934,6 +1092,54 @@ impl<S: WithoutColumns> WithoutColumns for Windowed<S> {
 
 impl<Scope, S: WithoutColumns> WithoutColumns for At<Scope, S> {
     type Tables<Rest> = (At<Scope, S::Tables<()>>, Rest);
+}
+
+/// The columns that a sources tree reads, as a `Cons` list.
+pub trait ColumnsRead {
+    /// The columns of `Self`, followed by the list `Rest`.
+    type Columns<Rest>;
+}
+
+impl ColumnsRead for () {
+    type Columns<Rest> = Rest;
+}
+
+impl ColumnsRead for NonNull {
+    type Columns<Rest> = Rest;
+}
+
+impl ColumnsRead for Null {
+    type Columns<Rest> = Rest;
+}
+
+impl<T, Column> ColumnsRead for Src<T, Column> {
+    type Columns<Rest> = Cons<Column, Rest>;
+}
+
+impl<T> ColumnsRead for AnyColumn<T> {
+    type Columns<Rest> = Rest;
+}
+
+impl<A: ColumnsRead, B: ColumnsRead> ColumnsRead for (A, B) {
+    type Columns<Rest> = A::Columns<B::Columns<Rest>>;
+}
+
+impl<A: ColumnsRead, B: ColumnsRead> ColumnsRead for Coalesce<A, B> {
+    type Columns<Rest> = A::Columns<B::Columns<Rest>>;
+}
+
+/// An aggregate has one value for the group, which tells none of the rows'
+/// values.
+impl<S> ColumnsRead for Aggregated<S> {
+    type Columns<Rest> = Rest;
+}
+
+impl<S: ColumnsRead> ColumnsRead for Windowed<S> {
+    type Columns<Rest> = S::Columns<Rest>;
+}
+
+impl<Scope, S: ColumnsRead> ColumnsRead for At<Scope, S> {
+    type Columns<Rest> = S::Columns<Rest>;
 }
 
 /// Sources a SELECT reads when it is used as a subquery expression.

@@ -39,6 +39,18 @@ impl DrizzleSQLiteColumn for U32Be {
     }
 }
 
+impl<Row: drizzle::sqlite::traits::DrizzleRowByIndex> drizzle::core::FromDrizzleRow<Row> for U32Be {
+    const COLUMN_COUNT: usize = 1;
+
+    fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
+        row.get_column(offset)
+    }
+}
+
+impl<Row> drizzle::core::RowColumnList<Row> for U32Be {
+    type Columns = drizzle::core::Cons<Self, drizzle::core::Nil>;
+}
+
 #[test]
 fn custom_sqlite_column_decode_rejects_invalid_storage() {
     assert!(U32Be::decode(SQLiteValueRef::Text("1")).is_err());
@@ -89,11 +101,7 @@ struct CustomU32BeSchema {
     custom_u32_be_test: CustomU32BeTest,
 }
 
-struct CustomU32BeAlias;
-
-impl drizzle::core::Tag for CustomU32BeAlias {
-    const NAME: &'static str = "custom_u32_alias";
-}
+tag!(CustomU32BeAlias, "custom_u32_alias");
 
 #[drizzle::test]
 fn custom_sqlite_column_roundtrip_and_metadata(db: &mut TestDb<CustomU32BeSchema>) {
@@ -203,4 +211,21 @@ fn custom_sqlite_column_decodes_in_from_row(db: &mut TestDb<CustomU32BeSchema>) 
         .expect("a row");
     assert_eq!(row.payload, U32Be(7));
     assert_eq!(row.optional_payload, Some(U32Be(9)));
+}
+
+/// A type that is a row of one column can be the whole result or a part of it.
+#[drizzle::test]
+fn a_custom_column_is_selected_alone_and_in_a_tuple(db: &mut TestDb<CustomU32BeSchema>) {
+    let table = schema.custom_u32_be_test;
+    db.insert(table)
+        .values([InsertCustomU32BeTest::new(U32Be(7))])
+        .execute();
+
+    let alone: Vec<U32Be> = db.select(table.payload).from(table).all();
+    assert_eq!(alone, [U32Be(7)]);
+    let together: Vec<(U32Be, Option<U32Be>)> = db
+        .select((table.payload, table.optional_payload))
+        .from(table)
+        .all();
+    assert_eq!(together, [(U32Be(7), None)]);
 }

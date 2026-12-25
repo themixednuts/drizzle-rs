@@ -74,7 +74,7 @@ pub fn expand<D: ViewDialect>(
 ) -> Result<TokenStream> {
     let macro_name = format!("{}View", D::PREFIX);
     let struct_attrs = struct_attrs(input, &macro_name)?;
-    let view = Table::<D>::new(
+    let mut view = Table::<D>::new(
         input,
         attrs.name.as_ref(),
         named_fields(input, &macro_name)?,
@@ -83,6 +83,11 @@ pub fn expand<D: ViewDialect>(
             ..TableAttributes::default()
         },
     )?;
+    // No constraint keeps a view's column unique, so grouping by it does not
+    // cover the others.
+    for field in &mut view.fields {
+        field.is_sole_primary_key = false;
+    }
 
     let ident = &view.ident;
     let name = &view.name;

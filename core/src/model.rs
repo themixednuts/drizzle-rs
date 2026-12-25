@@ -22,7 +22,7 @@ pub struct ColumnValue<'a, V: SQLParam, T> {
 #[derive(Debug, Clone)]
 enum Content<'a, V: SQLParam> {
     Param(Param<'a, V>),
-    Expr(Box<SQL<'a, V>>),
+    Expression(Box<SQL<'a, V>>),
 }
 
 impl<'a, V: SQLParam, T> ColumnValue<'a, V, T> {
@@ -45,14 +45,14 @@ impl<'a, V: SQLParam, T> ColumnValue<'a, V, T> {
 
     /// Writes the expression `sql`.
     pub fn sql(sql: SQL<'a, V>) -> Self {
-        Self::new(Content::Expr(Box::new(sql)))
+        Self::new(Content::Expression(Box::new(sql)))
     }
 
     /// Appends the value to `sql`.
     pub fn write_to(self, sql: &mut SQL<'a, V>) {
         match self.content {
             Content::Param(param) => sql.push_mut(SQLChunk::Param(param)),
-            Content::Expr(value) => sql.append_mut(*value),
+            Content::Expression(value) => sql.append_mut(*value),
         }
     }
 
@@ -74,7 +74,7 @@ impl<'a, V: SQLParam, T> ColumnValue<'a, V, T> {
     {
         ColumnValue::new(match self.content {
             Content::Param(param) => Content::Param(param.into_owned()),
-            Content::Expr(sql) => Content::Expr(Box::new(sql.into_owned())),
+            Content::Expression(sql) => Content::Expression(Box::new(sql.into_owned())),
         })
     }
 }
@@ -92,6 +92,67 @@ impl<V: SQLParam + fmt::Debug, T> fmt::Debug for ColumnValue<'_, V, T> {
     }
 }
 
+/// The impls that the field types of both models have.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! model_value_impls {
+    ($Model:ident, $Unset:ident, $Value:ident) => {
+        impl<V, T, Target, TargetNull> Clone for $Model<'_, V, T, Target, TargetNull>
+        where
+            V: $crate::SQLParam,
+            Target: $crate::types::DataType,
+            TargetNull: $crate::expr::Nullability,
+        {
+            fn clone(&self) -> Self {
+                match self {
+                    Self::$Unset => Self::$Unset,
+                    Self::Null => Self::Null,
+                    Self::Value(value) => Self::Value(value.clone()),
+                }
+            }
+        }
+
+        impl<V, T, Target, TargetNull> ::core::fmt::Debug for $Model<'_, V, T, Target, TargetNull>
+        where
+            V: $crate::SQLParam + ::core::fmt::Debug,
+            Target: $crate::types::DataType,
+            TargetNull: $crate::expr::Nullability,
+        {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                match self {
+                    Self::$Unset => f.write_str(stringify!($Unset)),
+                    Self::Null => f.write_str("Null"),
+                    Self::Value(value) => f.debug_tuple("Value").field(value).finish(),
+                }
+            }
+        }
+
+        impl<'a, T, Target, TargetNull> From<$crate::Placeholder>
+            for $Model<'a, $Value<'a>, T, Target, TargetNull>
+        where
+            Target: $crate::types::DataType,
+            TargetNull: $crate::expr::Nullability,
+        {
+            fn from(placeholder: $crate::Placeholder) -> Self {
+                Self::Value($crate::model::ColumnValue::placeholder(placeholder))
+            }
+        }
+
+        impl<'a, M, N, T, Target, TargetNull> From<$crate::TypedPlaceholder<M, N>>
+            for $Model<'a, $Value<'a>, T, Target, TargetNull>
+        where
+            M: $crate::types::DataType,
+            N: $crate::expr::Nullability,
+            Target: $crate::types::DataType + $crate::types::Assignable<M>,
+            TargetNull: $crate::expr::Nullability + $crate::expr::AcceptsNullability<N>,
+        {
+            fn from(placeholder: $crate::TypedPlaceholder<M, N>) -> Self {
+                $crate::Placeholder::from(placeholder).into()
+            }
+        }
+    };
+}
+
 /// Defines a dialect's field types of the insert and update models, with the
 /// conversions that are the same in every dialect. A dialect adds the
 /// conversions from Rust values.
@@ -104,22 +165,34 @@ macro_rules! model_values {
         ///
         /// You rarely build this directly. The setters and `new` of a
         /// generated `InsertX` model convert their arguments into it. `T` is
-        /// the column's Rust type.
+        /// the column's Rust type; `Target` and `TargetNull`, its SQL type and
+        /// nullability, decide which expressions can be inserted.
         #[derive(Default)]
-        pub enum $Insert<'a, V: $crate::SQLParam, T> {
+        pub enum $Insert<
+            'a,
+            V: $crate::SQLParam,
+            T,
+            Target: $crate::types::DataType = $Any,
+            TargetNull: $crate::expr::Nullability = $crate::expr::Null,
+        > {
             /// Leave the column out, so that it gets its database default.
             #[default]
             Omit,
             /// Insert `NULL`.
             Null,
-            /// Insert a bound value or a placeholder.
-            Value($crate::model::ColumnValue<'a, V, T>),
+            /// Insert a bound value, a placeholder or an SQL expression that
+            /// reads no column.
+            Value($crate::model::ColumnValue<'a, V, (T, Target, TargetNull)>),
         }
 
-        impl<'a, T> $Insert<'a, $Value<'a>, T> {
+        impl<'a, T, Target, TargetNull> $Insert<'a, $Value<'a>, T, Target, TargetNull>
+        where
+            Target: $crate::types::DataType,
+            TargetNull: $crate::expr::Nullability,
+        {
             /// Copies the data the value borrows, so it can be kept.
             #[must_use]
-            pub fn into_owned(self) -> $Insert<'static, $Value<'static>, T> {
+            pub fn into_owned(self) -> $Insert<'static, $Value<'static>, T, Target, TargetNull> {
                 match self {
                     Self::Omit => $Insert::Omit,
                     Self::Null => $Insert::Null,
@@ -146,39 +219,40 @@ macro_rules! model_values {
             }
         }
 
-        impl<V: $crate::SQLParam, T> Clone for $Insert<'_, V, T> {
-            fn clone(&self) -> Self {
-                match self {
-                    Self::Omit => Self::Omit,
-                    Self::Null => Self::Null,
-                    Self::Value(value) => Self::Value(value.clone()),
-                }
-            }
-        }
+        $crate::model_value_impls!($Insert, Omit, $Value);
 
-        impl<V: $crate::SQLParam + ::core::fmt::Debug, T> ::core::fmt::Debug for $Insert<'_, V, T> {
-            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                match self {
-                    Self::Omit => f.write_str("Omit"),
-                    Self::Null => f.write_str("Null"),
-                    Self::Value(value) => f.debug_tuple("Value").field(value).finish(),
-                }
-            }
-        }
-
-        impl<'a, T> From<$crate::Placeholder> for $Insert<'a, $Value<'a>, T> {
-            fn from(placeholder: $crate::Placeholder) -> Self {
-                Self::Value($crate::model::ColumnValue::placeholder(placeholder))
-            }
-        }
-
-        impl<'a, T, M, N> From<$crate::TypedPlaceholder<M, N>> for $Insert<'a, $Value<'a>, T>
+        impl<'a, T, Target, TargetNull, Actual, ActualNull, Sources>
+            From<
+                $crate::expr::SQLExpr<
+                    'a,
+                    $Value<'a>,
+                    Actual,
+                    ActualNull,
+                    $crate::expr::Scalar,
+                    Sources,
+                >,
+            > for $Insert<'a, $Value<'a>, T, Target, TargetNull>
         where
-            M: $crate::types::DataType,
-            N: $crate::expr::Nullability,
+            Target: $crate::types::DataType + $crate::types::Assignable<Actual>,
+            TargetNull: $crate::expr::Nullability + $crate::expr::AcceptsNullability<ActualNull>,
+            Actual: $crate::types::DataType,
+            ActualNull: $crate::expr::Nullability,
+            Sources: $crate::scope::RowSources
+                + $crate::row::ReadsOnly<$crate::Nil, Out: $crate::scope::NoColumnRead>,
         {
-            fn from(placeholder: $crate::TypedPlaceholder<M, N>) -> Self {
-                $crate::Placeholder::from(placeholder).into()
+            fn from(
+                value: $crate::expr::SQLExpr<
+                    'a,
+                    $Value<'a>,
+                    Actual,
+                    ActualNull,
+                    $crate::expr::Scalar,
+                    Sources,
+                >,
+            ) -> Self {
+                Self::Value($crate::model::ColumnValue::sql(
+                    $crate::expr::Expr::into_expr_sql(value),
+                ))
             }
         }
 
@@ -250,65 +324,9 @@ macro_rules! model_values {
                 };
                 value.write_assignment(column, sql);
             }
-
-            fn expression(sql: $crate::SQL<'a, $Value<'a>>) -> Self {
-                Self::Value($crate::model::ColumnValue::sql(sql))
-            }
         }
 
-        impl<V, T, Target, TargetNull> Clone for $Update<'_, V, T, Target, TargetNull>
-        where
-            V: $crate::SQLParam,
-            Target: $crate::types::DataType,
-            TargetNull: $crate::expr::Nullability,
-        {
-            fn clone(&self) -> Self {
-                match self {
-                    Self::Skip => Self::Skip,
-                    Self::Null => Self::Null,
-                    Self::Value(value) => Self::Value(value.clone()),
-                }
-            }
-        }
-
-        impl<V, T, Target, TargetNull> ::core::fmt::Debug for $Update<'_, V, T, Target, TargetNull>
-        where
-            V: $crate::SQLParam + ::core::fmt::Debug,
-            Target: $crate::types::DataType,
-            TargetNull: $crate::expr::Nullability,
-        {
-            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                match self {
-                    Self::Skip => f.write_str("Skip"),
-                    Self::Null => f.write_str("Null"),
-                    Self::Value(value) => f.debug_tuple("Value").field(value).finish(),
-                }
-            }
-        }
-
-        impl<'a, T, Target, TargetNull> From<$crate::Placeholder>
-            for $Update<'a, $Value<'a>, T, Target, TargetNull>
-        where
-            Target: $crate::types::DataType,
-            TargetNull: $crate::expr::Nullability,
-        {
-            fn from(placeholder: $crate::Placeholder) -> Self {
-                Self::Value($crate::model::ColumnValue::placeholder(placeholder))
-            }
-        }
-
-        impl<'a, M, N, T, Target, TargetNull> From<$crate::TypedPlaceholder<M, N>>
-            for $Update<'a, $Value<'a>, T, Target, TargetNull>
-        where
-            M: $crate::types::DataType,
-            N: $crate::expr::Nullability,
-            Target: $crate::types::DataType + $crate::types::Assignable<M>,
-            TargetNull: $crate::expr::Nullability + $crate::expr::AcceptsNullability<N>,
-        {
-            fn from(placeholder: $crate::TypedPlaceholder<M, N>) -> Self {
-                $crate::Placeholder::from(placeholder).into()
-            }
-        }
+        $crate::model_value_impls!($Update, Skip, $Value);
 
         // The proposed row of `ON CONFLICT DO UPDATE`.
         impl<'a, C, T, Target, TargetNull, Actual, ActualNull> From<$crate::expr::Excluded<C>>
@@ -322,7 +340,9 @@ macro_rules! model_values {
             ActualNull: $crate::expr::Nullability,
         {
             fn from(value: $crate::expr::Excluded<C>) -> Self {
-                Self::expression($crate::ToSQL::into_sql(value))
+                Self::Value($crate::model::ColumnValue::sql($crate::ToSQL::into_sql(
+                    value,
+                )))
             }
         }
 
@@ -353,7 +373,9 @@ macro_rules! model_values {
                     Sources,
                 >,
             ) -> Self {
-                Self::expression($crate::expr::Expr::into_expr_sql(value))
+                Self::Value($crate::model::ColumnValue::sql(
+                    $crate::expr::Expr::into_expr_sql(value),
+                ))
             }
         }
 
@@ -371,7 +393,9 @@ macro_rules! model_values {
             fn from(
                 value: $crate::expr::ColumnBinOp<L, R, Op, $crate::$Dialect, Actual, ActualNull>,
             ) -> Self {
-                Self::expression($crate::ToSQL::into_sql(value))
+                Self::Value($crate::model::ColumnValue::sql($crate::ToSQL::into_sql(
+                    value,
+                )))
             }
         }
 
@@ -389,7 +413,9 @@ macro_rules! model_values {
             fn from(
                 value: $crate::expr::ColumnNeg<E, $crate::$Dialect, Actual, ActualNull>,
             ) -> Self {
-                Self::expression($crate::ToSQL::into_sql(value))
+                Self::Value($crate::model::ColumnValue::sql($crate::ToSQL::into_sql(
+                    value,
+                )))
             }
         }
     };

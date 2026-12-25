@@ -211,11 +211,11 @@ enum ColumnAt {
 /// Implements row decoding for the struct, once for each of `drivers`: a row
 /// type, and whether its columns can be read by name.
 ///
-/// `TryFrom<&Row>`, which raw queries use, reads named fields by column name
-/// where the driver can. `FromDrizzleRow`, which query builders use, does so
-/// only for a struct whose fields name no columns, and only at the start of
-/// the row: a name lookup returns the first column with that name, which in a
-/// joined row may belong to an earlier part of the selection.
+/// `from_row`, which raw queries and `TryFrom<&Row>` use, reads named fields by
+/// column name where the driver can. `from_row_at`, which query builders use,
+/// does so only for a struct whose fields name no columns, and only at the
+/// start of the row: a name lookup returns the first column with that name,
+/// which in a joined row may belong to an earlier part of the selection.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 fn generate_row_impls(
     struct_name: &Ident,
@@ -243,19 +243,18 @@ fn generate_row_impls(
         name,
         nested: quote!(offset + #index),
     });
-    let first_columns = quote!(drizzle::core::FromDrizzleRow::from_row_at(row, 0));
     let builder_by_name = should_decode_named_fields_by_name(fields, is_tuple, default_from);
     let columns: Vec<_> = fields.iter().map(|field| &field.ty).collect();
 
     let mut impls = TokenStream::new();
     for (row, has_names) in drivers {
-        let (raw, builder) = match (has_names && !is_tuple, builder_by_name) {
-            (false, _) => (&first_columns, &by_index),
-            (true, false) => (&by_name, &by_index),
-            (true, true) => (&first_columns, &by_name_at_start),
+        let (whole_row, at_offset) = match (has_names && !is_tuple, builder_by_name) {
+            (false, _) => (None, &by_index),
+            (true, false) => (Some(&by_name), &by_index),
+            (true, true) => (None, &by_name_at_start),
         };
-        impls.extend(row.try_from_impl(struct_name, raw));
-        impls.extend(row.decode_impls(struct_name, &columns, builder));
+        impls.extend(row.try_from_impl(struct_name));
+        impls.extend(row.decode_impls(struct_name, &columns, at_offset, whole_row));
     }
     impls
 }
@@ -566,6 +565,7 @@ pub fn generate_mysql_from_row_impl(input: &DeriveInput) -> Result<TokenStream> 
         quote!(Self { #(#field_assignments)* })
     };
     let columns = column_list(&field_types);
+    let try_from_impl = crate::mysql::table::rows::driver_row().try_from_impl(struct_name);
 
     Ok(quote! {
         impl<'__drizzle_row, __DrizzleRow: drizzle::mysql::driver::MySQLRowAccess + ?Sized>
@@ -581,15 +581,7 @@ pub fn generate_mysql_from_row_impl(input: &DeriveInput) -> Result<TokenStream> 
             }
         }
 
-        impl<'__drizzle_row, __DrizzleRow: drizzle::mysql::driver::MySQLRowAccess + ?Sized>
-            ::core::convert::TryFrom<&#row_type> for #struct_name
-        {
-            type Error = drizzle::error::DrizzleError;
-
-            fn try_from(row: &#row_type) -> ::core::result::Result<Self, Self::Error> {
-                <Self as drizzle::core::FromDrizzleRow<#row_type>>::from_row(row)
-            }
-        }
+        #try_from_impl
 
         impl<'__drizzle_row, __DrizzleRow: drizzle::mysql::driver::MySQLRowAccess + ?Sized>
             drizzle::core::RowColumnList<#row_type> for #struct_name

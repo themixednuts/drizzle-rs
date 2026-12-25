@@ -453,10 +453,8 @@ where
     V: SQLParam + 'a,
     T: ToSQL<'a, V>,
 {
-    statement
-        .push(Token::GROUP)
-        .push(Token::BY)
-        .append(expr.into_sql())
+    let list = expr.into_sql().without_aliases().by_position_in(&statement);
+    statement.push(Token::GROUP).push(Token::BY).append(list)
 }
 
 /// Appends `HAVING <condition>`. The condition must be boolean.
@@ -479,10 +477,11 @@ where
     T: ToSQL<'a, V>,
     V: SQLParam + 'a,
 {
-    statement
-        .push(Token::ORDER)
-        .push(Token::BY)
-        .append(expressions.into_sql())
+    let list = expressions
+        .into_sql()
+        .without_aliases()
+        .by_position_in(&statement);
+    statement.push(Token::ORDER).push(Token::BY).append(list)
 }
 
 /// Appends `LIMIT <value>` (see [`PaginationArg`]).

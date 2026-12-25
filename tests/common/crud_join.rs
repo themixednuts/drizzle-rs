@@ -346,15 +346,14 @@ macro_rules! shared_crud_join_suite {
                     "{}",
                     stmt.to_sql().sql()
                 );
-                let mut names: Vec<String> = stmt.all();
-                names.sort();
-                assert_eq!(names, ["Alice", "Bob"]);
+                let names: Vec<String> = stmt.order_by(desc(users.name)).all();
+                assert_eq!(names, ["Bob", "Alice"]);
 
-                let mut pairs: Vec<(String, bool)> = db
+                let pairs: Vec<(String, bool)> = db
                     .select_distinct((users.name, users.active))
                     .from(users)
+                    .order_by((asc(users.name), users.active))
                     .all();
-                pairs.sort();
                 assert_eq!(
                     pairs,
                     [
@@ -363,6 +362,13 @@ macro_rules! shared_crud_join_suite {
                         ("Bob".to_string(), true),
                     ]
                 );
+
+                let names: Vec<String> = db
+                    .select_distinct(lower(users.name))
+                    .from(users)
+                    .order_by(lower(users.name))
+                    .all();
+                assert_eq!(names, ["alice", "bob"]);
             }
         }
     };

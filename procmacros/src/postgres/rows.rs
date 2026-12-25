@@ -31,8 +31,9 @@ pub fn data_api_row() -> Option<DriverRow> {
 /// the driver reads, so method resolution picks the way.
 pub fn read(ty: &Type, index: &TokenStream) -> TokenStream {
     match rust_type(ty) {
-        // The driver has no `FromSql` for it.
-        RustType::ByteArray => read_as(&quote!(#ty), index),
+        // The driver has no `FromSql` for an array, and none that reads an
+        // enum as a `String`.
+        RustType::ByteArray | RustType::String => read_as(&quote!(#ty), index),
         // These convert from text and bytes of any column type.
         RustType::ArrayString
         | RustType::ArrayVec

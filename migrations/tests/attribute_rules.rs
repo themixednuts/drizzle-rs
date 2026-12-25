@@ -168,6 +168,18 @@ fn postgres() {
                 "#[column(varchar(3), default = \"four\")] s: String",
                 "\"four\"",
             ),
+            ("#[column(numeric)] n: Decimal", "`numeric(p, s)`"),
+            ("#[column(numeric(0))] n: Decimal", "greater than zero"),
+            ("#[column(numeric(4, 2, 1))] n: Decimal", "`numeric(p, s)`"),
+            ("#[column(numeric(4, 2))] n: f64", "rust_decimal::Decimal"),
+            (
+                "#[column(numeric(4, 2), default = 100)] n: Decimal",
+                "`100`",
+            ),
+            (
+                "#[column(numeric(4, 2), default = \"Infinity\")] n: Decimal",
+                "Infinity",
+            ),
         ],
     );
     assert_accepts(
@@ -185,6 +197,9 @@ fn postgres() {
             "#[column(default = 32767.4)] n: i16",
             "#[column(default = 9223372036854775807.4)] n: i64",
             "#[column(default = \"0o17\")] n: Decimal",
+            "#[column(numeric(4, 2), default = 99.99)] n: Decimal",
+            "#[column(numeric(2, -3), default = \"99000\")] n: Decimal",
+            "#[column(numeric(4))] n: Vec<Decimal>",
             "#[column(default = \"1e500\")] n: Decimal",
             "#[column(default = \"0x_1F\")] n: i32",
             "#[column(default = \"1_000\")] n: i32",
@@ -421,7 +436,7 @@ fn a_unique_column_of_a_composite_key_stays_unique() {
             let code = format!("#[{name}]\nstruct T {{ {fields} }}");
             let result = SchemaParser::parse(&code);
             assert!(result.errors.is_empty(), "{:?}", result.errors);
-            format!("{:?}", Snapshot::from_parse_result(&result, dialect, None))
+            format!("{:?}", Snapshot::from_parse_result(&result, dialect))
         };
         let is_unique = |snapshot: &str| {
             snapshot.contains("unique: true") || snapshot.contains("UniqueConstraint")
@@ -474,8 +489,7 @@ mod cfg {
     fn names(files: &[(&str, &str)]) -> (Vec<String>, String) {
         let result = parse(files);
         assert!(result.errors.is_empty(), "{:?}", result.errors);
-        let Snapshot::Sqlite(snapshot) =
-            Snapshot::from_parse_result(&result, Dialect::SQLite, None)
+        let Snapshot::Sqlite(snapshot) = Snapshot::from_parse_result(&result, Dialect::SQLite)
         else {
             unreachable!()
         };
@@ -777,7 +791,7 @@ mod cfg {
         let result = parse(&[("schema.rs", &code)]);
         assert!(result.errors.is_empty(), "{:?}", result.errors);
         let Snapshot::Postgres(snapshot) =
-            Snapshot::from_parse_result(&result, Dialect::PostgreSQL, None)
+            Snapshot::from_parse_result(&result, Dialect::PostgreSQL)
         else {
             unreachable!()
         };

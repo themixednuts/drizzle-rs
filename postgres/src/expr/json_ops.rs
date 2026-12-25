@@ -154,7 +154,7 @@ where
     E::SQLType: JsonType,
 {
     SQLExpr::new(raw_operator_sql(
-        expr.to_sql(),
+        expr.into_expr_sql(),
         "->",
         typed_param(PostgresValue::Text(key.into()), "TEXT"),
     ))
@@ -186,7 +186,7 @@ where
     E::SQLType: JsonType,
 {
     SQLExpr::new(raw_operator_sql(
-        expr.to_sql(),
+        expr.into_expr_sql(),
         "->",
         typed_param(PostgresValue::Integer(index), "INTEGER"),
     ))
@@ -218,7 +218,7 @@ where
     E::SQLType: JsonType,
 {
     SQLExpr::new(raw_operator_sql(
-        expr.to_sql(),
+        expr.into_expr_sql(),
         "->>",
         typed_param(PostgresValue::Text(key.into()), "TEXT"),
     ))
@@ -250,7 +250,7 @@ where
     E::SQLType: JsonType,
 {
     SQLExpr::new(raw_operator_sql(
-        expr.to_sql(),
+        expr.into_expr_sql(),
         "->>",
         typed_param(PostgresValue::Integer(index), "INTEGER"),
     ))
@@ -283,7 +283,7 @@ where
     E::SQLType: JsonType,
 {
     SQLExpr::new(raw_operator_sql(
-        expr.to_sql(),
+        expr.into_expr_sql(),
         "#>",
         typed_param(PostgresValue::Text(path.into()), "TEXT[]"),
     ))
@@ -316,7 +316,7 @@ where
     E::SQLType: JsonType,
 {
     SQLExpr::new(raw_operator_sql(
-        expr.to_sql(),
+        expr.into_expr_sql(),
         "#>>",
         typed_param(PostgresValue::Text(path.into()), "TEXT[]"),
     ))
@@ -359,9 +359,9 @@ where
     R::SQLType: JsonbOperand,
 {
     SQLExpr::new(raw_operator_sql(
-        left.to_sql(),
+        left.into_expr_sql(),
         "@>",
-        jsonb_operand(right.to_sql()),
+        jsonb_operand(right.into_expr_sql()),
     ))
 }
 
@@ -402,9 +402,9 @@ where
     R::SQLType: JsonbOperand,
 {
     SQLExpr::new(raw_operator_sql(
-        left.to_sql(),
+        left.into_expr_sql(),
         "<@",
-        jsonb_operand(right.to_sql()),
+        jsonb_operand(right.into_expr_sql()),
     ))
 }
 
@@ -435,7 +435,7 @@ where
     E::SQLType: JsonbType,
 {
     SQLExpr::new(raw_operator_sql(
-        expr.to_sql(),
+        expr.into_expr_sql(),
         "?",
         typed_param(PostgresValue::Text(key.into()), "TEXT"),
     ))
@@ -472,7 +472,7 @@ where
         .map(|k| PostgresValue::Text((*k).into()))
         .collect();
     SQLExpr::new(raw_operator_sql(
-        expr.to_sql(),
+        expr.into_expr_sql(),
         "?|",
         SQL::param(PostgresValue::Array(arr)),
     ))
@@ -509,7 +509,7 @@ where
         .map(|k| PostgresValue::Text((*k).into()))
         .collect();
     SQLExpr::new(raw_operator_sql(
-        expr.to_sql(),
+        expr.into_expr_sql(),
         "?&",
         SQL::param(PostgresValue::Array(arr)),
     ))

@@ -107,7 +107,6 @@ impl<'row, R: MySQLRowAccess + ?Sized> MySQLRow<'row, R> {
     ///
     /// Returns an error when the row has no cell at `offset`, the driver
     /// cannot read the row, or the codec rejects the stored value.
-    #[doc(hidden)]
     pub fn decode_column<T: DrizzleMySQLColumn>(&self, offset: usize) -> Result<T, DrizzleError> {
         T::decode(self.value_at(offset)?)
     }

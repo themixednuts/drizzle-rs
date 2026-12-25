@@ -374,6 +374,20 @@ pub const ON_DELETE: ColumnMarker = ColumnMarker;
 /// See: <https://sqlite.org/foreignkeys.html#fk_actions>
 pub const ON_UPDATE: ColumnMarker = ColumnMarker;
 
+/// Leaves the check of a foreign key until the transaction commits
+/// (`DEFERRABLE INITIALLY DEFERRED`).
+///
+/// # Examples
+/// ```rust
+/// # let _ = r####"
+/// #[column(references = User::id, initially_deferred)]
+/// user_id: i32,
+/// # "####;
+/// ```
+///
+/// See: <https://sqlite.org/foreignkeys.html#fk_deferred>
+pub const INITIALLY_DEFERRED: ColumnMarker = ColumnMarker;
+
 //------------------------------------------------------------------------------
 // Referential Action Values
 //------------------------------------------------------------------------------

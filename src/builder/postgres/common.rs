@@ -10,7 +10,7 @@ use drizzle_core::builder::{
     CTEInit, InsertDoUpdateSet, InsertOnConflictSet, InsertValuesSet, IntoSelectQuery,
     SelectInitial,
 };
-use drizzle_core::row::DistinctRows;
+use drizzle_core::row::DistinctOnRows;
 use drizzle_core::{ConflictTarget, IntoSelectTarget, NamedConstraint, ToSQL};
 use drizzle_postgres::builder::{OnConflictBuilder, select::SelectBuilder};
 use drizzle_postgres::common::PostgresSchemaType;
@@ -68,7 +68,7 @@ impl<'db, 'q, Runner, Schema> Attached<'db, 'q, Runner, Schema, CTEInit> {
         self,
         on: On,
         columns: Columns,
-    ) -> Attached<'db, 'q, Runner, Schema, SelectInitial, (), Columns::Marker, (), DistinctRows>
+    ) -> Attached<'db, 'q, Runner, Schema, SelectInitial, (), Columns::Marker, (), DistinctOnRows>
     where
         On: ToSQL<'q, PostgresValue<'q>>,
         Columns: ToSQL<'q, PostgresValue<'q>> + IntoSelectTarget,
@@ -78,7 +78,7 @@ impl<'db, 'q, Runner, Schema> Attached<'db, 'q, Runner, Schema, CTEInit> {
 }
 
 attached_on_conflict! {
-    PostgresValue;
+    PostgresValue, PostgresSchemaType;
     on_conflict;
     on_conflict_do_nothing;
     do_nothing;
@@ -126,7 +126,7 @@ macro_rules! postgres_start_methods {
                 (),
                 Columns::Marker,
                 (),
-                drizzle_core::row::DistinctRows,
+                drizzle_core::row::DistinctOnRows,
             >,
             drizzle_core::builder::SelectInitial,
         >
@@ -147,7 +147,7 @@ pub(crate) use postgres_start_methods;
 /// Defines the `setting` method of a driver's handle or transaction. The
 /// bounds are the marker traits a statement needs to run there.
 macro_rules! postgres_setting_method {
-    (@define $(#[$doc:meta])* [$($async:tt)?] $($bound:ident),+ => $rows:ident) => {
+    (@define $(#[$doc:meta])* [$($async:tt)?] [$($await:tt)*] $($bound:ident),+) => {
         $(#[$doc])*
         pub $($async)? fn setting<S>(
             &self,
@@ -156,16 +156,11 @@ macro_rules! postgres_setting_method {
         where
             S: $(drizzle_postgres::setting::$bound +)+,
         {
-            let rows = self.all::<_, drizzle_postgres::setting::SettingRow, Vec<_>>(
-                statement.statement(),
-            );
-            let rows = $crate::builder::postgres::common::postgres_setting_method!(@$rows rows)?;
-            statement.decode(rows.first().and_then(|row| row.0.as_deref()))
+            let value: Option<Option<String>> = self.get(statement.statement())$($await)*?;
+            statement.decode(value.flatten().as_deref())
         }
     };
-    (@blocking $rows:ident) => { $rows };
-    (@awaited $rows:ident) => { $rows.await };
-    (handle [$($async:tt)?], $rows:ident) => {
+    (handle [$($async:tt)?] [$($await:tt)*]) => {
         $crate::builder::postgres::common::postgres_setting_method! { @define
             /// Runs a [`setting`](crate::postgres::setting) statement on this
             /// connection and returns the value now in effect.
@@ -198,10 +193,10 @@ macro_rules! postgres_setting_method {
             ///
             /// Returns an error when PostgreSQL rejects the value, or when the
             /// role may not change the setting.
-            [$($async)?] SessionStatement => $rows
+            [$($async)?] [$($await)*] SessionStatement
         }
     };
-    (transaction [$($async:tt)?], $rows:ident) => {
+    (transaction [$($async:tt)?] [$($await:tt)*]) => {
         $crate::builder::postgres::common::postgres_setting_method! { @define
             /// Runs a [`setting`](crate::postgres::setting) statement inside
             /// the transaction and returns the value now in effect.
@@ -214,7 +209,7 @@ macro_rules! postgres_setting_method {
             /// Returns an error when PostgreSQL rejects the value, or when the
             /// role may not change the setting. The transaction can then only
             /// be rolled back.
-            [$($async)?] SettingStatement => $rows
+            [$($async)?] [$($await)*] SettingStatement
         }
     };
 }

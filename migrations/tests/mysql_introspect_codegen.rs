@@ -193,8 +193,7 @@ fn parse_generated_ddl(source: &str) -> MySQLDDL {
     );
     assert_eq!(parsed.dialect, Dialect::MySQL);
 
-    let Snapshot::MySQL(snapshot) = Snapshot::from_parse_result(&parsed, Dialect::MySQL, None)
-    else {
+    let Snapshot::MySQL(snapshot) = Snapshot::from_parse_result(&parsed, Dialect::MySQL) else {
         panic!("MySQL parser output must build a MySQL snapshot");
     };
     MySQLDDL::try_from_entities(snapshot.ddl).expect("parser-produced MySQL DDL is valid")

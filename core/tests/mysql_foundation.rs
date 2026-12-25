@@ -78,14 +78,8 @@ fn mysql_null_safe_comparisons_use_spaceship_operator() {
 
 #[test]
 fn mysql_cte_names_are_quoted_as_identifiers() {
-    struct Recent;
-    impl drizzle_core::Tag for Recent {
-        const NAME: &'static str = "recent`users";
-    }
-    struct One;
-    impl drizzle_core::Tag for One {
-        const NAME: &'static str = "one";
-    }
+    drizzle_core::tag!(Recent, "recent`users");
+    drizzle_core::tag!(One, "one");
     type OneExpr = drizzle_core::expr::SQLExpr<
         'static,
         MySQLTestValue,

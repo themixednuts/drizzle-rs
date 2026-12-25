@@ -601,10 +601,7 @@ fn test_view_alias_in_from_clause(db: &mut TestDb<ViewTestSchema>) {
     let result = db.insert(user).values(insert_data).execute();
     assert_eq!(result, 2);
 
-    struct UeTag;
-    impl drizzle::core::Tag for UeTag {
-        const NAME: &'static str = "ue";
-    }
+    tag!(UeTag, "ue");
 
     let ue = UserEmailsView::alias::<UeTag>();
     let stmt = db

@@ -9,7 +9,7 @@ use syn::punctuated::Punctuated;
 use syn::token::Paren;
 use syn::{Error, Expr, Ident, LitInt, LitStr, Result, Token, Type, ext::IdentExt};
 
-use super::default::{Literal, NumberRange};
+use super::default::{Literal, NumberRange, digits_max};
 use super::{
     ColumnAttributes, ColumnDeclaration, ColumnKeys, Errors, Key, RustType, TableDeclaration,
     TableKeys, ViewKeys, option_inner, parse_keys, vec_inner,
@@ -33,11 +33,13 @@ pub enum ColumnType {
     Jsonb,
     /// A native enum, whose type the field names.
     Enum,
-    Varchar(u32),
-    Char(u32),
-    Timestamp(u32),
-    Timestamptz(u32),
-    Time(u32),
+    Varchar(i32),
+    Char(i32),
+    Timestamp(i32),
+    Timestamptz(i32),
+    Time(i32),
+    /// `NUMERIC(p, s)`.
+    Numeric(i32, i32),
 }
 
 /// How PostgreSQL stores a column.
@@ -46,9 +48,12 @@ pub struct Storage {
     /// The type, or that of an array's elements, unless only the field's
     /// `DrizzlePostgresColumn` impl knows it.
     pub sql_type: Option<PostgreSQLType>,
-    /// The length of `VARCHAR(n)` or the precision of `TIMESTAMP(n)`.
-    pub size: Option<u32>,
+    /// The length of `VARCHAR(n)`, the precision of `TIMESTAMP(n)`, or both
+    /// numbers of `NUMERIC(p, s)`.
+    pub args: Vec<i32>,
     pub is_array: bool,
+    /// Whether an element of the array can be NULL.
+    pub has_null_elements: bool,
     pub rust_type: RustType,
     /// The enum variant the default names. Whether the column stores its
     /// label or its discriminant is up to the enum.
@@ -59,11 +64,13 @@ impl Storage {
     /// The spelling of the type, or that of an array's elements.
     #[must_use]
     pub fn sql_type(&self) -> Option<String> {
-        let size = self
-            .size
-            .map(|size| format!("({size})"))
-            .unwrap_or_default();
-        Some(format!("{}{size}", self.sql_type.as_ref()?))
+        let sql_type = self.sql_type.as_ref()?;
+        let args: Vec<_> = self.args.iter().map(ToString::to_string).collect();
+        Some(if args.is_empty() {
+            sql_type.to_string()
+        } else {
+            format!("{sql_type}({})", args.join(","))
+        })
     }
 }
 
@@ -109,6 +116,7 @@ impl ColumnKeys for Column {
         "timestamp",
         "timestamptz",
         "time",
+        "numeric",
     ];
 
     fn parse_key(&mut self, key: &mut Key, input: ParseStream<'_>) -> Result<bool> {
@@ -133,6 +141,10 @@ impl ColumnKeys for Column {
             "TIMESTAMP" => ColumnType::Timestamp(precision(key, input)?),
             "TIMESTAMPTZ" => ColumnType::Timestamptz(precision(key, input)?),
             "TIME" => ColumnType::Time(precision(key, input)?),
+            "NUMERIC" => {
+                let (precision, scale) = precision_and_scale(key, input)?;
+                ColumnType::Numeric(precision, scale)
+            }
             "NOT_NULL" => {
                 return Err(key.error(
                     "a column is NOT NULL unless its field is an `Option<T>`; remove `not_null`",
@@ -209,6 +221,8 @@ impl ColumnKeys for Column {
             ));
         }
         let element = array_element(ty, &rust_type);
+        let has_null_elements =
+            vec_inner(ty).is_some_and(|element| option_inner(element).is_some());
         let rust_type = rust_type(ty);
         let inferred = element.clone().or_else(|| rust_type.postgres_type());
         // `#[column(json)] tags: Vec<String>` is one document.
@@ -217,15 +231,16 @@ impl ColumnKeys for Column {
                 named,
                 Some(ColumnType::Json | ColumnType::Jsonb | ColumnType::Enum)
             );
-        let (sql_type, size) = match named {
+        let (sql_type, args) = match named {
             Some(named) => named_type(ty, named, rust_type, inferred.as_ref())?,
-            None => (inferred, None),
+            None => (inferred, Vec::new()),
         };
         let enum_default = column.enum_default(named == Some(ColumnType::Enum), sql_type.is_none());
         Ok(Storage {
             sql_type,
-            size,
+            args,
             is_array,
+            has_null_elements,
             rust_type,
             enum_default,
         })
@@ -273,9 +288,9 @@ impl ColumnDeclaration<'_, Column> {
             _ if storage.is_array => matches!(literal, Literal::Text(_)),
             Sql::Text => true,
             Sql::Varchar | Sql::Char => match literal {
-                Literal::Text(text) => storage
-                    .size
-                    .is_none_or(|size| text.trim_end_matches(' ').chars().count() <= size as usize),
+                Literal::Text(text) => storage.args.first().is_none_or(|length| {
+                    text.trim_end_matches(' ').chars().count() <= *length as usize
+                }),
                 _ => true,
             },
             Sql::Boolean => match literal {
@@ -288,17 +303,29 @@ impl ColumnDeclaration<'_, Column> {
                 stored.is_infinite() == value.is_infinite() && (stored == 0.0) == (value == 0.0)
             }),
             Sql::DoublePrecision => float(literal).is_some(),
-            Sql::Numeric => match literal {
-                Literal::Integer(_) | Literal::Fraction(_) => true,
-                Literal::Text(text) => {
-                    let text = match has_separators(text) {
-                        true => text.replace('_', ""),
-                        false => text.clone(),
-                    };
-                    integer(&text).is_some() || text.trim().parse::<f64>().is_ok()
-                }
-                Literal::Bool(_) | Literal::Bytes(_) => false,
-            },
+            Sql::Numeric => {
+                let value = match literal {
+                    Literal::Integer(value) => Some(*value as f64),
+                    Literal::Fraction(fraction) => Some(fraction.value),
+                    Literal::Text(text) => {
+                        let text = match has_separators(text) {
+                            true => text.replace('_', ""),
+                            false => text.clone(),
+                        };
+                        let integer = integer(&text).map(|value| value as f64);
+                        integer.or_else(|| text.trim().parse().ok())
+                    }
+                    Literal::Bool(_) | Literal::Bytes(_) => None,
+                };
+                let max = match *storage.args {
+                    [precision, scale] => digits_max(precision, scale),
+                    _ => f64::INFINITY,
+                };
+                value.is_some_and(|value| {
+                    let is_too_large = value.abs() > max;
+                    !is_too_large
+                })
+            }
             _ => match (&integers, literal) {
                 (Some(range), Literal::Text(text)) => {
                     integer(text).is_some_and(|value| range.contains(&value))
@@ -392,7 +419,8 @@ fn array_element(ty: &Type, rust_type: impl Fn(&Type) -> RustType) -> Option<Pos
         | RustType::Date
         | RustType::Time
         | RustType::DateTime
-        | RustType::Timestamp) => element.postgres_type(),
+        | RustType::Timestamp
+        | RustType::Decimal) => element.postgres_type(),
         _ => None,
     }
 }
@@ -404,57 +432,63 @@ fn named_type(
     named: ColumnType,
     rust_type: RustType,
     inferred: Option<&PostgreSQLType>,
-) -> Result<(Option<PostgreSQLType>, Option<u32>)> {
+) -> Result<(Option<PostgreSQLType>, Vec<i32>)> {
     use PostgreSQLType as Sql;
     let is_text = matches!(
         rust_type,
         RustType::String | RustType::ArrayString | RustType::CompactString
     ) || inferred == Some(&Sql::Text);
-    let (sql_type, size, fits, needs) = match named {
+    let (sql_type, args, fits, needs) = match named {
         ColumnType::SmallSerial => (
             Sql::Smallserial,
-            None,
+            vec![],
             rust_type == RustType::I16,
             "of type `i16`",
         ),
         ColumnType::Serial => (
             Sql::Serial,
-            None,
+            vec![],
             rust_type == RustType::I32,
             "of type `i32`",
         ),
         ColumnType::BigSerial => (
             Sql::Bigserial,
-            None,
+            vec![],
             rust_type == RustType::I64,
             "of type `i64`",
         ),
-        ColumnType::Json => return Ok((Some(Sql::Json), None)),
-        ColumnType::Jsonb => return Ok((Some(Sql::Jsonb), None)),
-        ColumnType::Enum => return Ok((None, None)),
-        ColumnType::Varchar(length) => (Sql::Varchar, Some(length), is_text, "of type `String`"),
-        ColumnType::Char(length) => (Sql::Char, Some(length), is_text, "of type `String`"),
+        ColumnType::Json => return Ok((Some(Sql::Json), vec![])),
+        ColumnType::Jsonb => return Ok((Some(Sql::Jsonb), vec![])),
+        ColumnType::Enum => return Ok((None, vec![])),
+        ColumnType::Varchar(length) => (Sql::Varchar, vec![length], is_text, "of type `String`"),
+        ColumnType::Char(length) => (Sql::Char, vec![length], is_text, "of type `String`"),
         ColumnType::Timestamp(precision) => (
             Sql::Timestamp,
-            Some(precision),
+            vec![precision],
             inferred == Some(&Sql::Timestamp),
             "that is a date and time without a time zone",
         ),
         ColumnType::Timestamptz(precision) => (
             Sql::Timestamptz,
-            Some(precision),
+            vec![precision],
             inferred == Some(&Sql::Timestamptz),
             "that is a date and time with a time zone",
         ),
         ColumnType::Time(precision) => (
             Sql::Time,
-            Some(precision),
+            vec![precision],
             inferred == Some(&Sql::Time),
             "that is a time of day",
         ),
+        ColumnType::Numeric(precision, scale) => (
+            Sql::Numeric,
+            vec![precision, scale],
+            inferred == Some(&Sql::Numeric),
+            "of type `rust_decimal::Decimal`",
+        ),
     };
     if fits {
-        return Ok((Some(sql_type), size));
+        return Ok((Some(sql_type), args));
     }
     Err(Error::new_spanned(
         ty,
@@ -463,10 +497,10 @@ fn named_type(
 }
 
 /// The length of the longest `varchar(n)`.
-const MAX_LENGTH: u32 = 10_485_760;
+const MAX_LENGTH: i32 = 10_485_760;
 
 /// Reads the `(n)` of `varchar(n)`.
-fn length(key: &Key, input: ParseStream<'_>) -> Result<u32> {
+fn length(key: &Key, input: ParseStream<'_>) -> Result<i32> {
     let length = argument(key, input, "length")?;
     match key.number(&length, MAX_LENGTH)? {
         0 => Err(Error::new(
@@ -478,9 +512,47 @@ fn length(key: &Key, input: ParseStream<'_>) -> Result<u32> {
 }
 
 /// Reads the `(p)` of `timestamp(p)`.
-fn precision(key: &Key, input: ParseStream<'_>) -> Result<u32> {
+fn precision(key: &Key, input: ParseStream<'_>) -> Result<i32> {
     let precision = argument(key, input, "precision")?;
     key.number(&precision, 6)
+}
+
+/// Reads the `(p, s)` or `(p)` of `numeric(p, s)`.
+fn precision_and_scale(key: &Key, input: ParseStream<'_>) -> Result<(i32, i32)> {
+    let usage = || key.error("`numeric` takes its precision and scale: `numeric(p, s)`");
+    if !input.peek(Paren) {
+        return Err(key.error(
+            "a `rust_decimal::Decimal` field is `numeric` already; the key takes a precision and \
+             scale: `numeric(p, s)`",
+        ));
+    }
+    let list = key.list(input)?;
+    let precision: LitInt = list.parse().map_err(|_| usage())?;
+    let mut scale = 0;
+    if !list.is_empty() {
+        list.parse::<Token![,]>().map_err(|_| usage())?;
+    }
+    if !list.is_empty() {
+        let is_negative = list.parse::<Option<Token![-]>>()?.is_some();
+        scale = key.number(&list.parse().map_err(|_| usage())?, 1000)?;
+        if is_negative {
+            scale = -scale;
+        }
+    }
+    let precision = match key.number(&precision, 1000)? {
+        0 => {
+            return Err(Error::new(
+                precision.span(),
+                "the precision must be greater than zero",
+            ));
+        }
+        precision => precision,
+    };
+    if list.is_empty() {
+        Ok((precision, scale))
+    } else {
+        Err(usage())
+    }
 }
 
 fn argument(key: &Key, input: ParseStream<'_>, what: &str) -> Result<LitInt> {

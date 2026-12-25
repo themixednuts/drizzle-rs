@@ -2,6 +2,7 @@
 
 use core::{marker::PhantomData, ops::Deref};
 
+use crate::derived::DerivedName;
 use crate::derived::DerivedProjection;
 use crate::expr::NonNull;
 use crate::row::HasSelectModel;
@@ -107,7 +108,7 @@ where
     Name: Tag,
     Projection: DerivedProjection<Name>,
 {
-    type Key = AliasKey<Name>;
+    type Key = AliasKey<DerivedName<Name>>;
     type Nullable = NonNull;
     // The CTE's query is checked where it is defined.
     type Sources = ();

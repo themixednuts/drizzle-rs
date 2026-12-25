@@ -14,8 +14,8 @@ error[E0277]: a window function cannot be used here
              At<Scope, S>
              Coalesce<A, B>
              Src<T, Column>
-             drizzle::core::expr::NonNull
-             drizzle::core::expr::Null
+             drizzle::core::types::NonNull
+             drizzle::core::types::Null
    = note: required for `At<Cons<Users, Nil>, Windowed<((), ())>>` to implement `drizzle_core::builder::select::ClausesWithoutWindows`
    = note: 1 redundant requirement hidden
    = note: required for `((), At<Cons<Users, Nil>, Windowed<((), ())>>)` to implement `drizzle_core::builder::select::ClausesWithoutWindows`

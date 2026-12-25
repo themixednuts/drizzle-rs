@@ -1181,7 +1181,7 @@ fn serial_attr(sql_type: &str) -> Option<&'static str> {
 
 /// Explains why a column's type cannot be kept by the generated field, or
 /// `None` when the field's Rust type (plus any `varchar(n)` / `char(n)` /
-/// `timestamp(p)` / `json` marker) produces the same SQL type.
+/// `numeric(p, s)` / `timestamp(p)` / `json` marker) produces the same SQL type.
 fn unsupported_type_note(column: &Column, date_time: DateTimeCrate) -> Option<String> {
     let normalized = super::collection::normalize_type_for_compare(&column.sql_type);
     let base = normalized.trim_end_matches("[]");
@@ -1228,6 +1228,7 @@ fn unsupported_type_note(column: &Column, date_time: DateTimeCrate) -> Option<St
             | "jsonb"
             | "inet"
             | "cidr"
+            | "numeric"
     ) || (matches!(base_name, "character varying" | "character")
         && physical_type_attr(column).is_some());
     if supported && has_unkept_precision(column) {
@@ -1247,10 +1248,18 @@ fn unsupported_type_note(column: &Column, date_time: DateTimeCrate) -> Option<St
 }
 
 /// The `#[column(...)]` SQL type marker that keeps the declared length or
-/// precision of a column: `VARCHAR(n)`, `CHAR(n)`, or, on a column that is
+/// precision of a column: `VARCHAR(n)`, `CHAR(n)`, `NUMERIC(p, s)`, or, on a column that is
 /// not an array, `TIMESTAMP(p)`, `TIMESTAMPTZ(p)` or `TIME(p)`.
 fn physical_type_attr(column: &Column) -> Option<String> {
     let normalized = super::collection::normalize_type_for_compare(&column.sql_type);
+    if let Some(args) = normalized
+        .trim_end_matches("[]")
+        .strip_prefix("numeric(")
+        .and_then(|args| args.strip_suffix(')'))
+    {
+        let (precision, scale) = args.split_once(',').unwrap_or((args, "0"));
+        return Some(format!("NUMERIC({precision}, {scale})"));
+    }
     let is_array = column.dimensions.is_some_and(|d| d > 0);
     for (prefix, qualifier, marker, min) in [
         ("character varying", "", "VARCHAR", 1),
@@ -1385,7 +1394,7 @@ fn format_default_value(default: &str, sql_type: &str) -> Option<String> {
         if matches!(base_type, "float4" | "float8" | "real" | "double precision") {
             return value.parse::<f64>().ok().map(|v| format!("{v:?}"));
         }
-        // `numeric` fields are generated as `String`.
+        // A string keeps every digit.
         if matches!(base_type, "numeric" | "decimal") {
             return value.parse::<f64>().is_ok().then(|| format!("\"{value}\""));
         }
@@ -1468,7 +1477,9 @@ fn rust_type(sql_type: &str, not_null: bool, date_time: DateTimeCrate) -> String
         s if s.eq_ignore_ascii_case("float8") || s.eq_ignore_ascii_case("double precision") => {
             "f64"
         }
-        s if s.eq_ignore_ascii_case("numeric") || s.eq_ignore_ascii_case("decimal") => "String", // Use String for precise decimals
+        s if s.eq_ignore_ascii_case("numeric") || s.eq_ignore_ascii_case("decimal") => {
+            "rust_decimal::Decimal"
+        }
 
         // Boolean
         s if s.eq_ignore_ascii_case("bool") || s.eq_ignore_ascii_case("boolean") => "bool",
@@ -1880,7 +1891,7 @@ mod tests {
             parsed.errors
         );
         let Snapshot::Postgres(snapshot) =
-            Snapshot::from_parse_result(&parsed, Dialect::PostgreSQL, None)
+            Snapshot::from_parse_result(&parsed, Dialect::PostgreSQL)
         else {
             panic!("expected generated PostgreSQL schema snapshot");
         };

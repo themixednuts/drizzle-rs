@@ -7,13 +7,13 @@ error[E0277]: a nullable expression cannot be assigned to a non-null column
    |                                   required by a bound introduced by this call
    |
    = note: handle the NULL case in the expression or make the target column nullable
-help: the trait `AcceptsNullability<drizzle::core::expr::Null>` is not implemented for `drizzle::core::expr::NonNull`
-      but trait `AcceptsNullability<drizzle::core::expr::NonNull>` is implemented for it
+help: the trait `AcceptsNullability<drizzle::core::types::Null>` is not implemented for `drizzle::core::types::NonNull`
+      but trait `AcceptsNullability<drizzle::core::types::NonNull>` is implemented for it
   --> core/src/expr/mod.rs
    |
    | impl AcceptsNullability<NonNull> for NonNull {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = help: for that trait implementation, expected `drizzle::core::expr::NonNull`, found `drizzle::core::expr::Null`
+   = help: for that trait implementation, expected `drizzle::core::types::NonNull`, found `drizzle::core::types::Null`
    = note: required for `Cons<users::Name, Nil>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, MySQLValue<'_>, Cons<imported_users::Name, Nil>>`
    = note: 1 redundant requirement hidden
    = note: required for `Cons<users::Id, Cons<users::Name, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, MySQLValue<'_>, Cons<imported_users::Id, Cons<imported_users::Name, Nil>>>`

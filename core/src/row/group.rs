@@ -18,14 +18,15 @@ use core::marker::PhantomData;
 use super::{Scoped, SelectAs, SelectCols, SelectExpr, SelectStar, SelectTableFields, TableFields};
 use crate::expr::{
     AggregateKind, AliasedExpr, AllAgg, AllScalar, ColumnBinOp, ColumnNeg, ExprSources,
-    HasAggStatus, MixedAgg, NonNull, Null, Nullability, SQLExpr, Scalar,
+    HasAggStatus, MixedAgg, NamedExpr, NonNull, Null, Nullability, SQLExpr, Scalar,
 };
 use crate::scope::{
-    Aggregated, AliasKey, AnyColumn, At, Coalesce, False, FoundIn, NoAggregates, ScopeContains,
-    ScopeEntry, ScopeHere, ScopeThere, SourceColumns, Src, TableKey, True, Windowed,
+    Aggregated, AliasKey, AnyColumn, At, Coalesce, ColumnsRead, False, FoundIn, KeyedColumn,
+    NoAggregates, SameColumn, ScopeEntry, ScopeHere, ScopeThere, SourceColumns, Src, TableKey,
+    True, Windowed,
 };
 use crate::types::DataType;
-use crate::{Concat, Cons, Nil, SQL, SQLParam, ToSQL};
+use crate::{Concat, Cons, Nil, SQL, SQLParam, Tag, ToSQL};
 
 // =============================================================================
 // GROUP BY lists
@@ -52,6 +53,17 @@ pub struct GroupedBy<Tables = Nil, Columns = Nil, Exprs = Nil>(
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DistinctRows;
+
+/// The grouping of `SELECT DISTINCT ON`: each row is one of several, and
+/// ORDER BY, which may read any column, decides which.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DistinctOnRows;
+
+/// The grouping of `SELECT DISTINCT` with the GROUP BY `Groups`.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DistinctGroups<Groups>(PhantomData<Groups>);
 
 /// The grouping of a compound query: that of its left query, and the selection
 /// and grouping of the operand added to it.
@@ -105,6 +117,23 @@ where
     Self: ToSQL<'a, V> + ExprSources,
 {
     type Grouped = GroupedBy<Nil, Nil, Cons<Self, Nil>>;
+}
+
+impl<'a, V, E> IntoGroupBy<'a, V> for AliasedExpr<E>
+where
+    V: SQLParam + 'a,
+    E: IntoGroupBy<'a, V>,
+{
+    type Grouped = E::Grouped;
+}
+
+impl<'a, V, E, Name> IntoGroupBy<'a, V> for NamedExpr<E, Name>
+where
+    V: SQLParam + 'a,
+    E: IntoGroupBy<'a, V>,
+    Name: Tag,
+{
+    type Grouped = E::Grouped;
 }
 
 /// Raw SQL can group by anything, so it makes no typed column selectable.
@@ -170,14 +199,18 @@ with_col_sizes!(impl_into_group_by_tuple);
 
 /// What an expression is matched as when looking for it in a GROUP BY list.
 ///
-/// An aliased expression (`AliasedExpr<E>`) matches as `E`; any other
-/// expression matches as itself.
+/// A named expression (`AliasedExpr<E>`, `NamedExpr<E, Name>`) matches as `E`;
+/// any other expression matches as itself.
 pub trait GroupByIdentity {
     /// The type looked up in the GROUP BY list.
     type Identity;
 }
 
 impl<E: GroupByIdentity> GroupByIdentity for AliasedExpr<E> {
+    type Identity = E::Identity;
+}
+
+impl<E: GroupByIdentity, Name> GroupByIdentity for NamedExpr<E, Name> {
     type Identity = E::Identity;
 }
 
@@ -209,8 +242,7 @@ impl<C, D, T, N> GroupByIdentity for ColumnNeg<C, D, T, N> {
     label = "this column must appear in .group_by(...) or be wrapped in an aggregate function",
     note = "with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read \
             outside of an aggregate must be in GROUP BY, unless its table is grouped by its \
-            primary key (`.group_by(table.pk)`); that needs a key of one column and a table \
-            without an alias"
+            primary key (`.group_by(table.pk)`); that needs a key of one column"
 )]
 pub trait GroupedColumn<Column, Witness> {}
 
@@ -280,42 +312,24 @@ impl<Inner, Tables, Columns, T> GroupedSources<Inner, Tables, Columns, ()> for A
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Column}` is read outside of an aggregate but is not in GROUP BY",
-    label = "this column must appear in .group_by(...) or be wrapped in an aggregate function",
-    note = "every column of an aliased table must be grouped by itself, even when the table is \
-            grouped by its primary key"
+    label = "this column must appear in .group_by(...) or be wrapped in an aggregate function"
 )]
 pub trait GroupedKey<Inner, Tables, Columns, Column, Proof> {}
 
-impl<Inner, Tables, Columns, Column, Name, T, Proof>
-    GroupedKey<Inner, Tables, Columns, Column, Proof> for TableKey<Name, T>
-where
-    Inner: Concat<Tables>,
-    Self: FoundIn<Inner::Output>,
-    <Self as FoundIn<Inner::Output>>::Out: FoundOrGrouped<Columns, Column, Proof>,
-{
+macro_rules! grouped_key {
+    ($($key:ident<$($param:ident),+>),+) => {$(
+        impl<Inner, Tables, Columns, Column, $($param,)+ Proof>
+            GroupedKey<Inner, Tables, Columns, Column, Proof> for $key<$($param),+>
+        where
+            Inner: Concat<Tables>,
+            Self: FoundIn<Inner::Output>,
+            <Self as FoundIn<Inner::Output>>::Out: FoundOrGrouped<Columns, Column, Proof>,
+        {
+        }
+    )+};
 }
 
-/// Proof that an aliased source belongs to a subquery.
-#[doc(hidden)]
-pub struct InSubquery<Witness>(PhantomData<Witness>);
-
-/// Proof that a column of an aliased source is grouped.
-#[doc(hidden)]
-pub struct InGroupBy<Witness>(PhantomData<Witness>);
-
-impl<Inner, Tables, Columns, Column, Tag, Witness>
-    GroupedKey<Inner, Tables, Columns, Column, InSubquery<Witness>> for AliasKey<Tag>
-where
-    Inner: ScopeContains<Self, Witness>,
-{
-}
-
-impl<Inner, Tables, Columns, Column, Tag, Witness>
-    GroupedKey<Inner, Tables, Columns, Column, InGroupBy<Witness>> for AliasKey<Tag>
-where
-    Columns: GroupedColumn<Column, Witness>,
-{
-}
+grouped_key!(TableKey<Name, Table>, AliasKey<Name>);
 
 /// [`True`] accepts any column of the source; [`False`] needs `Column` to be
 /// grouped.
@@ -331,9 +345,6 @@ impl<Columns, Column, Witness> FoundOrGrouped<Columns, Column, Witness> for Fals
 
 /// Whether the sources tree `Self` reads only the sources in `Known`:
 /// `Out` is [`True`] or [`False`].
-///
-/// Aliased sources count as not known, because Rust cannot tell that two
-/// alias types differ.
 #[doc(hidden)]
 pub trait ReadsOnly<Known> {
     type Out;
@@ -662,6 +673,18 @@ impl<M, Scope, Used, Proof> MarkerAggValidFor<DistinctRows, (Proof,)> for Scoped
 {
 }
 
+impl<Groups, M, Scope, Used, Proof> MarkerAggValidFor<DistinctGroups<Groups>, (Proof,)>
+    for Scoped<M, Scope, Used>
+where
+    Self: MarkerAggValidFor<Groups, Proof>,
+{
+}
+
+impl<M, Scope, Used, Proof> MarkerAggValidFor<DistinctOnRows, (Proof,)> for Scoped<M, Scope, Used> where
+    Self: MarkerAggValidFor<(), Proof>
+{
+}
+
 impl<M, Scope, Used, Left, Other, OtherGrouped, LeftProof, OtherProof>
     MarkerAggValidFor<CompoundGroups<Left, Other, OtherGrouped>, (LeftProof, OtherProof)>
     for Scoped<M, Scope, Used>
@@ -715,8 +738,26 @@ impl<Sources, Scope, Used, M: OneRow<Sources, Proof>, Proof> ClauseGrouped<(), S
 {
 }
 
+impl<Sources, Scope, Used, M, Proof, ReadProof>
+    ClauseGrouped<DistinctRows, Sources, (Proof, ReadProof)> for Scoped<M, Scope, Used>
+where
+    M: OneRow<Sources, Proof> + DistinctOutputs,
+    Sources: GroupedSources<Nil, Nil, M::Outputs, ReadProof>,
+{
+}
+
+/// An aggregate is not compared with the selected ones.
+impl<Groups, Sources, Scope, Used, M, Proof, ReadProof>
+    ClauseGrouped<DistinctGroups<Groups>, Sources, (Proof, ReadProof)> for Scoped<M, Scope, Used>
+where
+    Self: ClauseGrouped<Groups, Sources, Proof>,
+    M: DistinctOutputs,
+    Sources: GroupedSources<Nil, Nil, M::Outputs, ReadProof>,
+{
+}
+
 impl<Sources, Scope, Used, M: OneRow<Sources, Proof>, Proof>
-    ClauseGrouped<DistinctRows, Sources, Proof> for Scoped<M, Scope, Used>
+    ClauseGrouped<DistinctOnRows, Sources, Proof> for Scoped<M, Scope, Used>
 {
 }
 
@@ -737,6 +778,106 @@ impl<Tables, Columns, Head, Tail, Sources, M, Scope, Used>
 impl<Left, Other, OtherGrouped, Sources, M, Scope, Used>
     ClauseGrouped<CompoundGroups<Left, Other, OtherGrouped>, Sources, ()>
     for Scoped<M, Scope, Used>
+{
+}
+
+/// What the ORDER BY of a `SELECT DISTINCT` that selects `Self` may read.
+///
+/// The rows that an output row stands for can differ in any other column. The
+/// check is by column: ordering by `name` is accepted when only `lower(name)`
+/// is selected, although PostgreSQL and MySQL reject that.
+#[doc(hidden)]
+pub trait DistinctOutputs {
+    /// The [`GroupedColumn`]s.
+    type Outputs;
+}
+
+impl DistinctOutputs for SelectStar {
+    type Outputs = AnyOutput;
+}
+
+impl DistinctOutputs for SelectExpr {
+    type Outputs = AnyOutput;
+}
+
+impl<Cols: ExprSources<Sources: ColumnsRead>> DistinctOutputs for SelectCols<Cols> {
+    type Outputs = Outputs<<Cols::Sources as ColumnsRead>::Columns<Nil>>;
+}
+
+impl<R: SelectTableFields<TableFields: DistinctOutputs>> DistinctOutputs for SelectAs<R> {
+    type Outputs = <R::TableFields as DistinctOutputs>::Outputs;
+}
+
+/// The fields of the struct name no table column.
+impl DistinctOutputs for Nil {
+    type Outputs = AnyOutput;
+}
+
+impl<Head, Tail> DistinctOutputs for Cons<Head, Tail>
+where
+    Self: FieldColumns,
+{
+    type Outputs = Outputs<<Self as FieldColumns>::Columns>;
+}
+
+/// The columns that the [`TableFields`] list `Self` reads, as one list.
+#[doc(hidden)]
+pub trait FieldColumns {
+    type Columns;
+}
+
+impl FieldColumns for Nil {
+    type Columns = Nil;
+}
+
+impl<Source, Fields, Selected, Tail> FieldColumns
+    for Cons<TableFields<Source, Fields, Selected>, Tail>
+where
+    Tail: FieldColumns,
+    Selected: Concat<Tail::Columns>,
+{
+    type Columns = Selected::Output;
+}
+
+/// Any column: the selection has all of them, or is not known.
+#[doc(hidden)]
+pub struct AnyOutput;
+
+impl<Column> GroupedColumn<Column, ScopeHere> for AnyOutput {}
+
+/// The columns that a `SELECT DISTINCT` reads.
+#[doc(hidden)]
+pub struct Outputs<Columns>(PhantomData<Columns>);
+
+impl<Columns, Column> GroupedColumn<Column, ScopeHere> for Outputs<Columns> where
+    Search<False, Columns>: DistinctColumn<Column>
+{
+}
+
+/// The search for a column in the columns that a `SELECT DISTINCT` selects.
+/// `Found` is whether the one before `Rest` is it.
+#[doc(hidden)]
+pub struct Search<Found, Rest>(PhantomData<(Found, Rest)>);
+
+/// The [`Search`] `Self` finds `Column`.
+///
+/// Each step is one trait, not one for the comparison and one for the rest of
+/// the list, because the compiler limits how deep traits may nest.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`SELECT DISTINCT` is ordered by `{Column}`, which it does not select",
+    label = "select this column too, or order by a selected one",
+    note = "a row of the result can stand for rows that differ in this column"
+)]
+pub trait DistinctColumn<Column> {}
+
+impl<Rest, Column> DistinctColumn<Column> for Search<True, Rest> {}
+
+impl<Head, Tail, Column> DistinctColumn<Column> for Search<False, Cons<Head, Tail>>
+where
+    Column: KeyedColumn,
+    Head: KeyedColumn<Key: SameColumn<Column::Key>>,
+    Search<<Head::Key as SameColumn<Column::Key>>::Out, Tail>: DistinctColumn<Column>,
 {
 }
 

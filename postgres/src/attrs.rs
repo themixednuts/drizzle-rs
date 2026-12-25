@@ -947,8 +947,8 @@ pub const WITH_CHECK: PolicyMarker = PolicyMarker;
 /// Marker struct for `PostgreSQL` column type names.
 ///
 /// `#[PostgresTable]` infers each column's SQL type from its Rust field type.
-/// Of these names, only `VARCHAR(n)`, `CHAR(n)`, and the precision forms
-/// `TIMESTAMP(p)`, `TIMESTAMPTZ(p)` and `TIME(p)` can be written in
+/// Of these names, only `VARCHAR(n)`, `CHAR(n)`, `NUMERIC(p, s)`, and the
+/// precision forms `TIMESTAMP(p)`, `TIMESTAMPTZ(p)` and `TIME(p)` can be written in
 /// `#[column(...)]`; the rest document the types the macro can produce.
 #[derive(Debug, Clone, Copy)]
 pub struct TypeMarker;
@@ -1050,7 +1050,9 @@ pub const DOUBLE: TypeMarker = TypeMarker;
 
 /// The NUMERIC column type (arbitrary precision).
 ///
-/// NUMERIC stores exact numbers with arbitrary precision.
+/// NUMERIC stores exact numbers with arbitrary precision, in a field of type
+/// `rust_decimal::Decimal`. Use `#[column(NUMERIC(10, 2))]` for a column that
+/// holds at most 10 digits, 2 of them after the point.
 ///
 /// See: <https://www.postgresql.org/docs/current/datatype-numeric.html#DATATYPE-NUMERIC-DECIMAL>
 pub const NUMERIC: TypeMarker = TypeMarker;

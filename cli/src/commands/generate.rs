@@ -4,7 +4,7 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use crate::commands::overrides;
-use crate::config::{Casing, Config, Dialect, Driver, MigrationPrefix};
+use crate::config::{Config, Dialect, Driver, MigrationPrefix};
 use crate::error::CliError;
 use crate::output;
 use drizzle_migrations::schema::Snapshot;
@@ -18,10 +18,6 @@ pub struct GenerateOptions {
     /// Create a custom (empty) migration file for manual SQL
     #[arg(long)]
     pub custom: bool,
-
-    /// Casing for generated identifiers (`camelCase` or `snake_case`)
-    #[arg(long)]
-    pub casing: Option<Casing>,
 
     /// Override dialect from config
     #[arg(long)]
@@ -95,7 +91,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: GenerateOptions) -> Res
     let db = config.database(db_name)?;
 
     // CLI flag overrides config
-    let effective_casing = opts.casing.or(db.casing);
     let effective_dialect = overrides::resolve_dialect(db, opts.dialect);
     let effective_driver = overrides::resolve_driver(db, effective_dialect, opts.driver)?;
     let effective_breakpoints = opts.breakpoints.unwrap_or(db.breakpoints);
@@ -162,7 +157,7 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: GenerateOptions) -> Res
     let dialect = effective_dialect.to_base();
 
     // Build current snapshot from parsed schema (use config dialect, not parser-detected)
-    let current_snapshot = Snapshot::from_parse_result(&parse_result, dialect, effective_casing);
+    let current_snapshot = Snapshot::from_parse_result(&parse_result, dialect);
 
     // `--fix-conflicts`: set the conflicting migrations aside, and delete
     // them once the new migration is written. An aborted prompt or a failed

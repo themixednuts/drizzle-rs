@@ -191,10 +191,7 @@ fn test_with_subquery_parenthesized_in_comparison(db: &mut TestDb<SimpleSchema>)
         simple: subquery_simple,
     } = SimpleSchema::new();
 
-    struct FilteredIdsTag;
-    impl drizzle::core::Tag for FilteredIdsTag {
-        const NAME: &'static str = "filtered_ids";
-    }
+    tag!(FilteredIdsTag, "filtered_ids");
 
     let filtered_ids = builder
         .select(subquery_simple.id)
@@ -228,10 +225,7 @@ fn test_with_subquery_parenthesized_in_set_and_funcs(db: &mut TestDb<SimpleSchem
         simple: subquery_simple,
     } = SimpleSchema::new();
 
-    struct FilteredIdsTag;
-    impl drizzle::core::Tag for FilteredIdsTag {
-        const NAME: &'static str = "filtered_ids";
-    }
+    tag!(FilteredIdsTag, "filtered_ids");
 
     let filtered_ids = builder
         .select(subquery_simple.id)
