@@ -43,7 +43,7 @@ fn column_metadata_distinguishes_database_and_application_defaults() {
     assert!(columns[1].has_default());
     assert!(columns[2].has_default());
     assert!(!columns[3].has_default());
-    let sql = DefaultMetadata::create_table_sql();
+    let sql = DefaultMetadata::ddl_sql();
     assert!(sql.contains("DEFAULT current_user"));
     assert!(sql.contains("DEFAULT lower('DRAFT')"));
 }
@@ -107,7 +107,7 @@ fn view_definition_writes_bound_values_as_literals(db: &mut TestDb<BoundViewSche
         quoted_simple_view,
     } = schema;
 
-    let sql = QuotedSimpleView::create_view_sql();
+    let sql = QuotedSimpleView::ddl_sql();
     assert!(
         sql.ends_with(r#"FROM "simple" WHERE "simple"."name" = 'It''s';"#),
         "{sql}"
@@ -234,21 +234,21 @@ struct PgMacroConstraintChild {
 }
 
 #[PostgresPolicy(
-    NAME = "macro_child_select_policy",
+    NAME = "macro_child_policy",
     AS = "RESTRICTIVE",
-    FOR = "SELECT",
+    FOR = "ALL",
     TO("public", "app_user"),
     USING = "tenant_id > 0",
     WITH_CHECK = "score >= 0"
 )]
-struct PgMacroChildSelectPolicy(PgMacroConstraintChild);
+struct PgMacroChildPolicy(PgMacroConstraintChild);
 
 #[derive(PostgresSchema)]
 struct PgMacroFeatureSchema {
     parent: PgMacroConstraintParent,
     child: PgMacroConstraintChild,
     storage: PgMacroStorageAttrs,
-    policy: PgMacroChildSelectPolicy,
+    policy: PgMacroChildPolicy,
 }
 
 #[PostgresTable(
@@ -358,14 +358,13 @@ fn postgres_macro_snapshot_carries_column_ddl_metadata() {
 
 #[test]
 fn postgres_macro_arrays_and_comments_reach_ddl_and_snapshot() {
-    let table_sql = PgMacroArrayComments::create_table_sql();
+    let table_sql = PgMacroArrayComments::ddl_sql();
     assert!(table_sql.contains("\"numbers\" INTEGER[] NOT NULL"));
     assert!(table_sql.contains("\"tags\" TEXT[] NOT NULL"));
 
     let statements = PgMacroArrayCommentSchema::new()
         .create_statements()
-        .expect("create statements")
-        .collect::<Vec<_>>();
+        .expect("create statements");
     assert!(statements.iter().any(|sql| {
         sql == "COMMENT ON TABLE \"macro_array_comments\" IS 'Macro-generated table comment.';"
     }));
@@ -419,13 +418,13 @@ fn postgres_macro_array_columns_roundtrip(db: &mut TestDb<PgMacroArrayCommentSch
 }
 
 #[test]
-fn postgres_macro_create_table_sql_carries_table_storage_and_constraints() {
-    let storage_sql = PgMacroStorageAttrs::create_table_sql();
+fn postgres_macro_ddl_sql_carries_table_storage_and_constraints() {
+    let storage_sql = PgMacroStorageAttrs::ddl_sql();
     assert!(storage_sql.starts_with("CREATE UNLOGGED TABLE \"macro_storage_attrs\""));
     assert!(storage_sql.contains("INHERITS (\"macro_parent\")"));
     assert!(storage_sql.contains("TABLESPACE \"fast_storage\""));
 
-    let child_sql = PgMacroConstraintChild::create_table_sql();
+    let child_sql = PgMacroConstraintChild::ddl_sql();
     assert!(child_sql.contains(
         "CONSTRAINT \"macro_child_tenant_slug_key\" UNIQUE(\"tenant_id\", \"slug\") DEFERRABLE INITIALLY DEFERRED"
     ));
@@ -501,9 +500,9 @@ fn postgres_macro_snapshot_carries_table_constraints_rls_policy_and_defaults() {
     assert!(snapshot.ddl.iter().any(|entity| matches!(
         entity,
         drizzle::migrations::postgres::PostgresEntity::Policy(policy)
-            if policy.name == "macro_child_select_policy"
+            if policy.name == "macro_child_policy"
                 && policy.as_clause.as_deref() == Some("RESTRICTIVE")
-                && policy.for_clause.as_deref() == Some("SELECT")
+                && policy.for_clause.as_deref() == Some("ALL")
                 && policy.using.as_deref() == Some("tenant_id > 0")
                 && policy.with_check.as_deref() == Some("score >= 0")
     )));
@@ -513,15 +512,14 @@ fn postgres_macro_snapshot_carries_table_constraints_rls_policy_and_defaults() {
 fn postgres_macro_create_statements_emit_rls_and_policy() {
     let statements = PgMacroFeatureSchema::new()
         .create_statements()
-        .expect("create statements")
-        .collect::<Vec<_>>();
+        .expect("create statements");
 
     assert!(statements.iter().any(|sql| {
         sql == "ALTER TABLE \"macro_constraints_child\" ENABLE ROW LEVEL SECURITY;"
     }));
     assert!(statements.iter().any(|sql| {
-        sql.contains("CREATE POLICY \"macro_child_select_policy\"")
-            && sql.contains(" AS RESTRICTIVE FOR SELECT TO PUBLIC, \"app_user\"")
+        sql.contains("CREATE POLICY \"macro_child_policy\"")
+            && sql.contains(" AS RESTRICTIVE FOR ALL TO PUBLIC, \"app_user\"")
             && sql.contains("USING (tenant_id > 0)")
             && sql.contains("WITH CHECK (score >= 0)")
     }));
@@ -534,6 +532,7 @@ fn postgres_macro_feature_ddl_executes(db: &mut TestDb<PgMacroExecutableFeatureS
         schema
             .create_statements()
             .expect("create statements")
+            .iter()
             .any(|sql| sql.contains("CREATE POLICY \"macro_exec_select_policy\""))
     );
 }
@@ -616,10 +615,7 @@ fn schema_with_view(db: &mut TestDb<ViewTestSchema>) {
     assert_eq!(DefaultNameView::VIEW_NAME, "default_name_view");
     assert_eq!(default_name_view.name(), "default_name_view");
 
-    let statements: Vec<_> = schema
-        .create_statements()
-        .expect("create statements")
-        .collect();
+    let statements: Vec<_> = schema.create_statements().expect("create statements");
     assert!(
         statements.iter().any(|sql| sql.contains("CREATE VIEW")),
         "Expected CREATE VIEW statement"
@@ -791,7 +787,7 @@ fn postgres_casing_is_schema_definition_scoped() {
 
 #[drizzle::test]
 fn view_definition_with_options_sql(db: &mut TestDb<SimpleSchema>) {
-    let sql = SimpleViewWithOptions::create_view_sql();
+    let sql = SimpleViewWithOptions::ddl_sql();
     assert!(sql.contains("CREATE MATERIALIZED VIEW"));
     assert!(sql.contains("WITH ("));
     assert!(sql.contains("security_barrier"));
@@ -895,10 +891,7 @@ struct PgCycleSchema {
 #[drizzle::test]
 fn tables_referencing_each_other_create(db: &mut TestDb<PgCycleSchema>) {
     let _ = db;
-    let statements: Vec<_> = schema
-        .create_statements()
-        .expect("create statements")
-        .collect();
+    let statements: Vec<_> = schema.create_statements().expect("create statements");
     assert!(
         statements
             .iter()
@@ -1049,11 +1042,11 @@ mod view_query {
     fn pg_view_query_simple_const_sql() {
         assert_eq!(
             VqPgSimpleView::VIEW_DEFINITION_SQL,
-            r#"SELECT "public"."complex"."id" AS "id", "public"."complex"."name" AS "name" FROM "public"."complex""#
+            r#"SELECT "complex"."id" AS "id", "complex"."name" AS "name" FROM "complex""#
         );
         assert_eq!(
             VqPgSimpleView::ddl_sql(),
-            r#"CREATE VIEW "vq_pg_simple_view" AS SELECT "public"."complex"."id" AS "id", "public"."complex"."name" AS "name" FROM "public"."complex""#
+            r#"CREATE VIEW "vq_pg_simple_view" AS SELECT "complex"."id" AS "id", "complex"."name" AS "name" FROM "complex";"#
         );
     }
 
@@ -1061,7 +1054,7 @@ mod view_query {
     fn pg_view_query_filter_const_sql() {
         assert_eq!(
             VqPgActiveUsersView::VIEW_DEFINITION_SQL,
-            r#"SELECT "public"."complex"."id" AS "id", "public"."complex"."name" AS "name", "public"."complex"."email" AS "email" FROM "public"."complex" WHERE "public"."complex"."active" = TRUE"#
+            r#"SELECT "complex"."id" AS "id", "complex"."name" AS "name", "complex"."email" AS "email" FROM "complex" WHERE "complex"."active" = TRUE"#
         );
     }
 
@@ -1069,7 +1062,7 @@ mod view_query {
     fn pg_view_query_join_const_sql() {
         assert_eq!(
             VqPgUserPostsView::VIEW_DEFINITION_SQL,
-            r#"SELECT "public"."complex"."id" AS "id", "public"."complex"."name" AS "name", "public"."post"."title" AS "title" FROM "public"."complex" LEFT JOIN "public"."post" ON "public"."complex"."id" = "public"."post"."author_id""#
+            r#"SELECT "complex"."id" AS "id", "complex"."name" AS "name", "post"."title" AS "title" FROM "complex" LEFT JOIN "post" ON "complex"."id" = "post"."author_id""#
         );
     }
 
@@ -1077,7 +1070,7 @@ mod view_query {
     fn pg_view_query_aggregate_const_sql() {
         assert_eq!(
             VqPgPostCountsView::VIEW_DEFINITION_SQL,
-            r#"SELECT "public"."complex"."name" AS "name", COUNT("public"."post"."id") AS "post_count" FROM "public"."complex" LEFT JOIN "public"."post" ON "public"."complex"."id" = "public"."post"."author_id" GROUP BY "public"."complex"."name""#
+            r#"SELECT "complex"."name" AS "name", COUNT("post"."id") AS "post_count" FROM "complex" LEFT JOIN "post" ON "complex"."id" = "post"."author_id" GROUP BY "complex"."name""#
         );
     }
 
@@ -1085,7 +1078,7 @@ mod view_query {
     fn pg_view_query_order_limit_offset_const_sql() {
         assert_eq!(
             VqPgOrderedUsersView::VIEW_DEFINITION_SQL,
-            r#"SELECT "public"."complex"."id" AS "id", "public"."complex"."name" AS "name" FROM "public"."complex" ORDER BY "public"."complex"."name" ASC LIMIT 10 OFFSET 5"#
+            r#"SELECT "complex"."id" AS "id", "complex"."name" AS "name" FROM "complex" ORDER BY "complex"."name" ASC LIMIT 10 OFFSET 5"#
         );
     }
 
@@ -1093,7 +1086,7 @@ mod view_query {
     fn pg_view_query_materialized_const_sql() {
         assert_eq!(
             VqPgMatView::ddl_sql(),
-            r#"CREATE MATERIALIZED VIEW "vq_pg_mat_view" AS SELECT "public"."complex"."id" AS "id", "public"."complex"."name" AS "name", "public"."complex"."email" AS "email" FROM "public"."complex" WHERE "public"."complex"."active" = TRUE WITH NO DATA"#
+            r#"CREATE MATERIALIZED VIEW "vq_pg_mat_view" AS SELECT "complex"."id" AS "id", "complex"."name" AS "name", "complex"."email" AS "email" FROM "complex" WHERE "complex"."active" = TRUE WITH NO DATA;"#
         );
     }
 
@@ -1101,7 +1094,7 @@ mod view_query {
     fn pg_view_query_complex_filter_const_sql() {
         assert_eq!(
             VqPgComplexFilterView::VIEW_DEFINITION_SQL,
-            r#"SELECT "public"."complex"."id" AS "id", "public"."complex"."name" AS "name" FROM "public"."complex" WHERE ("public"."complex"."active" = TRUE AND ("public"."complex"."age" > 0 OR "public"."complex"."email" IS NULL))"#
+            r#"SELECT "complex"."id" AS "id", "complex"."name" AS "name" FROM "complex" WHERE ("complex"."active" = TRUE AND ("complex"."age" > 0 OR "complex"."email" IS NULL))"#
         );
     }
 
@@ -1109,7 +1102,7 @@ mod view_query {
     fn pg_view_query_having_const_sql() {
         assert_eq!(
             VqPgHavingView::VIEW_DEFINITION_SQL,
-            r#"SELECT "public"."complex"."name" AS "name", COUNT("public"."post"."id") AS "post_count" FROM "public"."complex" LEFT JOIN "public"."post" ON "public"."complex"."id" = "public"."post"."author_id" GROUP BY "public"."complex"."name" HAVING COUNT("public"."post"."id") > 0"#
+            r#"SELECT "complex"."name" AS "name", COUNT("post"."id") AS "post_count" FROM "complex" LEFT JOIN "post" ON "complex"."id" = "post"."author_id" GROUP BY "complex"."name" HAVING COUNT("post"."id") > 0"#
         );
     }
 }

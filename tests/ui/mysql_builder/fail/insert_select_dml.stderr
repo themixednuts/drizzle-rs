@@ -49,7 +49,7 @@ error[E0277]: this query cannot be the source of an INSERT into `Users`
    |                                   |
    |                                   required by a bound introduced by this call
    |
-   = help: the trait `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, drizzle::mysql::MySQLValue<'_>, Users, ()>` is not implemented for `()`
+   = help: the trait `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, MySQLValue<'_>, Users, ()>` is not implemented for `()`
    = note: an UPDATE or DELETE, even with RETURNING, cannot feed an INSERT
 help: the following other types implement trait `drizzle_core::builder::insert_select::InsertSelectCompatible<'a, V, Target, Row>`
   --> core/src/builder/insert_select.rs

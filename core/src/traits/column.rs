@@ -1,5 +1,5 @@
 use crate::expr::Expr;
-use crate::{SQLParam, SQLSchema, SQLSchemaType, SQLTable, SQLTableInfo};
+use crate::{SQLParam, SQLSchema, SQLTableInfo};
 
 /// Runtime metadata of a column, usable as a trait object.
 ///
@@ -34,12 +34,6 @@ pub trait SQLColumnInfo: Send + Sync {
 pub trait SQLColumn<'a, Value: SQLParam + 'a>:
     SQLColumnInfo + Default + SQLSchema<'a, &'a str, Value> + Expr<'a, Value>
 {
-    /// The table the column belongs to.
-    type Table: SQLTable<'a, Self::TableType, Value>;
-    /// The table's dialect marker.
-    type TableType: SQLSchemaType;
-    /// The column's foreign key reference, if any.
-    type ForeignKeys;
     /// The Rust type of the column's values.
     type Type: TryInto<Value>;
 
@@ -49,8 +43,6 @@ pub trait SQLColumn<'a, Value: SQLParam + 'a>:
     const NOT_NULL: bool = false;
     /// Whether the column has a `UNIQUE` constraint.
     const UNIQUE: bool = false;
-    /// The column's constant default value, if any.
-    const DEFAULT: Option<Self::Type> = None;
 
     /// The function that computes the column's default on insert, if any
     /// (`#[column(default_fn = ...)]`).
@@ -114,15 +106,11 @@ where
     T: SQLColumn<'a, Value>,
     for<'r> &'r T: SQLColumnInfo + Default + SQLSchema<'a, &'a str, Value> + Expr<'a, Value>,
 {
-    type Table = T::Table;
-    type TableType = T::TableType;
-    type ForeignKeys = T::ForeignKeys;
     type Type = T::Type;
 
     const PRIMARY_KEY: bool = T::PRIMARY_KEY;
     const NOT_NULL: bool = T::NOT_NULL;
     const UNIQUE: bool = T::UNIQUE;
-    const DEFAULT: Option<Self::Type> = T::DEFAULT;
 
     fn default_fn(&'a self) -> Option<impl Fn() -> Self::Type> {
         <T as SQLColumn<'a, Value>>::default_fn(*self)
@@ -141,4 +129,16 @@ impl core::fmt::Debug for dyn SQLColumnInfo {
             .field("has_default", &self.has_default())
             .finish()
     }
+}
+
+/// The SQL name of a column. The macros use it for the columns of tables they
+/// do not generate.
+#[doc(hidden)]
+#[must_use]
+pub const fn column_name<'a, Column, Value>(_: &Column) -> &'static str
+where
+    Column: SQLSchema<'a, &'a str, Value>,
+    Value: SQLParam + 'a,
+{
+    Column::NAME
 }

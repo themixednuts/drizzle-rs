@@ -54,11 +54,11 @@ macro_rules! shared_expression_suite {
             type FixtureRow = InsertSharedExpressionRow<
                 'static,
                 (
-                    shared_expression_row::IdSet,
-                    shared_expression_row::NameSet,
-                    shared_expression_row::ScoreSet,
-                    shared_expression_row::QuantitySet,
-                    shared_expression_row::ActiveSet,
+                    drizzle::core::ColumnSet<shared_expression_row::Id>,
+                    drizzle::core::ColumnSet<shared_expression_row::Name>,
+                    drizzle::core::ColumnSet<shared_expression_row::Score>,
+                    drizzle::core::ColumnSet<shared_expression_row::Quantity>,
+                    drizzle::core::ColumnSet<shared_expression_row::Active>,
                 ),
             >;
 
@@ -78,11 +78,11 @@ macro_rules! shared_expression_suite {
             fn bob() -> InsertSharedExpressionRow<
                 'static,
                 (
-                    shared_expression_row::IdSet,
-                    shared_expression_row::NameSet,
-                    shared_expression_row::ScoreSet,
-                    shared_expression_row::QuantityNotSet,
-                    shared_expression_row::ActiveSet,
+                    drizzle::core::ColumnSet<shared_expression_row::Id>,
+                    drizzle::core::ColumnSet<shared_expression_row::Name>,
+                    drizzle::core::ColumnSet<shared_expression_row::Score>,
+                    drizzle::core::ColumnNotSet<shared_expression_row::Quantity>,
+                    drizzle::core::ColumnSet<shared_expression_row::Active>,
                 ),
             > {
                 InsertSharedExpressionRow::new("bob", -3.75, false).with_id(2)

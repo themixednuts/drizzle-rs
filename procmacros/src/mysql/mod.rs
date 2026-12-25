@@ -1,28 +1,25 @@
+//! The MySQL macros.
+
 pub mod r#enum;
-pub mod field;
-pub mod generators;
 pub mod index;
 pub mod schema;
 pub mod table;
-pub mod view;
+mod view;
 
-pub use schema::generate_mysql_schema_derive_impl;
+pub use table::MySQL;
 
-pub(crate) fn escape_string(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('\'', "''")
+use proc_macro2::{Ident, Span, TokenStream};
+use quote::quote;
+
+/// `value` as a string literal.
+fn string_literal(value: &str) -> String {
+    format!("'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
 }
 
-pub(crate) fn string_value(value: &syn::MetaNameValue, name: &str) -> syn::Result<String> {
-    use syn::spanned::Spanned as _;
-
-    if let syn::Expr::Lit(lit) = &value.value
-        && let syn::Lit::Str(literal) = &lit.lit
-    {
-        Ok(literal.value())
-    } else {
-        Err(syn::Error::new(
-            value.span(),
-            format!("{name} requires a string literal"),
-        ))
-    }
+/// The path in `drizzle::mysql` of `value`, a variant without fields of the
+/// enum `name`.
+fn variant(name: &str, value: &impl std::fmt::Debug) -> TokenStream {
+    let name = Ident::new(name, Span::call_site());
+    let variant = Ident::new(&format!("{value:?}"), Span::call_site());
+    quote!(drizzle::mysql::#name::#variant)
 }

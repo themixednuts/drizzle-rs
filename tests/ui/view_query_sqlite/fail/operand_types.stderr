@@ -1,0 +1,47 @@
+error[E0277]: SQL type `drizzle::sqlite::types::Integer` is not compatible with `drizzle::sqlite::types::Text`
+  --> tests/ui/view_query_sqlite/fail/operand_types.rs:14:64
+   |
+11 | / #[SQLiteView(query(
+12 | |     select(User::id),
+13 | |     from(User),
+14 | |     filter(or(is_null(User::name), and(eq(User::name, "a"), eq(User::id, "b"))))
+   | |                                                                ^^^^^^^^ these SQL types cannot be compared or coerced
+15 | | ))]
+   | |___- required by a bound introduced by this call
+   |
+   = help: the trait `Compatible<drizzle::sqlite::types::Text>` is not implemented for `drizzle::sqlite::types::Integer`
+   = note: compatible types include: integers with integers/floats, text with text/varchar, and any type with itself
+   = help: `drizzle::sqlite::types::Integer` implements trait `Compatible<Rhs>`:
+             Compatible<drizzle::core::types::Placeholder>
+             Compatible<drizzle::sqlite::types::Any>
+             Compatible<drizzle::sqlite::types::Numeric>
+             Compatible<drizzle::sqlite::types::Real>
+             Compatible
+note: required by a bound in `drizzle::core::expr::eq`
+  --> core/src/expr/cmp.rs
+   |
+   | pub fn eq<'a, V, L, R>(
+...
+   |     L::SQLType: Compatible<<R as ComparisonOperand<'a, V, L>>::SQLType>,
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `eq`
+
+error[E0277]: SQL type `drizzle::sqlite::types::Integer` is not compatible with `drizzle::sqlite::types::Text`
+  --> tests/ui/view_query_sqlite/fail/operand_types.rs:11:1
+   |
+11 | / #[SQLiteView(query(
+12 | |     select(User::id),
+13 | |     from(User),
+14 | |     filter(or(is_null(User::name), and(eq(User::name, "a"), eq(User::id, "b"))))
+15 | | ))]
+   | |___^ these SQL types cannot be compared or coerced
+   |
+   = help: the trait `Compatible<drizzle::sqlite::types::Text>` is not implemented for `drizzle::sqlite::types::Integer`
+   = note: compatible types include: integers with integers/floats, text with text/varchar, and any type with itself
+   = help: `drizzle::sqlite::types::Integer` implements trait `Compatible<Rhs>`:
+             Compatible<drizzle::core::types::Placeholder>
+             Compatible<drizzle::sqlite::types::Any>
+             Compatible<drizzle::sqlite::types::Numeric>
+             Compatible<drizzle::sqlite::types::Real>
+             Compatible
+   = note: required for `&str` to implement `ComparisonOperand<'_, SQLiteValue<'_>, user::Id>`
+   = note: this error originates in the attribute macro `SQLiteView` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -224,6 +224,20 @@ pub fn decode_projected_sqlite_value(
     }
 }
 
+/// Decodes a value that [`decode_projected_sqlite_value`] reads.
+///
+/// # Errors
+///
+/// Returns [`DrizzleError::ConversionError`] when the value has no storage tag
+/// or is not a `T`.
+#[cfg(feature = "query")]
+#[doc(hidden)]
+pub fn decode_projected<T: FromSQLiteValue>(
+    projected: &serde_json::Value,
+) -> Result<T, DrizzleError> {
+    T::from_sqlite_ref(decode_projected_sqlite_value(projected)?.as_ref())
+}
+
 /// Decodes a date or time field of a relational query's JSON.
 ///
 /// The projection holds the column's text as it is stored, which is not the

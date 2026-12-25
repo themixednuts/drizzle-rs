@@ -37,8 +37,6 @@ pub struct ExportOptions {
 /// files are found, a schema file cannot be read or has parse errors, the
 /// SQL cannot be planned, or the output file cannot be written.
 pub fn run(config: &Config, db_name: Option<&str>, opts: ExportOptions) -> Result<(), CliError> {
-    use drizzle_migrations::parser::SchemaParser;
-
     let db = config.database(db_name)?;
     let effective_dialect = overrides::resolve_dialect(db, opts.dialect);
 
@@ -53,31 +51,7 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: ExportOptions) -> Resul
         effective_dialect.as_str()
     );
 
-    // Parse schema files
-    let schema_files = overrides::resolve_schema_files(db, opts.schema.as_deref())?;
-    if schema_files.is_empty() {
-        return Err(CliError::NoSchemaFiles(overrides::resolve_schema_display(
-            db,
-            opts.schema.as_deref(),
-        )));
-    }
-
-    println!(
-        "  {} {} schema file(s)",
-        output::label("Parsing"),
-        schema_files.len()
-    );
-
-    let mut combined_code = String::new();
-    for path in &schema_files {
-        let code = std::fs::read_to_string(path)
-            .map_err(|e| CliError::IoError(format!("Failed to read {}: {}", path.display(), e)))?;
-        combined_code.push_str(&code);
-        combined_code.push('\n');
-    }
-
-    let parse_result = SchemaParser::parse(&combined_code);
-    crate::snapshot::surface_parse_diagnostics(&parse_result)?;
+    let parse_result = crate::snapshot::parse_schema_files(db, opts.schema.as_deref())?;
 
     println!(
         "  {} {} table(s), {} index(es), {} enum(s), {} view(s)",

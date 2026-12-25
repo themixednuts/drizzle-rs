@@ -1,4 +1,4 @@
-error: MySQL JSON columns cannot be indexed directly; index a generated scalar column instead
+error: MySQL cannot index a JSON column; index a generated column with one of its values instead
  --> tests/ui/mysql_macros/fail/json_direct_index.rs:8:5
   |
 8 |     payload: serde_json::Value,

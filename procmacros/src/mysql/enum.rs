@@ -1,8 +1,10 @@
+use drizzle_migrations::attributes::variant_label;
 use proc_macro2::TokenStream;
 use quote::quote;
+use syn::ext::IdentExt;
 use syn::{Attribute, DataEnum, Error, Fields, Ident};
 
-use super::escape_string as escape_mysql_string;
+use super::string_literal;
 use crate::common::enum_utils::has_helper_attribute;
 
 /// Generate the driver-neutral implementation for an inline MySQL `ENUM`.
@@ -43,10 +45,11 @@ pub fn generate_enum_impl(
         ));
     }
 
+    let type_name = name.unraw().to_string();
     let variants: Vec<_> = data.variants.iter().map(|variant| &variant.ident).collect();
     let variant_names: Vec<_> = variants
         .iter()
-        .map(|variant| variant.to_string().trim_start_matches("r#").to_owned())
+        .map(|variant| variant_label(variant))
         .collect();
     if let Some(label) = variant_names
         .iter()
@@ -63,7 +66,7 @@ pub fn generate_enum_impl(
         "ENUM({})",
         variant_names
             .iter()
-            .map(|variant| format!("'{}'", escape_mysql_string(variant)))
+            .map(|variant| string_literal(variant))
             .collect::<Vec<_>>()
             .join(", ")
     );
@@ -73,12 +76,12 @@ pub fn generate_enum_impl(
     // own (and which keeps a raw identifier's `r#`).
     let parse_label = quote! {
         match value {
-            #(#variant_names => ::std::result::Result::Ok(#name::#variants),)*
-            _ => ::std::result::Result::Err(
+            #(#variant_names => ::core::result::Result::Ok(#name::#variants),)*
+            _ => ::core::result::Result::Err(
                 drizzle::error::DrizzleError::ConversionError(
-                    ::std::format!(
+                    drizzle::core::alloc::format!(
                         "invalid {} value: {value}",
-                        stringify!(#name),
+                        #type_name,
                     )
                     .into(),
                 ),
@@ -92,48 +95,48 @@ pub fn generate_enum_impl(
         && !has_helper_attribute(attrs, "postgres_enum");
     let shared_impls = if emits_shared_impls {
         quote! {
-            impl ::std::fmt::Display for #name {
-                fn fmt(&self, formatter: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            impl ::core::fmt::Display for #name {
+                fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
                     formatter.write_str(
                         <Self as drizzle::mysql::traits::MySQLEnum>::variant_name(self),
                     )
                 }
             }
 
-            impl ::std::convert::AsRef<str> for #name {
+            impl ::core::convert::AsRef<str> for #name {
                 fn as_ref(&self) -> &str {
                     <Self as drizzle::mysql::traits::MySQLEnum>::variant_name(self)
                 }
             }
 
-            impl ::std::str::FromStr for #name {
+            impl ::core::str::FromStr for #name {
                 type Err = drizzle::error::DrizzleError;
 
-                fn from_str(value: &str) -> ::std::result::Result<Self, Self::Err> {
+                fn from_str(value: &str) -> ::core::result::Result<Self, Self::Err> {
                     #parse_label
                 }
             }
 
-            impl ::std::convert::TryFrom<&str> for #name {
+            impl ::core::convert::TryFrom<&str> for #name {
                 type Error = drizzle::error::DrizzleError;
 
-                fn try_from(value: &str) -> ::std::result::Result<Self, Self::Error> {
+                fn try_from(value: &str) -> ::core::result::Result<Self, Self::Error> {
                     value.parse()
                 }
             }
 
-            impl ::std::convert::TryFrom<::std::string::String> for #name {
+            impl ::core::convert::TryFrom<drizzle::core::alloc::string::String> for #name {
                 type Error = drizzle::error::DrizzleError;
 
-                fn try_from(value: ::std::string::String) -> ::std::result::Result<Self, Self::Error> {
+                fn try_from(value: drizzle::core::alloc::string::String) -> ::core::result::Result<Self, Self::Error> {
                     value.parse()
                 }
             }
 
-            impl ::std::convert::TryFrom<&::std::string::String> for #name {
+            impl ::core::convert::TryFrom<&drizzle::core::alloc::string::String> for #name {
                 type Error = drizzle::error::DrizzleError;
 
-                fn try_from(value: &::std::string::String) -> ::std::result::Result<Self, Self::Error> {
+                fn try_from(value: &drizzle::core::alloc::string::String) -> ::core::result::Result<Self, Self::Error> {
                     value.parse()
                 }
             }
@@ -165,7 +168,7 @@ pub fn generate_enum_impl(
 
         }
 
-        impl<'a> ::std::convert::From<#name> for drizzle::mysql::values::MySQLValue<'a> {
+        impl<'a> ::core::convert::From<#name> for drizzle::mysql::values::MySQLValue<'a> {
             fn from(value: #name) -> Self {
                 Self::from(
                     <#name as drizzle::mysql::traits::MySQLEnum>::variant_name(&value),
@@ -173,7 +176,7 @@ pub fn generate_enum_impl(
             }
         }
 
-        impl<'a> ::std::convert::From<&#name> for drizzle::mysql::values::MySQLValue<'a> {
+        impl<'a> ::core::convert::From<&#name> for drizzle::mysql::values::MySQLValue<'a> {
             fn from(value: &#name) -> Self {
                 Self::from(
                     <#name as drizzle::mysql::traits::MySQLEnum>::variant_name(value),
@@ -181,22 +184,22 @@ pub fn generate_enum_impl(
             }
         }
 
-        impl<'a> ::std::convert::TryFrom<drizzle::mysql::values::MySQLValue<'a>> for #name {
+        impl<'a> ::core::convert::TryFrom<drizzle::mysql::values::MySQLValue<'a>> for #name {
             type Error = drizzle::error::DrizzleError;
 
-            fn try_from(value: drizzle::mysql::values::MySQLValue<'a>) -> ::std::result::Result<Self, Self::Error> {
+            fn try_from(value: drizzle::mysql::values::MySQLValue<'a>) -> ::core::result::Result<Self, Self::Error> {
                 match value {
                     drizzle::mysql::values::MySQLValue::Bytes(value) => {
-                        let value = ::std::str::from_utf8(value.as_ref()).map_err(|error| {
-                            drizzle::error::DrizzleError::ConversionError(error.to_string().into())
+                        let value = ::core::str::from_utf8(value.as_ref()).map_err(|error| {
+                            drizzle::error::DrizzleError::ConversionError(drizzle::core::alloc::format!("{error}").into())
                         })?;
                         #parse_label
                     }
-                    _ => ::std::result::Result::Err(
+                    _ => ::core::result::Result::Err(
                         drizzle::error::DrizzleError::ConversionError(
-                            ::std::format!(
+                            drizzle::core::alloc::format!(
                                 "cannot convert non-text MySQL value to {}",
-                                stringify!(#name),
+                                #type_name,
                             )
                             .into(),
                         ),
@@ -236,8 +239,8 @@ pub fn generate_enum_impl(
             fn from_row_at(
                 row: &drizzle::mysql::driver::MySQLRow<'__drizzle_row, __DrizzleRow>,
                 offset: usize,
-            ) -> ::std::result::Result<Self, drizzle::error::DrizzleError> {
-                let value = <::std::string::String as drizzle::core::FromDrizzleRow<
+            ) -> ::core::result::Result<Self, drizzle::error::DrizzleError> {
+                let value = <drizzle::core::alloc::string::String as drizzle::core::FromDrizzleRow<
                     drizzle::mysql::driver::MySQLRow<'__drizzle_row, __DrizzleRow>
                 >>::from_row_at(row, offset)?;
                 let value = value.as_str();

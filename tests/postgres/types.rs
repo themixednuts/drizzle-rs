@@ -22,7 +22,7 @@ struct BoundedCharacterView {
 
 #[test]
 fn explicit_bounded_characters_preserve_physical_types() {
-    let sql = BoundedCharacters::create_table_sql();
+    let sql = BoundedCharacters::ddl_sql();
     assert!(sql.contains("\"varchar_value\" VARCHAR(255) NOT NULL"));
     assert!(sql.contains("\"char_value\" CHAR(8) NOT NULL"));
     assert!(sql.contains("\"aliases\" VARCHAR(64)[] NOT NULL"));

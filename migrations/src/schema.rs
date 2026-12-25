@@ -170,7 +170,8 @@ impl Snapshot {
     }
 }
 
-/// A database schema that can produce a [`Snapshot`] for migration diffing.
+/// A database schema that can produce a [`Snapshot`] for migration diffing
+/// and the statements that create it.
 ///
 /// You normally get this from `#[derive(SQLiteSchema)]`,
 /// `#[derive(PostgresSchema)]`, or `#[derive(MySQLSchema)]` on a struct whose
@@ -206,6 +207,20 @@ pub trait Schema: Default + Sized {
     /// Builds a snapshot of every table, index, and other entity in the
     /// schema.
     fn to_snapshot(&self) -> Snapshot;
+
+    /// Returns the statements that create the schema in an empty database.
+    ///
+    /// They are the ones of the schema's first migration, so tables that
+    /// reference each other get their foreign keys after both exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the snapshot is invalid, as for
+    /// [`diff`](crate::diff).
+    fn create_statements(&self) -> Result<Vec<String>, crate::MigrationError> {
+        let empty = Snapshot::empty(self.dialect());
+        crate::diff(&empty, &self.to_snapshot()).map(|plan| plan.statements)
+    }
 
     /// Returns the PostgreSQL schema name, or `None` (the default) for the
     /// default schema.

@@ -46,6 +46,8 @@ pub mod connection;
 pub mod expr;
 pub mod pragma;
 pub mod row;
+#[doc(hidden)]
+pub mod schema;
 pub mod traits;
 /// SQL type markers for `SQLite` columns (`Integer`, `Text`, `Blob`, `Real`,
 /// `Numeric`, `Any`), re-exported from `drizzle-types`.

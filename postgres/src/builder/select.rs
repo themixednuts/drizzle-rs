@@ -28,6 +28,7 @@ drizzle_core::state_traits!();
 /// # Examples
 ///
 /// ```rust
+#[doc = include_str!("../doctest_crate.txt")]
 #[doc = include_str!("../doctest_setup.txt")]
 /// use drizzle::core::desc;
 /// use drizzle::core::expr::eq;
@@ -54,6 +55,7 @@ drizzle_core::builder_methods! {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("../doctest_crate.txt")]
     #[doc = include_str!("../doctest_setup.txt")]
     /// let query = db.select(()).from(user);
     /// assert_eq!(
@@ -67,6 +69,7 @@ drizzle_core::builder_methods! {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("../doctest_crate.txt")]
     #[doc = include_str!("../doctest_setup.txt")]
     /// use drizzle::core::expr::eq;
     ///
@@ -87,6 +90,7 @@ drizzle_core::builder_methods! {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("../doctest_crate.txt")]
     #[doc = include_str!("../doctest_setup.txt")]
     /// use drizzle::core::expr::{and, eq, gt};
     ///
@@ -108,6 +112,7 @@ drizzle_core::builder_methods! {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("../doctest_crate.txt")]
     #[doc = include_str!("../doctest_setup.txt")]
     /// use drizzle::core::expr::{count, gt};
     ///
@@ -128,6 +133,7 @@ drizzle_core::builder_methods! {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("../doctest_crate.txt")]
     #[doc = include_str!("../doctest_setup.txt")]
     /// use drizzle::core::{asc, desc};
     ///
@@ -156,6 +162,7 @@ drizzle_core::builder_methods! {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("../doctest_crate.txt")]
     #[doc = include_str!("../doctest_setup.txt")]
     /// let query = db.select(user.id).from(user).limit(5);
     /// assert_eq!(query.to_sql().sql(), r#"SELECT "users"."id" FROM "users" LIMIT $1"#);
@@ -166,6 +173,7 @@ drizzle_core::builder_methods! {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("../doctest_crate.txt")]
     #[doc = include_str!("../doctest_setup.txt")]
     /// let query = db.select(user.id).from(user).limit(10).offset(20);
     /// assert_eq!(
@@ -179,6 +187,7 @@ drizzle_core::builder_methods! {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("../doctest_crate.txt")]
     #[doc = include_str!("../doctest_setup.txt")]
     /// let query = db
     ///     .select(user.name)
@@ -196,6 +205,7 @@ drizzle_core::builder_methods! {
     /// # Examples
     ///
     /// ```rust
+    #[doc = include_str!("../doctest_crate.txt")]
     #[doc = include_str!("../doctest_setup.txt")]
     /// let query = db.select(user.id).from(user).for_update().skip_locked();
     /// assert_eq!(

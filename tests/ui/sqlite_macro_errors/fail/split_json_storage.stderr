@@ -1,5 +1,5 @@
-error: a SQLite column may specify only one SQL type
- --> tests/ui/sqlite_macro_errors/fail/split_json_storage.rs:6:5
+error: `json` is the column's type (stored as TEXT); it takes no other
+ --> tests/ui/sqlite_macro_errors/fail/split_json_storage.rs:6:14
   |
 6 |     #[column(JSON)]
-  |     ^^^^^^^^^^^^^^^
+  |              ^^^^

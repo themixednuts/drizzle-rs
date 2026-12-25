@@ -1,5 +1,4 @@
-error: deferrable requires a references attribute.
-       Example: #[column(references = Table::column, deferrable)]
+error: `deferrable` belongs to a foreign key; add the column it references: `references = Table::column`
  --> tests/ui/postgres_macro_errors/fail/deferrable_requires_references.rs:8:14
   |
 8 |     #[column(deferrable)]

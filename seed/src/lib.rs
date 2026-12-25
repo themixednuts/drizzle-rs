@@ -239,6 +239,8 @@ use drizzle_sqlite::values::SQLiteValue;
 
 #[cfg(feature = "postgres")]
 use drizzle_postgres::values::PostgresValue;
+#[cfg(feature = "postgres")]
+use drizzle_types::postgres::ddl::{IdentityDef, IdentityType};
 
 #[cfg(feature = "mysql")]
 use drizzle_mysql::values::MySQLValue;
@@ -1147,7 +1149,7 @@ const fn is_postgres_identity(column: &ColumnRef) -> bool {
     matches!(
         column.dialect,
         drizzle_core::ColumnDialect::PostgreSQL {
-            is_generated_identity: true,
+            identity: Some(_),
             ..
         }
     )
@@ -1587,14 +1589,35 @@ fn seed_value_to_postgres_sql(
     }
 }
 
+/// The name in a statement of a type that `CREATE TYPE` made.
+#[cfg(feature = "postgres")]
+fn created_type_name(schema: &str, name: &str) -> String {
+    let quote = |identifier: &str| format!("\"{}\"", identifier.replace('"', "\"\""));
+    if schema == "public" || schema.is_empty() {
+        quote(name)
+    } else {
+        format!("{}.{}", quote(schema), quote(name))
+    }
+}
+
 /// The type to cast a text parameter to for `col`, or `None` when the column
 /// already takes text.
 #[cfg(feature = "postgres")]
 fn postgres_cast_type(col: &ColumnRef) -> Option<String> {
-    let dimensions = match col.dialect {
-        ColumnDialect::PostgreSQL { dimensions, .. } => dimensions.unwrap_or(0),
-        _ => 0,
+    let (dimensions, type_schema) = match col.dialect {
+        ColumnDialect::PostgreSQL {
+            dimensions,
+            type_schema,
+            ..
+        } => (dimensions.unwrap_or(0), type_schema),
+        _ => (0, None),
     };
+    let brackets = "[]".repeat(usize::try_from(dimensions).unwrap_or(0));
+    // A type created in a schema, whose name `sql_type` gives unquoted.
+    if let Some(schema) = type_schema {
+        let name = created_type_name(schema, col.sql_type);
+        return Some(format!("{name}{brackets}"));
+    }
     let ty = normalize_pg_type(col.sql_type);
     let base = ty.split('(').next().unwrap_or_default().trim();
     let is_text = matches!(
@@ -1604,7 +1627,6 @@ fn postgres_cast_type(col: &ColumnRef) -> Option<String> {
     if is_text && dimensions == 0 {
         return None;
     }
-    let brackets = "[]".repeat(usize::try_from(dimensions).unwrap_or(0));
     Some(format!("{}{brackets}", col.sql_type))
 }
 
@@ -1700,7 +1722,10 @@ fn build_postgres_statement(chunk: &GeneratedChunk<'_>) -> PostgresSeedStatement
         matches!(
             column.dialect,
             ColumnDialect::PostgreSQL {
-                is_identity_always: true,
+                identity: Some(IdentityDef {
+                    type_: IdentityType::Always,
+                    ..
+                }),
                 ..
             }
         ) && chunk
@@ -1742,7 +1767,7 @@ fn build_postgres_sequence_sync(chunks: &[&GeneratedChunk<'_>]) -> Vec<PostgresS
                     is_bigserial: true,
                     ..
                 } | ColumnDialect::PostgreSQL {
-                    is_generated_identity: true,
+                    identity: Some(_),
                     ..
                 }
             );
@@ -2026,8 +2051,8 @@ mod tests {
                 dimensions: None,
                 is_serial: false,
                 is_bigserial: false,
-                is_generated_identity: false,
-                is_identity_always: false,
+                identity: None,
+                type_schema: None,
                 default: None,
                 generated_expression: Some("LENGTH(app_default)"),
                 generated_stored: true,
@@ -2043,6 +2068,8 @@ mod tests {
                 charset: None,
                 collate: None,
                 on_update: None,
+                comment: None,
+                values: None,
             },
         ];
 
@@ -2093,8 +2120,8 @@ mod tests {
                 dimensions: None,
                 is_serial: false,
                 is_bigserial: false,
-                is_generated_identity: false,
-                is_identity_always: false,
+                identity: None,
+                type_schema: None,
                 default: None,
                 generated_expression: None,
                 generated_stored: false,
@@ -2126,8 +2153,8 @@ mod tests {
                 dimensions: None,
                 is_serial: false,
                 is_bigserial: false,
-                is_generated_identity: false,
-                is_identity_always: false,
+                identity: None,
+                type_schema: None,
                 default: None,
                 generated_expression: None,
                 generated_stored: false,
@@ -2179,8 +2206,8 @@ mod tests {
                     dimensions: None,
                     is_serial: false,
                     is_bigserial: false,
-                    is_generated_identity: false,
-                    is_identity_always: false,
+                    identity: None,
+                    type_schema: None,
                     default: None,
                     generated_expression: None,
                     generated_stored: false,

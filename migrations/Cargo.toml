@@ -20,7 +20,7 @@ heck = { workspace = true }
 syn = { version = "2.0", features = ["full", "extra-traits"] }
 proc-macro2 = { version = "1.0", features = ["span-locations"] }
 quote = { version = "1.0" }
-drizzle-types = { workspace = true, features = ["serde", "std", "uuid"] }
+drizzle-types = { workspace = true, features = ["serde", "std"] }
 sha2 = { workspace = true }
 toml = { workspace = true }
 # Only for its `Row`: the catalog readers that every tokio-postgres based driver

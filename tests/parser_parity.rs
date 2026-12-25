@@ -192,6 +192,8 @@ mod sqlite_parity {
         pub priority: Priority,
         #[column(enum)]
         pub previous_priority: Option<Priority>,
+        #[column(enum, default = 2)]
+        pub priority_by_number: Priority,
         #[column(enum, default = Mood::Sad)]
         pub mood: Mood,
         // Without the `enum` marker the column still takes its storage and
@@ -201,8 +203,84 @@ mod sqlite_parity {
         pub plain_mood: Mood,
     }
 
+    // The keys that no table above uses.
+    #[SQLiteTable(
+        WITHOUT_ROWID,
+        PRIMARY_KEY(name = "every_column_key"),
+        FOREIGN_KEY(
+            columns(parent),
+            references(Users, id),
+            name = "every_column_parent",
+            on_delete = "SET DEFAULT",
+            on_update = "NO ACTION"
+        ),
+        CHECK(name = "every_column_rating", expr = "rating < 6")
+    )]
+    pub struct EveryColumn {
+        #[column(primary, text)]
+        pub key: String,
+        #[column(integer, default = 0)]
+        pub parent: i64,
+        #[column(real, check = "rating >= 0")]
+        pub rating: f64,
+        #[column(numeric)]
+        pub amount: f64,
+        #[column(boolean, default = true)]
+        pub active: bool,
+        #[column(blob)]
+        pub data: Option<Vec<u8>>,
+        #[column(references = Users::id, fk_name = "every_column_owner", on_delete = RESTRICT)]
+        pub owner: Option<i64>,
+        #[column(default_fn = String::new)]
+        pub note: String,
+    }
+
+    #[SQLiteTable(strict)]
+    pub struct Numbered {
+        #[column(primary, autoincrement)]
+        pub id: i64,
+        #[column(any)]
+        pub anything: String,
+    }
+
+    #[SQLiteIndex(name = "every_rating")]
+    pub struct EveryColumnRating(EveryColumn::rating, EveryColumn::amount);
+
+    #[SQLiteView(name = "outside", existing)]
+    pub struct OutsideView {
+        pub id: i64,
+    }
+
+    /// Raw identifiers, and two structs with one name told apart by module.
+    pub mod people {
+        use drizzle::sqlite::prelude::*;
+
+        #[SQLiteTable(name = "people_match")]
+        pub struct r#Match {
+            #[column(primary)]
+            pub id: i64,
+            pub r#type: String,
+        }
+    }
+
+    #[SQLiteTable(name = "outer_match")]
+    pub struct Match {
+        #[column(primary)]
+        pub id: i64,
+        #[column(references = people::Match::id)]
+        pub person: i64,
+        #[column(references = self::Match::id)]
+        pub parent: Option<i64>,
+    }
+
     #[derive(SQLiteSchema)]
     pub struct SqliteParitySchema {
+        pub every_column: EveryColumn,
+        pub numbered: Numbered,
+        pub every_column_rating: EveryColumnRating,
+        pub outside_view: OutsideView,
+        pub people_match: people::Match,
+        pub outer_match: Match,
         pub tickets: Tickets,
         pub users: Users,
         pub order_items: OrderItems,
@@ -538,8 +616,139 @@ mod postgres_parity {
         pub r#type: String,
     }
 
+    // The keys that no table above uses.
+    #[PostgresTable(
+        name = "every_column",
+        unlogged,
+        tablespace = "pg_default",
+        PRIMARY_KEY(name = "every_column_key"),
+        FOREIGN_KEY(
+            columns(parent, parent_event),
+            references(AccountEvents, account_id, seq),
+            name = "every_column_parent",
+            on_delete = "SET NULL",
+            on_update = "NO ACTION",
+            initially_deferred
+        ),
+        UNIQUE(columns(code, note), initially_deferred),
+        CHECK(expr = "rating < 6"),
+        CHECK(expr = "rating > 0")
+    )]
+    pub struct EveryColumn {
+        #[column(primary, bigserial)]
+        pub id: i64,
+        #[column(smallserial)]
+        pub small: i16,
+        #[column(serial)]
+        pub number: i32,
+        pub parent: Option<i64>,
+        pub parent_event: Option<i64>,
+        #[column(check = "rating <> 3")]
+        pub rating: f64,
+        #[column(varchar(32))]
+        #[column(collate = "C")]
+        pub code: String,
+        #[column(char(2), default = "xx")]
+        pub country: String,
+        #[column(varchar(8))]
+        pub labels: Option<Vec<String>>,
+        #[column(default_fn = String::new)]
+        pub note: String,
+        #[column(generated(stored, "code || country"))]
+        pub full_code: String,
+        #[column(
+            references = Tenants::id,
+            fk_name = "every_column_tenant",
+            on_update = SET_DEFAULT,
+            initially_deferred
+        )]
+        pub tenant: Option<i64>,
+    }
+
+    #[PostgresTable(temporary)]
+    pub struct Scratch {
+        #[column(primary)]
+        pub id: i64,
+    }
+
+    #[PostgresTable(inherits = "accounts")]
+    pub struct ArchivedAccounts {
+        pub archived_by: String,
+    }
+
+    #[PostgresIndex(name = "every_rating")]
+    pub struct EveryColumnRating(EveryColumn::rating, EveryColumn::code);
+
+    #[PostgresView(
+        name = "tier_counts",
+        schema = "auth",
+        definition = "SELECT tier, count(*) AS total FROM accounts GROUP BY tier",
+        materialized,
+        with_no_data,
+        using = "heap",
+        tablespace = "pg_default"
+    )]
+    pub struct TierCounts {
+        pub tier: String,
+        pub total: i64,
+    }
+
+    #[PostgresView(existing)]
+    pub struct OutsideView {
+        pub id: i64,
+    }
+
+    #[PostgresPolicy(
+        AS = "restrictive",
+        FOR = "update",
+        TO("app user", public),
+        WITH_CHECK = "true"
+    )]
+    pub struct AccountsUpdate(Accounts);
+
+    #[allow(non_camel_case_types)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PostgresEnum)]
+    pub enum Word {
+        #[default]
+        r#type,
+        Other,
+    }
+
+    /// Raw identifiers, and two structs with one name told apart by module.
+    pub mod people {
+        use drizzle::postgres::prelude::*;
+
+        #[PostgresTable(name = "people_match")]
+        pub struct r#Match {
+            #[column(primary)]
+            pub id: i32,
+            #[column(enum)]
+            pub r#type: super::Word,
+        }
+    }
+
+    #[PostgresTable(name = "outer_match")]
+    pub struct Match {
+        #[column(primary)]
+        pub id: i32,
+        #[column(references = people::Match::id)]
+        pub person: i32,
+        #[column(references = self::Match::id)]
+        pub parent: Option<i32>,
+    }
+
     #[derive(PostgresSchema)]
     pub struct PostgresParitySchema {
+        pub every_column: EveryColumn,
+        pub scratch: Scratch,
+        pub archived_accounts: ArchivedAccounts,
+        pub every_column_rating: EveryColumnRating,
+        pub tier_counts: TierCounts,
+        pub outside_view: OutsideView,
+        pub accounts_update: AccountsUpdate,
+        pub word: Word,
+        pub people_match: people::Match,
+        pub outer_match: Match,
         pub account_status: AccountStatus,
         pub auth_role: AuthRole,
         pub currency: Currency,
@@ -903,8 +1112,154 @@ mod mysql_parity {
         pub second_code: u64,
     }
 
+    /// The types that no table above names.
+    #[MySQLTable(DATABASE = "parity_db")]
+    pub struct EveryType {
+        #[column(SERIAL, PRIMARY)]
+        pub id: u64,
+        #[column(bigint)]
+        pub bigint_: i64,
+        #[column(bigint_unsigned)]
+        pub bigint_unsigned_: u64,
+        #[column(binary(4))]
+        pub binary_: Vec<u8>,
+        #[column(blob)]
+        pub blob_: Vec<u8>,
+        #[column(bool)]
+        pub bool_: bool,
+        #[column(boolean)]
+        pub boolean_: bool,
+        #[column(char(3))]
+        pub char_: String,
+        #[column(datetime(3))]
+        pub datetime_: String,
+        #[column(decimal(10, 2))]
+        pub decimal_: String,
+        #[column(decimal_unsigned(10, 2))]
+        pub decimal_unsigned_: String,
+        #[column(double)]
+        pub double_: f64,
+        #[column(double_unsigned(8, 2))]
+        pub double_unsigned_: f64,
+        #[column(float)]
+        pub float_: f32,
+        #[column(float_unsigned)]
+        pub float_unsigned_: f32,
+        #[column(int)]
+        pub int_: i32,
+        #[column(int_unsigned)]
+        pub int_unsigned_: u32,
+        #[column(integer)]
+        pub integer_: i32,
+        #[column(integer_unsigned)]
+        pub integer_unsigned_: u32,
+        #[column(longblob)]
+        pub longblob_: Vec<u8>,
+        #[column(longtext)]
+        pub longtext_: String,
+        #[column(mediumblob)]
+        pub mediumblob_: Vec<u8>,
+        #[column(mediumint)]
+        pub mediumint_: i32,
+        #[column(mediumint_unsigned)]
+        pub mediumint_unsigned_: u32,
+        #[column(mediumtext)]
+        pub mediumtext_: String,
+        #[column(numeric(6))]
+        pub numeric_: String,
+        #[column(real)]
+        pub real_: f64,
+        #[column(smallint)]
+        pub smallint_: i16,
+        #[column(smallint_unsigned)]
+        pub smallint_unsigned_: u16,
+        #[column(tinyblob)]
+        pub tinyblob_: Vec<u8>,
+        #[column(tinyint)]
+        pub tinyint_: i8,
+        #[column(tinyint_unsigned)]
+        pub tinyint_unsigned_: u8,
+        #[column(tinytext)]
+        pub tinytext_: String,
+        #[column(varbinary(16))]
+        pub varbinary_: Vec<u8>,
+        #[column(time(2))]
+        pub time_: String,
+        #[column(date)]
+        pub date_: String,
+        #[column(timestamp(6))]
+        pub timestamp_: String,
+    }
+
+    /// The keys that no table above uses.
+    #[MySQLTable(
+        SCHEMA = "parity_db",
+        TEMPORARY,
+        CHARSET = "utf8mb4",
+        UNIQUE(columns(first)),
+        CHECK(expr = "second > 0")
+    )]
+    pub struct EveryKey {
+        #[column(PRIMARY)]
+        pub id: u64,
+        #[column(CHARACTER_SET = "ascii", VARCHAR(8))]
+        pub first: String,
+        #[column(DEFAULT_FN = u32::default, NOT_NULL)]
+        pub second: u32,
+        #[column(GENERATED(VIRTUAL, "second + 1"))]
+        pub third: u32,
+    }
+
+    #[MySQLIndex(name = "every_key_parts")]
+    pub struct EveryKeyParts(
+        #[index(prefix = 4, desc)] EveryKey::first,
+        #[index(expr = "second * 2", asc)] EveryKey::second,
+    );
+
+    #[MySQLView(SCHEMA = "parity_db", EXISTING)]
+    pub struct OutsideView {
+        pub id: u64,
+    }
+
+    #[allow(non_camel_case_types)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, MySQLEnum)]
+    pub enum Word {
+        #[default]
+        r#type,
+        Other,
+    }
+
+    /// Raw identifiers, and two structs with one name told apart by module.
+    pub mod people {
+        use drizzle::mysql::prelude::*;
+
+        #[MySQLTable(schema = "parity_db", name = "people_match")]
+        pub struct r#Match {
+            #[column(primary)]
+            pub id: u64,
+            #[column(enum)]
+            pub r#type: super::Word,
+        }
+    }
+
+    #[MySQLTable(schema = "parity_db", name = "outer_match")]
+    pub struct Match {
+        #[column(primary)]
+        pub id: u64,
+        #[column(references = people::Match::id)]
+        pub person: u64,
+        #[column(references = self::Match::id)]
+        pub parent: Option<u64>,
+    }
+
     #[derive(MySQLSchema)]
     pub struct MySqlParitySchema {
+        pub every_type: EveryType,
+        pub every_key: EveryKey,
+        pub every_key_parts: EveryKeyParts,
+        pub outside_view: OutsideView,
+        pub people_match: people::Match,
+        pub outer_match: Match,
         pub tenants: Tenants,
         pub accounts: Accounts,
         pub accounts_label_index: AccountsLabelIndex,

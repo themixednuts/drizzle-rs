@@ -9,28 +9,7 @@
 //! # Examples
 //!
 //! ```rust
-//! # mod drizzle {
-//! #     pub mod core { pub use drizzle_core::*; }
-//! #     pub mod error { pub use drizzle_core::error::*; }
-//! #     pub mod types { pub use drizzle_types::*; }
-//! #     pub mod migrations { pub use drizzle_migrations::*; }
-//! #     pub use drizzle_types::Dialect;
-//! #     pub use drizzle_types as ddl;
-//! #     pub mod sqlite {
-//! #         pub use drizzle_sqlite::{*, attrs::*};
-//! #         #[cfg(feature = "rusqlite")]
-//! #         pub mod rusqlite { pub use ::rusqlite::{Error, Result, Row, types}; }
-//! #         #[cfg(feature = "libsql")]
-//! #         pub mod libsql { pub use ::libsql::{Row, Value}; }
-//! #         #[cfg(feature = "turso")]
-//! #         pub mod turso { pub use ::turso::{Error, IntoValue, Result, Row, Value}; }
-//! #         pub mod prelude {
-//! #             pub use drizzle_macros::{SQLiteTable, SQLiteSchema};
-//! #             pub use drizzle_sqlite::{*, attrs::*};
-//! #             pub use drizzle_core::*;
-//! #         }
-//! #     }
-//! # }
+#![doc = include_str!("doctest_crate.txt")]
 //! use drizzle::sqlite::prelude::*;
 //!
 //! #[SQLiteTable(
@@ -340,6 +319,19 @@ pub const RELATION: ColumnMarker = ColumnMarker;
 /// Requires a `references` attribute on the same column.
 pub const MANY_TO_MANY: ColumnMarker = ColumnMarker;
 
+/// Names the foreign key constraint of a column.
+///
+/// # Examples
+/// ```rust
+/// # let _ = r####"
+/// #[column(references = User::id, fk_name = "post_author")]
+/// user_id: i32,
+/// # "####;
+/// ```
+///
+/// Requires a `references` attribute on the same column.
+pub const FK_NAME: ColumnMarker = ColumnMarker;
+
 /// Sets the `ON DELETE` action of a foreign key.
 ///
 /// # Examples
@@ -565,6 +557,17 @@ pub struct ViewMarker;
 /// # "####;
 /// ```
 pub const DEFINITION: ViewMarker = ViewMarker;
+
+/// Defines a view by a query that the macro checks and renders to SQL.
+///
+/// # Examples
+/// ```rust
+/// # let _ = r####"
+/// #[SQLiteView(query(select(User::id, User::name), from(User)))]
+/// struct UserName { ... }
+/// # "####;
+/// ```
+pub const QUERY: ViewMarker = ViewMarker;
 
 /// Marks the view as already existing, so migrations do not create it.
 ///

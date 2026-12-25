@@ -13,7 +13,47 @@ use crate::alloc_prelude::*;
 #[cfg(feature = "serde")]
 use crate::serde_helpers::{cow_from_string, cow_option_from_string, cow_vec_from_strings};
 
-/// Storage mode for a generated MySQL column.
+/// Converts enums to and from the SQL keywords their variants stand for.
+macro_rules! sql_keywords {
+    ($($name:ident { $($variant:ident = $sql:literal),+ $(,)? })+) => {$(
+        impl $name {
+            /// The SQL keyword.
+            #[must_use]
+            pub const fn sql(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $sql,)+
+                }
+            }
+
+            /// The value that `keyword` stands for, in either case. Older
+            /// snapshots write some of them with a `_`, such as `SET_NULL`
+            /// and `temp_table`.
+            #[must_use]
+            pub fn from_sql(keyword: &str) -> Option<Self> {
+                let letters = |text: &str| {
+                    let letters = text.chars().filter(|c| !matches!(c, ' ' | '_'));
+                    letters.collect::<String>().to_ascii_uppercase()
+                };
+                let keyword = letters(keyword);
+                [$(Self::$variant),+]
+                    .into_iter()
+                    .find(|value| letters(value.sql()) == keyword)
+            }
+        }
+    )+};
+}
+
+sql_keywords! {
+    IndexMethod { Btree = "BTREE", Hash = "HASH" }
+    IndexAlgorithm { Default = "DEFAULT", Inplace = "INPLACE", Copy = "COPY" }
+    IndexLock { Default = "DEFAULT", None = "NONE", Shared = "SHARED", Exclusive = "EXCLUSIVE" }
+    ViewAlgorithm { Undefined = "UNDEFINED", Merge = "MERGE", Temptable = "TEMPTABLE" }
+    ViewSqlSecurity { Definer = "DEFINER", Invoker = "INVOKER" }
+    ViewCheckOption { Cascaded = "CASCADED", Local = "LOCAL" }
+    ReferentialAction { Cascade = "CASCADE", SetNull = "SET NULL", Restrict = "RESTRICT", NoAction = "NO ACTION" }
+}
+
+/// Where MySQL keeps the value of a generated column.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]

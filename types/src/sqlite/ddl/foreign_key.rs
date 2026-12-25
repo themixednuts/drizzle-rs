@@ -246,7 +246,6 @@ impl ForeignKey {
     }
 
     /// Creates a foreign key with no actions from owned strings.
-    #[cfg(feature = "std")]
     #[must_use]
     pub fn from_strings(
         table: String,

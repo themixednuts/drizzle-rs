@@ -16,9 +16,9 @@ help: the trait `drizzle::core::InsertSelectAllColumns` is implemented for `&T`
    |
    | impl<T> InsertSelectAllColumns for &T where T: InsertSelectAllColumns {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = note: required for `SelectStar` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, drizzle::mysql::MySQLValue<'_>, Posts, SelectPosts>`
+   = note: required for `SelectStar` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, MySQLValue<'_>, Posts, SelectPosts>`
    = note: 1 redundant requirement hidden
-   = note: required for `Scoped<SelectStar, Cons<Posts, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, drizzle::mysql::MySQLValue<'_>, Posts, SelectPosts>`
+   = note: required for `Scoped<SelectStar, Cons<Posts, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, MySQLValue<'_>, Posts, SelectPosts>`
 note: required by a bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
   --> core/src/builder/change.rs
    |

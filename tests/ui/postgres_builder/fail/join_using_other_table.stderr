@@ -6,7 +6,7 @@ error[E0277]: `(Posts, Using<users::Id>)` does not say how to join
    |          |
    |          required by a bound introduced by this call
    |
-   = help: the trait `drizzle_core::join::JoinArg<'_, drizzle::postgres::prelude::PostgresValue<'_>, Users, _>` is not implemented for `(Posts, Using<users::Id>)`
+   = help: the trait `drizzle_core::join::JoinArg<'_, PostgresValue<'_>, Users, _>` is not implemented for `(Posts, Using<users::Id>)`
    = note: pass a table with one foreign key to the last joined table, `(source, condition)`, `(source, using(column))`, or `natural(source)`
    = note: the condition must be a boolean expression, such as `eq(users.id, posts.author_id)`
 help: the following other types implement trait `drizzle_core::join::JoinArg<'a, V, FromTable, Via>`

@@ -895,7 +895,7 @@ impl<Schema: Copy> Drizzle<Pool, Schema> {
 
 impl<Schema> Drizzle<Conn, Schema>
 where
-    Schema: drizzle_core::traits::SQLSchemaImpl + Default,
+    Schema: drizzle_migrations::Schema,
 {
     /// Creates every schema object in dependency order.
     ///
@@ -904,12 +904,12 @@ where
     /// Returns an error if schema rendering, session initialization, or DDL
     /// execution fails.
     pub async fn create(&mut self) -> Result<()> {
-        for statement in Schema::default().create_statements()? {
+        for statement in crate::builder::create_statements::<Schema>()? {
             self.ensure_session().await?;
             if let Err(error) = execute_request(&mut self.connection, &statement, &[]).await {
                 // Tables in a reference cycle are created with foreign-key
                 // checks off; never leave the session that way.
-                let restore = drizzle_mysql::common::RESTORE_FOREIGN_KEY_CHECKS;
+                let restore = drizzle_mysql::schema::RESTORE_FOREIGN_KEY_CHECKS;
                 let _ = execute_request(&mut self.connection, restore, &[]).await;
                 return Err(error);
             }
@@ -920,7 +920,7 @@ where
 
 impl<Schema> Drizzle<Pool, Schema>
 where
-    Schema: drizzle_core::traits::SQLSchemaImpl + Default,
+    Schema: drizzle_migrations::Schema,
 {
     /// Creates every schema object on one checked-out connection.
     ///
@@ -929,11 +929,11 @@ where
     /// Returns an error if checkout, schema rendering, or DDL execution fails.
     pub async fn create(&self) -> Result<()> {
         let mut connection = self.checkout().await?;
-        for statement in Schema::default().create_statements()? {
+        for statement in crate::builder::create_statements::<Schema>()? {
             if let Err(error) = execute_request(&mut connection, &statement, &[]).await {
                 // The connection returns to the pool: restore the foreign-key
                 // checks a reference cycle turned off.
-                let restore = drizzle_mysql::common::RESTORE_FOREIGN_KEY_CHECKS;
+                let restore = drizzle_mysql::schema::RESTORE_FOREIGN_KEY_CHECKS;
                 let _ = execute_request(&mut connection, restore, &[]).await;
                 return Err(error);
             }

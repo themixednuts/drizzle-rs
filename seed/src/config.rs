@@ -3,9 +3,9 @@
 use crate::SeedError;
 use crate::generator::{Generator, GeneratorKind};
 use crate::identity::{ColumnId, TableId};
-use drizzle_core::{Relation, SQLSchemaImpl, SQLTableInfo, SchemaHasTable, TableRef};
 #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
-use drizzle_core::{SQLColumn, SQLColumnInfo};
+use drizzle_core::{ColumnOf, SQLColumnInfo};
+use drizzle_core::{Relation, SQLSchemaImpl, SQLTableInfo, SchemaHasTable, TableRef};
 use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -14,22 +14,16 @@ use std::sync::Arc;
 use crate::Sqlite;
 #[cfg(feature = "sqlite")]
 use drizzle_sqlite::traits::SQLiteColumn;
-#[cfg(feature = "sqlite")]
-use drizzle_sqlite::values::SQLiteValue;
 
 #[cfg(feature = "postgres")]
 use crate::Postgres;
 #[cfg(feature = "postgres")]
 use drizzle_postgres::traits::PostgresColumn;
-#[cfg(feature = "postgres")]
-use drizzle_postgres::values::PostgresValue;
 
 #[cfg(feature = "mysql")]
 use crate::MySql;
 #[cfg(feature = "mysql")]
 use drizzle_mysql::traits::MySQLColumn;
-#[cfg(feature = "mysql")]
-use drizzle_mysql::values::MySQLValue;
 
 /// Builder that generates seed INSERT statements for a schema.
 ///
@@ -354,7 +348,6 @@ macro_rules! dialect_seed_config {
         marker = $marker:ty,
         constructor = $constructor:ident,
         column = $column_trait:path,
-        value = $value:ty,
         seed_statement = $seed_statement:path,
         reset_statement = $reset_statement:path,
         generate = $generate:ident,
@@ -380,10 +373,10 @@ macro_rules! dialect_seed_config {
             /// Uses a built-in [`GeneratorKind`] for `column` instead of the
             /// inferred one.
             #[must_use]
-            pub fn kind<C>(mut self, column: &C, kind: GeneratorKind) -> Self
+            pub fn kind<C, T>(mut self, column: &C, kind: GeneratorKind) -> Self
             where
-                C: SQLColumnInfo + $column_trait,
-                S: SchemaHasTable<<C as SQLColumn<'static, $value>>::Table>,
+                C: SQLColumnInfo + $column_trait + ColumnOf<T>,
+                S: SchemaHasTable<T>,
             {
                 self.column_kinds.insert(ColumnId::from_info(column), kind);
                 self
@@ -397,10 +390,14 @@ macro_rules! dialect_seed_config {
             /// A foreign key column that references a seeded table is still
             /// overwritten with the parent row's value.
             #[must_use]
-            pub fn generator<C>(mut self, column: &C, generator: impl Generator + 'static) -> Self
+            pub fn generator<C, T>(
+                mut self,
+                column: &C,
+                generator: impl Generator + 'static,
+            ) -> Self
             where
-                C: SQLColumnInfo + $column_trait,
-                S: SchemaHasTable<<C as SQLColumn<'static, $value>>::Table>,
+                C: SQLColumnInfo + $column_trait + ColumnOf<T>,
+                S: SchemaHasTable<T>,
             {
                 self.column_generators
                     .insert(ColumnId::from_info(column), Arc::new(generator));
@@ -506,7 +503,6 @@ dialect_seed_config!(
     marker = Sqlite,
     constructor = sqlite,
     column = SQLiteColumn<'static>,
-    value = SQLiteValue<'static>,
     seed_statement = crate::SQLiteSeedStatement,
     reset_statement = crate::SQLiteResetStatement,
     generate = generate_sqlite,
@@ -520,7 +516,6 @@ dialect_seed_config!(
     marker = Postgres,
     constructor = postgres,
     column = PostgresColumn<'static>,
-    value = PostgresValue<'static>,
     seed_statement = crate::PostgresSeedStatement,
     reset_statement = crate::PostgresResetStatement,
     generate = generate_postgres,
@@ -534,7 +529,6 @@ dialect_seed_config!(
     marker = MySql,
     constructor = mysql,
     column = MySQLColumn<'static>,
-    value = MySQLValue<'static>,
     seed_statement = crate::MySQLSeedStatement,
     reset_statement = crate::MySQLResetStatement,
     generate = generate_mysql,

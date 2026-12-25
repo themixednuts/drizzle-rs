@@ -1,4 +1,4 @@
-error: AUTOINCREMENT is SQLite-only; MySQL uses AUTO_INCREMENT
+error: `autoincrement` is SQLite's; MySQL uses `auto_increment`
  --> tests/ui/mysql_macros/fail/sqlite_column_autoincrement.rs:5:23
   |
 5 |     #[column(PRIMARY, AUTOINCREMENT)]

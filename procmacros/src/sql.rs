@@ -1,4 +1,3 @@
-use crate::paths::core as core_paths;
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use syn::{
@@ -198,9 +197,6 @@ fn parse_template(template: &str) -> Result<Vec<SqlSegment>> {
 
 /// Generate the `TokenStream` for the sql! macro implementation
 pub fn sql_impl(input: SqlInput) -> Result<TokenStream> {
-    let sql = core_paths::sql();
-    let to_sql = core_paths::to_sql();
-
     let segments = match input {
         SqlInput::StringLiteral(template) => {
             let template_str = template.value();
@@ -214,7 +210,7 @@ pub fn sql_impl(input: SqlInput) -> Result<TokenStream> {
 
     if segments.is_empty() {
         return Ok(quote! {
-            #sql::empty()
+            drizzle::core::SQL::empty()
         });
     }
 
@@ -226,13 +222,13 @@ pub fn sql_impl(input: SqlInput) -> Result<TokenStream> {
             SqlSegment::Text(text) => {
                 if !text.is_empty() {
                     segment_tokens.push(quote! {
-                        #sql::raw(#text)
+                        drizzle::core::SQL::raw(#text)
                     });
                 }
             }
             SqlSegment::Expression(expr) => {
                 segment_tokens.push(quote! {
-                    #to_sql::to_sql(&#expr)
+                    drizzle::core::ToSQL::to_sql(&#expr)
                 });
             }
         }

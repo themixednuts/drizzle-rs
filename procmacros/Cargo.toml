@@ -20,15 +20,12 @@ quote = { version = "1.0" }
 proc-macro2 = { version = "1.0" }
 syn = { version = "2.0", features = ["full", "visit-mut"] }
 heck = { version = "0.5" }
-pluralizer = { version = "0.6" }
+pluralizer = { version = "0.6", optional = true }
 proc-macro-crate = "3.4"
 # Migration types for metadata generation
 drizzle-migrations = { workspace = true }
 # Shared type definitions
 drizzle-types = { workspace = true, features = ["std"] }
-serde_json = { workspace = true }
-serde = { workspace = true }
-toml = { workspace = true }
 
 # The macros only generate code, so neither the runtime crates nor any database
 # driver is a regular dependency. A proc-macro links its dependencies into the
@@ -45,12 +42,15 @@ toml = { workspace = true }
 [dev-dependencies]
 drizzle = { package = "drizzle-macros-doctests", path = "doctests" }
 const_format = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 uuid = { workspace = true }
 
 [features]
 default = []
 # Each feature is a code-generation switch for the macros. The `drizzle/...`
 # entries only apply to this crate's own doctests (see `[dev-dependencies]`).
+std = []
 sqlite = ["drizzle/sqlite"]
 postgres = ["drizzle/postgres"]
 mysql = ["drizzle/mysql"]
@@ -79,4 +79,4 @@ tokio-postgres = ["postgres", "drizzle/tokio-postgres"]
 # AWS Aurora Data API: emits `AwsDataApiRow` conversions alongside the others.
 aws-data-api = ["postgres", "drizzle/aws-data-api"]
 # Relational query API code generation
-query = ["drizzle/query"]
+query = ["dep:pluralizer", "drizzle/query"]

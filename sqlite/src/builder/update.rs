@@ -30,6 +30,7 @@ pub use drizzle_core::builder::{
 /// # Examples
 ///
 /// ```rust
+#[doc = include_str!("../doctest_crate.txt")]
 #[doc = include_str!("../doctest_setup.txt")]
 /// use drizzle::core::expr::eq;
 ///

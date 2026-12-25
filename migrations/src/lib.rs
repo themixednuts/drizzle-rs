@@ -119,6 +119,8 @@
 //! drizzle migrate
 //! ```
 
+#[doc(hidden)]
+pub mod attributes;
 pub mod build;
 pub mod collection;
 pub mod config;

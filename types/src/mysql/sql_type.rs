@@ -459,33 +459,21 @@ impl MySQLType {
         )
     }
 
-    /// Returns whether a column of this type can be a generated column.
-    /// Always `true`: MySQL restricts the expression, not the column type.
+    /// Returns `true` for the types of text, which can have a character set
+    /// and a collation.
     #[must_use]
-    pub const fn supports_generated_columns(&self) -> bool {
-        true
-    }
-
-    /// Returns whether the column attribute `flag` (such as `"unique"` or
-    /// `"auto_increment"`) is allowed on a column of this type. Unknown flags
-    /// return `false`.
-    ///
-    /// This checks the type alone. Rules that involve two attributes, such
-    /// as no `AUTO_INCREMENT` on a generated column, are checked elsewhere.
-    #[must_use]
-    pub fn is_valid_flag(&self, flag: &str) -> bool {
-        match flag {
-            "primary" | "primary_key" | "unique" | "not_null" | "check" | "references"
-            | "default" | "default_fn" => true,
-            "autoincrement" | "auto_increment" => self.supports_auto_increment(),
-            "generated" | "generated_stored" | "generated_virtual" => {
-                self.supports_generated_columns()
-            }
-            "json" => matches!(self, Self::Json),
-            "enum" => matches!(self, Self::Enum(_)),
-            "set" => matches!(self, Self::Set(_)),
-            _ => false,
-        }
+    pub const fn has_character_set(&self) -> bool {
+        matches!(
+            self,
+            Self::Char
+                | Self::Varchar
+                | Self::Tinytext
+                | Self::Text
+                | Self::Mediumtext
+                | Self::Longtext
+                | Self::Enum(_)
+                | Self::Set(_)
+        )
     }
 }
 
@@ -498,33 +486,6 @@ impl core::fmt::Display for MySQLType {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn attribute_names_preserve_mysql_integer_signedness() {
-        assert_eq!(
-            MySQLType::parse_attribute("mediumint_unsigned"),
-            Some(MySQLType::MediumintUnsigned)
-        );
-        assert_eq!(MySQLType::parse_attribute("integer"), Some(MySQLType::Int));
-        assert_eq!(
-            MySQLType::parse_attribute("bigint_unsigned"),
-            Some(MySQLType::BigintUnsigned)
-        );
-        assert_eq!(MySQLType::parse_attribute("enum"), None);
-        assert_eq!(
-            MySQLType::parse_attribute("decimal_unsigned"),
-            Some(MySQLType::DecimalUnsigned)
-        );
-        assert_eq!(
-            MySQLType::parse_attribute("float_unsigned"),
-            Some(MySQLType::FloatUnsigned)
-        );
-        assert_eq!(MySQLType::parse_attribute("real"), Some(MySQLType::Real));
-        assert_eq!(
-            MySQLType::parse_attribute("real_unsigned"),
-            Some(MySQLType::RealUnsigned)
-        );
-    }
 
     #[test]
     fn inline_enum_and_set_values_remain_metadata() {
@@ -544,6 +505,41 @@ mod tests {
     }
 
     #[test]
+    fn numeric_type_arguments_follow_mysql_limits() {
+        use MySQLType::{
+            Decimal, DecimalUnsigned, Double, DoubleUnsigned, Float, FloatUnsigned, Real,
+            RealUnsigned,
+        };
+        for (sql_type, args) in [
+            (DecimalUnsigned, &[20, 8][..]),
+            (FloatUnsigned, &[10, 2]),
+            (DoubleUnsigned, &[10, 2]),
+            (RealUnsigned, &[10, 2]),
+            (Real, &[10, 2]),
+            (Float, &[24]),
+            (Float, &[255, 30]),
+        ] {
+            assert_eq!(sql_type.validate_args(args), None, "{sql_type:?} {args:?}");
+        }
+        for (sql_type, args) in [
+            (Decimal, &[66][..]),
+            // The server would make it a DOUBLE.
+            (Float, &[25]),
+            (Float, &[256, 30]),
+            (Double, &[10, 31]),
+            (Real, &[10, 11]),
+            (Real, &[10, 2, 1]),
+            (Double, &[10]),
+            (Real, &[10]),
+        ] {
+            assert!(
+                sql_type.validate_args(args).is_some(),
+                "{sql_type:?} {args:?}"
+            );
+        }
+    }
+
+    #[test]
     fn mysql_column_capabilities_are_type_specific() {
         assert!(MySQLType::BigintUnsigned.supports_auto_increment());
         assert!(!MySQLType::Decimal.supports_auto_increment());
@@ -552,9 +548,5 @@ mod tests {
         assert!(MySQLType::DoubleUnsigned.is_unsigned());
         assert!(MySQLType::RealUnsigned.is_unsigned());
         assert!(!MySQLType::Boolean.supports_auto_increment());
-        assert!(MySQLType::Json.supports_generated_columns());
-        assert!(MySQLType::Int.is_valid_flag("auto_increment"));
-        assert!(!MySQLType::Text.is_valid_flag("auto_increment"));
-        assert!(MySQLType::enum_values(["one"]).is_valid_flag("enum"));
     }
 }

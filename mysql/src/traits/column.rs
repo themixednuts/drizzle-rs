@@ -4,16 +4,13 @@ use crate::values::MySQLValue;
 
 /// A generated column belonging to a MySQL table.
 pub trait MySQLColumn<'a>: SQLColumn<'a, MySQLValue<'a>> {
-    /// Backtick-quoted column identifier for const DDL generation.
-    const DDL_NAME: &'static str;
-
     /// Whether the column uses MySQL's `AUTO_INCREMENT` behavior.
     const AUTO_INCREMENT: bool = false;
 
-    /// Effective character set declared by the column or its table.
+    /// The character set of a text column, if it or its table declares one.
     const CHARSET: Option<&'static str> = None;
 
-    /// Effective collation declared by the column or its table.
+    /// The collation of a text column, if it or its table declares one.
     const COLLATE: Option<&'static str> = None;
 }
 
@@ -33,33 +30,31 @@ where
     T: MySQLColumn<'a>,
     for<'r> &'r T: SQLColumn<'a, MySQLValue<'a>>,
 {
-    const DDL_NAME: &'static str = T::DDL_NAME;
     const AUTO_INCREMENT: bool = T::AUTO_INCREMENT;
     const CHARSET: Option<&'static str> = T::CHARSET;
     const COLLATE: Option<&'static str> = T::COLLATE;
 }
 
+/// Rejects a column default that is not a variant of the column's enum.
 #[doc(hidden)]
-pub const fn optional_str_eq(left: Option<&str>, right: Option<&str>) -> bool {
-    match (left, right) {
-        (None, None) => true,
-        (Some(left), Some(right)) => str_eq(left, right),
-        _ => false,
-    }
-}
-
-const fn str_eq(left: &str, right: &str) -> bool {
-    let left = left.as_bytes();
-    let right = right.as_bytes();
-    if left.len() != right.len() {
-        return false;
-    }
+pub const fn check_enum_default<T: super::MySQLEnum>(variant: &str) {
     let mut index = 0;
-    while index < left.len() {
-        if left[index] != right[index] {
-            return false;
+    while index < T::VARIANTS.len() {
+        if drizzle_core::str_eq(T::VARIANTS[index], variant) {
+            return;
         }
         index += 1;
     }
-    true
+    panic!("the column default is not a variant of its enum type")
+}
+
+/// Whether two columns can have one character set or collation, as far as they
+/// declare it. A column that declares none has the database's.
+#[doc(hidden)]
+#[must_use]
+pub const fn same_if_declared(left: Option<&str>, right: Option<&str>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => left.eq_ignore_ascii_case(right),
+        _ => true,
+    }
 }

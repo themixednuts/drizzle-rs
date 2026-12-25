@@ -21,8 +21,8 @@ help: `Cons<Head, Tail>` implements trait `drizzle_core::row::group::GroupedColu
    = note: required for `TableKey<Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H5, Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H3, Cons<drizzle::core::scope::name::H6, Cons<drizzle::core::scope::name::H5, Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H2, Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H3, Nil>>>>>>>>>>, Users>` to implement `drizzle_core::row::group::GroupedKey<Nil, Nil, Nil, Name, _>`
    = note: required for `Src<Users, Name>` to implement `drizzle_core::row::group::GroupedSources<Nil, Nil, Nil, _>`
    = note: required for `AllAgg` to implement `drizzle_core::row::group::OneRowStatus<Src<Users, Name>, _>`
-   = note: required for `SelectCols<(SQLExpr<'_, drizzle::postgres::prelude::PostgresValue<'_>, Int8, drizzle::core::expr::NonNull, Agg, Aggregated<Coalesce<Src<Users, users::Id>, drizzle::core::expr::NonNull>>>,)>` to implement `drizzle_core::row::group::OneRow<Src<Users, Name>, _>`
-   = note: required for `Scoped<SelectCols<(SQLExpr<'_, drizzle::postgres::prelude::PostgresValue<'_>, Int8, drizzle::core::expr::NonNull, Agg, Aggregated<Coalesce<Src<Users, users::Id>, drizzle::core::expr::NonNull>>>,)>, Cons<Users, Nil>>` to implement `drizzle_core::row::group::ClauseGrouped<(), Src<Users, Name>, _>`
+   = note: required for `SelectCols<(SQLExpr<'_, PostgresValue<'_>, Int8, drizzle::core::expr::NonNull, Agg, Aggregated<Coalesce<Src<Users, users::Id>, drizzle::core::expr::NonNull>>>,)>` to implement `drizzle_core::row::group::OneRow<Src<Users, Name>, _>`
+   = note: required for `Scoped<SelectCols<(SQLExpr<'_, PostgresValue<'_>, Int8, drizzle::core::expr::NonNull, Agg, Aggregated<Coalesce<Src<Users, users::Id>, drizzle::core::expr::NonNull>>>,)>, Cons<Users, Nil>>` to implement `drizzle_core::row::group::ClauseGrouped<(), Src<Users, Name>, _>`
 note: required by a bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::order_by`
   --> core/src/builder/select.rs
    |

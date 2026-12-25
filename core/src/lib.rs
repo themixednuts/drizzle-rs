@@ -71,26 +71,12 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 #![recursion_limit = "512"]
 
-#[cfg(not(feature = "std"))]
-extern crate alloc;
+/// The macros name the allocating types through this, for crates without
+/// `std`.
+#[doc(hidden)]
+pub extern crate alloc;
 
-// Prelude for std/alloc compatibility
 pub(crate) mod prelude {
-    // Re-export alloc types for std builds too (they're the same underlying types)
-    #[cfg(feature = "std")]
-    pub use std::{
-        borrow::Cow,
-        boxed::Box,
-        collections::{HashMap, HashSet},
-        format,
-        rc::Rc,
-        string::{String, ToString},
-        sync::Arc,
-        vec,
-        vec::Vec,
-    };
-
-    #[cfg(not(feature = "std"))]
     pub use alloc::{
         borrow::Cow,
         boxed::Box,
@@ -100,12 +86,13 @@ pub(crate) mod prelude {
         vec::Vec,
     };
 
-    #[cfg(all(not(feature = "std"), feature = "alloc"))]
+    #[cfg(any(feature = "std", feature = "alloc"))]
     pub use alloc::{rc::Rc, sync::Arc};
 
-    // For no_std, use hashbrown instead of std::collections::{HashMap, HashSet}
     #[cfg(not(feature = "std"))]
     pub use hashbrown::{HashMap, HashSet};
+    #[cfg(feature = "std")]
+    pub use std::collections::{HashMap, HashSet};
 }
 
 pub mod bind;
@@ -193,13 +180,14 @@ pub use row::{FieldOfColumn, ProjectionIn};
 use ::postgres as _;
 
 pub use scope::{
-    AliasKey, AnyColumn, FromMarker, FullJoin, HasScope, InnerJoin, JoinStep, Lateral, LeftJoin,
-    OuterJoined, RightJoin, ScopeContains, ScopeEntry, Scoped, SelectSources, SetOperand, Src,
+    AliasKey, AnyColumn, ColumnSource, FromMarker, FullJoin, HasScope, InnerJoin, JoinStep,
+    Lateral, LeftJoin, OuterJoined, RightJoin, ScopeContains, ScopeEntry, Scoped, SelectSources,
+    SetOperand, Src,
 };
 pub use sql::{
     ColumnDialect, ColumnFlags, ColumnRef, ColumnSqlRef, ConstraintRef, EnumVariantRef,
-    ForeignKeyRef, PrimaryKeyRef, SQL, SQLChunk, SQLEnumVariants, TableDialect, TableRef,
-    TableSqlRef, Token, enum_default_literal,
+    ForeignKeyRef, MySQLValues, PrimaryKeyRef, SQL, SQLChunk, SQLEnumVariants, TableDialect,
+    TableRef, TableSqlRef, Token, enum_default_literal, str_eq,
 };
 pub use traits::*;
 

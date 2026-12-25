@@ -91,8 +91,8 @@ impl PartialEq for Box<dyn PostgresEnum> {
 
 /// A custom Rust type that can be used as a `PostgreSQL` column type.
 ///
-/// `#[derive(PostgresEnum)]` implements it. The table macro uses this trait to
-/// detect enum fields, so they need no `#[column(ENUM)]` attribute.
+/// `#[derive(PostgresEnum)]` implements it. A field of the type needs
+/// `#[column(enum)]`.
 ///
 /// The associated items say how the column is declared (`SQLType`,
 /// `SQL_TYPE`, `NEEDS_CREATE_TYPE`, `SCHEMA`) and how values are read

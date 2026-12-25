@@ -1,13 +1,10 @@
-error: MySQL temporary tables cannot declare foreign keys
-  --> tests/ui/mysql_macros/fail/invalid_foreign_key_options.rs:10:1
+error: a temporary MySQL table cannot have foreign keys
+  --> tests/ui/mysql_macros/fail/invalid_foreign_key_options.rs:10:8
    |
-10 | / struct TemporaryChildren {
-11 | |     #[column(REFERENCES = Parents::id)]
-12 | |     parent_id: u64,
-13 | | }
-   | |_^
+10 | struct TemporaryChildren {
+   |        ^^^^^^^^^^^^^^^^^
 
-error: SET_NULL needs a nullable foreign-key column: make the field an `Option<T>`, or choose another action
+error: SET_NULL needs a foreign key whose columns can be NULL: make the field an `Option<T>`, or choose another action
   --> tests/ui/mysql_macros/fail/invalid_foreign_key_options.rs:18:5
    |
 18 |     parent_id: u64,

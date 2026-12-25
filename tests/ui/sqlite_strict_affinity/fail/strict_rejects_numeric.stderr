@@ -1,4 +1,4 @@
-error: column `amount` uses `NUMERIC` affinity, which is not allowed in STRICT tables
+error: column `amount` is NUMERIC, which a STRICT table does not allow
  --> tests/ui/sqlite_strict_affinity/fail/strict_rejects_numeric.rs:8:5
   |
 8 |     amount: i64,

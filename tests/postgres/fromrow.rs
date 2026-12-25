@@ -114,7 +114,6 @@ fn delete_returning_select_target_infers_row(db: &mut TestDb<SimpleSchema>) {
 #[cfg(feature = "tokio-postgres")]
 mod tokio_fromrow_checks {
     use drizzle::postgres::prelude::*;
-    use drizzle_macros::{PostgresFromRow, PostgresTable};
 
     #[PostgresTable(name = "users")]
     struct Users {

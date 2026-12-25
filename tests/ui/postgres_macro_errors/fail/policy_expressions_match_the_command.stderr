@@ -1,0 +1,11 @@
+error: a policy for `SELECT` or `DELETE` has no new row to check with `with_check`; use `using`
+ --> tests/ui/postgres_macro_errors/fail/policy_expressions_match_the_command.rs:9:50
+  |
+9 | #[PostgresPolicy(for = "SELECT", using = "true", with_check = "true")]
+  |                                                  ^^^^^^^^^^
+
+error: a policy for `INSERT` has no row to check with `using`; use `with_check`
+  --> tests/ui/postgres_macro_errors/fail/policy_expressions_match_the_command.rs:12:34
+   |
+12 | #[PostgresPolicy(for = "INSERT", using = "true")]
+   |                                  ^^^^^

@@ -33,26 +33,6 @@ pub trait SQLViewInfo: SQLTableInfo + Any {
     fn is_existing(&self) -> bool {
         false
     }
-
-    /// Returns `true` for a materialized view.
-    fn is_materialized(&self) -> bool {
-        false
-    }
-
-    /// For a materialized view, whether it is created `WITH NO DATA`.
-    fn with_no_data(&self) -> Option<bool> {
-        None
-    }
-
-    /// For a materialized view, its `USING` access method.
-    fn using_clause(&self) -> Option<&'static str> {
-        None
-    }
-
-    /// For a materialized view, its `TABLESPACE`.
-    fn tablespace(&self) -> Option<&'static str> {
-        None
-    }
 }
 
 impl core::fmt::Debug for dyn SQLViewInfo {
@@ -63,7 +43,6 @@ impl core::fmt::Debug for dyn SQLViewInfo {
             .field("qualified_name", &SQLTableInfo::qualified_name(self))
             .field("definition", &self.definition_sql())
             .field("existing", &self.is_existing())
-            .field("materialized", &self.is_materialized())
             .finish()
     }
 }

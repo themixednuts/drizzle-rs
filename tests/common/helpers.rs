@@ -788,14 +788,13 @@ pub mod mysql_sync_setup {
 
     pub fn setup_db<S>() -> (TestDb<S>, S)
     where
-        S: Default + drizzle::core::SQLSchemaImpl + Copy,
+        S: drizzle::migrations::Schema + drizzle::core::SQLSchemaImpl + Copy,
     {
         let guard = acquire_lock();
         let schema = S::default();
         let schema_ddl = schema
             .create_statements()
-            .expect("generate MySQL test schema")
-            .collect::<Vec<_>>();
+            .expect("generate MySQL test schema");
         let table_names = schema
             .table_refs()
             .iter()
@@ -901,14 +900,13 @@ pub mod mysql_async_setup {
 
     pub async fn setup_db<S>() -> (TestDb<S>, S)
     where
-        S: Default + drizzle::core::SQLSchemaImpl + Copy,
+        S: drizzle::migrations::Schema + drizzle::core::SQLSchemaImpl + Copy,
     {
         let guard = acquire_lock_async().await;
         let schema = S::default();
         let schema_ddl = schema
             .create_statements()
-            .expect("generate MySQL test schema")
-            .collect::<Vec<_>>();
+            .expect("generate MySQL test schema");
         let mut connection = mysql_async::Conn::new(options())
             .await
             .expect("connect to MySQL test database");
@@ -952,17 +950,14 @@ pub mod rusqlite_setup {
         TestDb::new(db, "rusqlite", Vec::new()).with_db_path(db_path)
     }
 
-    pub fn setup_empty_db<S: Copy + Default + drizzle::core::SQLSchemaImpl>(
+    pub fn setup_empty_db<S: Copy + drizzle::migrations::Schema + drizzle::core::SQLSchemaImpl>(
         schema: S,
     ) -> (TestDb<Drizzle<S>>, S) {
         let db_path = temp_db_path();
         let conn = Connection::open(&db_path).expect("Failed to create database");
         conn.execute_batch("PRAGMA foreign_keys = ON")
             .expect("Failed to enable foreign keys");
-        let schema_ddl: Vec<_> = schema
-            .create_statements()
-            .expect("create statements")
-            .collect();
+        let schema_ddl: Vec<_> = schema.create_statements().expect("create statements");
         let (db, schema) = Drizzle::new(conn);
         let test_db = TestDb::new(db, "rusqlite", schema_ddl).with_db_path(db_path);
         (test_db, schema)
@@ -996,16 +991,14 @@ pub mod rusqlite_setup {
         .expect("query sqlite_master")
     }
 
-    pub fn setup_db<S: Default + drizzle::core::SQLSchemaImpl + Copy>() -> (TestDb<Drizzle<S>>, S) {
+    pub fn setup_db<S: drizzle::migrations::Schema + drizzle::core::SQLSchemaImpl + Copy>()
+    -> (TestDb<Drizzle<S>>, S) {
         let db_path = temp_db_path();
         let conn = Connection::open(&db_path).expect("Failed to create database");
         conn.execute_batch("PRAGMA foreign_keys = ON")
             .expect("Failed to enable foreign keys");
         let schema = S::default();
-        let schema_ddl: Vec<_> = schema
-            .create_statements()
-            .expect("create statements")
-            .collect();
+        let schema_ddl: Vec<_> = schema.create_statements().expect("create statements");
         let (db, schema) = Drizzle::new(conn);
         let migrations = vec![Migration::with_hash(
             "0000_schema_init",
@@ -1054,7 +1047,9 @@ pub mod libsql_setup {
         TestDb::new(db, "libsql", Vec::new()).with_db_path(db_path)
     }
 
-    pub async fn setup_empty_db<S: Copy + Default + drizzle::core::SQLSchemaImpl>(
+    pub async fn setup_empty_db<
+        S: Copy + drizzle::migrations::Schema + drizzle::core::SQLSchemaImpl,
+    >(
         schema: S,
     ) -> (TestDb<Drizzle<S>>, S) {
         let db_path = temp_db_path();
@@ -1069,10 +1064,7 @@ pub mod libsql_setup {
         conn.execute("PRAGMA foreign_keys = ON", libsql::params![])
             .await
             .expect("Failed to enable foreign keys");
-        let schema_ddl: Vec<_> = schema
-            .create_statements()
-            .expect("create statements")
-            .collect();
+        let schema_ddl: Vec<_> = schema.create_statements().expect("create statements");
         let (db, schema) = Drizzle::new(conn);
         let test_db = TestDb::new(db, "libsql", schema_ddl).with_db_path(db_path);
         (test_db, schema)
@@ -1118,7 +1110,7 @@ pub mod libsql_setup {
         row.get::<i64>(0).expect("sqlite_master count")
     }
 
-    pub async fn setup_db<S: Default + drizzle::core::SQLSchemaImpl + Copy>()
+    pub async fn setup_db<S: drizzle::migrations::Schema + drizzle::core::SQLSchemaImpl + Copy>()
     -> (TestDb<Drizzle<S>>, S) {
         let db_path = temp_db_path();
         let db_path_str = db_path
@@ -1133,10 +1125,7 @@ pub mod libsql_setup {
             .await
             .expect("Failed to enable foreign keys");
         let schema = S::default();
-        let schema_ddl: Vec<_> = schema
-            .create_statements()
-            .expect("create statements")
-            .collect();
+        let schema_ddl: Vec<_> = schema.create_statements().expect("create statements");
         let (db, schema) = Drizzle::new(conn);
         let migrations = vec![Migration::with_hash(
             "0000_schema_init",
@@ -1185,7 +1174,9 @@ pub mod turso_setup {
         TestDb::new(db, "turso", Vec::new()).with_db_path(db_path)
     }
 
-    pub async fn setup_empty_db<S: Copy + Default + drizzle::core::SQLSchemaImpl>(
+    pub async fn setup_empty_db<
+        S: Copy + drizzle::migrations::Schema + drizzle::core::SQLSchemaImpl,
+    >(
         schema: S,
     ) -> (TestDb<Drizzle<S>>, S) {
         let db_path = temp_db_path();
@@ -1200,10 +1191,7 @@ pub mod turso_setup {
         conn.execute("PRAGMA foreign_keys = ON", turso::params![])
             .await
             .expect("Failed to enable foreign keys");
-        let schema_ddl: Vec<_> = schema
-            .create_statements()
-            .expect("create statements")
-            .collect();
+        let schema_ddl: Vec<_> = schema.create_statements().expect("create statements");
         let (db, schema) = Drizzle::new(conn);
         let test_db = TestDb::new(db, "turso", schema_ddl).with_db_path(db_path);
         (test_db, schema)
@@ -1249,7 +1237,7 @@ pub mod turso_setup {
         row.get::<i64>(0).expect("sqlite_master count")
     }
 
-    pub async fn setup_db<S: Default + drizzle::core::SQLSchemaImpl + Copy>()
+    pub async fn setup_db<S: drizzle::migrations::Schema + drizzle::core::SQLSchemaImpl + Copy>()
     -> (TestDb<Drizzle<S>>, S) {
         let db_path = temp_db_path();
         let db_path_str = db_path
@@ -1264,10 +1252,7 @@ pub mod turso_setup {
             .await
             .expect("Failed to enable foreign keys");
         let schema = S::default();
-        let schema_ddl: Vec<_> = schema
-            .create_statements()
-            .expect("create statements")
-            .collect();
+        let schema_ddl: Vec<_> = schema.create_statements().expect("create statements");
         let (mut db, schema) = Drizzle::new(conn);
         let migrations = vec![Migration::with_hash(
             "0000_schema_init",
@@ -1519,7 +1504,9 @@ pub mod postgres_sync_setup {
         }
     }
 
-    pub fn setup_empty_named_db<S: Copy + Default + drizzle::core::SQLSchemaImpl>(
+    pub fn setup_empty_named_db<
+        S: Copy + drizzle::migrations::Schema + drizzle::core::SQLSchemaImpl,
+    >(
         schema_name: impl Into<String>,
         schema: S,
     ) -> (TestDb<S>, S) {
@@ -1538,10 +1525,7 @@ pub mod postgres_sync_setup {
             .batch_execute(&setup_sql)
             .expect("Failed to create test schema");
 
-        let schema_ddl: Vec<_> = schema
-            .create_statements()
-            .expect("create statements")
-            .collect();
+        let schema_ddl: Vec<_> = schema.create_statements().expect("create statements");
         let (db, schema) = Drizzle::new(client);
         let test_db = TestDb {
             db,
@@ -1582,7 +1566,8 @@ pub mod postgres_sync_setup {
             .get(0)
     }
 
-    pub fn setup_db<S: Default + drizzle::core::SQLSchemaImpl + Copy>() -> (TestDb<S>, S) {
+    pub fn setup_db<S: drizzle::migrations::Schema + drizzle::core::SQLSchemaImpl + Copy>()
+    -> (TestDb<S>, S) {
         // Ensure PostgreSQL is running (auto-starts via Docker if needed)
         ensure_postgres_running();
 
@@ -1602,10 +1587,7 @@ pub mod postgres_sync_setup {
             .expect("Failed to create test schema");
 
         let schema = S::default();
-        let schema_ddl: Vec<_> = schema
-            .create_statements()
-            .expect("create statements")
-            .collect();
+        let schema_ddl: Vec<_> = schema.create_statements().expect("create statements");
         let (mut db, schema) = Drizzle::new(client);
 
         let migrations = vec![Migration::with_hash(
@@ -1915,7 +1897,9 @@ pub mod tokio_postgres_setup {
         }
     }
 
-    pub async fn setup_empty_named_db<S: Copy + Default + drizzle::core::SQLSchemaImpl>(
+    pub async fn setup_empty_named_db<
+        S: Copy + drizzle::migrations::Schema + drizzle::core::SQLSchemaImpl,
+    >(
         schema_name: impl Into<String>,
         schema: S,
     ) -> (TestDb<S>, S) {
@@ -1943,10 +1927,7 @@ pub mod tokio_postgres_setup {
             .await
             .expect("Failed to create test schema");
 
-        let schema_ddl: Vec<_> = schema
-            .create_statements()
-            .expect("create statements")
-            .collect();
+        let schema_ddl: Vec<_> = schema.create_statements().expect("create statements");
         let (db, schema) = Drizzle::new(client);
         let test_db = TestDb {
             db,
@@ -1998,7 +1979,8 @@ pub mod tokio_postgres_setup {
             .get(0)
     }
 
-    pub async fn setup_db<S: Default + drizzle::core::SQLSchemaImpl + Copy>() -> (TestDb<S>, S) {
+    pub async fn setup_db<S: drizzle::migrations::Schema + drizzle::core::SQLSchemaImpl + Copy>()
+    -> (TestDb<S>, S) {
         // Ensure PostgreSQL is running (auto-starts via Docker if needed)
         ensure_postgres_running();
 
@@ -2028,10 +2010,7 @@ pub mod tokio_postgres_setup {
             .expect("Failed to create test schema");
 
         let schema = S::default();
-        let schema_ddl: Vec<_> = schema
-            .create_statements()
-            .expect("create statements")
-            .collect();
+        let schema_ddl: Vec<_> = schema.create_statements().expect("create statements");
         let (mut db, schema) = Drizzle::new(client);
         let migrations = vec![Migration::with_hash(
             "0000_schema_init",

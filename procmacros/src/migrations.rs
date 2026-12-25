@@ -42,7 +42,6 @@ pub fn include_migrations_impl(input: TokenStream) -> syn::Result<TokenStream> {
             )
         })?;
     let sql_paths = resolve_sql_paths(&migrations_dir, &discovered)?;
-    let migration_ty = crate::paths::migrations::migration();
 
     let entries = discovered
         .iter()
@@ -60,7 +59,7 @@ pub fn include_migrations_impl(input: TokenStream) -> syn::Result<TokenStream> {
             quote! {
                 {
                     let _ = include_str!(#include_path);
-                    #migration_ty::with_hash(
+                    drizzle::migrations::Migration::with_hash(
                         #tag,
                         #hash,
                         #created_at,

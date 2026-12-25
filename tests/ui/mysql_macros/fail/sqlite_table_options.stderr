@@ -1,4 +1,4 @@
-error: STRICT is not a MySQL table option
+error: `strict` is a SQLite option
  --> tests/ui/mysql_macros/fail/sqlite_table_options.rs:3:14
   |
 3 | #[MySQLTable(STRICT)]

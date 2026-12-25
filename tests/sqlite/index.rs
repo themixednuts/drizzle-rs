@@ -31,8 +31,7 @@ fn test_index() {
     let idx = UserIdx::new();
     let sql = idx.to_sql().sql();
 
-    // DDL-based SQL format uses backticks and includes semicolon
-    assert_eq!(sql, "CREATE INDEX `user_idx` ON `user`(`id`);");
+    assert_eq!(sql, r#"CREATE INDEX "user_idx" ON "user" ("id");"#);
 }
 
 #[test]
@@ -40,10 +39,9 @@ fn test_unique_index() {
     let idx = UserEmailUsernameIdx::new();
     let sql = idx.to_sql().sql();
 
-    // DDL-based SQL format uses backticks and includes semicolon
     assert_eq!(
         sql,
-        "CREATE UNIQUE INDEX `user_email_username_idx` ON `user`(`email`, `username`);"
+        r#"CREATE UNIQUE INDEX "user_email_username_idx" ON "user" ("email", "username");"#
     );
 }
 
@@ -51,13 +49,10 @@ fn test_unique_index() {
 fn test_partial_index() {
     let sql = ActiveUserIdx::new().to_sql().sql();
 
+    assert_eq!(sql, ActiveUserIdx::ddl_sql());
     assert_eq!(
         sql,
-        "CREATE UNIQUE INDEX `active_user_idx` ON `user`(`username`) WHERE username <> '';"
-    );
-    assert_eq!(
-        ActiveUserIdx::ddl_sql(),
-        "CREATE UNIQUE INDEX \"active_user_idx\" ON \"user\" (\"username\") WHERE username <> ''"
+        r#"CREATE UNIQUE INDEX "active_user_idx" ON "user" ("username") WHERE username <> '';"#
     );
 }
 

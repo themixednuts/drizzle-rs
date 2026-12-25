@@ -14,12 +14,12 @@ help: the trait `AcceptsNullability<drizzle::core::expr::Null>` is not implement
    | impl AcceptsNullability<NonNull> for NonNull {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = help: for that trait implementation, expected `drizzle::core::expr::NonNull`, found `drizzle::core::expr::Null`
-   = note: required for `Cons<users::Name, Nil>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, drizzle::mysql::MySQLValue<'_>, Cons<imported_users::Name, Nil>>`
+   = note: required for `Cons<users::Name, Nil>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, MySQLValue<'_>, Cons<imported_users::Name, Nil>>`
    = note: 1 redundant requirement hidden
-   = note: required for `Cons<users::Id, Cons<users::Name, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, drizzle::mysql::MySQLValue<'_>, Cons<imported_users::Id, Cons<imported_users::Name, Nil>>>`
-   = note: required for `SelectCols<(imported_users::Id, imported_users::Name)>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, drizzle::mysql::MySQLValue<'_>, Users, (u64, std::option::Option<std::string::String>)>`
+   = note: required for `Cons<users::Id, Cons<users::Name, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, MySQLValue<'_>, Cons<imported_users::Id, Cons<imported_users::Name, Nil>>>`
+   = note: required for `SelectCols<(imported_users::Id, imported_users::Name)>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, MySQLValue<'_>, Users, (u64, std::option::Option<std::string::String>)>`
    = note: 1 redundant requirement hidden
-   = note: required for `Scoped<SelectCols<(imported_users::Id, imported_users::Name)>, Cons<ImportedUsers, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, drizzle::mysql::MySQLValue<'_>, Users, (u64, std::option::Option<std::string::String>)>`
+   = note: required for `Scoped<SelectCols<(imported_users::Id, imported_users::Name)>, Cons<ImportedUsers, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, MySQLValue<'_>, Users, (u64, std::option::Option<std::string::String>)>`
 note: required by a bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
   --> core/src/builder/change.rs
    |

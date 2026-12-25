@@ -29,7 +29,7 @@ pkg-fmt = "zip"
 drizzle-migrations = { workspace = true }
 # `drizzle seed`; each driver feature enables its dialect below.
 drizzle-seed = { workspace = true, features = ["migrations"] }
-drizzle-types = { workspace = true, features = ["std", "serde", "schemars", "uuid", "chrono", "time", "geo-types", "cidr", "bit-vec"] }
+drizzle-types = { workspace = true, features = ["std", "serde", "schemars"] }
 
 # CLI framework
 clap = { workspace = true }

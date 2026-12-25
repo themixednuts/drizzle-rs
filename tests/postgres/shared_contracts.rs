@@ -25,6 +25,7 @@ crate::common::condition_list::shared_condition_list_suite!(
     drizzle::postgres::types::Boolean
 );
 crate::common::alias::shared_alias_suite!(postgres, PostgresTable, PostgresSchema, PostgresFromRow);
+crate::common::names::shared_name_suite!(postgres, PostgresTable, PostgresSchema, PostgresFromRow);
 crate::common::delete::shared_delete_suite!(postgres, PostgresTable, PostgresSchema);
 crate::common::delete::shared_delete_returning_suite!(postgres, PostgresTable, PostgresSchema);
 crate::common::derived::shared_derived_table_suite!(postgres, PostgresTable, PostgresSchema);

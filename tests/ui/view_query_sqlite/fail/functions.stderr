@@ -1,0 +1,31 @@
+error: `eq` takes 2 arguments
+  --> tests/ui/view_query_sqlite/fail/functions.rs:10:57
+   |
+10 | #[SQLiteView(query(select(User::id), from(User), filter(eq(User::id))))]
+   |                                                         ^^
+
+error: the list of `in_array` cannot be empty
+  --> tests/ui/view_query_sqlite/fail/functions.rs:15:57
+   |
+15 | #[SQLiteView(query(select(User::id), from(User), filter(in_array(User::id, []))))]
+   |                                                         ^^^^^^^^
+
+error: `desc` belongs in `order_by(...)`
+  --> tests/ui/view_query_sqlite/fail/functions.rs:20:57
+   |
+20 | #[SQLiteView(query(select(User::id), from(User), filter(desc(User::id))))]
+   |                                                         ^^^^
+
+error: unknown function `lower`
+  --> tests/ui/view_query_sqlite/fail/functions.rs:25:27
+   |
+25 | #[SQLiteView(query(select(lower(User::name)), from(User)))]
+   |                           ^^^^^
+
+error: `offset` needs a `limit` in SQLite
+  --> tests/ui/view_query_sqlite/fail/functions.rs:30:1
+   |
+30 | #[SQLiteView(query(select(User::id), from(User), offset(2)))]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the attribute macro `SQLiteView` (in Nightly builds, run with -Z macro-backtrace for more info)

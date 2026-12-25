@@ -5,6 +5,12 @@
 //! step. MySQL commits DDL implicitly, so this module never emits transaction
 //! control or describes a group of statements as atomic.
 
+use std::fmt::Write as _;
+
+use drizzle_types::mysql::ddl::{
+    IndexAlgorithm, IndexLock, IndexMethod, ReferentialAction, ViewAlgorithm, ViewCheckOption,
+    ViewSqlSecurity,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -110,33 +116,6 @@ pub enum IndexColumnDefinition {
     },
 }
 
-/// MySQL index access method.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum IndexUsing {
-    Btree,
-    Hash,
-}
-
-/// MySQL online-DDL algorithm accepted by `CREATE INDEX` and `ALTER TABLE`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum IndexAlgorithm {
-    Default,
-    Inplace,
-    Copy,
-}
-
-/// MySQL metadata/data lock policy accepted by index DDL.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum IndexLock {
-    Default,
-    None,
-    Shared,
-    Exclusive,
-}
-
 /// Complete index definition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -146,7 +125,7 @@ pub struct IndexDefinition {
     pub name: String,
     pub columns: Vec<IndexColumnDefinition>,
     pub unique: bool,
-    pub using: Option<IndexUsing>,
+    pub using: Option<IndexMethod>,
     pub algorithm: Option<IndexAlgorithm>,
     pub lock: Option<IndexLock>,
     pub comment: Option<String>,
@@ -170,16 +149,6 @@ pub struct UniqueDefinition {
     pub table: String,
     pub name: String,
     pub columns: Vec<IndexColumnDefinition>,
-}
-
-/// Referential action in a foreign-key definition.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ReferentialAction {
-    NoAction,
-    Restrict,
-    Cascade,
-    SetNull,
 }
 
 /// Foreign-key definition.
@@ -231,31 +200,6 @@ pub struct TableDefinition {
     pub comment: Option<String>,
 }
 
-/// MySQL view algorithm.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum ViewAlgorithm {
-    Undefined,
-    Merge,
-    Temptable,
-}
-
-/// MySQL view SQL security mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum ViewSecurity {
-    Definer,
-    Invoker,
-}
-
-/// MySQL view check option.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum ViewCheckOption {
-    Cascaded,
-    Local,
-}
-
 /// View definition used by create and replace operations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -266,7 +210,7 @@ pub struct ViewDefinition {
     pub definition: String,
     pub algorithm: Option<ViewAlgorithm>,
     pub definer: Option<String>,
-    pub security: Option<ViewSecurity>,
+    pub security: Option<ViewSqlSecurity>,
     pub check_option: Option<ViewCheckOption>,
 }
 
@@ -585,15 +529,6 @@ fn render_names(operation: &'static str, names: &[String]) -> Result<String, Ren
         .join(", "))
 }
 
-fn render_action(action: ReferentialAction) -> &'static str {
-    match action {
-        ReferentialAction::NoAction => "NO ACTION",
-        ReferentialAction::Restrict => "RESTRICT",
-        ReferentialAction::Cascade => "CASCADE",
-        ReferentialAction::SetNull => "SET NULL",
-    }
-}
-
 fn render_primary_key(primary_key: &PrimaryKeyDefinition) -> Result<String, RenderError> {
     Ok(format!(
         "PRIMARY KEY ({})",
@@ -700,10 +635,8 @@ fn render_inline_index(index: &IndexDefinition) -> Result<String, RenderError> {
         quote_identifier(&index.name)
     );
     if let Some(using) = index.using {
-        sql.push_str(match using {
-            IndexUsing::Btree => " USING BTREE",
-            IndexUsing::Hash => " USING HASH",
-        });
+        sql.push_str(" USING ");
+        sql.push_str(using.sql());
     }
     sql.push_str(" (");
     sql.push_str(&render_index_columns("create table index", &index.columns)?);
@@ -726,10 +659,8 @@ fn render_create_index(index: &IndexDefinition) -> Result<String, RenderError> {
         quote_identifier(&index.name)
     );
     if let Some(using) = index.using {
-        sql.push_str(match using {
-            IndexUsing::Btree => " USING BTREE",
-            IndexUsing::Hash => " USING HASH",
-        });
+        sql.push_str(" USING ");
+        sql.push_str(using.sql());
     }
     sql.push_str(" ON ");
     sql.push_str(&qualified_name(index.database.as_deref(), &index.table));
@@ -744,19 +675,12 @@ fn render_create_index(index: &IndexDefinition) -> Result<String, RenderError> {
         sql.push_str(if visible { " VISIBLE" } else { " INVISIBLE" });
     }
     if let Some(algorithm) = index.algorithm {
-        sql.push_str(match algorithm {
-            IndexAlgorithm::Default => " ALGORITHM=DEFAULT",
-            IndexAlgorithm::Inplace => " ALGORITHM=INPLACE",
-            IndexAlgorithm::Copy => " ALGORITHM=COPY",
-        });
+        sql.push_str(" ALGORITHM=");
+        sql.push_str(algorithm.sql());
     }
     if let Some(lock) = index.lock {
-        sql.push_str(match lock {
-            IndexLock::Default => " LOCK=DEFAULT",
-            IndexLock::None => " LOCK=NONE",
-            IndexLock::Shared => " LOCK=SHARED",
-            IndexLock::Exclusive => " LOCK=EXCLUSIVE",
-        });
+        sql.push_str(" LOCK=");
+        sql.push_str(lock.sql());
     }
     sql.push(';');
     Ok(sql)
@@ -778,11 +702,11 @@ fn render_foreign_key(foreign_key: &ForeignKeyDefinition) -> Result<String, Rend
     );
     if let Some(action) = foreign_key.on_delete {
         sql.push_str(" ON DELETE ");
-        sql.push_str(render_action(action));
+        sql.push_str(action.sql());
     }
     if let Some(action) = foreign_key.on_update {
         sql.push_str(" ON UPDATE ");
-        sql.push_str(render_action(action));
+        sql.push_str(action.sql());
     }
     Ok(sql)
 }
@@ -798,11 +722,7 @@ fn render_view(view: &ViewDefinition, replace: bool) -> Result<String, RenderErr
         sql.push_str("OR REPLACE ");
     }
     if let Some(algorithm) = view.algorithm {
-        sql.push_str(match algorithm {
-            ViewAlgorithm::Undefined => "ALGORITHM=UNDEFINED ",
-            ViewAlgorithm::Merge => "ALGORITHM=MERGE ",
-            ViewAlgorithm::Temptable => "ALGORITHM=TEMPTABLE ",
-        });
+        let _ = write!(sql, "ALGORITHM={} ", algorithm.sql());
     }
     if let Some(definer) = &view.definer {
         sql.push_str("DEFINER=");
@@ -810,20 +730,14 @@ fn render_view(view: &ViewDefinition, replace: bool) -> Result<String, RenderErr
         sql.push(' ');
     }
     if let Some(security) = view.security {
-        sql.push_str(match security {
-            ViewSecurity::Definer => "SQL SECURITY DEFINER ",
-            ViewSecurity::Invoker => "SQL SECURITY INVOKER ",
-        });
+        let _ = write!(sql, "SQL SECURITY {} ", security.sql());
     }
     sql.push_str("VIEW ");
     sql.push_str(&qualified_name(view.database.as_deref(), &view.name));
     sql.push_str(" AS ");
     sql.push_str(view.definition.trim());
     if let Some(check_option) = view.check_option {
-        sql.push_str(match check_option {
-            ViewCheckOption::Cascaded => " WITH CASCADED CHECK OPTION",
-            ViewCheckOption::Local => " WITH LOCAL CHECK OPTION",
-        });
+        let _ = write!(sql, " WITH {} CHECK OPTION", check_option.sql());
     }
     sql.push(';');
     Ok(sql)
@@ -836,10 +750,8 @@ fn render_index_clause(index: &IndexDefinition) -> Result<String, RenderError> {
         quote_identifier(&index.name)
     );
     if let Some(using) = index.using {
-        sql.push_str(match using {
-            IndexUsing::Btree => " USING BTREE",
-            IndexUsing::Hash => " USING HASH",
-        });
+        sql.push_str(" USING ");
+        sql.push_str(using.sql());
     }
     sql.push_str(" (");
     sql.push_str(&render_index_columns("alter table index", &index.columns)?);
@@ -883,6 +795,9 @@ fn render_alter_clauses(operation: &MySQLStatement) -> Result<Vec<String>, Rende
             if index.algorithm.is_none() && index.lock.is_none() =>
         {
             vec![render_index_clause(index)?]
+        }
+        MySQLStatement::AddForeignKey { foreign_key } => {
+            vec![format!("ADD {}", render_foreign_key(foreign_key)?)]
         }
         other => {
             return Err(RenderError::InvalidOption {
@@ -1305,7 +1220,7 @@ mod tests {
                     order: Some(SortOrder::Desc),
                 }],
                 unique: true,
-                using: Some(IndexUsing::Btree),
+                using: Some(IndexMethod::Btree),
                 algorithm: Some(IndexAlgorithm::Inplace),
                 lock: Some(IndexLock::None),
                 comment: None,

@@ -208,7 +208,7 @@ impl<Schema> common::Drizzle<D1Database, Schema> {
 
 impl<Schema> Drizzle<Schema>
 where
-    Schema: drizzle_core::traits::SQLSchemaImpl + Default,
+    Schema: drizzle_migrations::Schema,
 {
     /// Creates every table, index, and view in the schema.
     ///
@@ -219,8 +219,7 @@ where
     /// Returns an error when the schema's statements cannot be generated or
     /// D1 rejects the batch.
     pub async fn create(&self) -> drizzle_core::error::Result<()> {
-        let schema = Schema::default();
-        let stmts: Vec<String> = schema.create_statements()?.collect();
+        let stmts = crate::builder::create_statements::<Schema>()?;
         if stmts.is_empty() {
             return Ok(());
         }

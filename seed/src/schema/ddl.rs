@@ -289,27 +289,6 @@ mod postgres {
 
     impl sealed::Sealed for PostgresEntity {}
 
-    /// How to name a type in a cast: quoted when PostgreSQL would otherwise
-    /// fold it to lowercase, and qualified outside `public`.
-    fn type_name(schema: &str, name: &str) -> String {
-        let quote = |identifier: &str| {
-            let plain = identifier.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
-                && identifier
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '$');
-            if plain {
-                identifier.to_owned()
-            } else {
-                format!("\"{}\"", identifier.replace('"', "\"\""))
-            }
-        };
-        if schema == "public" || schema.is_empty() {
-            quote(name)
-        } else {
-            format!("{}.{}", quote(schema), quote(name))
-        }
-    }
-
     impl DdlEntity for PostgresEntity {
         fn build_schema<'a>(entities: impl IntoIterator<Item = &'a Self>) -> Schema {
             let entities: Vec<&Self> = entities.into_iter().collect();
@@ -336,7 +315,7 @@ mod postgres {
                         let type_schema = column.type_schema.as_deref().unwrap_or("public");
                         let enum_values = enums.get(&(type_schema, &*column.sql_type));
                         let mut sql_type = if enum_values.is_some() {
-                            type_name(type_schema, &column.sql_type)
+                            crate::created_type_name(type_schema, &column.sql_type)
                         } else {
                             column.sql_type.to_string()
                         };

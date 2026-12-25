@@ -42,6 +42,8 @@ pub mod aws_data_api;
 pub mod builder;
 pub mod common;
 pub mod expr;
+#[doc(hidden)]
+pub mod schema;
 pub mod setting;
 pub mod traits;
 pub mod transaction;
@@ -76,12 +78,31 @@ pub mod driver_types {
     #[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
     pub use bytes::BytesMut;
     #[cfg(all(feature = "postgres-sync", not(feature = "tokio-postgres")))]
-    pub use postgres::types::{FromSql, IsNull, ToSql, Type, to_sql_checked};
+    pub use postgres::types::{FromSql, IsNull, ToSql, Type, WrongType};
     #[cfg(feature = "tokio-postgres")]
-    pub use tokio_postgres::types::{FromSql, IsNull, ToSql, Type, to_sql_checked};
+    pub use tokio_postgres::types::{FromSql, IsNull, ToSql, Type, WrongType};
+
+    /// The driver's `to_sql_checked!`, whose expansion needs `std` in the
+    /// crate that uses it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WrongType`] if `T` does not encode as `ty`, or the error of
+    /// the encoding.
+    #[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
+    pub fn to_sql_checked<T: ToSql>(
+        value: &T,
+        ty: &Type,
+        out: &mut BytesMut,
+    ) -> Result<IsNull, Box<dyn core::error::Error + Sync + Send>> {
+        if !T::accepts(ty) {
+            return Err(Box::new(WrongType::new::<T>(ty.clone())));
+        }
+        value.to_sql(ty, out)
+    }
 
     #[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
-    pub use field_decode::{FieldDecode, ViaColumn, ViaFromSql};
+    pub use field_decode::{FieldDecode, ViaColumn, ViaFromSql, is_null, read_nullable};
 
     /// Decodes a `#[derive(PostgresFromRow)]` field whose type the derive
     /// cannot inspect. Generated code calls
@@ -94,7 +115,35 @@ pub mod driver_types {
     mod field_decode {
         use crate::traits::DrizzlePostgresColumn;
         use core::marker::PhantomData;
+        use drizzle_core::AnyNullProbe;
         use drizzle_core::error::DrizzleError;
+
+        /// Whether the cell at `idx` is NULL.
+        ///
+        /// # Errors
+        ///
+        /// When the row has no such column.
+        pub fn is_null(row: &crate::Row, idx: usize) -> Result<bool, DrizzleError> {
+            row.try_get::<_, Option<AnyNullProbe>>(idx)
+                .map(|value| value.is_none())
+                .map_err(|error| DrizzleError::ConversionError(error.to_string().into()))
+        }
+
+        /// Reads the cell at `idx` with `read` unless it is NULL.
+        ///
+        /// # Errors
+        ///
+        /// When the row has no such column, or `read` fails.
+        pub fn read_nullable<T>(
+            row: &crate::Row,
+            idx: usize,
+            read: impl FnOnce(&crate::Row, usize) -> Result<T, DrizzleError>,
+        ) -> Result<Option<T>, DrizzleError> {
+            if is_null(row, idx)? {
+                return Ok(None);
+            }
+            read(row, idx).map(Some)
+        }
 
         pub struct FieldDecode<T>(PhantomData<T>);
 

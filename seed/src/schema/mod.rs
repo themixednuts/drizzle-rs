@@ -65,11 +65,12 @@
     allow(unused_imports, unused_variables, unreachable_code)
 )]
 
-use drizzle_core::error::Result as CoreResult;
 use drizzle_core::{
     ColumnDialect, ColumnFlags, ColumnRef, ConstraintRef, EnumVariantRef, ForeignKeyRef,
     PrimaryKeyRef, SQLConstraintKind, SQLSchemaImpl, TableDialect, TableRef,
 };
+#[cfg(feature = "postgres")]
+use drizzle_types::postgres::ddl::{IdentityDef, IdentityType};
 use std::sync::OnceLock;
 
 mod check;
@@ -197,12 +198,6 @@ impl Schema {
 impl SQLSchemaImpl for Schema {
     fn table_refs(&self) -> &'static [&'static TableRef] {
         self.refs.get_or_init(|| self.build_refs())
-    }
-
-    /// Always empty: a runtime `Schema` describes tables that already
-    /// exist.
-    fn create_statements(&self) -> CoreResult<impl Iterator<Item = String>> {
-        Ok(std::iter::empty())
     }
 }
 
@@ -442,6 +437,7 @@ impl Table {
                 kind: SQLConstraintKind::Unique,
                 columns: leak_strs(columns),
                 check_expression: None,
+                nulls_not_distinct: false,
                 deferrable: false,
                 initially_deferred: false,
             })
@@ -665,6 +661,15 @@ impl Column {
                 }
                 let upper = element.to_ascii_uppercase();
                 let element = leak_str(element);
+                let identity = self.auto_increment.then(|| {
+                    let kind = if self.identity_always {
+                        IdentityType::Always
+                    } else {
+                        IdentityType::ByDefault
+                    };
+                    let sequence = format!("{table}_{}_seq", self.name);
+                    IdentityDef::new(leak_str(&sequence), kind)
+                });
                 (
                     element,
                     ColumnDialect::PostgreSQL {
@@ -673,8 +678,8 @@ impl Column {
                         is_serial: (is_serial_type(&upper) && upper != "BIGSERIAL")
                             || self.sequence_default,
                         is_bigserial: upper == "BIGSERIAL",
-                        is_generated_identity: self.auto_increment,
-                        is_identity_always: self.identity_always,
+                        identity,
+                        type_schema: None,
                         default: None,
                         generated_expression: generated,
                         generated_stored: generated.is_some(),
@@ -709,6 +714,8 @@ impl Column {
                         charset: None,
                         collate: None,
                         on_update: None,
+                        comment: None,
+                        values: None,
                     },
                 )
             }
@@ -830,8 +837,10 @@ mod tests {
         assert!(matches!(
             column("code").dialect,
             ColumnDialect::PostgreSQL {
-                is_generated_identity: true,
-                is_identity_always: true,
+                identity: Some(IdentityDef {
+                    type_: IdentityType::Always,
+                    ..
+                }),
                 ..
             }
         ));

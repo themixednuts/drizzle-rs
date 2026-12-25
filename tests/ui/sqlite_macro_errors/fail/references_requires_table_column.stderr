@@ -1,4 +1,4 @@
-error: references must name a column as `Table::column`, with the table struct in scope
+error: `references` must name a column by its table's struct and its field: `Table::column`
  --> tests/ui/sqlite_macro_errors/fail/references_requires_table_column.rs:8:27
   |
 8 |     #[column(references = user_id)]

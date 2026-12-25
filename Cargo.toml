@@ -32,6 +32,7 @@ members = [
   "cli",
   "seed",
   "bench/runner",
+  "tests/no_std",
 ]
 exclude = [
   "examples/orm-comparison/drizzle",
@@ -182,6 +183,7 @@ default = ["std"]
 # Standard library support (enabled by default)
 std = [
   "drizzle-core/std",
+  "drizzle-macros/std",
   "drizzle-types/std",
   "drizzle-sqlite?/std",
   "drizzle-postgres?/std",
@@ -281,7 +283,6 @@ uuid = [
   "drizzle-mysql?/uuid",
   "drizzle-macros/uuid",
   "drizzle-core/uuid",
-  "drizzle-types/uuid",
   "rusqlite?/uuid",
 ]
 
@@ -326,6 +327,7 @@ tracing = [
 
 # Relational Query API (db.query(table).with(...).find_many())
 query = [
+  "std",
   "drizzle-core/query",
   "drizzle-macros/query",
   "drizzle-sqlite?/query",

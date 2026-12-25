@@ -69,6 +69,12 @@ impl<E: SnapshotEntity> Snapshot<E> {
         }
     }
 
+    /// Creates a snapshot of `ddl` that follows [`ORIGIN_UUID`].
+    #[must_use]
+    pub fn from_entities(ddl: Vec<E>) -> Self {
+        Self { ddl, ..Self::new() }
+    }
+
     /// Creates an empty snapshot that follows `prev_ids`.
     #[must_use]
     pub fn with_prev_ids(prev_ids: Vec<String>) -> Self {

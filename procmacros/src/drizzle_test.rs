@@ -88,7 +88,7 @@ struct FnInput {
     db_ty: Type,
     /// Extracted from the `Schema` generic argument of `db: &mut TestDb<Schema>`.
     /// Used for the `setup_db::<S>()` call and the compile-time
-    /// `SQLSchemaImpl` bound assertion. Also bound to the local `schema`
+    /// `Schema` bound assertion. Also bound to the local `schema`
     /// identifier inside the generated body so user code can reference it.
     schema_ty: Type,
     body: Block,
@@ -278,7 +278,7 @@ fn wrap_with_schema_assertion(fn_input: &FnInput, generated: &TokenStream2) -> T
         #[allow(non_snake_case, dead_code)]
         const _: () = {
             fn __drizzle_test_assert_schema<
-                S: drizzle::core::SQLSchemaImpl + ::core::default::Default + ::core::marker::Copy,
+                S: drizzle::migrations::Schema + ::core::marker::Copy,
             >() {}
             let _ = __drizzle_test_assert_schema::<#schema_ty>;
         };

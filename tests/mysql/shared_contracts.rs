@@ -14,6 +14,7 @@ crate::common::condition_list::shared_condition_list_suite!(
     drizzle::mysql::types::Boolean
 );
 crate::common::alias::shared_alias_suite!(mysql, MySQLTable, MySQLSchema, MySQLFromRow);
+crate::common::names::shared_name_suite!(mysql, MySQLTable, MySQLSchema, MySQLFromRow);
 crate::common::delete::shared_delete_suite!(mysql, MySQLTable, MySQLSchema);
 crate::common::derived::shared_derived_table_suite!(mysql, MySQLTable, MySQLSchema);
 crate::common::subquery::shared_subquery_suite!(mysql, MySQLTable, MySQLSchema, MySQLFromRow);

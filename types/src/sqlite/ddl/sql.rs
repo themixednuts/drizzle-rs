@@ -7,6 +7,7 @@
 //! fragments (types, defaults, expressions) are written as stored.
 
 use crate::alloc_prelude::*;
+use crate::{Dialect, parens::parenthesize};
 use core::fmt::Write;
 
 use super::{
@@ -16,32 +17,6 @@ use super::{
 
 fn quote_ident(ident: &str) -> String {
     format!("`{}`", ident.replace('`', "``"))
-}
-
-/// Returns `true` when `expr` is fully wrapped in a single pair of balanced
-/// parentheses, e.g. `(a + b)` but not `(a) + (b)`.
-///
-/// This is a tolerant scanner (it does not understand string literals), which
-/// matches the tolerance level of the rest of this module.
-fn is_wrapped_in_parens(expr: &str) -> bool {
-    let bytes = expr.as_bytes();
-    if bytes.len() < 2 || bytes[0] != b'(' || bytes[bytes.len() - 1] != b')' {
-        return false;
-    }
-    let mut depth = 0i32;
-    for (i, ch) in expr.char_indices() {
-        match ch {
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return i == expr.len() - 1;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
 }
 
 // =============================================================================
@@ -372,12 +347,8 @@ impl Generated {
             GeneratedType::Stored => "STORED",
             GeneratedType::Virtual => "VIRTUAL",
         };
-        let expression = self.expression.trim();
-        if is_wrapped_in_parens(expression) {
-            format!(" GENERATED ALWAYS AS {expression} {gen_type}")
-        } else {
-            format!(" GENERATED ALWAYS AS ({expression}) {gen_type}")
-        }
+        let expression = parenthesize(Dialect::SQLite, &self.expression);
+        format!(" GENERATED ALWAYS AS {expression} {gen_type}")
     }
 }
 

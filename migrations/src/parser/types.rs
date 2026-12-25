@@ -1,324 +1,184 @@
-//! Data structures the schema parser produces, shared by all dialects.
+//! What the schema parser reads, for every dialect.
 //!
-//! Each parsed entity keeps two views of the source:
-//!
-//! * **Textual compat surface** — `attr` / `attrs` / `ty` hold the original
-//!   source text (sliced by span), so string-oriented consumers (round-trip
-//!   introspection tests, debug output) keep working unchanged.
-//! * **Structured spec** — `spec` fields hold the attribute data interpreted
-//!   with the *same semantics as the procedural macros* (case-insensitive
-//!   markers, normalized referential actions, resolved SQL types). Snapshot
-//!   building reads only the structured spec; the textual surface is never
-//!   used for semantic decisions.
+//! The `spec` of an item holds what its attributes mean, read as the macros
+//! read them, and the SQL names and types that follow from its Rust ones.
+//! `attr`, `attrs` and `ty` hold the source text instead.
 
 use std::collections::HashMap;
 
 use drizzle_types::Dialect;
+use drizzle_types::mysql::ddl::{
+    IndexAlgorithm, IndexLock, IndexMethod, InlineType, ViewAlgorithm, ViewCheckOption,
+    ViewSqlSecurity,
+};
 
-// =============================================================================
-// Structured column / table specs (macro-equivalent interpretation)
-// =============================================================================
+use super::names::{path_text, split};
+use crate::attributes::option_inner;
 
-/// A parsed database-side `DEFAULT` value.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ParsedDefault {
-    /// Integer literal token text (e.g. `42`).
-    Int(String),
-    /// Float literal token text (e.g. `3.14`).
-    Float(String),
-    /// Boolean literal.
-    Bool(bool),
-    /// String literal *value* (unescaped, without the Rust quotes).
-    Str(String),
-    /// A SQL expression rendered from non-string Rust syntax.
-    Sql(String),
-}
+pub use crate::attributes::GeneratedColumn;
+pub use crate::attributes::mysql::IndexColumnAttributes;
+pub use crate::attributes::postgres::Identity;
 
-/// A `references = Table::column` target.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ParsedReference {
-    /// Referenced table struct ident (e.g. `Users`).
-    pub table: String,
-    /// Referenced field ident (e.g. `id`).
-    pub column: String,
-}
-
-/// `generated(stored|virtual, "expr")` data.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParsedGenerated {
-    /// Raw SQL expression as written (no parenthesization applied).
-    pub expression: String,
-    /// `true` for STORED, `false` for VIRTUAL.
-    pub stored: bool,
-}
-
-/// `identity(...)` data (`PostgreSQL` only).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ParsedIdentity {
-    /// `true` for `GENERATED ALWAYS`, `false` for `BY DEFAULT`.
-    pub always: bool,
-    /// START WITH value.
-    pub start: Option<String>,
-    /// INCREMENT BY value.
-    pub increment: Option<String>,
-    /// MINVALUE.
-    pub min_value: Option<String>,
-    /// MAXVALUE.
-    pub max_value: Option<String>,
-    /// CACHE size.
-    pub cache: Option<i32>,
-    /// CYCLE flag.
-    pub cycle: bool,
-}
-
-/// `PostgreSQL` serial pseudo-type markers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SerialKind {
-    Smallserial,
-    Serial,
-    Bigserial,
-}
-
-/// Structured, macro-equivalent interpretation of a field's column attributes
-/// plus the resolved SQL type for the owning table's dialect.
+/// What a field says about its column.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ColumnSpec {
-    /// `primary` / `PRIMARY_KEY` marker.
-    pub primary: bool,
-    /// `unique` marker.
-    pub unique: bool,
-    /// Explicit `NOT_NULL` marker (used by MySQL in addition to Rust
-    /// `Option<T>` nullability).
-    pub not_null: bool,
-    /// `autoincrement` / `AUTO_INCREMENT` marker. The dialect-specific
-    /// producer decides which spelling and restrictions apply.
-    pub autoincrement: bool,
-    /// `json` marker.
-    pub json: bool,
-    /// `jsonb` marker.
-    pub jsonb: bool,
-    /// `enum` marker.
-    pub enum_marker: bool,
-    /// `serial` / `smallserial` / `bigserial` (`PostgreSQL` only).
-    pub serial: Option<SerialKind>,
-    /// `identity(...)` (`PostgreSQL` only).
-    pub identity: Option<ParsedIdentity>,
-    /// `generated(...)`.
-    pub generated: Option<ParsedGenerated>,
-    /// `default = <literal-or-expression>`.
-    pub default: Option<ParsedDefault>,
-    /// The enum variant a `default` names (`"High"` or `Level::High`). On an
-    /// enum column the enum's storage decides the SQL `default` resolves to.
-    pub default_variant: Option<String>,
-    /// The `SQLite` type comes from the `enum` marker, not an explicit type,
-    /// so the enum's storage decides it (`INTEGER` or `TEXT`).
-    pub sqlite_enum_storage: bool,
-    /// `default_fn = ...` present (runtime-only default; no DDL impact).
-    pub has_default_fn: bool,
-    /// `check = "..."` column-level check expression.
-    pub check: Option<String>,
-    /// `references = Table::column`.
-    pub references: Option<ParsedReference>,
-    /// Normalized ON DELETE action (`CASCADE`, `SET NULL`, ...), exactly as
-    /// the macros normalize (`SET_NULL` → `SET NULL`).
-    pub on_delete: Option<String>,
-    /// Normalized foreign-key ON UPDATE action.
-    pub on_update: Option<String>,
-    /// ON DELETE action exactly as written in source (compat accessor).
-    pub on_delete_raw: Option<String>,
-    /// Foreign-key ON UPDATE action exactly as written in source (compat
-    /// accessor).
-    pub on_update_raw: Option<String>,
-    /// `deferrable` FK marker (`PostgreSQL` only).
-    pub deferrable: bool,
-    /// `initially_deferred` FK marker (`PostgreSQL` only).
-    pub initially_deferred: bool,
-    /// `fk_name = "..."`: the column foreign key's constraint name.
-    pub fk_name: Option<String>,
-    /// Explicit column name from `name = "..."`.
-    pub explicit_name: Option<String>,
-    /// `collate = ...` / `COLLATE = "..."` (SQLite uppercases bare idents;
-    /// PostgreSQL and MySQL keep string values verbatim — mirrored from the
-    /// respective macros).
-    pub collate: Option<String>,
-    /// MySQL `CHARSET` / `CHARACTER_SET` column option.
-    pub charset: Option<String>,
-    /// MySQL automatic column-update expression (`ON_UPDATE = "..."`). This
-    /// is deliberately separate from [`Self::on_update`], which is a
-    /// foreign-key referential action.
-    pub mysql_on_update: Option<String>,
-    /// `relation = "..."` reverse-relation accessor name (no DDL impact).
-    pub relation: Option<String>,
-    /// `many_to_many = "..."` link-table accessor name (no DDL impact).
-    pub many_to_many: Option<String>,
-    /// Whether the Rust type is `Option<T>` (matched by last path segment,
-    /// so `std::option::Option<T>` is recognized too).
+    /// The column's name: the `name` key, or the field's in snake case.
+    pub name: String,
+    /// The SQL type, or that of an array's elements. `None` when only the
+    /// Rust type's `Drizzle*Column` impl knows it, which the parser cannot
+    /// run.
+    pub sql_type: Option<String>,
+    /// Whether the column is a PostgreSQL array.
+    pub is_array: bool,
+    /// Whether the field is an `Option`.
     pub nullable: bool,
-    /// Doc comment (used as the column comment for `PostgreSQL`).
+    pub primary: bool,
+    pub unique: bool,
+    /// `autoincrement` (SQLite) or `auto_increment` (MySQL).
+    pub autoincrement: bool,
+    /// Whether the column says that it stores an `enum`.
+    pub is_enum: bool,
+    /// Whether the type is `serial` or one of its sizes (PostgreSQL).
+    pub is_serial: bool,
+    /// `identity(...)` (PostgreSQL).
+    pub identity: Option<Identity>,
+    pub generated: Option<GeneratedColumn>,
+    /// The SQL after `DEFAULT`.
+    pub default: Option<String>,
+    /// The enum variant that `default` names, until the enum is known: it
+    /// decides whether the column stores the variant's label or its number.
+    pub(crate) default_variant: Option<String>,
+    /// Whether the application gives the default, which is no part of the
+    /// database's schema.
+    pub has_default_fn: bool,
+    pub check: Option<String>,
+    /// `references = Table::column` and the options of the foreign key.
+    pub references: Option<ForeignKeySpec>,
+    pub collate: Option<String>,
+    /// The character set (MySQL).
+    pub charset: Option<String>,
+    /// The value the column takes when its row changes (MySQL).
+    pub mysql_on_update: Option<String>,
+    /// The schema of the column's type, if it is an enum of its own
+    /// (PostgreSQL).
+    pub type_schema: Option<String>,
+    /// The values of an `ENUM` or `SET` (MySQL).
+    pub mysql_values: Option<InlineType>,
+    /// The column's comment: the field's doc comment on PostgreSQL, the
+    /// `comment` key on MySQL.
     pub comment: Option<String>,
-    /// Raw `key = value` pairs as written (key, raw value source text) for
-    /// the textual `attr_value` compat accessor.
-    pub named_values: Vec<(String, String)>,
-    /// Resolved `SQLite` storage type (`INTEGER`, `TEXT`, ...). `None` for
-    /// fields on non-SQLite tables.
-    pub sqlite_type: Option<String>,
-    /// Resolved `PostgreSQL` SQL type (`INTEGER`, `TEXT`, enum type name,
-    /// ...). `None` for fields on non-Postgres tables. Array element type
-    /// for `Vec<T>` columns (dimensions carried separately).
-    pub pg_type: Option<String>,
-    /// `PostgreSQL` array dimensions (`Some(1)` for `Vec<T>`).
-    pub pg_dimensions: Option<i32>,
-    /// Resolved MySQL type declaration, including any width / precision
-    /// arguments (for example `VARCHAR(255)` or `DECIMAL(12, 2)`). `ENUM`
-    /// and `SET` values are retained separately below because they are
-    /// structured parts of the declaration.
-    pub mysql_type: Option<String>,
-    /// `#[column(ENUM)]`: values are resolved from the matching
-    /// `#[derive(MySQLEnum)]` declaration by the snapshot producer.
-    pub mysql_inline_enum: bool,
-    /// `#[column(SET("a", "b"))]` values in declaration order.
-    pub mysql_set_values: Option<Vec<String>>,
-    /// The Rust type was unknown to the macro type tables; the macros defer
-    /// the SQL type to a trait const the parser cannot evaluate.
-    pub is_custom_type: bool,
+    /// The `key = value` pairs as they are written.
+    pub(crate) named_values: Vec<(String, String)>,
 }
 
-/// Composite `FOREIGN_KEY(...)` table attribute.
+/// A foreign key of a field or a table.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CompositeFkSpec {
-    /// Source field idents.
-    pub source_columns: Vec<String>,
-    /// Target table struct ident.
-    pub target_table: String,
-    /// Target field idents.
-    pub target_columns: Vec<String>,
-    /// Raw ON DELETE string (table-level FK actions are free-form strings in
-    /// the macros; no normalization is applied there).
-    pub on_delete: Option<String>,
-    /// Raw ON UPDATE string.
-    pub on_update: Option<String>,
-    /// DEFERRABLE (`PostgreSQL` only).
-    pub deferrable: bool,
-    /// INITIALLY DEFERRED (`PostgreSQL` only).
-    pub initially_deferred: bool,
-    /// Explicit constraint name (`PostgreSQL` and `MySQL`).
-    pub name: Option<String>,
-}
-
-/// Table-level `UNIQUE(...)` attribute.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TableUniqueSpec {
-    /// Field idents.
+pub struct ForeignKeySpec {
+    /// Fields of the declaring table.
     pub columns: Vec<String>,
-    /// Explicit constraint name.
+    /// The [path](field@ParsedTable::path) of the referenced table.
+    pub target: String,
+    /// Fields of the referenced table.
+    pub target_columns: Vec<String>,
+    /// The explicit constraint name.
     pub name: Option<String>,
-    /// NULLS NOT DISTINCT (`PostgreSQL` only).
-    pub nulls_not_distinct: bool,
-    /// DEFERRABLE (`PostgreSQL` only).
+    /// The `ON DELETE` action in its SQL spelling (`"SET NULL"`).
+    pub on_delete: Option<&'static str>,
+    /// The `ON UPDATE` action in its SQL spelling.
+    pub on_update: Option<&'static str>,
     pub deferrable: bool,
-    /// INITIALLY DEFERRED (`PostgreSQL` only).
     pub initially_deferred: bool,
 }
 
-/// Table-level `CHECK(...)` attribute.
+/// A table's `unique(...)`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TableCheckSpec {
-    /// Explicit constraint name.
+pub struct UniqueSpec {
+    /// Fields of the table.
+    pub columns: Vec<String>,
+    /// The explicit constraint name.
     pub name: Option<String>,
-    /// Check expression.
+    pub nulls_not_distinct: bool,
+    pub deferrable: bool,
+    pub initially_deferred: bool,
+}
+
+/// A table's `check(...)`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CheckSpec {
+    /// The explicit constraint name.
+    pub name: Option<String>,
     pub expr: String,
 }
 
-/// Structured, macro-equivalent interpretation of the table attribute.
+/// What a table attribute says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TableSpec {
-    /// Explicit table name from `name = "..."`.
-    pub explicit_name: Option<String>,
-    /// `schema = "..."` (`PostgreSQL` only).
+    /// The table's name: the `name` key, or the struct's in snake case.
+    pub name: String,
+    /// The schema (PostgreSQL).
     pub schema: Option<String>,
-    /// `database = "..."` / `schema = "..."` (`MySQL` only). MySQL calls
-    /// this a database while PostgreSQL calls its equivalent a schema, so the
-    /// fields intentionally remain distinct.
+    /// The database (MySQL).
     pub database: Option<String>,
-    /// `strict` (`SQLite` only).
+    /// `STRICT` (SQLite).
     pub strict: bool,
-    /// `without_rowid` (`SQLite` only).
+    /// `WITHOUT ROWID` (SQLite).
     pub without_rowid: bool,
-    /// `UNLOGGED` (`PostgreSQL` only).
+    /// `UNLOGGED` (PostgreSQL).
     pub unlogged: bool,
-    /// `TEMPORARY` (`PostgreSQL` only).
+    /// `TEMPORARY` (PostgreSQL, MySQL).
     pub temporary: bool,
-    /// `RLS` (`PostgreSQL` only).
+    /// Whether row-level security is on (PostgreSQL).
     pub rls: bool,
-    /// `INHERITS = "..."` (`PostgreSQL` only).
+    /// The parent table (PostgreSQL).
     pub inherits: Option<String>,
-    /// `TABLESPACE = "..."` (`PostgreSQL` only).
+    /// The tablespace (PostgreSQL).
     pub tablespace: Option<String>,
-    /// `ENGINE = "..."` (`MySQL` only).
+    /// The storage engine (MySQL).
     pub engine: Option<String>,
-    /// `CHARSET` / `DEFAULT_CHARSET` (`MySQL` only).
+    /// The default character set (MySQL).
     pub charset: Option<String>,
-    /// `COLLATE` (`MySQL` only).
+    /// The default collation (MySQL).
     pub collate: Option<String>,
-    /// Composite `FOREIGN_KEY(...)` attributes in declaration order.
-    pub composite_fks: Vec<CompositeFkSpec>,
-    /// Table-level `UNIQUE(...)` attributes in declaration order.
-    pub unique_constraints: Vec<TableUniqueSpec>,
-    /// Table-level `CHECK(...)` attributes in declaration order.
-    pub check_constraints: Vec<TableCheckSpec>,
-    /// `PRIMARY_KEY(name = "...")`: the primary key's name (`PostgreSQL`,
-    /// `SQLite`).
-    pub primary_key_name: Option<String>,
-    /// Doc comment (used as the table comment for `PostgreSQL`).
+    /// The table's comment: its doc comment or, on MySQL, the `comment` key.
     pub comment: Option<String>,
-    /// Raw `key = value` pairs for the textual `attr_value` compat accessor.
-    pub named_values: Vec<(String, String)>,
+    /// The explicit name of the primary key (SQLite, PostgreSQL).
+    pub primary_key_name: Option<String>,
+    /// The table's own `foreign_key(...)`s; see [`ParsedTable::foreign_keys`].
+    pub foreign_keys: Vec<ForeignKeySpec>,
+    pub uniques: Vec<UniqueSpec>,
+    pub checks: Vec<CheckSpec>,
+    /// The `key = value` pairs as they are written.
+    pub(crate) named_values: Vec<(String, String)>,
 }
 
-/// Structured index attribute data.
+/// What an index says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IndexSpec {
-    /// `unique` marker.
+    /// The index's name: the `name` key, or one made from the struct's.
+    pub name: String,
+    /// The [path](field@ParsedTable::path) of the indexed table.
+    pub table: String,
+    pub columns: Vec<IndexColumnSpec>,
     pub unique: bool,
-    /// `concurrent` marker (`PostgreSQL` only).
-    pub concurrent: bool,
-    /// Explicit `method = "..."` (`PostgreSQL` only). `None` when unwritten —
-    /// PostgreSQL's implicit btree default is never materialized (the macro
-    /// and the renderer both treat absence as btree).
-    pub method: Option<String>,
-    /// Explicit `using = "..."` (`MySQL` only): `btree` or `hash`.
-    pub mysql_using: Option<String>,
-    /// Explicit online-DDL `algorithm = "..."` (`MySQL` only).
-    pub mysql_algorithm: Option<String>,
-    /// Explicit metadata `lock = "..."` policy (`MySQL` only).
-    pub mysql_lock: Option<String>,
-    /// `where = "..."` partial-index predicate.
+    /// The predicate of a partial index (SQLite, PostgreSQL).
     pub where_clause: Option<String>,
-    /// `tablespace = "..."` (`PostgreSQL` only).
-    pub tablespace: Option<String>,
-    /// `name = "..."` — parser extension: the index macros derive the name
-    /// from the struct ident and accept no `name` attribute, but the parser
-    /// honors one when present so hand-annotated schema files keep working.
-    pub explicit_name: Option<String>,
-    /// `(table struct ident, field ident)` pairs in declaration order.
-    pub column_refs: Vec<(String, String)>,
-    /// MySQL key-part metadata in declaration order.
-    pub mysql_key_parts: Vec<MySQLIndexKeyPartSpec>,
+    /// Whether the index is created without blocking writes (PostgreSQL).
+    pub concurrent: bool,
+    /// The access method, if one is written (PostgreSQL).
+    pub method: Option<String>,
+    /// The access method, if one is written (MySQL).
+    pub mysql_using: Option<IndexMethod>,
+    pub mysql_algorithm: Option<IndexAlgorithm>,
+    pub mysql_lock: Option<IndexLock>,
 }
 
-/// One parsed MySQL index key part.
+/// A column of an index.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MySQLIndexKeyPartSpec {
-    /// Table witness from the tuple field path.
-    pub table: String,
-    /// Column witness from the tuple field path.
+pub struct IndexColumnSpec {
+    /// The field of the table.
     pub column: String,
-    /// Trusted functional-index SQL from `expr = "..."`.
-    pub expression: Option<String>,
-    /// Prefix length from `prefix = N`.
-    pub prefix: Option<u32>,
-    /// Explicit direction: `Some(true)` for ascending, `Some(false)` for descending.
-    pub ascending: Option<bool>,
+    /// `#[index(...)]` on the column of a MySQL index.
+    pub mysql: IndexColumnAttributes,
 }
 
 // =============================================================================
@@ -330,6 +190,9 @@ pub struct MySQLIndexKeyPartSpec {
 pub struct ParsedTable {
     /// Struct name (`PascalCase`)
     pub name: String,
+    /// The struct's path in the parsed files, such as `auth::Users`: its
+    /// modules, those of its file included, and its name.
+    pub path: String,
     /// Full table attribute source text (e.g. `#[SQLiteTable(strict)]`)
     pub attr: String,
     /// Parsed fields
@@ -348,6 +211,8 @@ pub struct ParsedTable {
 pub struct ParsedIndex {
     /// Struct name (`PascalCase`)
     pub name: String,
+    /// The struct's path in the parsed files, see [`ParsedTable::path`](field@ParsedTable::path).
+    pub path: String,
     /// Full index attribute source text (e.g. `#[SQLiteIndex(unique)]`)
     pub attr: String,
     /// Column references (e.g. `["Users::id", "Users::name"]`)
@@ -363,13 +228,15 @@ pub struct ParsedIndex {
 /// Parsed schema struct from schema code
 #[derive(Debug, Clone, Default)]
 pub struct ParsedSchema {
+    /// The struct's path in the parsed files, see [`ParsedTable::path`](field@ParsedTable::path).
+    pub path: String,
     /// Struct name (e.g., "`AppSchema`")
     pub name: String,
     /// Schema members (`field_name` -> `type_name` source text)
     pub members: HashMap<String, String>,
     /// Detected dialect
     pub dialect: Dialect,
-    /// Member type names reduced to their last path segment, in field order.
+    /// The paths of the member types, in field order.
     pub(crate) member_types: Vec<String>,
 }
 
@@ -423,7 +290,9 @@ pub struct ParsedEnum {
     /// type name — the derive emits `CREATE TYPE <ident> AS ENUM (...)`
     /// verbatim.
     pub name: String,
-    /// Variant idents in declaration order.
+    /// The enum's path in the parsed files, see [`ParsedTable::path`](field@ParsedTable::path).
+    pub path: String,
+    /// The labels: the names of the variants in declaration order.
     pub variants: Vec<String>,
     /// Detected dialect
     pub dialect: Dialect,
@@ -437,17 +306,31 @@ pub struct ParsedEnum {
     pub(crate) order: usize,
 }
 
+impl ParsedEnum {
+    /// Which variant `default` is: its label or, if it is stored, its number.
+    pub(crate) fn index_of(&self, default: &str) -> Option<usize> {
+        let is_integer = matches!(self.storage, PgEnumStorage::Integer(_));
+        let mut numbers = self.discriminants.iter().filter(|_| is_integer);
+        let mut labels = self.variants.iter();
+        labels
+            .position(|label| label == default)
+            .or_else(|| numbers.position(|number| number.to_string() == default))
+    }
+}
+
 /// Parsed `#[SQLiteView]`, `#[PostgresView]`, or `#[MySQLView]` struct.
 #[derive(Debug, Clone, Default)]
 pub struct ParsedView {
     /// Struct name (`PascalCase`)
     pub name: String,
+    /// The struct's path in the parsed files, see [`ParsedTable::path`](field@ParsedTable::path).
+    pub path: String,
     /// Full view attribute source text
     pub attr: String,
     /// Detected dialect
     pub dialect: Dialect,
-    /// Explicit `name = "..."`.
-    pub explicit_name: Option<String>,
+    /// The view's name: the `name` key, or the struct's in snake case.
+    pub sql_name: String,
     /// `schema = "..."` (`PostgreSQL` only).
     pub schema: Option<String>,
     /// `DATABASE = "..."` / `SCHEMA = "..."` (`MySQL` only).
@@ -470,12 +353,12 @@ pub struct ParsedView {
     /// `TABLESPACE = "..."` (`PostgreSQL` only).
     pub tablespace: Option<String>,
     /// `ALGORITHM = "..."` (`MySQL` only).
-    pub mysql_algorithm: Option<String>,
+    pub mysql_algorithm: Option<ViewAlgorithm>,
     /// `SQL_SECURITY = "..."` (`MySQL` only).
-    pub mysql_sql_security: Option<String>,
+    pub mysql_sql_security: Option<ViewSqlSecurity>,
     /// `CHECK_OPTION`, `CHECK_OPTION = "..."`, or `WITH_CHECK_OPTION = "..."`
     /// (`MySQL` only).
-    pub mysql_check_option: Option<String>,
+    pub mysql_check_option: Option<ViewCheckOption>,
     /// Source position, see [`ParsedTable::order`].
     pub(crate) order: usize,
 }
@@ -485,18 +368,20 @@ pub struct ParsedView {
 pub struct ParsedPolicy {
     /// Struct name (`PascalCase`)
     pub name: String,
+    /// The struct's path in the parsed files, see [`ParsedTable::path`](field@ParsedTable::path).
+    pub path: String,
     /// Full policy attribute source text
     pub attr: String,
     /// Detected dialect
     pub dialect: Dialect,
-    /// Target table struct ident (the single tuple field).
+    /// The [path](field@ParsedTable::path) of the policy's table.
     pub table: String,
-    /// Explicit `NAME = "..."`.
-    pub explicit_name: Option<String>,
+    /// The policy's name: the `name` key, or the struct's in snake case.
+    pub sql_name: String,
     /// Normalized `AS` clause (`PERMISSIVE` / `RESTRICTIVE`).
-    pub as_clause: Option<String>,
+    pub as_clause: Option<&'static str>,
     /// Normalized `FOR` clause (`ALL` / `SELECT` / ...).
-    pub for_clause: Option<String>,
+    pub for_clause: Option<&'static str>,
     /// `TO(...)` roles in declaration order.
     pub to: Vec<String>,
     /// `USING = "..."` expression.
@@ -510,9 +395,9 @@ pub struct ParsedPolicy {
 /// Result of parsing schema code
 #[derive(Debug, Clone, Default)]
 pub struct ParseResult {
-    /// Parsed table structs, keyed `"<dialect>:<StructName>"`
+    /// Parsed table structs, keyed `"<dialect>:<path>"`
     pub tables: HashMap<String, ParsedTable>,
-    /// Parsed index structs, keyed `"<dialect>:<StructName>"`
+    /// Parsed index structs, keyed `"<dialect>:<path>"`
     pub indexes: HashMap<String, ParsedIndex>,
     /// Parsed schema struct (if present): the first one in source order.
     pub schema: Option<ParsedSchema>,
@@ -523,11 +408,11 @@ pub struct ParseResult {
     /// non-SQLite table's, else SQLite. Snapshot building takes the dialect
     /// from config instead.
     pub dialect: Dialect,
-    /// Parsed enums, keyed `"<dialect>:<EnumName>"`
+    /// Parsed enums, keyed `"<dialect>:<path>"`
     pub enums: HashMap<String, ParsedEnum>,
-    /// Parsed views, keyed `"<dialect>:<StructName>"`
+    /// Parsed views, keyed `"<dialect>:<path>"`
     pub views: HashMap<String, ParsedView>,
-    /// Parsed policies, keyed `"<dialect>:<StructName>"`
+    /// Parsed policies, keyed `"<dialect>:<path>"`
     pub policies: HashMap<String, ParsedPolicy>,
     /// Non-fatal notes: constructs the parser recognized but cannot fully
     /// represent (opaque view definitions, cfg-divergent duplicates,
@@ -544,6 +429,29 @@ pub struct ParseResult {
 // =============================================================================
 
 impl ParsedTable {
+    /// The foreign keys of the fields, then of the table.
+    pub fn foreign_keys(&self) -> impl Iterator<Item = &ForeignKeySpec> + Clone {
+        let on_fields = self.fields.iter();
+        on_fields
+            .filter_map(|field| field.spec.references.as_ref())
+            .chain(&self.spec.foreign_keys)
+    }
+
+    pub(crate) fn foreign_keys_mut(&mut self) -> impl Iterator<Item = &mut ForeignKeySpec> {
+        let on_fields = self.fields.iter_mut();
+        on_fields
+            .filter_map(|field| field.spec.references.as_mut())
+            .chain(&mut self.spec.foreign_keys)
+    }
+
+    /// The columns with a unique constraint of their own. The only column of a
+    /// primary key needs none.
+    pub(crate) fn unique_columns(&self) -> impl Iterator<Item = &ColumnSpec> {
+        let columns = self.fields.iter().map(|field| &field.spec);
+        let key_columns = columns.clone().filter(|column| column.primary).count();
+        columns.filter(move |column| column.unique && !(column.primary && key_columns == 1))
+    }
+
     /// Get a field by name
     #[must_use]
     pub fn field(&self, name: &str) -> Option<&ParsedField> {
@@ -614,41 +522,29 @@ impl ParsedIndex {
         self.spec.method.clone()
     }
 
-    /// Get the explicit MySQL index access method.
-    #[must_use]
-    pub fn mysql_using(&self) -> Option<String> {
-        self.spec.mysql_using.clone()
-    }
-
-    /// Get the explicit MySQL online-DDL algorithm.
-    #[must_use]
-    pub fn mysql_algorithm(&self) -> Option<String> {
-        self.spec.mysql_algorithm.clone()
-    }
-
-    /// Get the explicit MySQL metadata-lock policy.
-    #[must_use]
-    pub fn mysql_lock(&self) -> Option<String> {
-        self.spec.mysql_lock.clone()
-    }
-
     /// Get the partial-index `WHERE` clause if explicitly set.
     #[must_use]
     pub fn where_clause(&self) -> Option<String> {
         self.spec.where_clause.clone()
     }
 
-    /// Get the table name from the first column reference
+    /// The struct of the indexed table, if the index names one.
     #[must_use]
     pub fn table_name(&self) -> Option<&str> {
-        self.spec
-            .column_refs
-            .first()
-            .map(|(table, _)| table.as_str())
+        Some(self.spec.table.as_str()).filter(|table| !table.is_empty())
     }
 }
 
 impl ParsedField {
+    /// The path of the type, or of what is in its `Option`.
+    pub(crate) fn type_path(&self) -> Option<String> {
+        let ty = syn::parse_str::<syn::Type>(&self.ty).ok()?;
+        let syn::Type::Path(path) = option_inner(&ty).unwrap_or(&ty) else {
+            return None;
+        };
+        Some(path_text(&path.path))
+    }
+
     /// Textual check whether any attribute source contains `attr`.
     ///
     /// Loose substring check kept for compatibility (round-trip tests match
@@ -705,93 +601,139 @@ impl ParsedField {
         self.spec.unique
     }
 
-    /// Get the default value if present, as the raw source text of the
-    /// literal (string defaults keep their Rust quotes here; SQL quoting
-    /// happens in the snapshot builder).
+    /// The value of `default` as it is written; `spec.default` has the SQL.
     #[must_use]
     pub fn default_value(&self) -> Option<String> {
         self.attr_value("default")
-            .or_else(|| match self.spec.default.as_ref()? {
-                ParsedDefault::Int(s) | ParsedDefault::Float(s) => Some(s.clone()),
-                ParsedDefault::Bool(b) => Some(b.to_string()),
-                ParsedDefault::Str(s) => Some(format!("{s:?}")),
-                ParsedDefault::Sql(sql) => Some(sql.clone()),
-            })
     }
 
-    /// Get the references target if present (e.g., "`Users::id`")
+    /// The column the field references, such as `Users::id`.
     #[must_use]
     pub fn references(&self) -> Option<String> {
-        self.spec
-            .references
-            .as_ref()
-            .map(|r| format!("{}::{}", r.table, r.column))
+        self.attr_value("references")
     }
 
-    /// Get the `on_delete` action exactly as written (e.g. `cascade`).
-    ///
-    /// The normalized SQL action (`CASCADE`, `SET NULL`, ...) lives in
-    /// `spec.on_delete`.
+    /// The `on_delete` action as it is written; `spec.references` has the SQL.
     #[must_use]
     pub fn on_delete(&self) -> Option<String> {
-        self.spec.on_delete_raw.clone()
+        self.attr_value("on_delete")
     }
 
-    /// Get the `on_update` action exactly as written.
+    /// The `on_update` action as it is written; `spec.references` has the SQL.
     #[must_use]
     pub fn on_update(&self) -> Option<String> {
-        self.spec.on_update_raw.clone()
+        self.attr_value("on_update")
     }
 }
 
 impl ParseResult {
-    /// Get a table by name and dialect
+    /// Get a table by path, or by name, and dialect. Of several with the name,
+    /// the first in the source.
     #[must_use]
     pub fn table(&self, name: &str, dialect: Dialect) -> Option<&ParsedTable> {
-        self.tables.get(&entity_key(dialect, name))
+        find(&self.tables, dialect, name)
     }
 
-    /// Get an index by name and dialect
+    /// Get an index by path, or by name, and dialect. Of several with the name,
+    /// the first in the source.
     #[must_use]
     pub fn index(&self, name: &str, dialect: Dialect) -> Option<&ParsedIndex> {
-        self.indexes.get(&entity_key(dialect, name))
+        find(&self.indexes, dialect, name)
     }
 
-    /// Get an enum by name and dialect
+    /// Get an enum by path, or by name, and dialect. Of several with the name,
+    /// the first in the source.
     #[must_use]
     pub fn parsed_enum(&self, name: &str, dialect: Dialect) -> Option<&ParsedEnum> {
-        self.enums.get(&entity_key(dialect, name))
+        find(&self.enums, dialect, name)
     }
 
-    /// Get a view by name and dialect
+    /// Get a view by path, or by name, and dialect. Of several with the name,
+    /// the first in the source.
     #[must_use]
     pub fn view(&self, name: &str, dialect: Dialect) -> Option<&ParsedView> {
-        self.views.get(&entity_key(dialect, name))
+        find(&self.views, dialect, name)
     }
 
-    /// Get a policy by name and dialect
+    /// Get a policy by path, or by name, and dialect. Of several with the name,
+    /// the first in the source.
     #[must_use]
     pub fn policy(&self, name: &str, dialect: Dialect) -> Option<&ParsedPolicy> {
-        self.policies.get(&entity_key(dialect, name))
+        find(&self.policies, dialect, name)
     }
 
-    /// Get all table names (without dialect prefix)
+    /// The names of the table structs.
     #[must_use]
     pub fn table_names(&self) -> Vec<&str> {
         self.tables
-            .keys()
-            .filter_map(|s| s.split(':').nth(1))
+            .values()
+            .map(|table| table.name.as_str())
             .collect()
     }
 
-    /// Get all index names (without dialect prefix)
+    /// The names of the index structs.
     #[must_use]
     pub fn index_names(&self) -> Vec<&str> {
         self.indexes
-            .keys()
-            .filter_map(|s| s.split(':').nth(1))
+            .values()
+            .map(|index| index.name.as_str())
             .collect()
     }
+}
+
+/// An item of the schema.
+pub(crate) trait Item: std::fmt::Debug + Clone {
+    /// The items of the kind in `result`.
+    fn all(result: &mut ParseResult) -> &mut HashMap<String, Self>;
+    fn dialect(&self) -> Dialect;
+    fn path(&self) -> &str;
+    /// The item's position in the source.
+    fn order(&self) -> usize;
+    /// The item at another position.
+    fn with_order(self, order: usize) -> Self;
+}
+
+macro_rules! items {
+    ($($item:ident in $all:ident),*) => {$(
+        impl Item for $item {
+            fn all(result: &mut ParseResult) -> &mut HashMap<String, Self> {
+                &mut result.$all
+            }
+
+            fn dialect(&self) -> Dialect {
+                self.dialect
+            }
+
+            fn path(&self) -> &str {
+                &self.path
+            }
+
+            fn order(&self) -> usize {
+                self.order
+            }
+
+            fn with_order(self, order: usize) -> Self {
+                Self { order, ..self }
+            }
+        }
+    )*};
+}
+
+items!(
+    ParsedTable in tables,
+    ParsedIndex in indexes,
+    ParsedEnum in enums,
+    ParsedView in views,
+    ParsedPolicy in policies
+);
+
+fn find<'a, T: Item>(items: &'a HashMap<String, T>, dialect: Dialect, path: &str) -> Option<&'a T> {
+    items.get(&entity_key(dialect, path)).or_else(|| {
+        items
+            .values()
+            .filter(|item| item.dialect() == dialect && split(item.path()).1 == path)
+            .min_by_key(|item| item.order())
+    })
 }
 
 /// Get the key prefix for a dialect
@@ -803,7 +745,7 @@ pub(crate) const fn dialect_key(dialect: Dialect) -> &'static str {
     }
 }
 
-/// Build a `"<dialect>:<name>"` map key.
+/// Build a `"<dialect>:<path>"` map key.
 pub(crate) fn entity_key(dialect: Dialect, name: &str) -> String {
     format!("{}:{}", dialect_key(dialect), name)
 }

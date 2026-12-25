@@ -17,12 +17,12 @@ error[E0277]: SQL type `drizzle::mysql::types::Text` is not assignable from `dri
              Assignable<drizzle::mysql::types::TinyText>
              Assignable<drizzle::mysql::types::Varchar>
              Assignable
-   = note: required for `Cons<Name, Nil>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, drizzle::mysql::MySQLValue<'_>, Cons<Id, Nil>>`
+   = note: required for `Cons<Name, Nil>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, MySQLValue<'_>, Cons<Id, Nil>>`
    = note: 1 redundant requirement hidden
-   = note: required for `Cons<Id, Cons<Name, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, drizzle::mysql::MySQLValue<'_>, Cons<Id, Cons<Id, Nil>>>`
-   = note: required for `SelectCols<(Id, Id)>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, drizzle::mysql::MySQLValue<'_>, Users, (u64, u64)>`
+   = note: required for `Cons<Id, Cons<Name, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, MySQLValue<'_>, Cons<Id, Cons<Id, Nil>>>`
+   = note: required for `SelectCols<(Id, Id)>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, MySQLValue<'_>, Users, (u64, u64)>`
    = note: 1 redundant requirement hidden
-   = note: required for `Scoped<SelectCols<(Id, Id)>, Cons<Users, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, drizzle::mysql::MySQLValue<'_>, Users, (u64, u64)>`
+   = note: required for `Scoped<SelectCols<(Id, Id)>, Cons<Users, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, MySQLValue<'_>, Users, (u64, u64)>`
 note: required by a bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
   --> core/src/builder/change.rs
    |

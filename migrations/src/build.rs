@@ -763,16 +763,16 @@ pub fn run(config: &Config) -> Result<Output, BuildError> {
 }
 
 fn parse_files(files: &[PathBuf]) -> Result<crate::parser::ParseResult, BuildError> {
-    let mut combined = String::new();
-    for path in files {
-        let code = std::fs::read_to_string(path).map_err(|source| BuildError::ReadSchema {
+    let sources = files.iter().map(|path| {
+        let source = std::fs::read_to_string(path).map_err(|source| BuildError::ReadSchema {
             path: path.clone(),
             source,
         })?;
-        combined.push_str(&code);
-        combined.push('\n');
-    }
-    Ok(SchemaParser::parse(&combined))
+        Ok((path, source))
+    });
+    Ok(SchemaParser::parse_files(
+        sources.collect::<Result<Vec<_>, BuildError>>()?,
+    ))
 }
 
 fn next_migration_index(out_dir: &Path) -> Result<u32, BuildError> {

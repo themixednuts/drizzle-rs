@@ -144,7 +144,7 @@ fn custom_mysql_column_owns_encoding_and_metadata() {
         "BINARY(4)"
     );
     assert!(CustomU32BeTest::ddl_sql().contains("`signed` BIGINT NOT NULL"));
-    assert!(CustomU32BePayloadIdx::DDL_SQL.contains("(`payload`)"));
+    assert!(CustomU32BePayloadIdx::ddl_sql().contains("(`payload`)"));
 }
 
 #[cfg(feature = "query")]

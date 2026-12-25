@@ -123,7 +123,6 @@ fn imported_sqlite_schemas_match_drizzle_kit() {
 ))]
 #[test]
 fn imported_postgres_schemas_match_drizzle_kit() {
-    use drizzle::core::SQLSchemaImpl;
     use drizzle::migrations::schema::Schema as _;
     support::assert_matches_kit(
         "stable/postgres",
@@ -134,8 +133,7 @@ fn imported_postgres_schemas_match_drizzle_kit() {
     // The macros emit the kept constraint names in their own DDL too.
     let statements: Vec<String> = stable_postgres::Schema::new()
         .create_statements()
-        .expect("create statements")
-        .collect();
+        .expect("create statements");
     let ddl = statements.join("\n");
     for expected in [
         "CONSTRAINT \"post_tags_post_id_tag_id_pk\" PRIMARY KEY(\"post_id\", \"tag_id\")",

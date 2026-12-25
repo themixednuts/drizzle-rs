@@ -14,6 +14,7 @@
 
 use super::MySQLTypeCategory;
 use crate::alloc_prelude::{String, ToString, format};
+use crate::{Dialect, parens::strip_parentheses};
 
 /// Whether `MySQL` only accepts an expression `DEFAULT ( ... )` for a column
 /// of `sql_type`. A literal default on such a column fails with error 1101.
@@ -60,6 +61,13 @@ fn is_spatial_type(sql_type: &str) -> bool {
 /// seconds precision.
 #[must_use]
 pub fn is_current_timestamp(value: &str) -> bool {
+    current_timestamp_precision(value).is_some()
+}
+
+/// The fractional seconds precision of a value that
+/// [`is_current_timestamp`]: 3 in `NOW(3)`, 0 when it says none.
+#[must_use]
+pub fn current_timestamp_precision(value: &str) -> Option<u16> {
     let value = value.trim();
     let name_end = value
         .find(|ch: char| !ch.is_ascii_alphabetic() && ch != '_')
@@ -69,15 +77,16 @@ pub fn is_current_timestamp(value: &str) -> bool {
         .iter()
         .any(|keyword| name.eq_ignore_ascii_case(keyword));
     if !known {
-        return false;
+        return None;
     }
     let rest = rest.trim();
     if rest.is_empty() {
-        return !name.eq_ignore_ascii_case("now");
+        return (!name.eq_ignore_ascii_case("now")).then_some(0);
     }
-    rest.strip_prefix('(')
-        .and_then(|inner| inner.strip_suffix(')'))
-        .is_some_and(|precision| precision.trim().bytes().all(|byte| byte.is_ascii_digit()))
+    match rest.strip_prefix('(')?.strip_suffix(')')?.trim() {
+        "" => Some(0),
+        precision => precision.parse().ok(),
+    }
 }
 
 /// Whether `value` is a single SQL literal: a quoted string, a (signed)
@@ -158,56 +167,11 @@ fn quoted_string_end(value: &str) -> Option<usize> {
     None
 }
 
-/// Whether the whole of `value` is enclosed by one matching pair of
-/// parentheses, ignoring parentheses inside string literals and quoted
-/// identifiers.
-#[must_use]
-pub fn is_parenthesized(value: &str) -> bool {
-    let value = value.trim();
-    if !value.starts_with('(') || !value.ends_with(')') {
-        return false;
-    }
-    let bytes = value.as_bytes();
-    let mut depth = 0usize;
-    let mut index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            quote @ (b'\'' | b'"' | b'`') => {
-                index += 1;
-                while index < bytes.len() {
-                    if bytes[index] == b'\\' && quote != b'`' {
-                        index += 2;
-                        continue;
-                    }
-                    if bytes[index] == quote {
-                        if bytes.get(index + 1) == Some(&quote) {
-                            index += 2;
-                            continue;
-                        }
-                        break;
-                    }
-                    index += 1;
-                }
-            }
-            b'(' => depth += 1,
-            b')' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 && index + 1 < bytes.len() {
-                    return false;
-                }
-            }
-            _ => {}
-        }
-        index += 1;
-    }
-    depth == 0
-}
-
 /// Returns the canonical `DEFAULT` text for a column of `sql_type`.
 ///
 /// Literals stay bare unless the column type requires an expression
 /// default; the `CURRENT_TIMESTAMP` family stays bare on `DATETIME` and
-/// `TIMESTAMP` columns; everything else is wrapped in one pair of
+/// `TIMESTAMP` columns of the same precision; everything else is wrapped in one pair of
 /// parentheses (an already parenthesized expression is kept as is).
 ///
 /// # Examples
@@ -231,18 +195,22 @@ pub fn canonical_default(sql_type: &str, value: &str) -> String {
         MySQLTypeCategory::classify(sql_type),
         MySQLTypeCategory::DateTime | MySQLTypeCategory::Timestamp
     );
-    if is_parenthesized(value) {
+    let precision = sql_type
+        .split_once('(')
+        .and_then(|(_, rest)| rest.split_once(')')?.0.trim().parse().ok())
+        .unwrap_or(0);
+    let is_now = |value| temporal && current_timestamp_precision(value) == Some(precision);
+    if let Some(inner) = strip_parentheses(Dialect::MySQL, value) {
         // drizzle-kit 1.0 wraps every default (`(now())`, `(0.00)`); one that
         // may stand bare is the same default as its bare form.
-        let inner = value[1..value.len() - 1].trim();
-        let bare = (temporal && is_current_timestamp(inner))
-            || (is_literal_default(inner) && !requires_expression_default(sql_type));
+        let bare =
+            is_now(inner) || (is_literal_default(inner) && !requires_expression_default(sql_type));
         return if bare { inner } else { value }.to_string();
     }
     if value.eq_ignore_ascii_case("null") {
         return value.to_string();
     }
-    if temporal && is_current_timestamp(value) {
+    if is_now(value) {
         return value.to_string();
     }
     if is_literal_default(value) && !requires_expression_default(sql_type) {
@@ -277,6 +245,8 @@ mod tests {
             "CURRENT_TIMESTAMP(3)"
         );
         assert_eq!(canonical_default("timestamp", "now()"), "now()");
+        assert_eq!(canonical_default("datetime(3)", "(now())"), "(now())");
+        assert_eq!(canonical_default("datetime(3)", "(now(3))"), "now(3)");
         assert_eq!(canonical_default("date", "CURRENT_DATE"), "(CURRENT_DATE)");
         assert_eq!(
             canonical_default("varchar(30)", "CURRENT_TIMESTAMP"),
@@ -293,7 +263,5 @@ mod tests {
         }
         assert!(!is_literal_default("'a' 'b'"));
         assert!(!is_literal_default("concat('a', 'b')"));
-        assert!(!is_parenthesized("(a) + (b)"));
-        assert!(is_parenthesized("(')(')"));
     }
 }

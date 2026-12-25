@@ -318,7 +318,7 @@ impl<Schema> Drizzle<Schema> {
 
 impl<Schema> Drizzle<Schema>
 where
-    Schema: drizzle_core::traits::SQLSchemaImpl + Default,
+    Schema: drizzle_migrations::Schema,
 {
     /// Creates every table, index, and view in the schema.
     ///
@@ -329,8 +329,7 @@ where
     /// Returns an error when one of the statements fails; earlier statements
     /// stay applied.
     pub async fn create(&self) -> drizzle_core::error::Result<()> {
-        let schema = Schema::default();
-        let statements = schema.create_statements()?;
+        let statements = crate::builder::create_statements::<Schema>()?;
         for statement in statements {
             self.run_statement(&statement, Vec::new(), None::<&str>)
                 .await?;

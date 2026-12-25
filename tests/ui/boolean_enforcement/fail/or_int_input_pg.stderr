@@ -53,7 +53,7 @@ help: the following other types implement trait `OrderTerm`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Ordered<'_, V, S>`
    |
    | impl<V: SQLParam> OrderTerm for SQL<'_, V> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle::core::SQL<'_, V>`
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SQL<'_, V>`
    = note: required for `[Age; 1]` to implement `ExprSources`
    = note: this error originates in the attribute macro `PostgresTable` (in Nightly builds, run with -Z macro-backtrace for more info)
 

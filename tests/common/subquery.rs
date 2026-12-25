@@ -45,9 +45,9 @@ macro_rules! shared_subquery_suite {
             type RowSeed = InsertSharedSubqueryRow<
                 'static,
                 (
-                    shared_subquery_row::IdSet,
-                    shared_subquery_row::NameSet,
-                    shared_subquery_row::ScoreSet,
+                    drizzle::core::ColumnSet<shared_subquery_row::Id>,
+                    drizzle::core::ColumnSet<shared_subquery_row::Name>,
+                    drizzle::core::ColumnSet<shared_subquery_row::Score>,
                 ),
             >;
 

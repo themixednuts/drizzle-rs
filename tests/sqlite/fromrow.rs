@@ -372,3 +372,23 @@ fn test_fromrow_raw_identifier_field_reads_unprefixed_column(db: &mut TestDb<Fro
     let row: RawTypeName = query.get().expect("a row");
     assert_eq!(row.r#type, "kind");
 }
+
+/// A `macro_rules!` fragment is a column too.
+macro_rules! row_of {
+    ($row:ident, $column:expr) => {
+        #[derive(SQLiteFromRow, Debug, PartialEq)]
+        struct $row {
+            #[column($column)]
+            kind: String,
+        }
+    };
+}
+row_of!(FragmentRow, FromRowRaw::r#type);
+
+#[test]
+fn a_fragment_names_a_column() {
+    use drizzle::core::ToSQL;
+
+    let sql = FragmentRow::Select.to_sql().sql();
+    assert!(sql.contains(r#""fromrow_raw"."type""#), "{sql}");
+}

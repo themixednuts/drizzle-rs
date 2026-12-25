@@ -97,16 +97,7 @@ extern crate proc_macro;
 mod common;
 mod drizzle_test;
 mod fromrow;
-mod generators;
-
 mod migrations;
-// One dialect uses its own share of the paths; the all-features build checks
-// that every path has a caller.
-#[cfg_attr(
-    not(all(feature = "sqlite", feature = "postgres", feature = "mysql")),
-    allow(dead_code)
-)]
-mod paths;
 mod sql;
 
 #[cfg(feature = "sqlite")]
@@ -539,12 +530,10 @@ pub fn SQLiteTable(attr: TokenStream, item: TokenStream) -> TokenStream {
     if crate::common::cfg_eval::has_field_cfg(&input) {
         return crate::common::cfg_eval::defer("SQLiteTable", args, &input).into();
     }
-    let attr_result = syn::parse_macro_input!(attr as crate::sqlite::table::TableAttributes);
-
-    match crate::sqlite::table::table_attr_macro(&input, &attr_result) {
-        Ok(tokens) => tokens.into(),
-        Err(err) => err.to_compile_error().into(),
-    }
+    let attrs = syn::parse_macro_input!(attr);
+    expanded(crate::common::table::expand::<crate::sqlite::SQLite>(
+        &input, attrs,
+    ))
 }
 
 /// Define a `SQLite` view from a struct.
@@ -580,7 +569,7 @@ pub fn SQLiteTable(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// Conditions use `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `like`, `not_like`,
 /// `is_null`, `is_not_null`, `between`, `not_between`,
 /// `in_array(Table::col, [a, b])`, `and`, `or` and `not`. Aggregates are
-/// `count`, `count_all()`, `count_distinct`, `sum`, `avg`, `min` and `max`.
+/// `count`, `count(())` for the number of rows, `count_distinct`, `sum`, `avg`, `min` and `max`.
 /// Columns are written `Table::column`, and their types are checked against
 /// the compared values. Literals are written into the SQL, not bound.
 ///
@@ -625,9 +614,9 @@ pub fn SQLiteTable(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// assert_eq!(
 ///     ActiveUsers::ddl_sql(),
-///     r#"CREATE VIEW "active_users" AS SELECT "users"."id" AS "id", "users"."email" AS "email" FROM "users" WHERE "users"."active" = 1"#
+///     r#"CREATE VIEW "active_users" AS SELECT "users"."id" AS "id", "users"."email" AS "email" FROM "users" WHERE "users"."active" = 1;"#
 /// );
-/// assert_eq!(UserIds::ddl_sql(), r#"CREATE VIEW "user_ids" AS SELECT id FROM users"#);
+/// assert_eq!(UserIds::ddl_sql(), r#"CREATE VIEW "user_ids" AS SELECT id FROM users;"#);
 /// # }
 /// # #[cfg(not(feature = "sqlite"))]
 /// # fn main() {}
@@ -641,12 +630,10 @@ pub fn SQLiteView(attr: TokenStream, item: TokenStream) -> TokenStream {
     if crate::common::cfg_eval::has_field_cfg(&input) {
         return crate::common::cfg_eval::defer("SQLiteView", args, &input).into();
     }
-    let attr_result = syn::parse_macro_input!(attr as crate::sqlite::view::ViewAttributes);
-
-    match crate::sqlite::view::view_attr_macro(&input, &attr_result) {
-        Ok(tokens) => tokens.into(),
-        Err(err) => err.to_compile_error().into(),
-    }
+    let attrs = syn::parse_macro_input!(attr);
+    expanded(crate::common::view::expand::<crate::sqlite::SQLite>(
+        &input, &attrs,
+    ))
 }
 
 /// Define a `SQLite` index on one or more columns of a table.
@@ -700,11 +687,11 @@ pub fn SQLiteView(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// assert_eq!(
 ///     PostsSlugIdx::ddl_sql(),
-///     r#"CREATE UNIQUE INDEX "posts_slug_idx" ON "posts" ("slug")"#
+///     r#"CREATE UNIQUE INDEX "posts_slug_idx" ON "posts" ("slug");"#
 /// );
 /// assert_eq!(
 ///     PostsAuthorIdx::ddl_sql(),
-///     r#"CREATE INDEX "posts_by_author" ON "posts" ("author_id", "title") WHERE title <> ''"#
+///     r#"CREATE INDEX "posts_by_author" ON "posts" ("author_id", "title") WHERE title <> '';"#
 /// );
 /// # }
 /// # #[cfg(not(feature = "sqlite"))]
@@ -715,12 +702,8 @@ pub fn SQLiteView(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn SQLiteIndex(attr: TokenStream, item: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(item as syn::DeriveInput);
-    let attr_input = syn::parse_macro_input!(attr as crate::sqlite::index::IndexAttributes);
-
-    match crate::sqlite::index::sqlite_index_attr_macro(attr_input, &input) {
-        Ok(tokens) => tokens.into(),
-        Err(err) => err.to_compile_error().into(),
-    }
+    let attrs = syn::parse_macro_input!(attr);
+    expanded(crate::sqlite::index::expand(attrs, &input))
 }
 
 /// Derive row decoding for a custom result struct on `SQLite` drivers.
@@ -869,12 +852,6 @@ pub fn sqlite_from_row_derive(input: TokenStream) -> TokenStream {
 /// `TryFrom<&Row>` always reads named fields by name. Tuple structs decode by
 /// position.
 ///
-/// # Panics
-///
-/// Most field types are read with the driver's `Row::get`, which panics
-/// instead of returning an error when the column is missing or has an
-/// incompatible type.
-///
 /// # Examples
 ///
 /// ```rust
@@ -941,19 +918,19 @@ pub fn postgres_from_row_derive(input: TokenStream) -> TokenStream {
 ///   the macro reports an error if they appear in a `#[derive]` on the struct.
 /// - `schema.items()`, a tuple of references to every field, and
 ///   `From<Schema>` for the tuple of fields.
-/// - `SQLSchemaImpl`, whose `create_statements()` returns the statements a
-///   migration from an empty database runs: each table followed by its
-///   indexes, then views. SQLite checks a foreign key when rows change, not
+/// - The migrations `Schema` trait, with which the CLI and `migrate()` compare
+///   the schema with the database. Its `create_statements()` returns the
+///   statements a migration from an empty database runs: each table followed
+///   by its indexes, then views. SQLite checks a foreign key when rows change, not
 ///   when a table is created, so tables that reference each other need no
 ///   particular order.
-/// - The migrations `Schema` trait, so the CLI and `migrate()` can snapshot it.
 ///
 /// # Examples
 ///
 /// ```rust
 /// # #[cfg(feature = "sqlite")]
-/// # fn main() -> drizzle::Result<()> {
-/// use drizzle::core::SQLSchemaImpl;
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// use drizzle::migrations::Schema as _;
 /// use drizzle::sqlite::prelude::*;
 ///
 /// #[SQLiteTable(name = "users")]
@@ -981,7 +958,7 @@ pub fn postgres_from_row_derive(input: TokenStream) -> TokenStream {
 ///     users_email_idx: UsersEmailIdx,
 /// }
 ///
-/// let statements: Vec<String> = Schema::new().create_statements()?.collect();
+/// let statements: Vec<String> = Schema::new().create_statements()?;
 /// let position = |prefix: &str| {
 ///     statements
 ///         .iter()
@@ -1036,11 +1013,9 @@ pub fn postgres_from_row_derive(input: TokenStream) -> TokenStream {
 #[proc_macro_derive(SQLiteSchema)]
 pub fn sqlite_schema_derive(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as syn::DeriveInput);
-
-    match crate::sqlite::schema::generate_sqlite_schema_derive_impl(&input) {
-        Ok(tokens) => tokens.into(),
-        Err(err) => err.to_compile_error().into(),
-    }
+    expanded(crate::common::schema::expand::<crate::sqlite::SQLite>(
+        &input,
+    ))
 }
 
 /// Derive a `PostgreSQL` schema: the set of database objects an application
@@ -1061,12 +1036,12 @@ pub fn sqlite_schema_derive(input: TokenStream) -> TokenStream {
 /// - `Clone`, `Copy` and `Debug`. Do not derive these (or `Default`) yourself:
 ///   the macro reports an error if they appear in a `#[derive]` on the struct.
 /// - `schema.items()` and `From<Schema>` for the tuple of fields.
-/// - `SQLSchemaImpl`, whose `create_statements()` returns the statements a
-///   migration from an empty database runs: schemas and enum types first,
+/// - The migrations `Schema` trait, with which the CLI and `migrate()` compare
+///   the schema with the database. Its `create_statements()` returns the
+///   statements a migration from an empty database runs: schemas and enum types first,
 ///   then tables (referenced tables first) with their comments, indexes,
 ///   row-level security and policies, then views. A foreign key that closes a
 ///   cycle is added once both of its tables exist.
-/// - The migrations `Schema` trait, so the CLI and `migrate()` can snapshot it.
 ///
 /// As with [`SQLiteSchema`], every table a foreign key points to must be in
 /// the schema, or the derive fails to compile.
@@ -1075,8 +1050,8 @@ pub fn sqlite_schema_derive(input: TokenStream) -> TokenStream {
 ///
 /// ```rust
 /// # #[cfg(feature = "postgres")]
-/// # fn main() -> drizzle::Result<()> {
-/// use drizzle::core::SQLSchemaImpl;
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// use drizzle::migrations::Schema as _;
 /// use drizzle::postgres::prelude::*;
 ///
 /// #[derive(PostgresEnum, Clone, Copy, Debug, Default, PartialEq)]
@@ -1100,7 +1075,7 @@ pub fn sqlite_schema_derive(input: TokenStream) -> TokenStream {
 ///     tickets: Tickets,
 /// }
 ///
-/// let statements: Vec<String> = Schema::new().create_statements()?.collect();
+/// let statements: Vec<String> = Schema::new().create_statements()?;
 /// assert_eq!(statements[0], r#"CREATE TYPE "Status" AS ENUM ('Open', 'Closed');"#);
 /// assert!(statements[1].starts_with(r#"CREATE TABLE "tickets""#));
 /// # Ok(())
@@ -1112,11 +1087,9 @@ pub fn sqlite_schema_derive(input: TokenStream) -> TokenStream {
 #[proc_macro_derive(PostgresSchema)]
 pub fn postgres_schema_derive(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as syn::DeriveInput);
-
-    match crate::postgres::generate_postgres_schema_derive_impl(&input) {
-        Ok(tokens) => tokens.into(),
-        Err(err) => err.to_compile_error().into(),
-    }
+    expanded(crate::common::schema::expand::<crate::postgres::Postgres>(
+        &input,
+    ))
 }
 
 /// Build a SQL fragment from a template with embedded expressions.
@@ -1257,8 +1230,8 @@ pub fn include_migrations(input: TokenStream) -> TokenStream {
 ///
 /// - The function must be synchronous, with no generics.
 /// - Its only parameter must be named `db`, typed `&mut TestDb<S>`,
-///   `&TestDb<S>`, or `TestDb<S>`. `S` must implement `SQLSchemaImpl`,
-///   `Default` and `Copy` (any schema derive does).
+///   `&TestDb<S>`, or `TestDb<S>`. `S` must implement the
+///   migrations `Schema` trait and `Copy` (any schema derive does).
 /// - The body gets a `schema: S` local, and helper macros: `result!(expr)`
 ///   returns the call's `Result` instead of panicking on `Err`, `catch!`
 ///   expects a panic, and `next_row!` / `collect_rows!` read row cursors.
@@ -1444,7 +1417,7 @@ pub fn postgres_enum_derive(input: TokenStream) -> TokenStream {
 /// | Attribute | Meaning |
 /// |---|---|
 /// | `name = "users"` | SQL table name. Defaults to the struct name in `snake_case`. |
-/// | `schema = "auth"` | Create the table in this schema. Defaults to `public`. `CREATE TABLE` names a `public` table without a schema prefix; index, policy and view-DSL SQL qualify it as `"public"."table"`. |
+/// | `schema = "auth"` | Create the table in this schema. Defaults to `public`. SQL names a `public` table without its schema. |
 /// | `unlogged` | `CREATE UNLOGGED TABLE`: faster writes, not crash-safe. |
 /// | `temporary` | `CREATE TEMPORARY TABLE`. |
 /// | `inherits = "parent"` | Inherit from a parent table. |
@@ -1452,7 +1425,7 @@ pub fn postgres_enum_derive(input: TokenStream) -> TokenStream {
 /// | `rls` | Enable row-level security (see [`PostgresPolicy`]). |
 /// | `unique(a, b)` or `unique(columns(a, b), name = "...", nulls_not_distinct, deferrable, initially_deferred)` | Table-level `UNIQUE` constraint over the named fields. |
 /// | `check(expr = "a < b", name = "...")` | Table-level `CHECK` constraint. The expression is raw SQL. |
-/// | `foreign_key(columns(a, b), references(Parent, x, y), name = "...", on_delete = "...", on_update = "...", deferrable, initially_deferred, relation = "...", many_to_many = "...")` | Composite foreign key from fields `a, b` to `Parent`'s fields `x, y`. `name` defaults to `{table}_{a}_fkey`. `relation` and `many_to_many` name its relations (see [Relations](#relations)). |
+/// | `foreign_key(columns(a, b), references(Parent, x, y), name = "...", on_delete = "...", on_update = "...", deferrable, initially_deferred, relation = "...", many_to_many = "...")` | Composite foreign key from fields `a, b` to `Parent`'s fields `x, y`. `name` defaults to `{table}_{a}_{b}_fkey`. `relation` and `many_to_many` name its relations (see [Relations](#relations)). |
 /// | `primary_key(name = "...")` | Name the primary key formed by the `primary` fields (default `{table}_pkey`). |
 ///
 /// # Column attributes
@@ -1616,12 +1589,10 @@ pub fn PostgresTable(attr: TokenStream, item: TokenStream) -> TokenStream {
     if crate::common::cfg_eval::has_field_cfg(&input) {
         return crate::common::cfg_eval::defer("PostgresTable", args, &input).into();
     }
-    let attr_result = syn::parse_macro_input!(attr as crate::postgres::table::TableAttributes);
-
-    match crate::postgres::table::table_attr_macro(&input, &attr_result) {
-        Ok(tokens) => tokens.into(),
-        Err(err) => err.to_compile_error().into(),
-    }
+    let attrs = syn::parse_macro_input!(attr);
+    expanded(crate::common::table::expand::<crate::postgres::Postgres>(
+        &input, attrs,
+    ))
 }
 
 /// Define a `PostgreSQL` view or materialized view from a struct.
@@ -1681,11 +1652,11 @@ pub fn PostgresTable(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// assert_eq!(
 ///     FundedAccounts::ddl_sql(),
-///     r#"CREATE VIEW "funded_accounts" AS SELECT id FROM accounts WHERE balance > 0"#
+///     r#"CREATE VIEW "funded_accounts" AS SELECT id FROM accounts WHERE balance > 0;"#
 /// );
 /// assert_eq!(
 ///     AccountIds::ddl_sql(),
-///     r#"CREATE MATERIALIZED VIEW "account_ids" AS SELECT "public"."accounts"."id" AS "id" FROM "public"."accounts" WITH NO DATA"#
+///     r#"CREATE MATERIALIZED VIEW "account_ids" AS SELECT "accounts"."id" AS "id" FROM "accounts" WITH NO DATA;"#
 /// );
 /// # }
 /// # #[cfg(not(feature = "postgres"))]
@@ -1700,12 +1671,10 @@ pub fn PostgresView(attr: TokenStream, item: TokenStream) -> TokenStream {
     if crate::common::cfg_eval::has_field_cfg(&input) {
         return crate::common::cfg_eval::defer("PostgresView", args, &input).into();
     }
-    let attr_result = syn::parse_macro_input!(attr as crate::postgres::view::ViewAttributes);
-
-    match crate::postgres::view::view_attr_macro(&input, &attr_result) {
-        Ok(tokens) => tokens.into(),
-        Err(err) => err.to_compile_error().into(),
-    }
+    let attrs = syn::parse_macro_input!(attr);
+    expanded(crate::common::view::expand::<crate::postgres::Postgres>(
+        &input, &attrs,
+    ))
 }
 
 /// Define a `PostgreSQL` index on one or more columns of a table.
@@ -1722,7 +1691,6 @@ pub fn PostgresView(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// | `name = "..."` | SQL index name. Defaults to the struct name in `snake_case`, with `_idx` appended unless it already ends in `_idx` or `_index`. |
 /// | `concurrent` | `CREATE INDEX CONCURRENTLY`, which does not block writes. |
 /// | `method = "gin"` | Index method: `btree`, `hash`, `gin`, `gist`, `spgist` or `brin`. |
-/// | `tablespace = "name"` | Accepted, but not yet written into the `CREATE INDEX` statement. |
 /// | `where = "..."` | Partial index predicate, as raw SQL. Column names inside the string are not checked. |
 ///
 /// # Generated items
@@ -1761,11 +1729,11 @@ pub fn PostgresView(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// assert_eq!(
 ///     UsersEmail::ddl_sql(),
-///     r#"CREATE UNIQUE INDEX "users_email_idx" ON "public"."users" USING btree("email")"#
+///     r#"CREATE UNIQUE INDEX "users_email_idx" ON "users" USING btree ("email");"#
 /// );
 /// assert_eq!(
 ///     LiveUsersIdx::ddl_sql(),
-///     r#"CREATE INDEX CONCURRENTLY "live_users_idx" ON "public"."users"("email", "deleted_at") WHERE deleted_at IS NULL"#
+///     r#"CREATE INDEX CONCURRENTLY "live_users_idx" ON "users" ("email", "deleted_at") WHERE deleted_at IS NULL;"#
 /// );
 /// # }
 /// # #[cfg(not(feature = "postgres"))]
@@ -1776,12 +1744,8 @@ pub fn PostgresView(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn PostgresIndex(attr: TokenStream, item: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(item as syn::DeriveInput);
-    let attr_input = syn::parse_macro_input!(attr as crate::postgres::index::IndexAttributes);
-
-    match crate::postgres::index::postgres_index_attr_macro(&attr_input, &input) {
-        Ok(tokens) => tokens.into(),
-        Err(err) => err.to_compile_error().into(),
-    }
+    let attrs = syn::parse_macro_input!(attr);
+    expanded(crate::postgres::index::expand(attrs, &input))
 }
 
 /// Define a `PostgreSQL` row-level security policy on a table.
@@ -1806,8 +1770,8 @@ pub fn PostgresIndex(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// # Generated items
 ///
-/// The struct becomes a unit struct with `new()`, `TO_ROLES`, and `ddl_sql()`,
-/// which returns the `CREATE POLICY` statement.
+/// The struct becomes a unit struct with `new()` and `ddl_sql()`, which
+/// returns the `CREATE POLICY` statement.
 ///
 /// # Examples
 ///
@@ -1828,7 +1792,7 @@ pub fn PostgresIndex(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// assert_eq!(
 ///     OwnerCanRead::ddl_sql(),
-///     r#"CREATE POLICY "owner_can_read" ON "public"."documents" AS PERMISSIVE FOR SELECT TO PUBLIC USING (owner = current_user);"#
+///     r#"CREATE POLICY "owner_can_read" ON "documents" AS PERMISSIVE FOR SELECT TO PUBLIC USING (owner = current_user);"#
 /// );
 /// # }
 /// # #[cfg(not(feature = "postgres"))]
@@ -1839,18 +1803,14 @@ pub fn PostgresIndex(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn PostgresPolicy(attr: TokenStream, item: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(item as syn::DeriveInput);
-    let attr_input = syn::parse_macro_input!(attr as crate::postgres::policy::PolicyAttributes);
-
-    match crate::postgres::policy::postgres_policy_attr_macro(&attr_input, &input) {
-        Ok(tokens) => tokens.into(),
-        Err(err) => err.to_compile_error().into(),
-    }
+    let attrs = syn::parse_macro_input!(attr);
+    expanded(crate::postgres::policy::expand(attrs, &input))
 }
 
 /// Derive a `MySQL` inline `ENUM` column type for a fieldless enum.
 ///
 /// The column stores the variant names, as written and in declaration order:
-/// `ENUM('Draft', 'Published')`. Mark the column with `#[column(ENUM)]` in a
+/// `ENUM('Draft', 'Published')`. Mark the column with `#[column(enum)]` in a
 /// [`MySQLTable`]. Unlike `PostgreSQL`, there is no separate type to create,
 /// so the enum does not go in the [`MySQLSchema`].
 ///
@@ -1891,13 +1851,13 @@ pub fn PostgresPolicy(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// struct Posts {
 ///     #[column(primary, auto_increment)]
 ///     id: u64,
-///     #[column(ENUM)]
+///     #[column(enum)]
 ///     status: Status,
 /// }
 ///
 /// assert_eq!(Status::Published.to_string(), "Published");
 /// assert_eq!("Draft".parse::<Status>().unwrap(), Status::Draft);
-/// assert!(Posts::create_table_sql().contains("`status` ENUM('Draft', 'Published') NOT NULL"));
+/// assert!(Posts::ddl_sql().contains("`status` ENUM('Draft', 'Published') NOT NULL"));
 /// # }
 /// # #[cfg(not(feature = "mysql"))]
 /// # fn main() {}
@@ -1943,7 +1903,7 @@ pub fn mysql_enum_derive(input: TokenStream) -> TokenStream {
 /// | `comment = "..."` | Table `COMMENT`. Without it, the struct's doc comment is used. |
 /// | `unique(a, b)` or `unique(columns(a, b), name = "...")` | Table-level `UNIQUE` constraint over the named fields. |
 /// | `check(expr = "a < b", name = "...")` | Table-level `CHECK` constraint. The expression is raw SQL. |
-/// | `foreign_key(columns(a, b), references(Parent, x, y), name = "...", on_delete = "CASCADE", on_update = "...", relation = "...", many_to_many = "...")` | Composite foreign key from fields `a, b` to `Parent`'s fields `x, y`. `name` defaults to `{table}_{a}_fkey`. `relation` and `many_to_many` name its relations (see [Relations](#relations)). |
+/// | `foreign_key(columns(a, b), references(Parent, x, y), name = "...", on_delete = "CASCADE", on_update = "...", relation = "...", many_to_many = "...")` | Composite foreign key from fields `a, b` to `Parent`'s fields `x, y`. `name` defaults to `{table}_{a}_{b}_fkey`. `relation` and `many_to_many` name its relations (see [Relations](#relations)). |
 ///
 /// `engine`, `charset` and `collate` take ASCII letters, digits and `_` only.
 ///
@@ -1957,20 +1917,21 @@ pub fn mysql_enum_derive(input: TokenStream) -> TokenStream {
 /// | `unique` | `UNIQUE` constraint. |
 /// | `auto_increment` | `AUTO_INCREMENT`. Only on an integer column that is `primary` or `unique`, at most one per table, and not with `default` or `generated`. |
 /// | `serial` | `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT UNIQUE`, on a `u64` field. |
-/// | `ENUM` (uppercase only) | The field's type derives [`MySQLEnum`]; the column is an inline `ENUM(...)`. |
+/// | `enum` | The field's type derives [`MySQLEnum`]; the column is an inline `ENUM(...)`. |
 /// | `set("a", "b")` | A `SET('a', 'b')` column, with 1 to 64 values. |
 /// | `json` | A `JSON` column. A `serde` payload type needs the `serde` feature. |
-/// | SQL type keys | Override the SQL type inferred from the Rust type: `varchar(n)`, `char(n)`, `text`, `longtext`, `binary(n)`, `varbinary(n)`, `blob`, `tinyint`, `int`, `bigint`, `decimal(p, s)`, `double`, `date`, `datetime`, `timestamp`, `year` and more, with `_unsigned` variants for the numeric types (`int_unsigned`). The signedness must match the Rust type. |
+/// | SQL type keys | Override the SQL type inferred from the Rust type. Integers: `tinyint`, `smallint`, `mediumint`, `int` (or `integer`), `bigint`. Numbers: `decimal(p, s)` (or `numeric`), `float`, `double`, `real`. All but `numeric` have an `_unsigned` form such as `int_unsigned`; an integer's signedness must match the Rust type. Text: `char(n)`, `varchar(n)`, `tinytext`, `text`, `mediumtext`, `longtext`. Bytes: `binary(n)`, `varbinary(n)`, `bit(n)`, `tinyblob`, `blob`, `mediumblob`, `longblob`. Others: `bool` (or `boolean`), `date`, `time(p)`, `datetime(p)`, `timestamp(p)`, `year`. |
 /// | `name = "col"` | SQL column name. Defaults to the field name in `snake_case`. |
 /// | `default = value` | SQL `DEFAULT` clause. A literal is written as SQL (`true` becomes `TRUE`), in parentheses on `TEXT`, `BLOB` and `JSON` columns. A path or call is written in parentheses, except `CURRENT_TIMESTAMP` on `DATETIME`/`TIMESTAMP` columns. |
 /// | `default_fn = path` | Rust function called to fill the field when an insert model is created. Cannot be combined with `default`. |
 /// | `on_update = "CURRENT_TIMESTAMP"` | Column `ON UPDATE` clause, given as a string. Only on `DATETIME` and `TIMESTAMP` columns. |
 /// | `references = Table::column` | Foreign key to another table's column. |
+/// | `fk_name = "..."` | Name of the foreign key constraint. Needs `references`. |
 /// | `on_delete = ACTION`, `on_update = ACTION` | Referential action for `references`, as a bare identifier: `CASCADE`, `SET_NULL`, `RESTRICT` or `NO_ACTION`. InnoDB rejects `SET_DEFAULT`. |
 /// | `relation = "name"` | Name of the reverse accessor the referenced table gets through this column (see [Relations](#relations)). Needs `references`. |
 /// | `many_to_many = "name"` | Name of the many-to-many accessor the referenced table gets through this link table; also makes a table with two foreign keys a link (see [Relations](#relations)). Needs `references`. |
 /// | `charset = "..."` (or `character_set`), `collate = "..."` | Column character set and collation, on character, text, `ENUM` and `SET` columns. |
-/// | `comment = "..."` | Column `COMMENT`. |
+/// | `comment = "..."` | Column `COMMENT`. Without it, the field's doc comment is used. |
 /// | `check = "score >= 0"` | Column-level `CHECK` constraint. The expression is raw SQL. |
 /// | `generated(stored, "expr")` or `generated(virtual, "expr")` | Generated column. Never written by inserts. Cannot be combined with `default`, `default_fn` or `on_update`. |
 ///
@@ -2040,12 +2001,10 @@ pub fn MySQLTable(attr: TokenStream, item: TokenStream) -> TokenStream {
     if crate::common::cfg_eval::has_field_cfg(&input) {
         return crate::common::cfg_eval::defer("MySQLTable", args, &input).into();
     }
-    let attrs = parse_macro_input!(attr as crate::mysql::table::TableAttributes);
-
-    match crate::mysql::table::table_attr_macro(&input, &attrs) {
-        Ok(tokens) => tokens.into(),
-        Err(err) => err.to_compile_error().into(),
-    }
+    let attrs = syn::parse_macro_input!(attr);
+    expanded(crate::common::table::expand::<crate::mysql::MySQL>(
+        &input, attrs,
+    ))
 }
 
 /// Define a `MySQL` view from a struct.
@@ -2115,12 +2074,10 @@ pub fn MySQLView(attr: TokenStream, item: TokenStream) -> TokenStream {
     if crate::common::cfg_eval::has_field_cfg(&input) {
         return crate::common::cfg_eval::defer("MySQLView", args, &input).into();
     }
-    let attrs = parse_macro_input!(attr as crate::mysql::view::ViewAttributes);
-
-    match crate::mysql::view::view_attr_macro(&input, &attrs) {
-        Ok(tokens) => tokens.into(),
-        Err(err) => err.to_compile_error().into(),
-    }
+    let attrs = syn::parse_macro_input!(attr);
+    expanded(crate::common::view::expand::<crate::mysql::MySQL>(
+        &input, &attrs,
+    ))
 }
 
 /// Define a `MySQL` index on one or more columns of a table.
@@ -2151,8 +2108,8 @@ pub fn MySQLView(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// # Generated items
 ///
-/// The struct becomes a unit struct with `new()`, and `DDL_SQL` /
-/// `ddl_sql()` hold its `CREATE INDEX` statement.
+/// The struct becomes a unit struct with `new()` and `ddl_sql()`, which
+/// returns the `CREATE INDEX` statement.
 ///
 /// # Examples
 ///
@@ -2180,11 +2137,11 @@ pub fn MySQLView(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// assert_eq!(
 ///     AccountsEmailIdx::ddl_sql(),
-///     "CREATE UNIQUE INDEX `accounts_email_idx` ON `accounts`(`email`);"
+///     "CREATE UNIQUE INDEX `accounts_email_idx` ON `accounts` (`email`);"
 /// );
 /// assert_eq!(
 ///     AccountsSearchIdx::ddl_sql(),
-///     "CREATE INDEX `accounts_search_idx` USING BTREE ON `accounts`(`email`(24) DESC, (lower(email)) ASC) ALGORITHM=INPLACE LOCK=NONE;"
+///     "CREATE INDEX `accounts_search_idx` USING BTREE ON `accounts` (`email`(24) DESC, (lower(email)) ASC) ALGORITHM=INPLACE LOCK=NONE;"
 /// );
 /// # }
 /// # #[cfg(not(feature = "mysql"))]
@@ -2195,12 +2152,8 @@ pub fn MySQLView(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn MySQLIndex(attr: TokenStream, item: TokenStream) -> TokenStream {
     let input = parse_macro_input!(item as syn::DeriveInput);
-    let attrs = parse_macro_input!(attr as crate::mysql::index::IndexAttributes);
-
-    match crate::mysql::index::mysql_index_attr_macro(attrs, &input) {
-        Ok(tokens) => tokens.into(),
-        Err(err) => err.to_compile_error().into(),
-    }
+    let attrs = syn::parse_macro_input!(attr);
+    expanded(crate::mysql::index::expand(attrs, &input))
 }
 
 /// Derive a `MySQL` schema: the set of tables, indexes and views an
@@ -2220,12 +2173,12 @@ pub fn MySQLIndex(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// - `Clone`, `Copy` and `Debug`. Do not derive these (or `Default`) yourself:
 ///   the macro reports an error if they appear in a `#[derive]` on the struct.
 /// - `schema.items()` and `From<Schema>` for the tuple of fields.
-/// - `SQLSchemaImpl`, whose `create_statements()` returns the `CREATE`
+/// - The migrations `Schema` trait, with which the CLI and `migrate()` compare
+///   the schema with the database. Its `create_statements()` returns the `CREATE`
 ///   statements: tables ordered so referenced tables come first, each table's
 ///   indexes right after it, then views. Tables in a reference cycle are
 ///   created with the session's foreign-key checks off, the way `mysqldump`
 ///   does. An index whose table is not in the schema is an error there.
-/// - The migrations `Schema` trait, so the CLI and `migrate()` can snapshot it.
 ///
 /// As with [`SQLiteSchema`], every table a foreign key points to must be in
 /// the schema, or the derive fails to compile.
@@ -2234,8 +2187,8 @@ pub fn MySQLIndex(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// ```rust
 /// # #[cfg(feature = "mysql")]
-/// # fn main() -> drizzle::Result<()> {
-/// use drizzle::core::SQLSchemaImpl;
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// use drizzle::migrations::Schema as _;
 /// use drizzle::mysql::prelude::*;
 ///
 /// #[MySQLTable(name = "users")]
@@ -2264,9 +2217,9 @@ pub fn MySQLIndex(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///     users_email_idx: UsersEmailIdx,
 /// }
 ///
-/// let statements: Vec<String> = Schema::new().create_statements()?.collect();
+/// let statements: Vec<String> = Schema::new().create_statements()?;
 /// assert!(statements[0].starts_with("CREATE TABLE `users`"));
-/// assert_eq!(statements[1], "CREATE UNIQUE INDEX `users_email_idx` ON `users`(`email`);");
+/// assert_eq!(statements[1], "CREATE UNIQUE INDEX `users_email_idx` ON `users` (`email`);");
 /// assert!(statements[2].starts_with("CREATE TABLE `posts`"));
 /// # Ok(())
 /// # }
@@ -2277,11 +2230,7 @@ pub fn MySQLIndex(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_derive(MySQLSchema)]
 pub fn mysql_schema_derive(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as syn::DeriveInput);
-
-    match crate::mysql::generate_mysql_schema_derive_impl(&input) {
-        Ok(tokens) => tokens.into(),
-        Err(err) => err.to_compile_error().into(),
-    }
+    expanded(crate::common::schema::expand::<crate::mysql::MySQL>(&input))
 }
 
 /// Derive row decoding for a custom result struct on `MySQL`.
@@ -2345,54 +2294,47 @@ pub fn mysql_from_row_derive(input: TokenStream) -> TokenStream {
 /// evaluated; see `common::cfg_eval`. Internal to drizzle.
 #[doc(hidden)]
 #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
-#[proc_macro_derive(
-    __DrizzleCfgEval,
-    attributes(
-        drizzle_cfg_eval,
-        column,
-        integer,
-        text,
-        blob,
-        real,
-        number,
-        numeric,
-        boolean,
-        any,
-        INTEGER,
-        TEXT,
-        BLOB,
-        REAL,
-        NUMBER,
-        NUMERIC,
-        BOOLEAN,
-        ANY
-    )
-)]
+#[proc_macro_derive(__DrizzleCfgEval, attributes(drizzle_cfg_eval, column))]
 pub fn drizzle_cfg_eval_derive(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as syn::DeriveInput);
     let expanded = crate::common::cfg_eval::undefer(input).and_then(|(macro_name, args, input)| {
         match macro_name.to_string().as_str() {
             #[cfg(feature = "sqlite")]
-            "SQLiteTable" => crate::sqlite::table::table_attr_macro(&input, &syn::parse2(args)?),
+            "SQLiteTable" => {
+                crate::common::table::expand::<crate::sqlite::SQLite>(&input, syn::parse2(args)?)
+            }
             #[cfg(feature = "sqlite")]
-            "SQLiteView" => crate::sqlite::view::view_attr_macro(&input, &syn::parse2(args)?),
-            #[cfg(feature = "postgres")]
-            "PostgresTable" => {
-                crate::postgres::table::table_attr_macro(&input, &syn::parse2(args)?)
+            "SQLiteView" => {
+                crate::common::view::expand::<crate::sqlite::SQLite>(&input, &syn::parse2(args)?)
             }
             #[cfg(feature = "postgres")]
-            "PostgresView" => crate::postgres::view::view_attr_macro(&input, &syn::parse2(args)?),
+            "PostgresTable" => crate::common::table::expand::<crate::postgres::Postgres>(
+                &input,
+                syn::parse2(args)?,
+            ),
+            #[cfg(feature = "postgres")]
+            "PostgresView" => crate::common::view::expand::<crate::postgres::Postgres>(
+                &input,
+                &syn::parse2(args)?,
+            ),
             #[cfg(feature = "mysql")]
-            "MySQLTable" => crate::mysql::table::table_attr_macro(&input, &syn::parse2(args)?),
+            "MySQLTable" => {
+                crate::common::table::expand::<crate::mysql::MySQL>(&input, syn::parse2(args)?)
+            }
             #[cfg(feature = "mysql")]
-            "MySQLView" => crate::mysql::view::view_attr_macro(&input, &syn::parse2(args)?),
+            "MySQLView" => {
+                crate::common::view::expand::<crate::mysql::MySQL>(&input, &syn::parse2(args)?)
+            }
             _ => Err(syn::Error::new(
                 macro_name.span(),
                 "__DrizzleCfgEval is internal to drizzle",
             )),
         }
     });
-    expanded
-        .unwrap_or_else(syn::Error::into_compile_error)
-        .into()
+    self::expanded(expanded)
+}
+
+/// The expansion, or its errors as `compile_error!`s.
+fn expanded(result: syn::Result<proc_macro2::TokenStream>) -> TokenStream {
+    result.unwrap_or_else(syn::Error::into_compile_error).into()
 }

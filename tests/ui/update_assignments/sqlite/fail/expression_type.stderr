@@ -17,11 +17,11 @@ error[E0277]: the trait bound `SQLiteUpdateValue<'_, SQLiteValue<'_>, i64, drizz
              `SQLiteUpdateValue<'_, SQLiteValue<'_>, U, Target, TargetNull>` implements `From<T>`
              `SQLiteUpdateValue<'_, SQLiteValue<'_>, Vec<u8>, Target, TargetNull>` implements `From<[u8; N]>`
    = note: required for `SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Text, drizzle::core::expr::NonNull, Scalar, Src<Users, Name>>` to implement `Into<SQLiteUpdateValue<'_, SQLiteValue<'_>, i64, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull>>`
-note: required by a bound in `UpdateUsers::<'a, S>::with_visits`
+note: required by a bound in `UpdateUsers::<'a, __State>::with_visits`
   --> tests/ui/update_assignments/sqlite/fail/expression_type.rs:6:1
    |
  6 | #[SQLiteTable]
-   | ^^^^^^^^^^^^^^ required by this bound in `UpdateUsers::<'a, S>::with_visits`
+   | ^^^^^^^^^^^^^^ required by this bound in `UpdateUsers::<'a, __State>::with_visits`
  7 | struct Users {
  8 |     visits: i64,
    = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)
@@ -45,11 +45,11 @@ error[E0277]: the trait bound `SQLiteUpdateValue<'_, SQLiteValue<'_>, i64, drizz
              `SQLiteUpdateValue<'_, SQLiteValue<'_>, U, Target, TargetNull>` implements `From<T>`
              `SQLiteUpdateValue<'_, SQLiteValue<'_>, Vec<u8>, Target, TargetNull>` implements `From<[u8; N]>`
    = note: required for `ColumnBinOp<OptionalVisits, i64, drizzle::core::types::AddOp, SQLiteDialect, drizzle::sqlite::types::Integer, drizzle::core::expr::Null>` to implement `Into<SQLiteUpdateValue<'_, SQLiteValue<'_>, i64, drizzle::sqlite::types::Integer, drizzle::core::expr::NonNull>>`
-note: required by a bound in `UpdateUsers::<'a, S>::with_visits`
+note: required by a bound in `UpdateUsers::<'a, __State>::with_visits`
   --> tests/ui/update_assignments/sqlite/fail/expression_type.rs:6:1
    |
  6 | #[SQLiteTable]
-   | ^^^^^^^^^^^^^^ required by this bound in `UpdateUsers::<'a, S>::with_visits`
+   | ^^^^^^^^^^^^^^ required by this bound in `UpdateUsers::<'a, __State>::with_visits`
  7 | struct Users {
  8 |     visits: i64,
    = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)

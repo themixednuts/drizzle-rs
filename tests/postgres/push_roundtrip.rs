@@ -380,8 +380,7 @@ struct MacroDdlSchema {
 fn postgres_macro_create_statements_run_in_a_non_public_schema() {
     let statements: Vec<String> = MacroDdlSchema::default()
         .create_statements()
-        .expect("create statements")
-        .collect();
+        .expect("create statements");
 
     assert_eq!(statements[0], format!("CREATE SCHEMA \"{DDL_SCHEMA}\";"));
     assert_eq!(

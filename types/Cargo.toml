@@ -17,15 +17,8 @@ std = ["serde?/std"]
 # Allocator support for no_std environments
 alloc = ["serde?/alloc"]
 
-# Feature flags for optional type support
-uuid = []
 serde = ["dep:serde"]
 schemars = ["dep:schemars"]
-chrono = []
-time = []
-geo-types = []
-cidr = []
-bit-vec = []
 
 # Column count variants (for tuple SQL type markers)
 col8 = []

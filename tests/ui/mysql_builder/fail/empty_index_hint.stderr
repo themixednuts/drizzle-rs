@@ -6,7 +6,7 @@ error[E0277]: `()` is not a list of `Users` indexes
    |                                                  |
    |                                                  required by a bound introduced by this call
    |
-   = help: the trait `SQLIndex<'_, drizzle::mysql::prelude::MySQLSchemaType, drizzle::mysql::MySQLValue<'_>>` is not implemented for `()`
+   = help: the trait `SQLIndex<'_, MySQLSchemaType, MySQLValue<'_>>` is not implemented for `()`
    = note: pass one generated index of `Users`, or a tuple of them
    = help: the following other types implement trait `drizzle::mysql::index_hint::IndexHintList<'a, Table>`:
              (T₁, T₂, …, Tₙ) for tuples of arity 2 up to and including 8

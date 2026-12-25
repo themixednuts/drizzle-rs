@@ -216,7 +216,7 @@ fn column_type_does_not_take_the_name_of_its_enum(db: &mut TestDb<MemberSchema>)
     assert_eq!(rows[0].role, MemberRole::Admin);
 
     let column: member::Role = member.role;
-    assert_eq!(column, member::Role);
+    assert_eq!(column, Member::role);
 }
 
 #[MySQLTable(NAME = "mysql_cycle_a")]

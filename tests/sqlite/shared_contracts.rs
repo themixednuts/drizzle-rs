@@ -18,6 +18,7 @@ crate::common::condition_list::shared_condition_list_suite!(
     drizzle::sqlite::types::Integer
 );
 crate::common::alias::shared_alias_suite!(sqlite, SQLiteTable, SQLiteSchema, SQLiteFromRow);
+crate::common::names::shared_name_suite!(sqlite, SQLiteTable, SQLiteSchema, SQLiteFromRow);
 crate::common::delete::shared_delete_suite!(sqlite, SQLiteTable, SQLiteSchema);
 crate::common::delete::shared_delete_returning_suite!(sqlite, SQLiteTable, SQLiteSchema);
 crate::common::derived::shared_derived_table_suite!(sqlite, SQLiteTable, SQLiteSchema);

@@ -202,7 +202,7 @@ impl<Schema> common::Drizzle<DurableStorage, Schema> {
 
 impl<Schema> Drizzle<Schema>
 where
-    Schema: drizzle_core::traits::SQLSchemaImpl + Default,
+    Schema: drizzle_migrations::Schema,
 {
     /// Creates every table, index, and view in the schema.
     ///
@@ -213,8 +213,7 @@ where
     /// Returns an error when the schema's statements cannot be generated or
     /// one of them fails; earlier statements stay applied.
     pub fn create(&self) -> drizzle_core::error::Result<()> {
-        let schema = Schema::default();
-        for stmt in schema.create_statements()? {
+        for stmt in crate::builder::create_statements::<Schema>()? {
             self.conn.sql().exec(&stmt, None).map_err(js_error)?;
         }
         Ok(())

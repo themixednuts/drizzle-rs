@@ -1,5 +1,11 @@
-error: expected `=`
- --> tests/ui/postgres_macro_errors/fail/default_requires_value.rs:5:21
+error: `default` requires a value: `default = ...`
+ --> tests/ui/postgres_macro_errors/fail/default_requires_value.rs:5:14
   |
 5 |     #[column(DEFAULT)]
-  |                     ^
+  |              ^^^^^^^
+
+error: `default_fn` requires a value: `default_fn = ...`
+ --> tests/ui/postgres_macro_errors/fail/default_requires_value.rs:7:14
+  |
+7 |     #[column(DEFAULT_FN)]
+  |              ^^^^^^^^^^

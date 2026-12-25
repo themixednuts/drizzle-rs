@@ -2522,7 +2522,6 @@ dependencies = [
  "serde",
  "serde_json",
  "syn 2.0.119",
- "toml",
  "uuid",
 ]
 
@@ -2576,6 +2575,13 @@ dependencies = [
  "smallvec",
  "time",
  "uuid",
+]
+
+[[package]]
+name = "drizzle-no-std-tests"
+version = "0.0.0"
+dependencies = [
+ "drizzle",
 ]
 
 [[package]]

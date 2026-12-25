@@ -14,15 +14,16 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use drizzle_types::mysql::ddl as model;
+use drizzle_types::mysql::default::current_timestamp_precision;
+use drizzle_types::{Dialect, parens::strip_parentheses};
 use thiserror::Error;
 
 use super::collection::MySQLDDL;
 use super::statements::{
     CheckDefinition, ColumnDefinition, ColumnType, ForeignKeyDefinition, GeneratedDefinition,
-    GeneratedKind, IndexAlgorithm, IndexColumnDefinition, IndexDefinition, IndexLock, IndexUsing,
-    MySQLStatement, PrimaryKeyDefinition, ReferentialAction, RenderError, SortOrder,
-    TableDefinition, UniqueDefinition, ViewAlgorithm, ViewCheckOption, ViewDefinition,
-    ViewSecurity, render_column_type, render_statements,
+    GeneratedKind, IndexColumnDefinition, IndexDefinition, MySQLStatement, PrimaryKeyDefinition,
+    RenderError, SortOrder, TableDefinition, UniqueDefinition, ViewDefinition, render_column_type,
+    render_statements,
 };
 
 /// Explicit table rename within the selected database.
@@ -351,6 +352,8 @@ pub enum DiffError {
         column: String,
         dependency: String,
     },
+    #[error("MySQL AUTO_INCREMENT column {table}.{column} must come first in a key or an index")]
+    UnindexedAutoIncrement { table: String, column: String },
     #[error("invalid MySQL rename hint: {0}")]
     Rename(String),
     #[error("cannot remove explicit MySQL table option {option} from table {table:?}")]
@@ -884,6 +887,21 @@ fn reconcile_default_spellings(current: &mut MySQLDDL, desired: &MySQLDDL) {
     }
 }
 
+/// Treats checks that differ only in the space around them as unchanged:
+/// older snapshots have the space that the attribute has.
+fn reconcile_check_spellings(current: &mut MySQLDDL, desired: &MySQLDDL) {
+    for check in current.checks.list_mut() {
+        let same_check = desired.checks.list().iter().find(|wanted| {
+            wanted.table == check.table
+                && wanted.name == check.name
+                && wanted.expression.trim() == check.expression.trim()
+        });
+        if let Some(wanted) = same_check {
+            check.expression = wanted.expression.clone();
+        }
+    }
+}
+
 /// `ON DELETE`/`ON UPDATE` omitted means `NO ACTION`. The catalog also
 /// reports `RESTRICT`, which InnoDB enforces identically, for constraints
 /// declared without an action, so a push treats all three alike.
@@ -980,10 +998,7 @@ fn literal_value(sql: &str) -> Option<LiteralValue> {
 /// SQL text compared without case, whitespace, identifier quotes and one
 /// pair of enclosing parentheses (string literals are kept as written).
 fn comparable_sql(sql: &str) -> String {
-    let mut sql = sql.trim();
-    if drizzle_types::mysql::default::is_parenthesized(sql) {
-        sql = &sql[1..sql.len() - 1];
-    }
+    let sql = strip_parentheses(Dialect::MySQL, sql).unwrap_or(sql);
     let mut output = String::with_capacity(sql.len());
     let mut characters = sql.chars().peekable();
     while let Some(character) = characters.next() {
@@ -1014,24 +1029,6 @@ fn comparable_sql(sql: &str) -> String {
     output
 }
 
-fn current_timestamp_precision(sql: &str) -> Option<String> {
-    let sql = comparable_sql(sql);
-    let precision = sql
-        .strip_prefix("current_timestamp")
-        .or_else(|| sql.strip_prefix("now"))
-        .or_else(|| sql.strip_prefix("localtimestamp"))
-        .or_else(|| sql.strip_prefix("localtime"))?;
-    let precision = match precision.strip_prefix('(') {
-        Some(rest) => rest.strip_suffix(')')?,
-        None if precision.is_empty() => "",
-        None => return None,
-    };
-    precision
-        .bytes()
-        .all(|byte| byte.is_ascii_digit())
-        .then(|| precision.trim_start_matches('0').to_string())
-}
-
 /// Whether two `DEFAULT` spellings mean the same default: `TRUE` and `1`,
 /// `X'61'` and `'a'`, `('hello')` and `'hello'`, `NOW()` and
 /// `CURRENT_TIMESTAMP` (drizzle-kit's commutative default check).
@@ -1041,16 +1038,8 @@ fn defaults_equivalent(sql_type: &str, left: &str, right: &str) -> bool {
     if left == right {
         return true;
     }
-    let unwrap = |sql: &str| {
-        let sql = sql.trim();
-        if drizzle_types::mysql::default::is_parenthesized(sql) {
-            sql[1..sql.len() - 1].trim().to_string()
-        } else {
-            sql.to_string()
-        }
-    };
-    let (left_inner, right_inner) = (unwrap(&left), unwrap(&right));
-    if let (Some(left), Some(right)) = (literal_value(&left_inner), literal_value(&right_inner)) {
+    let literal = |sql| literal_value(strip_parentheses(Dialect::MySQL, sql).unwrap_or(sql));
+    if let (Some(left), Some(right)) = (literal(&left), literal(&right)) {
         return left == right;
     }
     if let (Some(left), Some(right)) = (
@@ -1703,21 +1692,9 @@ fn index_definition(index: &model::Index) -> IndexDefinition {
         name: index.name.to_string(),
         columns: index.columns.iter().map(index_column).collect(),
         unique: index.unique,
-        using: index.using.map(|using| match using {
-            model::IndexMethod::Btree => IndexUsing::Btree,
-            model::IndexMethod::Hash => IndexUsing::Hash,
-        }),
-        algorithm: index.algorithm.map(|algorithm| match algorithm {
-            model::IndexAlgorithm::Default => IndexAlgorithm::Default,
-            model::IndexAlgorithm::Inplace => IndexAlgorithm::Inplace,
-            model::IndexAlgorithm::Copy => IndexAlgorithm::Copy,
-        }),
-        lock: index.lock.map(|lock| match lock {
-            model::IndexLock::Default => IndexLock::Default,
-            model::IndexLock::None => IndexLock::None,
-            model::IndexLock::Shared => IndexLock::Shared,
-            model::IndexLock::Exclusive => IndexLock::Exclusive,
-        }),
+        using: index.using,
+        algorithm: index.algorithm,
+        lock: index.lock,
         comment: index.comment.as_deref().map(str::to_string),
         visible: index.visible,
     }
@@ -1752,15 +1729,6 @@ fn unique_definition(unique: &model::UniqueConstraint) -> UniqueDefinition {
     }
 }
 
-fn referential_action(action: model::ReferentialAction) -> ReferentialAction {
-    match action {
-        model::ReferentialAction::Cascade => ReferentialAction::Cascade,
-        model::ReferentialAction::SetNull => ReferentialAction::SetNull,
-        model::ReferentialAction::Restrict => ReferentialAction::Restrict,
-        model::ReferentialAction::NoAction => ReferentialAction::NoAction,
-    }
-}
-
 fn foreign_key_definition(foreign_key: &model::ForeignKey) -> ForeignKeyDefinition {
     let local_database = database(&foreign_key.database);
     let referenced_database =
@@ -1781,8 +1749,8 @@ fn foreign_key_definition(foreign_key: &model::ForeignKey) -> ForeignKeyDefiniti
             .iter()
             .map(ToString::to_string)
             .collect(),
-        on_delete: foreign_key.on_delete.map(referential_action),
-        on_update: foreign_key.on_update.map(referential_action),
+        on_delete: foreign_key.on_delete,
+        on_update: foreign_key.on_update,
     }
 }
 
@@ -1804,20 +1772,10 @@ fn view_definition(view: &model::View) -> Option<ViewDefinition> {
         database: database(&view.database),
         name: view.name.to_string(),
         definition: view.definition.as_deref()?.to_string(),
-        algorithm: view.algorithm.map(|algorithm| match algorithm {
-            model::ViewAlgorithm::Undefined => ViewAlgorithm::Undefined,
-            model::ViewAlgorithm::Merge => ViewAlgorithm::Merge,
-            model::ViewAlgorithm::Temptable => ViewAlgorithm::Temptable,
-        }),
+        algorithm: view.algorithm,
         definer: view.definer.as_deref().map(str::to_string),
-        security: view.sql_security.map(|security| match security {
-            model::ViewSqlSecurity::Definer => ViewSecurity::Definer,
-            model::ViewSqlSecurity::Invoker => ViewSecurity::Invoker,
-        }),
-        check_option: view.check_option.map(|option| match option {
-            model::ViewCheckOption::Cascaded => ViewCheckOption::Cascaded,
-            model::ViewCheckOption::Local => ViewCheckOption::Local,
-        }),
+        security: view.sql_security,
+        check_option: view.check_option,
     })
 }
 
@@ -1833,37 +1791,94 @@ fn views_equivalent(left: &model::View, right: &model::View) -> bool {
     left == right
 }
 
+fn is_first_in_key(column: &model::Column, ddl: &MySQLDDL) -> bool {
+    column.unique
+        || ddl
+            .pks
+            .list()
+            .iter()
+            .any(|key| key.table == column.table && key.columns.first() == Some(&column.name))
+        || ddl
+            .uniques
+            .list()
+            .iter()
+            .any(|key| key.table == column.table && key.columns.first() == Some(&column.name))
+}
+
+fn is_first_in_index(column: &model::Column, index: &model::Index) -> bool {
+    let first = index.columns.first();
+    index.table == column.table
+        && first.is_some_and(|first| !first.is_expression && first.expression == column.name)
+}
+
+fn is_first_in_foreign_key(column: &model::Column, key: &model::ForeignKey) -> bool {
+    key.table == column.table && key.columns.first() == Some(&column.name)
+}
+
+/// InnoDB finds the last number of an `AUTO_INCREMENT` column in a key or an
+/// index that starts with it; a foreign key has one. MyISAM can also count within the columns before
+/// it in the key.
+fn validate_auto_increment_keys(ddl: &MySQLDDL) -> Result<(), DiffError> {
+    let mut columns = ddl.columns.list().iter();
+    let unindexed = columns.find(|column| {
+        let mut indexes = ddl.indexes.list().iter();
+        let mut foreign_keys = ddl.fks.list().iter();
+        let mut tables = ddl.tables.list().iter();
+        let table = tables.find(|table| table.name == column.table);
+        let engine = table.and_then(|table| table.engine.as_deref());
+        column.autoincrement
+            && !engine.is_some_and(|engine| engine.eq_ignore_ascii_case("MyISAM"))
+            && !is_first_in_key(column, ddl)
+            && !indexes.any(|index| is_first_in_index(column, index))
+            && !foreign_keys.any(|key| is_first_in_foreign_key(column, key))
+    });
+    match unindexed {
+        Some(column) => Err(DiffError::UnindexedAutoIncrement {
+            table: column.table.to_string(),
+            column: column.name.to_string(),
+        }),
+        None => Ok(()),
+    }
+}
+
 /// Indexes of a new table that must be declared inside `CREATE TABLE`:
 /// those leading with an `AUTO_INCREMENT` column that neither the primary key
 /// nor a unique key leads with. InnoDB requires such a column to start some
 /// index when the table is created.
 fn inline_index_names(table: &model::Table, ddl: &MySQLDDL) -> BTreeSet<String> {
-    let keyed_first = |column: &model::Column| {
-        column.unique
-            || ddl.pks.list().iter().any(|primary_key| {
-                primary_key.table == table.name && primary_key.columns.first() == Some(&column.name)
-            })
-            || ddl.uniques.list().iter().any(|unique| {
-                unique.table == table.name && unique.columns.first() == Some(&column.name)
-            })
-    };
     ddl.indexes
         .list()
         .iter()
-        .filter(|index| index.table == table.name)
         .filter(|index| {
-            index.columns.first().is_some_and(|first| {
-                !first.is_expression
-                    && ddl.columns.list().iter().any(|column| {
-                        column.table == table.name
-                            && column.name == first.expression
-                            && column.autoincrement
-                            && !keyed_first(column)
-                    })
+            ddl.columns.list().iter().any(|column| {
+                column.table == table.name
+                    && column.autoincrement
+                    && !is_first_in_key(column, ddl)
+                    && is_first_in_index(column, index)
             })
         })
         .map(|index| index.name.to_string())
         .collect()
+}
+
+/// The index of the foreign key that starts with the table's `AUTO_INCREMENT`
+/// column, if nothing else does. MySQL would make the same one, but the key is only
+/// added once every table exists.
+fn foreign_key_index(table: &model::Table, ddl: &MySQLDDL) -> Option<IndexDefinition> {
+    let mut columns = ddl.columns.list().iter();
+    let column = columns.find(|column| {
+        let mut indexes = ddl.indexes.list().iter();
+        column.table == table.name
+            && column.autoincrement
+            && !is_first_in_key(column, ddl)
+            && !indexes.any(|index| is_first_in_index(column, index))
+    })?;
+    let mut keys = ddl.fks.list().iter();
+    let key = keys.find(|key| is_first_in_foreign_key(column, key))?;
+    let parts = key.columns.iter().cloned().map(model::IndexColumn::column);
+    let mut index = model::Index::new(key.table.clone(), key.name.clone(), parts.collect());
+    index.database.clone_from(&key.database);
+    Some(index_definition(&index))
 }
 
 fn table_definition(table: &model::Table, ddl: &MySQLDDL) -> TableDefinition {
@@ -1897,13 +1912,16 @@ fn table_definition(table: &model::Table, ddl: &MySQLDDL) -> TableDefinition {
         .collect();
     checks.sort_by(|left, right| left.name.cmp(&right.name));
     let inline = inline_index_names(table, ddl);
-    let indexes = ddl
+    let mut indexes: Vec<_> = ddl
         .indexes
         .list()
         .iter()
         .filter(|index| index.table == table.name && inline.contains(index.name.as_ref()))
         .map(index_definition)
         .collect();
+    if indexes.is_empty() {
+        indexes.extend(foreign_key_index(table, ddl));
+    }
     TableDefinition {
         database: database(&table.database),
         name: table.name.to_string(),
@@ -2105,7 +2123,7 @@ fn batchable_table(statement: &MySQLStatement) -> Option<&str> {
 fn touches_auto_increment_key(
     statement: &MySQLStatement,
     auto_increment: &BTreeSet<(String, String)>,
-    prev_indexes: &BTreeMap<(String, String), &model::Index>,
+    prev: &MySQLDDL,
 ) -> bool {
     let is_auto = |table: &str, column: &str| {
         auto_increment.contains(&(table.to_string(), column.to_string()))
@@ -2122,12 +2140,20 @@ fn touches_auto_increment_key(
         MySQLStatement::DropColumn { table, column, .. } => is_auto(table, column),
         MySQLStatement::DropIndex { table, name, .. }
         | MySQLStatement::DropUnique { table, name, .. } => {
-            prev_indexes
-                .get(&(table.clone(), name.clone()))
-                .is_some_and(|index| {
-                    index.columns.iter().any(|column| {
+            let mut indexes = prev.indexes.list().iter();
+            let mut keys = prev.fks.list().iter();
+            indexes.any(|index| {
+                index.table == *table
+                    && index.name == *name
+                    && index.columns.iter().any(|column| {
                         !column.is_expression && is_auto(table, column.expression.as_ref())
                     })
+            })
+                // The index that InnoDB made for a foreign key.
+                || keys.any(|key| {
+                    key.table == *table
+                        && key.name == *name
+                        && key.columns.iter().any(|column| is_auto(table, column))
                 })
                 || is_auto(table, name)
         }
@@ -2159,10 +2185,9 @@ fn batch_auto_increment_key_changes(
     if auto_increment.is_empty() {
         return statements;
     }
-    let prev_indexes = index_map(prev);
     let batched_tables: BTreeSet<String> = statements
         .iter()
-        .filter(|statement| touches_auto_increment_key(statement, &auto_increment, &prev_indexes))
+        .filter(|statement| touches_auto_increment_key(statement, &auto_increment, prev))
         .filter_map(|statement| batchable_table(statement).map(str::to_string))
         .filter(|table| {
             auto_increment
@@ -2185,8 +2210,19 @@ fn batch_auto_increment_key_changes(
                 .map(|column| (primary_key.table.to_string(), column.to_string()))
         })
         .collect();
+    let mut statements = statements;
+    for index in indexes_for_auto_increment(prev, cur) {
+        let is_of_table =
+            |statement: &MySQLStatement| batchable_table(statement) == Some(&*index.table);
+        let changes = statements.iter().rposition(|statement| {
+            is_of_table(statement) && touches_auto_increment_key(statement, &auto_increment, prev)
+        });
+        if let Some(last) = changes {
+            statements.insert(last + 1, MySQLStatement::CreateIndex { index });
+        }
+    }
     let is_member = |statement: &MySQLStatement| {
-        touches_auto_increment_key(statement, &auto_increment, &prev_indexes)
+        touches_auto_increment_key(statement, &auto_increment, prev)
             || matches!(
                 statement,
                 MySQLStatement::AddColumn { table, column, .. }
@@ -2244,6 +2280,90 @@ fn batch_auto_increment_key_changes(
     output
 }
 
+/// The indexes that tables, if they are changed, need for an `AUTO_INCREMENT`
+/// column whose only key is a new foreign key, which is added later than the
+/// column needs one (1075).
+fn indexes_for_auto_increment(prev: &MySQLDDL, cur: &MySQLDDL) -> Vec<IndexDefinition> {
+    let is_known = |table: &&model::Table| {
+        let mut tables = prev.tables.list().iter();
+        tables.any(|known| known.name == table.name)
+    };
+    let tables = cur.tables.list().iter().filter(is_known);
+    let needed = tables.filter_map(|table| {
+        let index = foreign_key_index(table, cur)?;
+        // InnoDB made one with the foreign key.
+        let has_index = prev.fks.list().iter().any(|key| {
+            key.table == table.name
+                && key.name == *index.name
+                && key
+                    .columns
+                    .iter()
+                    .map(AsRef::as_ref)
+                    .eq(index.columns.iter().filter_map(|column| match column {
+                        IndexColumnDefinition::Column { name, .. } => Some(name.as_str()),
+                        IndexColumnDefinition::Expression { .. } => None,
+                    }))
+                && !has_supporting_key(prev, &table.name, &key.columns, "")
+        });
+        (!has_index).then_some(index)
+    });
+    needed.collect()
+}
+
+/// Where a foreign key's index was made ahead of it, replaces that index with
+/// the one that MySQL makes for the key. MySQL drops only its own once
+/// another index can take its place, which is what the diff counts on.
+fn leave_indexes_to_foreign_keys(
+    mut statements: Vec<MySQLStatement>,
+    cur: &MySQLDDL,
+) -> Vec<MySQLStatement> {
+    let mut made = BTreeSet::new();
+    for statement in &statements {
+        let operations = match statement {
+            MySQLStatement::AlterTable { operations, .. } => operations.as_slice(),
+            statement => std::slice::from_ref(statement),
+        };
+        for operation in operations {
+            let indexes = match operation {
+                MySQLStatement::CreateTable { table } => table.indexes.as_slice(),
+                MySQLStatement::CreateIndex { index } => std::slice::from_ref(index),
+                _ => &[],
+            };
+            let table = |index: &IndexDefinition| match operation {
+                MySQLStatement::CreateTable { table } => table.name.clone(),
+                _ => index.table.clone(),
+            };
+            made.extend(
+                indexes
+                    .iter()
+                    .map(|index| (table(index), index.name.clone())),
+            );
+        }
+    }
+    for index in cur.indexes.list() {
+        made.remove(&(index.table.to_string(), index.name.to_string()));
+    }
+    for statement in &mut statements {
+        let MySQLStatement::AddForeignKey { foreign_key: key } = statement else {
+            continue;
+        };
+        if !made.contains(&(key.table.clone(), key.name.clone())) {
+            continue;
+        }
+        let drop = MySQLStatement::DropIndex {
+            database: key.database.clone(),
+            table: key.table.clone(),
+            name: key.name.clone(),
+        };
+        *statement = MySQLStatement::AlterTable {
+            database: key.database.clone(),
+            table: key.table.clone(),
+            operations: vec![drop, statement.clone()],
+        };
+    }
+    statements
+}
+
 fn depends_on_recreated_column(
     table: &str,
     columns: impl IntoIterator<Item = String>,
@@ -2277,6 +2397,13 @@ fn has_supporting_key(
     except: &str,
 ) -> bool {
     let columns: Vec<&str> = columns.iter().map(AsRef::as_ref).collect();
+    // Each column of a composite primary key is marked.
+    let is_whole_key = |column: &model::Column| {
+        let mut others = ddl.columns.list().iter();
+        !others.any(|other| {
+            other.primary_key && other.table == column.table && other.name != column.name
+        })
+    };
     ddl.pks.list().iter().any(|primary_key| {
         primary_key.table == table
             && named_columns_have_prefix(primary_key.columns.iter(), columns.iter().copied())
@@ -2291,7 +2418,7 @@ fn has_supporting_key(
         && ddl.columns.list().iter().any(|column| {
             column.table == table
                 && column.name == columns[0]
-                && (column.unique || column.primary_key)
+                && (column.unique || column.primary_key && is_whole_key(column))
         }))
 }
 
@@ -2299,8 +2426,8 @@ fn has_supporting_key(
 /// for it. That index carries the constraint's name and outlives the
 /// constraint (drizzle-kit's `dropAutoIndex`). It exists only when no other
 /// key could enforce the constraint, and it stays when the new schema keeps
-/// an index or a foreign key of that name, or another remaining foreign key
-/// needs it.
+/// an index of that name or a foreign key of that name on its columns, or
+/// another remaining foreign key needs it.
 fn drops_auto_created_index(
     foreign_key: &model::ForeignKey,
     prev: &MySQLDDL,
@@ -2310,11 +2437,13 @@ fn drops_auto_created_index(
     let table = foreign_key.table.as_ref();
     let name = foreign_key.name.as_ref();
     if dropped_tables.contains(table)
-        || cur
-            .fks
-            .list()
-            .iter()
-            .any(|other| other.table == table && other.name == name)
+        || cur.fks.list().iter().any(|other| {
+            let is_kept =
+                |[few, many]: [&model::ForeignKey; 2]| many.columns.starts_with(&few.columns);
+            other.table == table
+                && other.name == name
+                && (is_kept([other, foreign_key]) || is_kept([foreign_key, other]))
+        })
         || cur
             .indexes
             .list()
@@ -2583,6 +2712,7 @@ pub fn compute_migration_with(
     validate_foreign_key_scope(&cur, selected.as_deref())?;
     validate_foreign_key_targets(&cur)?;
     validate_generated_column_constraints(&cur)?;
+    validate_auto_increment_keys(&cur)?;
 
     let (rename_statements, renames) =
         apply_rename_hints(&mut prev, &cur, selected.as_deref(), options)?;
@@ -2590,6 +2720,7 @@ pub fn compute_migration_with(
     reconcile_primary_key_nullability(&mut prev, &cur);
     reconcile_column_type_spellings(&mut prev, &cur);
     reconcile_default_spellings(&mut prev, &cur);
+    reconcile_check_spellings(&mut prev, &cur);
     reconcile_foreign_key_actions(&mut prev, &cur, options.catalog_defaults.is_some());
     if options.catalog_defaults.is_some() {
         reconcile_catalog_representations(&mut prev, &cur);
@@ -3355,6 +3486,7 @@ pub fn compute_migration_with(
     }
 
     let statements = batch_auto_increment_key_changes(statements, &prev, &cur);
+    let statements = leave_indexes_to_foreign_keys(statements, &cur);
     let sql_statements = render_statements(&statements)?;
     let typed_warnings: Vec<_> = warnings.into_iter().collect();
     let warnings = typed_warnings.iter().map(ToString::to_string).collect();
@@ -4732,6 +4864,132 @@ mod tests {
     }
 
     #[test]
+    fn auto_increment_column_keyed_by_a_foreign_key_has_its_index_inline() {
+        let mut cur = table_with_columns("users", &["id"]);
+        cur.pks.push(primary_key("users", &["id"]));
+        let tickets = table_with_columns("tickets", &["tenant", "id"]);
+        cur.tables.push(tickets.tables.list()[0].clone());
+        for column in tickets.columns.list() {
+            cur.columns.push(column.clone());
+        }
+        cur.columns.list_mut()[2].autoincrement = true;
+        cur.pks.push(primary_key("tickets", &["tenant", "id"]));
+        cur.fks.push(model::ForeignKey::new(
+            "tickets",
+            "tickets_id_fkey",
+            ["id"],
+            "users",
+            ["id"],
+        ));
+
+        let sql = compute_migration(&MySQLDDL::new(), &cur)
+            .unwrap()
+            .sql_statements
+            .join("\n");
+        assert!(sql.contains("KEY `tickets_id_fkey` (`id`)"), "{sql}");
+    }
+
+    #[test]
+    fn a_new_foreign_key_gives_an_auto_increment_column_its_index_first() {
+        let tickets = |columns: &[&str], keys: &[&str], auto: bool, is_indexed: bool, has_fk| {
+            let mut ddl = table_with_columns("tickets", columns);
+            for column in ddl.columns.list_mut() {
+                column.autoincrement = auto && column.name == "id";
+                column.primary_key = keys.contains(&column.name.as_ref());
+            }
+            ddl.pks.push(primary_key("tickets", keys));
+            let users = table_with_columns("users", &["id"]);
+            ddl.tables.push(users.tables.list()[0].clone());
+            ddl.columns.push(users.columns.list()[0].clone());
+            ddl.pks.push(primary_key("users", &["id"]));
+            if is_indexed {
+                let id = vec![model::IndexColumn::column("id")];
+                ddl.indexes.push(model::Index::new("tickets", "by_id", id));
+            }
+            if has_fk {
+                ddl.fks.push(model::ForeignKey::new(
+                    "tickets",
+                    "id_fk",
+                    ["id"],
+                    "users",
+                    ["id"],
+                ));
+            }
+            ddl
+        };
+        let both = &["tenant", "id"][..];
+        let cur = tickets(both, both, true, false, true);
+        for (prev, is_added) in [
+            (tickets(both, both, false, false, false), true),
+            (tickets(&["tenant"], &["tenant"], false, false, false), true),
+            (tickets(both, both, true, true, false), true),
+            (tickets(both, &["id"], true, false, false), true),
+            // It is there already.
+            (tickets(both, both, false, false, true), false),
+        ] {
+            let sql = compute_migration(&prev, &cur).unwrap().sql_statements;
+            let adds: Vec<_> = sql
+                .iter()
+                .filter(|sql| sql.contains("ADD INDEX `id_fk` (`id`)"))
+                .collect();
+            assert_eq!(adds.len(), usize::from(is_added), "{sql:#?}");
+            assert!(!is_added || adds[0].contains(", "), "{sql:#?}");
+            // MySQL has to make it for the key, to drop it by itself later.
+            let of_key = "DROP INDEX `id_fk`, ADD CONSTRAINT `id_fk` FOREIGN KEY";
+            let is_replaced = sql.iter().any(|sql| sql.contains(of_key));
+            assert_eq!(is_replaced, is_added, "{sql:#?}");
+        }
+
+        // The index goes together with what needed it.
+        for next in [
+            tickets(both, both, true, true, false),
+            tickets(both, both, false, false, false),
+            tickets(&["tenant"], &["tenant"], false, false, false),
+        ] {
+            let sql = compute_migration(&cur, &next).unwrap().sql_statements;
+            let drops: Vec<_> = sql
+                .iter()
+                .filter(|sql| sql.contains("DROP INDEX `id_fk`"))
+                .collect();
+            assert_eq!(drops.len(), 1, "{sql:#?}");
+            assert!(drops[0].contains(", "), "{sql:#?}");
+        }
+    }
+
+    #[test]
+    fn a_foreign_key_on_a_later_key_column_leaves_no_index() {
+        let mut cur = table_with_columns("tickets", &["tenant", "id"]);
+        for column in cur.columns.list_mut() {
+            column.primary_key = true;
+        }
+        cur.pks.push(primary_key("tickets", &["tenant", "id"]));
+        let mut prev = cur.clone();
+        prev.fks.push(model::ForeignKey::new(
+            "tickets",
+            "id_fk",
+            ["id"],
+            "tickets",
+            ["tenant"],
+        ));
+        let sql = compute_migration(&prev, &cur).unwrap().sql_statements;
+        assert!(sql.join("\n").contains("DROP INDEX `id_fk`"), "{sql:#?}");
+    }
+
+    #[test]
+    fn only_myisam_counts_a_later_column_of_a_key() {
+        let mut cur = table_with_columns("tickets", &["tenant", "id"]);
+        cur.columns.list_mut()[1].autoincrement = true;
+        cur.pks.push(primary_key("tickets", &["tenant", "id"]));
+        let plan = |ddl: &MySQLDDL| compute_migration(&MySQLDDL::new(), ddl);
+        assert!(matches!(
+            plan(&cur),
+            Err(DiffError::UnindexedAutoIncrement { .. })
+        ));
+        cur.tables.list_mut()[0].engine = Some("MyISAM".into());
+        assert!(plan(&cur).is_ok());
+    }
+
+    #[test]
     fn generated_column_dependencies_order_column_drops_and_adds() {
         let generated = |table: &str, name: &str, expression: &str| {
             let mut column = model::Column::new(table.to_string(), name.to_string(), "int");
@@ -4968,6 +5226,22 @@ mod tests {
                 .statements
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn space_around_a_check_is_no_change() {
+        let check = |expression: &'static str| {
+            let mut ddl = table_with_columns("items", &["id"]);
+            let check = model::CheckConstraint::new("items", "items_chk", expression);
+            ddl.checks.push(check);
+            ddl
+        };
+        let statements = |from, to| {
+            let migration = compute_migration(&check(from), &check(to));
+            migration.unwrap().statements.len()
+        };
+        assert_eq!(statements(" id > 0 ", "id > 0"), 0);
+        assert_eq!(statements("id > 0", "id > 1"), 2);
     }
 
     #[test]

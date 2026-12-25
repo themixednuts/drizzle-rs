@@ -16,8 +16,8 @@
 //! # }
 //! # impl SQLViewInfo for UserStats {
 //! #     fn definition_sql(&self) -> std::borrow::Cow<'static, str> { "SELECT 1".into() }
-//! #     fn is_materialized(&self) -> bool { true }
 //! # }
+//! # impl drizzle_postgres::common::MaterializedView for UserStats {}
 //! # let user_stats = UserStats;
 //! use drizzle_core::ToSQL;
 //!
@@ -40,9 +40,10 @@
 //! );
 //! ```
 
+use crate::common::MaterializedView;
 use crate::values::PostgresValue;
 use core::marker::PhantomData;
-use drizzle_core::traits::{SQLTableInfo, SQLViewInfo};
+use drizzle_core::traits::SQLTableInfo;
 use drizzle_core::{SQL, ToSQL, Token};
 
 //------------------------------------------------------------------------------
@@ -83,7 +84,7 @@ pub struct RefreshMaterializedView<'a, State = RefreshInitial> {
 impl<'a> RefreshMaterializedView<'a, RefreshInitial> {
     /// Starts `REFRESH MATERIALIZED VIEW view`.
     #[must_use]
-    pub fn new<V: SQLViewInfo>(view: &'a V) -> Self {
+    pub fn new<V: MaterializedView>(view: &'a V) -> Self {
         Self {
             sql: SQL::from_iter([Token::REFRESH, Token::MATERIALIZED, Token::VIEW])
                 .append(qualified_view_name(view)),
@@ -140,7 +141,7 @@ impl<'a> RefreshMaterializedView<'a, RefreshInitial> {
 /// `"schema"."name"` for views in a non-default schema, otherwise the bare name
 /// so the statement resolves through `search_path` exactly like the view's own
 /// DDL (which also leaves `public` unqualified).
-fn qualified_view_name<'a, V: SQLViewInfo>(view: &V) -> SQL<'a, PostgresValue<'a>> {
+fn qualified_view_name<'a, V: MaterializedView>(view: &V) -> SQL<'a, PostgresValue<'a>> {
     let name = SQL::ident(view.name());
     match SQLTableInfo::schema(view) {
         Some(schema) if schema != "public" => SQL::ident(schema).push(Token::DOT).append(name),
@@ -176,8 +177,8 @@ impl<'a, State> ToSQL<'a, PostgresValue<'a>> for RefreshMaterializedView<'a, Sta
 /// # }
 /// # impl SQLViewInfo for UserStats {
 /// #     fn definition_sql(&self) -> std::borrow::Cow<'static, str> { "SELECT 1".into() }
-/// #     fn is_materialized(&self) -> bool { true }
 /// # }
+/// # impl drizzle_postgres::common::MaterializedView for UserStats {}
 /// # let user_stats = UserStats;
 /// use drizzle_core::ToSQL;
 ///
@@ -187,7 +188,7 @@ impl<'a, State> ToSQL<'a, PostgresValue<'a>> for RefreshMaterializedView<'a, Sta
 ///     r#"REFRESH MATERIALIZED VIEW CONCURRENTLY "user_stats""#
 /// );
 /// ```
-pub fn refresh_materialized_view<V: SQLViewInfo>(
+pub fn refresh_materialized_view<V: MaterializedView>(
     view: &V,
 ) -> RefreshMaterializedView<'_, RefreshInitial> {
     RefreshMaterializedView::new(view)
@@ -196,6 +197,7 @@ pub fn refresh_materialized_view<V: SQLViewInfo>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use drizzle_core::traits::SQLViewInfo;
 
     // Mock view for testing
     struct TestView;
@@ -214,11 +216,9 @@ mod tests {
         fn definition_sql(&self) -> std::borrow::Cow<'static, str> {
             "SELECT * FROM users".into()
         }
-
-        fn is_materialized(&self) -> bool {
-            true
-        }
     }
+
+    impl MaterializedView for TestView {}
 
     #[test]
     fn test_basic_refresh() {
@@ -281,11 +281,9 @@ mod tests {
         fn definition_sql(&self) -> std::borrow::Cow<'static, str> {
             "SELECT * FROM users".into()
         }
-
-        fn is_materialized(&self) -> bool {
-            true
-        }
     }
+
+    impl MaterializedView for ExplicitSchemaView {}
 
     #[test]
     fn test_non_public_schema_is_qualified() {

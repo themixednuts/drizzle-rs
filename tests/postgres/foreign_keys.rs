@@ -45,14 +45,14 @@ pub struct FkActionsFirst {
 
 #[test]
 fn referential_options_may_precede_references() {
-    let sql = FkActionsFirst::create_table_sql();
+    let sql = FkActionsFirst::ddl_sql();
     assert!(sql.contains("ON DELETE CASCADE"), "{sql}");
     assert!(sql.contains("DEFERRABLE"), "{sql}");
 }
 
 #[test]
 fn test_on_delete_set_default_sql() {
-    let sql = FkSetDefault::create_table_sql();
+    let sql = FkSetDefault::ddl_sql();
 
     assert!(
         sql.contains("ON DELETE SET DEFAULT"),
@@ -138,7 +138,7 @@ pub struct FkTenantSchema {
 
 #[test]
 fn foreign_keys_sharing_a_first_column_get_distinct_names() {
-    let sql = FkTenantDocument::create_table_sql();
+    let sql = FkTenantDocument::ddl_sql();
     assert!(
         sql.contains(
             "CONSTRAINT \"fk_tenant_document_tenant_id_fkey\" FOREIGN KEY (\"tenant_id\")"

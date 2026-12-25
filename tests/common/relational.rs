@@ -248,9 +248,9 @@ macro_rules! shared_relational_api_suite {
             type AuthorRow = InsertSharedApiAuthor<
                 'static,
                 (
-                    shared_api_author::IdSet,
-                    shared_api_author::NameSet,
-                    shared_api_author::InvitedByNotSet,
+                    drizzle::core::ColumnSet<shared_api_author::Id>,
+                    drizzle::core::ColumnSet<shared_api_author::Name>,
+                    drizzle::core::ColumnNotSet<shared_api_author::InvitedBy>,
                 ),
             >;
 
@@ -261,10 +261,10 @@ macro_rules! shared_relational_api_suite {
             type PostRow = InsertSharedApiPost<
                 'static,
                 (
-                    shared_api_post::IdSet,
-                    shared_api_post::TitleSet,
-                    shared_api_post::PublishedSet,
-                    shared_api_post::AuthorIdSet,
+                    drizzle::core::ColumnSet<shared_api_post::Id>,
+                    drizzle::core::ColumnSet<shared_api_post::Title>,
+                    drizzle::core::ColumnSet<shared_api_post::Published>,
+                    drizzle::core::ColumnSet<shared_api_post::AuthorId>,
                 ),
             >;
 
