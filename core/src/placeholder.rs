@@ -10,10 +10,9 @@ use core::marker::PhantomData;
 /// A parameter placeholder whose value is supplied later, by name.
 ///
 /// Use placeholders in prepared statements: build the query once, then bind
-/// values each time it runs. The SQL text depends on the dialect: `:name`
-/// for a named placeholder on SQLite, `$1, $2, ...` on PostgreSQL, `?` on
-/// MySQL. Prefer [`Placeholder::typed`], which also checks the bound value's
-/// type.
+/// values each time it runs. The SQL text depends on the dialect: `$1, $2, ...`
+/// on PostgreSQL, `?` on SQLite and MySQL. Prefer [`Placeholder::typed`], which
+/// also checks the bound value's type.
 ///
 /// # Examples
 ///
@@ -33,7 +32,7 @@ use core::marker::PhantomData;
 ///
 /// let sql: SQL<'_, Value> = SQL::raw("SELECT * FROM users WHERE id =")
 ///     .append(Placeholder::named("id").to_sql());
-/// assert_eq!(sql.sql(), "SELECT * FROM users WHERE id = :id");
+/// assert_eq!(sql.sql(), "SELECT * FROM users WHERE id = ?");
 ///
 /// let bound = sql.bind([ParamBind::new("id", Value(1))]);
 /// assert_eq!(bound.params().count(), 1);
@@ -121,8 +120,8 @@ impl Placeholder {
     ///
     /// Values are bound by `name`. The SQL text depends on the dialect:
     /// - PostgreSQL: `$1`, `$2`, ... (the name does not appear);
-    /// - SQLite: `:name`;
-    /// - MySQL: `?` (the name does not appear).
+    /// - SQLite and MySQL: `?` (the name does not appear). SQLite reads a name
+    ///   that repeats from the first one's position, as in `?1`.
     #[must_use]
     pub const fn named(name: &'static str) -> Self {
         Self { name: Some(name) }
