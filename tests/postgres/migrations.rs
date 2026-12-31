@@ -733,6 +733,191 @@ async fn tokio_postgres_finds_concurrent_indexes_behind_comments_and_in_shared_c
     assert_eq!(indexes, 2);
 }
 
+/// `CREATE INDEX CONCURRENTLY` waits for every older snapshot, also for one of
+/// a runner that waits for the migration lock.
+#[cfg(feature = "postgres-sync")]
+#[test]
+fn postgres_sync_waiting_runners_do_not_block_a_concurrent_index() {
+    let mut db =
+        crate::common::helpers::postgres_sync_setup::setup_empty_named("waiting_runners_test");
+    let schema_name = db.schema_name().to_string();
+    let tracking = Tracking::POSTGRES.schema(schema_name.clone());
+    let migration = Migration::new(
+        "20260801000000_waiting",
+        &format!(
+            "CREATE TABLE \"{schema_name}\".waiting_items AS SELECT generate_series(1, 200000) AS id;\n\
+             --> statement-breakpoint\n\
+             CREATE INDEX CONCURRENTLY waiting_items_id_idx ON \"{schema_name}\".waiting_items (id);"
+        ),
+    );
+    let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
+        "host=localhost user=postgres password=postgres dbname=drizzle_test".to_string()
+    });
+
+    let start = std::sync::Barrier::new(4);
+    let run = || {
+        let client = postgres::Client::connect(&url, postgres::NoTls).expect("connect");
+        let mut runner = drizzle::postgres::sync::Drizzle::<()>::new(client).0;
+        start.wait();
+        runner
+            .migrate(std::slice::from_ref(&migration), tracking.clone())
+            .expect("migrate")
+            .is_up_to_date()
+    };
+    let up_to_date = std::thread::scope(|scope| {
+        let runners = [(); 4].map(|()| scope.spawn(run));
+        runners.map(|runner| runner.join().expect("runner"))
+    });
+
+    assert_eq!(up_to_date.iter().filter(|done| !**done).count(), 1);
+    let valid: bool = db
+        .conn_mut()
+        .query_one(
+            "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)::oid",
+            &[&format!("\"{schema_name}\".waiting_items_id_idx")],
+        )
+        .expect("read the index")
+        .get(0);
+    assert!(valid);
+}
+
+/// A concurrent index build that fails leaves its index, which has no use
+/// and no migration would create again.
+#[cfg(feature = "postgres-sync")]
+#[test]
+fn postgres_sync_failed_concurrent_index_needs_repair() {
+    let mut db =
+        crate::common::helpers::postgres_sync_setup::setup_empty_named("failed_concurrent_test");
+    let schema_name = db.schema_name().to_string();
+    let tracking = Tracking::POSTGRES.schema(schema_name.clone());
+    db.conn_mut()
+        .batch_execute(&format!(
+            "CREATE TABLE \"{schema_name}\".twins AS SELECT 1 AS id UNION ALL SELECT 1"
+        ))
+        .expect("seed table");
+    let migration = Migration::new(
+        "20260801000000_twins",
+        &format!("CREATE UNIQUE INDEX CONCURRENTLY twins_id ON \"{schema_name}\".twins (id);"),
+    );
+
+    let error = db
+        .migrate(std::slice::from_ref(&migration), tracking.clone())
+        .expect_err("the rows are not unique")
+        .to_string();
+    assert!(error.contains("20260801000000_twins"), "{error}");
+    let error = db
+        .migrate(std::slice::from_ref(&migration), tracking.clone())
+        .expect_err("the index is still there")
+        .to_string();
+    assert!(error.contains("interrupted mid-apply"), "{error}");
+    let error = db
+        .migrate_with_repair(std::slice::from_ref(&migration), tracking.clone())
+        .expect_err("queries do not use the index")
+        .to_string();
+    assert!(error.contains("not valid"), "{error}");
+    db.conn_mut()
+        .batch_execute(&format!(
+            "DROP INDEX \"{schema_name}\".twins_id; DELETE FROM \"{schema_name}\".twins"
+        ))
+        .expect("make room for the index");
+    db.migrate_with_repair(&[migration], tracking)
+        .expect("the index is built again");
+}
+
+/// The database names the index, and an index of another table does not
+/// count.
+#[cfg(feature = "postgres-sync")]
+#[test]
+fn postgres_sync_failed_concurrent_index_without_a_name_needs_repair() {
+    let mut db =
+        crate::common::helpers::postgres_sync_setup::setup_empty_named("unnamed_concurrent_test");
+    let schema_name = db.schema_name().to_string();
+    let tracking = Tracking::POSTGRES.schema(schema_name.clone());
+    let index_on = |table: &str| {
+        Migration::new(
+            "20260801000000_unnamed",
+            &format!("CREATE UNIQUE INDEX CONCURRENTLY ON \"{schema_name}\".{table} (id);"),
+        )
+    };
+    db.conn_mut()
+        .batch_execute(&format!(
+            "CREATE TABLE \"{schema_name}\".twins AS SELECT 1 AS id UNION ALL SELECT 1"
+        ))
+        .expect("seed table");
+    for _ in 0..2 {
+        db.migrate(&[index_on("absent")], tracking.clone())
+            .expect_err("the table is missing");
+    }
+    db.migrate(&[index_on("twins")], tracking.clone())
+        .expect_err("the rows are not unique");
+    db.migrate(&[index_on("absent")], tracking.clone())
+        .expect_err("the table is still missing");
+    let error = db
+        .migrate(&[index_on("twins")], tracking)
+        .expect_err("the index is still there")
+        .to_string();
+    assert!(error.contains("interrupted mid-apply"), "{error}");
+}
+
+/// The index of a partitioned table is not valid before each partition has
+/// one.
+#[cfg(feature = "postgres-sync")]
+#[test]
+fn postgres_sync_repair_accepts_the_index_of_a_partitioned_table() {
+    let mut db =
+        crate::common::helpers::postgres_sync_setup::setup_empty_named("partitioned_index_test");
+    let schema_name = db.schema_name().to_string();
+    let tracking = Tracking::POSTGRES.schema(schema_name.clone());
+    db.conn_mut()
+        .batch_execute(&format!(
+            "CREATE TABLE \"{schema_name}\".whole (id INTEGER) PARTITION BY RANGE (id);
+             CREATE TABLE \"{schema_name}\".part PARTITION OF \"{schema_name}\".whole DEFAULT;"
+        ))
+        .expect("seed tables");
+    let migration = Migration::new(
+        "20260801000000_partitioned",
+        &format!(
+            "CREATE INDEX whole_id ON ONLY \"{schema_name}\".whole (id);\n\
+             --> statement-breakpoint\n\
+             CREATE INDEX CONCURRENTLY part_id ON \"{schema_name}\".part (missing);"
+        ),
+    );
+    db.migrate(std::slice::from_ref(&migration), tracking.clone())
+        .expect_err("the column is missing");
+    db.conn_mut()
+        .batch_execute(&format!(
+            "ALTER TABLE \"{schema_name}\".whole ADD COLUMN missing INTEGER"
+        ))
+        .expect("add the column");
+    let outcome = db
+        .migrate_with_repair(&[migration], tracking)
+        .expect("the first statement is done");
+    assert_eq!(outcome.applied_tags().len(), 1);
+}
+
+/// A concurrent index build that never started leaves nothing to repair.
+#[cfg(feature = "postgres-sync")]
+#[test]
+fn postgres_sync_concurrent_index_on_a_missing_table_needs_no_repair() {
+    let mut db =
+        crate::common::helpers::postgres_sync_setup::setup_empty_named("unstarted_concurrent_test");
+    let schema_name = db.schema_name().to_string();
+    let tracking = Tracking::POSTGRES.schema(schema_name.clone());
+    let migration = Migration::new(
+        "20260801000000_absent",
+        &format!("CREATE INDEX CONCURRENTLY absent_id ON \"{schema_name}\".absent (id);"),
+    );
+    db.migrate(std::slice::from_ref(&migration), tracking.clone())
+        .expect_err("the table is missing");
+    db.conn_mut()
+        .batch_execute(&format!(
+            "CREATE TABLE \"{schema_name}\".absent (id INTEGER)"
+        ))
+        .expect("create the table");
+    db.migrate(&[migration], tracking)
+        .expect("the migration runs as if for the first time");
+}
+
 #[cfg(feature = "postgres-sync")]
 #[test]
 fn postgres_sync_repair_finishes_an_interrupted_concurrent_migration() {

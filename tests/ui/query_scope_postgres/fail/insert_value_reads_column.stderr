@@ -1,0 +1,91 @@
+error[E0277]: the value of an inserted row cannot read a column
+  --> tests/ui/query_scope_postgres/fail/insert_value_reads_column.rs:32:58
+   |
+32 |     let _ = db.insert(users).values([InsertUsers::new(1, upper(users.name), 30)]).execute();
+   |                                      ----------------    ^^^^^^^^^^^^^^^^^ there is no row to read it from
+   |                                      |
+   |                                      required by a bound introduced by this call
+   |
+   = help: the trait `drizzle::core::scope::NoColumnRead` is not implemented for `False`
+   = note: insert a selected value with `db.insert(table).select(...)`
+help: the trait `drizzle::core::scope::NoColumnRead` is implemented for `True`
+  --> core/src/scope.rs
+   |
+   | impl NoColumnRead for True {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `PostgresInsertValue<'_, PostgresValue<'_>, std::string::String, drizzle::postgres::types::Text, drizzle::core::types::NonNull>` to implement `From<SQLExpr<'_, PostgresValue<'_>, drizzle::postgres::types::Text, drizzle::core::types::NonNull, Scalar, Src<Users, Name>>>`
+   = note: required for `SQLExpr<'_, PostgresValue<'_>, drizzle::postgres::types::Text, drizzle::core::types::NonNull, Scalar, Src<Users, Name>>` to implement `Into<PostgresInsertValue<'_, PostgresValue<'_>, std::string::String, drizzle::postgres::types::Text, drizzle::core::types::NonNull>>`
+note: required by a bound in `InsertUsers::<'a>::new`
+  --> tests/ui/query_scope_postgres/fail/insert_value_reads_column.rs:5:1
+   |
+ 5 | #[PostgresTable]
+   | ^^^^^^^^^^^^^^^^ required by this bound in `InsertUsers::<'a>::new`
+   = note: this error originates in the attribute macro `PostgresTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: an aggregate or a window function cannot be used here
+  --> tests/ui/query_scope_postgres/fail/insert_value_reads_column.rs:33:55
+   |
+33 |     let _ = db.insert(users).values([InsertUsers::new(row_number().over(window()), "b", 30)]).execute();
+   |                                      ---------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads more than one row
+   |                                      |
+   |                                      required by a bound introduced by this call
+   |
+   = help: the trait `RowSources` is not implemented for `Windowed<((), ())>`
+   = note: WHERE, ON, GROUP BY, FILTER, RETURNING and an aggregate's argument look at one row at a time
+   = note: filter groups with `.having(...)`; for a window function, filter a derived table
+   = help: the following other types implement trait `RowSources`:
+             ()
+             (A, B)
+             AnyColumn<T>
+             At<Scope, S>
+             Coalesce<A, B>
+             Src<T, Column>
+             drizzle::core::types::NonNull
+             drizzle::core::types::Null
+   = note: required for `PostgresInsertValue<'_, PostgresValue<'_>, i32, Int4, drizzle::core::types::NonNull>` to implement `From<SQLExpr<'_, PostgresValue<'_>, Int8, drizzle::core::types::NonNull, Scalar, Windowed<((), ())>>>`
+   = note: required for `SQLExpr<'_, PostgresValue<'_>, Int8, drizzle::core::types::NonNull, Scalar, Windowed<((), ())>>` to implement `Into<PostgresInsertValue<'_, PostgresValue<'_>, i32, Int4, drizzle::core::types::NonNull>>`
+note: required by a bound in `InsertUsers::<'a>::new`
+  --> tests/ui/query_scope_postgres/fail/insert_value_reads_column.rs:5:1
+   |
+ 5 | #[PostgresTable]
+   | ^^^^^^^^^^^^^^^^ required by this bound in `InsertUsers::<'a>::new`
+   = note: this error originates in the attribute macro `PostgresTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: SQL type `Int4` is not assignable from `Int8`
+  --> tests/ui/query_scope_postgres/fail/insert_value_reads_column.rs:33:55
+   |
+33 |     let _ = db.insert(users).values([InsertUsers::new(row_number().over(window()), "b", 30)]).execute();
+   |                                      ---------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^ this value type cannot be bound to the placeholder/column type
+   |                                      |
+   |                                      required by a bound introduced by this call
+   |
+   = help: the trait `Assignable<Int8>` is not implemented for `Int4`
+   = note: assignment is stricter than comparison compatibility; use a value matching the target SQL marker
+help: `Int4` implements trait `Assignable<Rhs>`
+  --> types/src/sql/coerce.rs
+   |
+   |               impl Assignable<$ty> for $ty {}
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Assignable`
+...
+   |           $(impl Assignable<$src> for $target {})+
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Assignable<Int2>`
+...
+   | / impl_reflexive!(
+   | |     crate::sqlite::types::Integer,
+   | |     crate::sqlite::types::Text,
+   | |     crate::sqlite::types::Real,
+...  |
+   | |     crate::mysql::types::Any,
+   | | );
+   | |_- in this macro invocation
+...
+   |   assign_to!(crate::postgres::types::Int4; crate::postgres::types::Int2);
+   |   ---------------------------------------------------------------------- in this macro invocation
+   = note: required for `PostgresInsertValue<'_, PostgresValue<'_>, i32, Int4, drizzle::core::types::NonNull>` to implement `From<SQLExpr<'_, PostgresValue<'_>, Int8, drizzle::core::types::NonNull, Scalar, Windowed<((), ())>>>`
+   = note: required for `SQLExpr<'_, PostgresValue<'_>, Int8, drizzle::core::types::NonNull, Scalar, Windowed<((), ())>>` to implement `Into<PostgresInsertValue<'_, PostgresValue<'_>, i32, Int4, drizzle::core::types::NonNull>>`
+note: required by a bound in `InsertUsers::<'a>::new`
+  --> tests/ui/query_scope_postgres/fail/insert_value_reads_column.rs:5:1
+   |
+ 5 | #[PostgresTable]
+   | ^^^^^^^^^^^^^^^^ required by this bound in `InsertUsers::<'a>::new`
+   = note: this error originates in the macro `impl_reflexive` which comes from the expansion of the attribute macro `PostgresTable` (in Nightly builds, run with -Z macro-backtrace for more info)

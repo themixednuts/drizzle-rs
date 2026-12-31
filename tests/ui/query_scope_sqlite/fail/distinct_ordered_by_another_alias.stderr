@@ -1,0 +1,49 @@
+error[E0277]: `SELECT DISTINCT` is ordered by `users::Name<AliasKey<Younger>>`, which it does not select
+  --> tests/ui/query_scope_sqlite/fail/distinct_ordered_by_another_alias.rs:41:19
+   |
+41 |         .order_by(younger.name)
+   |          -------- ^^^^^^^^^^^^ select this column too, or order by a selected one
+   |          |
+   |          required by a bound introduced by this call
+   |
+   = help: the trait `drizzle_core::row::group::DistinctColumn<users::Name<AliasKey<Younger>>>` is not implemented for `drizzle_core::row::group::Search<False, Nil>`
+   = note: a row of the result can stand for rows that differ in this column
+help: the following other types implement trait `drizzle_core::row::group::DistinctColumn<Column>`
+  --> core/src/row/group.rs
+   |
+   |   impl<Rest, Column> DistinctColumn<Column> for Search<True, Rest> {}
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle_core::row::group::Search<True, Rest>`
+   |
+   | / impl<Head, Tail, Column> DistinctColumn<Column> for Search<False, Cons<Head, Tail>>
+   | | where
+   | |     Column: KeyedColumn,
+   | |     Head: KeyedColumn<Key: SameColumn<Column::Key>>,
+   | |     Search<<Head::Key as SameColumn<Column::Key>>::Out, Tail>: DistinctColumn<Column>,
+   | |______________________________________________________________________________________^ `drizzle_core::row::group::Search<False, Cons<Head, Tail>>`
+   = note: required for `drizzle_core::row::group::Search<False, Cons<users::Name<AliasKey<Older>>, Nil>>` to implement `drizzle_core::row::group::DistinctColumn<users::Name<AliasKey<Younger>>>`
+   = note: required for `drizzle_core::row::group::Outputs<Cons<users::Name<AliasKey<Older>>, Nil>>` to implement `drizzle_core::row::group::GroupedColumn<users::Name<AliasKey<Younger>>, ScopeHere>`
+   = note: required for `False` to implement `drizzle_core::row::group::FoundOrGrouped<drizzle_core::row::group::Outputs<Cons<users::Name<AliasKey<Older>>, Nil>>, users::Name<AliasKey<Younger>>, ScopeHere>`
+   = note: required for `AliasKey<Younger>` to implement `drizzle_core::row::group::GroupedKey<Nil, Nil, drizzle_core::row::group::Outputs<Cons<users::Name<AliasKey<Older>>, Nil>>, users::Name<AliasKey<Younger>>, ScopeHere>`
+   = note: required for `Src<AliasKey<Younger>, users::Name<AliasKey<Younger>>>` to implement `drizzle_core::row::group::GroupedSources<Nil, Nil, drizzle_core::row::group::Outputs<Cons<users::Name<AliasKey<Older>>, Nil>>, ScopeHere>`
+   = note: required for `Scoped<SelectCols<(users::Name<AliasKey<Older>>,)>, Cons<UsersAlias<Younger>, Cons<UsersAlias<Older>, Nil>>, (((), ()), At<Cons<UsersAlias<Younger>, Cons<UsersAlias<Older>, Nil>>, ((drizzle::core::types::NonNull, Src<AliasKey<Older>, Age<AliasKey<Older>>>), (drizzle::core::types::NonNull, Src<AliasKey<Younger>, Age<AliasKey<Younger>>>))>)>` to implement `drizzle_core::row::group::ClauseGrouped<drizzle_core::row::group::DistinctRows, Src<AliasKey<Younger>, users::Name<AliasKey<Younger>>>, ((), ScopeHere)>`
+note: required by a bound in `drizzle::builder::sqlite::common::DrizzleBuilder::<'db, Runner, S, QueryBuilder<'q, S, State, T, M, R, G>, State>::order_by`
+  --> core/src/builder/select.rs
+   |
+   |           impl<$($g)*, S, State, T, M, R, G> $B<$($g)*, S, State, T, M, R, G>
+...
+   |               pub fn order_by<O, Proof, GroupProof>(
+...
+   |                   M: $crate::HasScope + $crate::row::ClauseGrouped<G, O::Sources, GroupProof>,
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `DrizzleBuilder::<'db, Runner, S, QueryBuilder<'q, S, State, T, M, R, G>, State>::order_by`
+   |
+  ::: src/builder/sqlite/common.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (Attached attached ['db, 'q, Runner] 'q SQLiteValue<'q>; SQLiteSchemaType)
+   | |     start;
+   | |     start_insert;
+...  |
+   | |     returning;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::builder_method` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

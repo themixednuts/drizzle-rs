@@ -288,7 +288,16 @@ fn triple(row: &Row) -> Result<(String, String, String), Error> {
 }
 
 /// The queries that fill [`repair::CatalogRows`] for a migration repair.
-pub const REPAIR_QUERIES: [CatalogQuery<repair::CatalogRows>; 6] = [
+pub const REPAIR_QUERIES: [CatalogQuery<repair::CatalogRows>; 7] = [
+    CatalogQuery {
+        label: "search path",
+        sql: repair::SEARCH_PATH_QUERY,
+        by_schema: false,
+        read: |row, rows| {
+            rows.search_path.push(row.try_get(0)?);
+            Ok(())
+        },
+    },
     CatalogQuery {
         label: "tables",
         sql: repair::TABLES_QUERY,
@@ -321,8 +330,12 @@ pub const REPAIR_QUERIES: [CatalogQuery<repair::CatalogRows>; 6] = [
         sql: repair::INDEXES_QUERY,
         by_schema: false,
         read: |row, rows| {
-            rows.indexes
-                .push((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?));
+            rows.indexes.push((
+                row.try_get(0)?,
+                row.try_get(1)?,
+                row.try_get(2)?,
+                row.try_get(3)?,
+            ));
             Ok(())
         },
     },

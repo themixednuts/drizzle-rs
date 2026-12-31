@@ -6,7 +6,7 @@
 //! - [`sqlite`], [`postgres`], [`mysql`]: each dialect's type markers, column
 //!   types and DDL definitions.
 //! - [`Dialect`]: names a database.
-//! - [`MigrationTracking`], [`ConfigValue`], [`Casing`]: migration settings.
+//! - [`MigrationTracking`], [`ConfigValue`]: migration settings.
 //!
 //! # Features
 //!
@@ -72,7 +72,7 @@ pub use dialect::{Dialect, DialectParseError};
 #[cfg(feature = "std")]
 pub use migration::ConfigValueError;
 #[cfg(any(feature = "std", feature = "alloc"))]
-pub use migration::{Casing, ConfigValue, MigrationTracking};
+pub use migration::{ConfigValue, MigrationTracking};
 #[cfg(any(feature = "std", feature = "alloc"))]
 pub use sql::*;
 

@@ -9,7 +9,7 @@ use crate::values::PostgresValue;
 use drizzle_core::builder::{
     OnConflictBuilder as CoreOnConflictBuilder, OnConflictOutput, PostgresConflictTarget,
 };
-use drizzle_core::{ConflictTarget, NamedConstraint, SQL, Token};
+use drizzle_core::{ConflictTarget, NamedConstraint, SQL, SQLTable, Token};
 
 //------------------------------------------------------------------------------
 // Type State Markers
@@ -43,9 +43,13 @@ pub type OnConflictBuilder<'a, S, T> = CoreOnConflictBuilder<
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PostgresOnConflictOutput;
 
-impl<'a, S, T> OnConflictOutput<'a, PostgresValue<'a>, S, T> for PostgresOnConflictOutput {
+impl<'a, S, T> OnConflictOutput<'a, PostgresValue<'a>, S, T> for PostgresOnConflictOutput
+where
+    T: SQLTable<'a, PostgresSchemaType, PostgresValue<'a>>,
+{
     type OnConflictSet = InsertBuilder<'a, S, InsertOnConflictSet, T>;
     type DoUpdateSet = InsertBuilder<'a, S, InsertDoUpdateSet, T>;
+    type Update = T::Update;
 
     fn on_conflict(sql: SQL<'a, PostgresValue<'a>>) -> Self::OnConflictSet {
         InsertBuilder::from_sql(sql)

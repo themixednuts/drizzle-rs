@@ -37,6 +37,6 @@ note: required by a bound in `Drizzle::<Schema>::setting`
   |
   | impl<Schema> Drizzle<Schema> {
 ...
-  |     crate::builder::postgres::common::postgres_setting_method!(handle [], blocking);
-  |     ------------------------------------------------------------------------------- in this macro invocation
+  |     crate::builder::postgres::common::postgres_setting_method!(handle [] []);
+  |     ------------------------------------------------------------------------ in this macro invocation
   = note: this error originates in the macro `statements` which comes from the expansion of the macro `crate::builder::postgres::common::postgres_setting_method` (in Nightly builds, run with -Z macro-backtrace for more info)

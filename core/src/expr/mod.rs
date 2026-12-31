@@ -151,13 +151,7 @@ pub trait Nullability: private::Sealed + Copy + Default + 'static {
     type And<Rhs: Nullability>: Nullability;
 }
 
-/// Nullability marker: the expression is never NULL.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub struct NonNull;
-
-/// Nullability marker: the expression can be NULL.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub struct Null;
+pub use crate::types::{NonNull, Null};
 
 impl private::Sealed for NonNull {}
 impl private::Sealed for Null {}

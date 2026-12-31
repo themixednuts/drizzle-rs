@@ -153,6 +153,19 @@ pub fn generate_enum_impl(
         quote! {}
     };
 
+    let row = super::table::rows::driver_row();
+    let row_impls = row.decode_impls(
+        name,
+        &[name],
+        &quote! {
+            let value: drizzle::core::alloc::string::String =
+                drizzle::core::FromDrizzleRow::from_row_at(row, offset)?;
+            let value = value.as_str();
+            #parse_label
+        },
+        None,
+    );
+
     Ok(quote! {
         #shared_impls
 
@@ -229,23 +242,6 @@ pub fn generate_enum_impl(
             type SQLType = drizzle::mysql::types::Enum;
         }
 
-        impl<'__drizzle_row, __DrizzleRow: drizzle::mysql::driver::MySQLRowAccess + ?Sized>
-            drizzle::core::FromDrizzleRow<
-                drizzle::mysql::driver::MySQLRow<'__drizzle_row, __DrizzleRow>
-            > for #name
-        {
-            const COLUMN_COUNT: usize = 1;
-
-            fn from_row_at(
-                row: &drizzle::mysql::driver::MySQLRow<'__drizzle_row, __DrizzleRow>,
-                offset: usize,
-            ) -> ::core::result::Result<Self, drizzle::error::DrizzleError> {
-                let value = <drizzle::core::alloc::string::String as drizzle::core::FromDrizzleRow<
-                    drizzle::mysql::driver::MySQLRow<'__drizzle_row, __DrizzleRow>
-                >>::from_row_at(row, offset)?;
-                let value = value.as_str();
-                #parse_label
-            }
-        }
+        #row_impls
     })
 }

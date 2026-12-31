@@ -241,7 +241,7 @@ impl<Schema> Transaction<Schema> {
         /// Returns an error when PostgreSQL rejects the value, or when the
         /// role may not change the setting. The transaction can then only be
         /// rolled back.
-        [async] LocalStatement => awaited
+        [async] [.await] LocalStatement
     }
 
     /// Commit via the service-level `CommitTransaction` call.
@@ -362,14 +362,6 @@ impl<Schema> run::Runner for Transaction<Schema> {
             .await
             .with_query(|| QueryContext::new(sql, params))?;
         Ok(decode_rows(output))
-    }
-
-    async fn run_query_opt(
-        &self,
-        sql: &str,
-        params: &[&PostgresValue<'_>],
-    ) -> drizzle_core::error::Result<Option<Row>> {
-        Ok(self.run_query(sql, params).await?.into_iter().next())
     }
 }
 

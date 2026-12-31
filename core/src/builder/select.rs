@@ -6,7 +6,7 @@
 //! [`builder_methods!`](crate::builder_methods) writes those methods for both,
 //! so a rule is stated once.
 
-use crate::row::{DistinctRows, GroupedBy, SelectionRows, ZeroOrMore};
+use crate::row::{DistinctGroups, DistinctRows, GroupedBy, SelectionRows, ZeroOrMore};
 use crate::scope::{AnyColumn, At, NoWindows, ScopeEntry, Scoped, SelectSources};
 use crate::traits::SQLParam;
 use crate::{MySQLDialect, PostgresDialect, SQL, SQLTableInfo, Token};
@@ -147,6 +147,8 @@ impl<Marker> LockableRows<MySQLDialect, Marker> for () {}
 
 impl<Marker> LockableRows<MySQLDialect, Marker> for DistinctRows {}
 
+impl<Groups, Marker> LockableRows<MySQLDialect, Marker> for DistinctGroups<Groups> {}
+
 impl<Tables, Columns, Exprs, Marker> LockableRows<MySQLDialect, Marker>
     for GroupedBy<Tables, Columns, Exprs>
 {
@@ -277,10 +279,9 @@ macro_rules! builder_method {
             /// single-column primary key determines the whole row, so it
             /// covers every column of that table.
             ///
-            /// The query is checked when it is prepared or run. Two cases must
-            /// list their columns: an aliased table grouped by its key, and an
-            /// expression over grouped columns when `GROUP BY` also has a
-            /// computed expression.
+            /// The query is checked when it is prepared or run. An expression
+            /// over grouped columns must be listed itself when `GROUP BY` also
+            /// has a computed expression.
             $(#[$doc])*
             #[inline]
             #[allow(clippy::type_complexity)]
@@ -294,10 +295,11 @@ macro_rules! builder_method {
                 T,
                 <M as $crate::HasScope>::With<Gr::Sources>,
                 R,
-                Gr::Grouped,
+                G::GroupBy<Gr::Grouped>,
             >
             where
                 M: $crate::HasScope,
+                G: $crate::row::GroupingRows,
                 Gr: $crate::IntoGroupBy<$a, $V>,
                 Gr::Sources: $crate::scope::RowSources,
             {
@@ -332,7 +334,8 @@ macro_rules! builder_method {
                 G,
             >
             where
-                M: $crate::HasScope + $crate::row::ClauseGrouped<G, E::Sources, GroupProof>,
+                M: $crate::HasScope + $crate::row::ClauseGrouped<G::Having, E::Sources, GroupProof>,
+                G: $crate::row::GroupingRows,
                 E: $crate::expr::Expr<$a, $V>,
                 E::SQLType: $crate::types::BooleanLike,
                 E::Sources: $crate::scope::NoWindows,

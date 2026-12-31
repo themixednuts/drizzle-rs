@@ -1,7 +1,7 @@
 //! What MySQL adds to the table macro.
 
 mod ddl;
-mod rows;
+pub mod rows;
 
 use drizzle_migrations::attributes::mysql::{Column as ColumnKeys, Table as Keys};
 use drizzle_migrations::attributes::{ColumnDefault, ForeignKey, RustType};

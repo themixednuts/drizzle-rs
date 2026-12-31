@@ -21,7 +21,7 @@
 //!         pub name: String,
 //!     }
 //! "#);
-//! let current = Snapshot::from_parse_result(&parsed, Dialect::SQLite, None);
+//! let current = Snapshot::from_parse_result(&parsed, Dialect::SQLite);
 //!
 //! let plan = diff(&Snapshot::empty(Dialect::SQLite), &current)?;
 //! assert_eq!(plan.statements.len(), 1);
@@ -948,7 +948,7 @@ pub fn diff(prev: &Snapshot, current: &Snapshot) -> Result<Plan, MigrationError>
 /// use drizzle_types::Dialect;
 ///
 /// let snapshot = |src: &str| {
-///     Snapshot::from_parse_result(&SchemaParser::parse(src), Dialect::SQLite, None)
+///     Snapshot::from_parse_result(&SchemaParser::parse(src), Dialect::SQLite)
 /// };
 /// let v1 = snapshot("#[SQLiteTable] pub struct Users { #[column(primary)] pub id: i64, pub name: String }");
 /// let v2 = snapshot("#[SQLiteTable] pub struct Users { #[column(primary)] pub id: i64, pub full_name: String }");

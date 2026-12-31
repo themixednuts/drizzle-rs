@@ -25,11 +25,11 @@ use crate::row::{FromDrizzleRow, NullProbeRow};
 #[cfg(all(feature = "postgres-sync", not(feature = "tokio-postgres")))]
 pub use ::postgres::types::FromSql;
 #[cfg(all(feature = "postgres-sync", not(feature = "tokio-postgres")))]
-use ::postgres::types::Type;
+use ::postgres::types::{Kind, Type};
 #[cfg(feature = "tokio-postgres")]
 pub use ::tokio_postgres::types::FromSql;
 #[cfg(feature = "tokio-postgres")]
-use ::tokio_postgres::types::Type;
+use ::tokio_postgres::types::{Kind, Type};
 
 #[cfg(all(
     feature = "serde",
@@ -96,6 +96,27 @@ impl<'a> FromSql<'a> for RawBytes<'a> {
     }
 }
 
+/// A cell read as text: a text type, or an enum, whose binary wire format is
+/// its label. An expression over a native enum has no Rust enum to name, so
+/// it decodes as `String`.
+struct Text(String);
+
+impl<'a> FromSql<'a> for Text {
+    fn from_sql(
+        ty: &Type,
+        raw: &'a [u8],
+    ) -> Result<Self, Box<dyn core::error::Error + Sync + Send>> {
+        if String::accepts(ty) {
+            return String::from_sql(ty, raw).map(Self);
+        }
+        Ok(Self(core::str::from_utf8(raw)?.into()))
+    }
+
+    fn accepts(ty: &Type) -> bool {
+        String::accepts(ty) || matches!(ty.kind(), Kind::Enum(_))
+    }
+}
+
 /// Copies a cell's bytes into `[u8; N]`, rejecting any other length.
 fn fixed_size_bytes<const N: usize>(bytes: &[u8]) -> Result<[u8; N], DrizzleError> {
     <[u8; N]>::try_from(bytes).map_err(|_| {
@@ -105,8 +126,28 @@ fn fixed_size_bytes<const N: usize>(bytes: &[u8]) -> Result<[u8; N], DrizzleErro
     })
 }
 
+/// The impls for each value type, and for arrays of it with and without NULLs.
 macro_rules! postgres_leaf_impls {
-    ($row_ty:ty; $($ty:ty),* $(,)?) => { $(
+    ($row_ty:ty; $($ty:ty),* $(,)?) => {
+        $(postgres_leaf_impls!(@leaf $row_ty; $ty, Vec<$ty>, Vec<Option<$ty>>);)*
+    };
+    // Read as `$cell` and converted.
+    (@via $row_ty:ty; $($ty:ty = $cell:ty, $convert:expr;)*) => { $(
+        impl FromDrizzleRow<$row_ty> for $ty {
+            const COLUMN_COUNT: usize = 1;
+            fn from_row_at(row: &$row_ty, offset: usize) -> Result<Self, DrizzleError> {
+                <$row_ty as PostgresValueRow>::try_get_from_sql::<$cell>(row, offset).map($convert)
+            }
+        }
+        impl FromDrizzleRow<$row_ty> for Option<$ty> {
+            const COLUMN_COUNT: usize = 1;
+            fn from_row_at(row: &$row_ty, offset: usize) -> Result<Self, DrizzleError> {
+                <$row_ty as PostgresValueRow>::try_get_from_sql::<Option<$cell>>(row, offset)
+                    .map(|cell| cell.map($convert))
+            }
+        }
+    )* };
+    (@leaf $row_ty:ty; $($ty:ty),*) => { $(
         impl FromDrizzleRow<$row_ty> for $ty {
             const COLUMN_COUNT: usize = 1;
             fn from_row_at(row: &$row_ty, offset: usize) -> Result<Self, DrizzleError> {
@@ -129,42 +170,41 @@ macro_rules! impl_postgres_value_row {
     ($row_ty:ty) => {
         postgres_leaf_impls!(
             $row_ty;
-            i8, i16, i32, i64, f32, f64, bool, String,
-            Vec<u8>,
-            Vec<i16>, Vec<i32>, Vec<i64>, Vec<f32>, Vec<f64>,
-            Vec<bool>, Vec<String>,
+            i8, i16, i32, i64, f32, f64, bool, Vec<u8>,
+        );
+        postgres_leaf_impls!(
+            @via $row_ty;
+            String = Text, |cell| cell.0;
+            Vec<String> = Vec<Text>, |cells| cells.into_iter().map(|cell| cell.0).collect();
+            Vec<Option<String>> = Vec<Option<Text>>, |cells| {
+                cells.into_iter().map(|cell| cell.map(|cell| cell.0)).collect()
+            };
         );
 
         #[cfg(feature = "uuid")]
-        postgres_leaf_impls!($row_ty; uuid::Uuid, Vec<uuid::Uuid>);
+        postgres_leaf_impls!($row_ty; uuid::Uuid);
 
         #[cfg(feature = "chrono")]
         postgres_leaf_impls!(
             $row_ty;
             chrono::NaiveDate, chrono::NaiveTime, chrono::NaiveDateTime,
             chrono::DateTime<chrono::Utc>,
-            Vec<chrono::NaiveDate>, Vec<chrono::NaiveTime>,
-            Vec<chrono::NaiveDateTime>, Vec<chrono::DateTime<chrono::Utc>>,
         );
 
         #[cfg(feature = "time")]
         postgres_leaf_impls!(
             $row_ty;
             time::Date, time::Time, time::PrimitiveDateTime, time::OffsetDateTime,
-            Vec<time::Date>, Vec<time::Time>,
-            Vec<time::PrimitiveDateTime>, Vec<time::OffsetDateTime>,
         );
 
         #[cfg(feature = "jiff")]
         postgres_leaf_impls!(
             $row_ty;
             jiff::civil::Date, jiff::civil::Time, jiff::civil::DateTime, jiff::Timestamp,
-            Vec<jiff::civil::Date>, Vec<jiff::civil::Time>,
-            Vec<jiff::civil::DateTime>, Vec<jiff::Timestamp>,
         );
 
         #[cfg(feature = "serde")]
-        postgres_leaf_impls!($row_ty; serde_json::Value, Vec<serde_json::Value>);
+        postgres_leaf_impls!($row_ty; serde_json::Value);
 
         // A JSON column read on its own (`select(t.meta)`) decodes through
         // `Json<T>`, so the payload type needs no impls. `json` and `jsonb`

@@ -18,12 +18,19 @@ pub struct NonEmpty;
 /// A type that stands for a SQL name, used to name aliases, CTEs, derived
 /// tables and named expressions.
 ///
-/// Define one with [`tag!`](crate::tag). Because the name is part of the
-/// type, columns of `users.alias::<U>()` and `users.alias::<V>()` are
-/// different types and cannot be mixed up.
+/// Define one with [`tag!`](crate::tag), which writes the hidden items too.
+/// Because the name is part of the type, columns of `users.alias::<U>()` and
+/// `users.alias::<V>()` are different types and cannot be mixed up.
 pub trait Tag: 'static {
     /// The SQL name.
     const NAME: &'static str;
+    /// `NAME` as a type, by which the scope and GROUP BY checks compare names.
+    #[doc(hidden)]
+    type Digits: crate::scope::NameEq<Self::Digits, Out = crate::scope::True>;
+    /// The list of the sources whose row a primary key tells, of a `Source`
+    /// with this name.
+    #[doc(hidden)]
+    type Keyed<Source>;
 }
 
 /// Defines a [`Tag`] type in one line.
@@ -50,6 +57,8 @@ macro_rules! tag {
         $vis struct $name;
         impl $crate::Tag for $name {
             const NAME: &'static str = $sql_name;
+            type Digits = $crate::name_digits!($sql_name);
+            type Keyed<Source> = $crate::Cons<Source, $crate::Nil>;
         }
     };
 }

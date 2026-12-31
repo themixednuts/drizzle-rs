@@ -14,7 +14,7 @@ use crate::row::{
     ExprValueType, GroupByIdentity, GroupedBy, HasSelectModel, IntoGroupBy, IntoSelectTarget,
     ListToTuple, Scoped, SelectCols, SelectStar, SelectedExpressionList,
 };
-use crate::scope::{OuterQuery, SourcesIn};
+use crate::scope::{AliasKey, OuterQuery, SourcesIn};
 use crate::{
     Concat, Cons, Nil, SQL, SQLColumnInfo, SQLParam, SQLSchemaType, SQLTable, Tag, ToSQL, Token,
 };
@@ -25,6 +25,20 @@ mod private {
     pub trait Output {}
 
     impl<Marker, Scope, Used> Selection for crate::Scoped<Marker, Scope, Used> {}
+}
+
+/// The [`Tag`] `Name` as the name of a derived table or CTE.
+///
+/// Unlike in an aliased table, a primary key can repeat among the rows, so
+/// grouping by it does not make the other columns selectable.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DerivedName<Name>(PhantomData<Name>);
+
+impl<Name: Tag> Tag for DerivedName<Name> {
+    const NAME: &'static str = Name::NAME;
+    type Digits = Name::Digits;
+    type Keyed<Source> = Nil;
 }
 
 /// A complete SELECT used as a named source in another query:
@@ -117,7 +131,7 @@ where
 impl<V: SQLParam, Name, Projection, Query: ExprSources> crate::scope::ScopeEntry
     for Derived<'_, V, Name, Projection, Query>
 {
-    type Key = crate::scope::AliasKey<Name>;
+    type Key = AliasKey<DerivedName<Name>>;
     type Nullable = crate::expr::NonNull;
     type Sources = Query::Sources;
 }
@@ -318,18 +332,18 @@ where
     Schema: SQLSchemaType,
     Name: Tag + 'static,
     Table: SQLTable<'a, Schema, V> + HasSelectModel,
-    Table::Aliased<Name>:
+    Table::Aliased<DerivedName<Name>>:
         HasSelectModel<SelectModel = Table::SelectModel> + crate::scope::SourceColumns,
 {
-    type Fields = Table::Aliased<Name>;
-    type Columns = <Table::Aliased<Name> as crate::scope::SourceColumns>::Columns;
-    type Owner = Table::Aliased<Name>;
+    type Fields = Table::Aliased<DerivedName<Name>>;
+    type Columns = <Table::Aliased<DerivedName<Name>> as crate::scope::SourceColumns>::Columns;
+    type Owner = Table::Aliased<DerivedName<Name>>;
     type Row = Table::SelectModel;
 
     const COLUMN_COUNT: usize = Table::COLUMN_COUNT;
 
     fn fields() -> Self::Fields {
-        Table::alias::<Name>()
+        Table::alias::<DerivedName<Name>>()
     }
 }
 
@@ -420,7 +434,23 @@ impl<Name, Output> crate::traits::ColumnOf<DerivedColumns<Name>> for DerivedFiel
 
 // A derived field reads the derived source named `Name`.
 impl<Name, Output> ExprSources for DerivedField<Name, Output> {
-    type Sources = crate::scope::Src<crate::scope::AliasKey<Name>, Self>;
+    type Sources = crate::scope::Src<AliasKey<DerivedName<Name>>, Self>;
+}
+
+impl<Name, Output> crate::scope::KeyedColumn for DerivedField<Name, Output>
+where
+    Output: crate::scope::KeyedColumn<Key: crate::scope::DerivedKey<Name>>,
+{
+    type Key = <Output::Key as crate::scope::DerivedKey<Name>>::Key;
+}
+
+impl<E: crate::scope::KeyedColumn> crate::scope::KeyedColumn for OuterJoinOutput<E> {
+    type Key = E::Key;
+}
+
+// Its name tells it from the other outputs.
+impl<E, Name> crate::scope::KeyedColumn for crate::expr::NamedExpr<E, Name> {
+    type Key = crate::scope::ColumnKey<AliasKey<Name>, AliasKey<Name>, Nil>;
 }
 
 impl<'a, V, Name, Output> IntoGroupBy<'a, V> for DerivedField<Name, Output>
@@ -544,11 +574,7 @@ mod tests {
         type DialectMarker = SQLiteDialect;
     }
 
-    struct Alias;
-
-    impl Tag for Alias {
-        const NAME: &'static str = "alias";
-    }
+    crate::tag!(Alias, "alias");
 
     struct First;
     struct Second;

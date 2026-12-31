@@ -20,10 +20,7 @@ struct UserRow {
     name: String,
 }
 
-struct UTag;
-impl drizzle::core::Tag for UTag {
-    const NAME: &'static str = "u";
-}
+tag!(UTag, "u");
 
 fn main() {
     let conn = rusqlite::Connection::open_in_memory().unwrap();

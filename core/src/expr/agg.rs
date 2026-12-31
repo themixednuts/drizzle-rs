@@ -149,7 +149,8 @@ where
     E: crate::traits::ToSQL<'a, V> + crate::row::ExprValueType + ExprSources,
 {
     fn count_sql(self) -> SQL<'a, V> {
-        SQL::func("COUNT", self.into_sql().parens_if_subquery())
+        let argument = self.into_sql().parens_if_subquery().without_aliases();
+        SQL::func("COUNT", argument)
     }
 }
 
@@ -1035,7 +1036,8 @@ where
 /// Collects values into a SQL array (`ARRAY_AGG`), on PostgreSQL.
 ///
 /// Accepts any expression. The result is an array of the argument's SQL type,
-/// nullable, and an aggregate.
+/// nullable, and an aggregate. NULLs are collected too, so the array of a
+/// nullable expression decodes as `Vec<Option<T>>`.
 ///
 /// # Examples
 ///
@@ -1053,9 +1055,10 @@ where
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
 /// assert_eq!(array_agg(users.id).sql(), r#"ARRAY_AGG("users"."id")"#);
 /// ```
+#[allow(clippy::type_complexity)]
 pub fn array_agg<'a, V, E>(
     expr: E,
-) -> SQLExpr<'a, V, Array<E::SQLType>, Null, Agg, Aggregated<E::Sources>>
+) -> SQLExpr<'a, V, Array<E::SQLType, E::Nullable>, Null, Agg, Aggregated<E::Sources>>
 where
     V: SQLParam + 'a,
     V::DialectMarker: DialectSupports<feature::PostgresAggregate>,

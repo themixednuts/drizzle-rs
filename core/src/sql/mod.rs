@@ -1,5 +1,6 @@
 mod chunk;
 mod comment;
+mod positions;
 mod tokens;
 
 use crate::prelude::*;
@@ -472,6 +473,26 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     #[must_use]
     pub fn alias(self, name: impl Into<Cow<'a, str>>) -> Self {
         self.push(Token::AS).push(SQLChunk::Ident(name.into()))
+    }
+
+    /// Leaves out the names that a select list gives its expressions, which no
+    /// other clause can: `"id" AS "key"` becomes `"id"`.
+    pub(crate) fn without_aliases(mut self) -> Self {
+        let mut depth = 0_i32;
+        let mut index = 0;
+        while index < self.chunks.len() {
+            match &self.chunks[index..] {
+                [SQLChunk::Token(Token::LPAREN), ..] => depth += 1,
+                [SQLChunk::Token(Token::RPAREN), ..] => depth -= 1,
+                [SQLChunk::Token(Token::AS), SQLChunk::Ident(_), ..] if depth == 0 => {
+                    self.chunks.drain(index..index + 2);
+                    continue;
+                }
+                _ => {}
+            }
+            index += 1;
+        }
+        self
     }
 
     // ==================== output methods ====================

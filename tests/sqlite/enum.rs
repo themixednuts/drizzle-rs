@@ -295,6 +295,22 @@ fn test_enum_database_roundtrip(db: &mut TestDb<Schema>) {
     assert_eq!(admin_users.len(), 1);
     assert_eq!(admin_users[0].name, "admin_user");
 
+    // An enum value is an expression too.
+    let others: Vec<(String, String)> = db
+        .select((
+            user_account.name,
+            case()
+                .when(eq(UserRole::Admin, user_account.role), UserRole::Guest)
+                .r#else(user_account.role),
+        ))
+        .from(user_account)
+        .r#where(eq(
+            coalesce(user_account.role, UserRole::Member),
+            UserRole::Admin,
+        ))
+        .all();
+    assert_eq!(others, [("admin_user".to_string(), "Guest".to_string())]);
+
     // Test filtering by integer enum
     let suspended_users: Vec<UserAccountResult> = db
         .select((

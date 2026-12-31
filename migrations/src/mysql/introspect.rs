@@ -1297,8 +1297,7 @@ pub struct Users {
 "#,
         );
         assert!(parsed.errors.is_empty(), "{:#?}", parsed.errors);
-        let Snapshot::MySQL(snapshot) = Snapshot::from_parse_result(&parsed, Dialect::MySQL, None)
-        else {
+        let Snapshot::MySQL(snapshot) = Snapshot::from_parse_result(&parsed, Dialect::MySQL) else {
             panic!("expected MySQL snapshot")
         };
         let desired =
@@ -1622,8 +1621,7 @@ pub struct Users {
 
         let parsed = SchemaParser::parse(&generated.code);
         assert!(parsed.errors.is_empty(), "{:#?}", parsed.errors);
-        let Snapshot::MySQL(snapshot) = Snapshot::from_parse_result(&parsed, Dialect::MySQL, None)
-        else {
+        let Snapshot::MySQL(snapshot) = Snapshot::from_parse_result(&parsed, Dialect::MySQL) else {
             panic!("expected MySQL snapshot")
         };
         let desired = MySQLDDL::try_from_entities(snapshot.ddl).expect("valid generated schema");

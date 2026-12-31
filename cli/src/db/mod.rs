@@ -933,8 +933,7 @@ fn repair_dirty_migrations_sqlite(
     let mut repaired = Vec::new();
     for migration in migrations {
         let catalog = introspect_catalog_sqlite(conn)?;
-        let plan =
-            drizzle_migrations::repair::plan(drizzle_types::Dialect::SQLite, migration, &catalog);
+        let plan = drizzle_migrations::repair::plan(migration, &catalog);
         for statement in plan
             .into_executable(&table_ident)
             .map_err(migrator_cli_error)?
@@ -1003,8 +1002,7 @@ async fn repair_dirty_migrations_libsql(
     let mut repaired = Vec::new();
     for migration in migrations {
         let catalog = introspect_catalog_libsql(conn).await?;
-        let plan =
-            drizzle_migrations::repair::plan(drizzle_types::Dialect::SQLite, migration, &catalog);
+        let plan = drizzle_migrations::repair::plan(migration, &catalog);
         for statement in plan
             .into_executable(&table_ident)
             .map_err(migrator_cli_error)?
@@ -1064,11 +1062,7 @@ async fn repair_dirty_migrations_postgres_async(
     let mut repaired = Vec::new();
     for migration in &to_repair {
         let catalog = introspect_catalog_postgres_async(client).await?;
-        let plan = drizzle_migrations::repair::plan(
-            drizzle_types::Dialect::PostgreSQL,
-            migration,
-            &catalog,
-        );
+        let plan = drizzle_migrations::repair::plan(migration, &catalog);
         for statement in plan
             .into_executable(&table_ident)
             .map_err(migrator_cli_error)?
@@ -1618,13 +1612,9 @@ fn count_query_error(query: &str, error: impl std::fmt::Display) -> CliError {
     ))
 }
 
-/// Check if a Turso URL is a local libsql database
-#[allow(dead_code)]
-fn is_local_libsql(url: &str) -> bool {
-    url.starts_with("file:")
-        || url.starts_with("./")
-        || url.starts_with('/')
-        || !url.contains("://")
+/// Whether the URL of a Turso database is a local file.
+pub fn is_local_libsql(url: &str) -> bool {
+    url.starts_with("file:") || !url.contains("://")
 }
 
 // ============================================================================
@@ -2141,10 +2131,12 @@ async fn run_postgres_migrations(
     // Take the lock before creating the schema: concurrent first runs
     // otherwise race on `CREATE SCHEMA/TABLE IF NOT EXISTS`.
     let lock_key = set.postgres_advisory_lock_key();
-    client
-        .query_one("SELECT pg_advisory_lock($1)", &[&lock_key])
+    while !client
+        .query_one(set.postgres_lock_sql(), &[&lock_key])
         .await
-        .map_err(|error| CliError::MigrationError(error.to_string()))?;
+        .and_then(|row| row.try_get::<_, bool>(0))
+        .map_err(|error| CliError::MigrationError(postgres_error_text(&error)))?
+    {}
     let result = run_postgres_async_migrations_locked(&mut client, set, repair).await;
     let unlock = client
         .query_one("SELECT pg_advisory_unlock($1)", &[&lock_key])
@@ -2189,75 +2181,90 @@ async fn run_postgres_async_migrations_locked(
         });
     }
 
-    let mut applied = Vec::new();
-    if set.has_postgres_concurrent_index() {
-        // CREATE/DROP INDEX CONCURRENTLY cannot run in a transaction, so this
-        // path uses two-phase tracking: mark the migration dirty, run the
-        // statements autocommit, then stamp applied_at. A crash in between
-        // leaves a recoverable dirty row instead of an untracked partial
-        // schema.
-        for migration in &pending {
-            client
-                .execute(&set.record_migration_started_sql(migration), &[])
-                .await
-                .map_err(|error| CliError::MigrationError(error.to_string()))?;
-
-            let mut executed = 0usize;
-            for statement in migration.statements() {
-                if statement.trim().is_empty() {
-                    continue;
-                }
-                if let Err(error) = client.batch_execute(statement).await {
-                    // Nothing applied yet - drop the marker instead of
-                    // demanding a pointless repair.
-                    if executed == 0 {
-                        let _ = client
-                            .execute(&set.clear_migration_started_sql(migration), &[])
-                            .await;
-                    }
-                    return Err(migration_statement_error(migration, statement, &error));
-                }
-                executed += 1;
+    let mut applied: Vec<&drizzle_migrations::Migration> = Vec::new();
+    for migration in &pending {
+        if let Err(error) = run_postgres_migration(client, set, migration).await {
+            if applied.is_empty() {
+                return Err(error);
             }
-
-            client
-                .execute(&set.record_migration_finished_sql(migration), &[])
-                .await
-                .map_err(|error| CliError::MigrationError(error.to_string()))?;
-            applied.push(migration.hash().to_string());
+            let kept: Vec<_> = applied.iter().map(|migration| migration.tag()).collect();
+            return Err(CliError::MigrationError(format!(
+                "{error}\n  applied before it: {}",
+                kept.join(", ")
+            )));
         }
-    } else {
-        let transaction = client
-            .transaction()
-            .await
-            .map_err(|error| CliError::MigrationError(error.to_string()))?;
-        for migration in &pending {
-            for statement in migration.statements() {
-                if !statement.trim().is_empty() {
-                    // Simple-query protocol: a breakpoint chunk runs whole.
-                    transaction
-                        .batch_execute(statement)
-                        .await
-                        .map_err(|error| migration_statement_error(migration, statement, &error))?;
-                }
-            }
-            transaction
-                .execute(&set.record_migration_sql(migration), &[])
-                .await
-                .map_err(|error| CliError::MigrationError(error.to_string()))?;
-            applied.push(migration.hash().to_string());
-        }
-        transaction
-            .commit()
-            .await
-            .map_err(|error| CliError::MigrationError(error.to_string()))?;
+        applied.push(migration);
     }
 
     Ok(MigrationResult {
         applied_count: applied.len(),
-        applied_migrations: applied,
+        applied_migrations: applied
+            .iter()
+            .map(|migration| migration.hash().to_string())
+            .collect(),
         repaired_migrations: repaired,
     })
+}
+
+/// Applies and records one migration.
+#[cfg(feature = "tokio-postgres")]
+async fn run_postgres_migration(
+    client: &mut tokio_postgres::Client,
+    set: &Migrations,
+    migration: &drizzle_migrations::Migration,
+) -> Result<(), CliError> {
+    let failed = |error: tokio_postgres::Error| {
+        CliError::MigrationError(format!(
+            "Migration '{}' failed: {}",
+            migration.tag(),
+            postgres_error_text(&error)
+        ))
+    };
+    let statements = migration
+        .statements()
+        .iter()
+        .filter(|statement| !statement.trim().is_empty());
+    if !migration.has_postgres_concurrent_index() {
+        let transaction = client.transaction().await.map_err(failed)?;
+        for statement in statements {
+            // Simple-query protocol: a breakpoint chunk runs whole.
+            transaction
+                .batch_execute(statement)
+                .await
+                .map_err(|error| migration_statement_error(migration, statement, &error))?;
+        }
+        transaction
+            .execute(&set.record_migration_sql(migration), &[])
+            .await
+            .map_err(failed)?;
+        return transaction.commit().await.map_err(failed);
+    }
+
+    // CREATE/DROP INDEX CONCURRENTLY cannot run in a transaction, so the
+    // migration is marked as started, runs statement by statement and is then
+    // marked as finished. A crash in between leaves a mark to repair, not an
+    // unknown part of a schema.
+    client
+        .execute(&set.record_migration_started_sql(migration), &[])
+        .await
+        .map_err(failed)?;
+    for (executed, statement) in statements.enumerate() {
+        if let Err(error) = client.batch_execute(statement).await {
+            // Nothing was applied, so there is nothing to repair, except
+            // for a concurrent index build that left its index.
+            if executed == 0 {
+                let _ = client
+                    .execute(&set.clear_migration_started_sql(migration), &[])
+                    .await;
+            }
+            return Err(migration_statement_error(migration, statement, &error));
+        }
+    }
+    client
+        .execute(&set.record_migration_finished_sql(migration), &[])
+        .await
+        .map_err(failed)?;
+    Ok(())
 }
 
 // ============================================================================
@@ -4493,10 +4500,8 @@ pub struct Users {
 pub struct UsersEmailIdx(Users::email);
 "#;
 
-        let prev =
-            Snapshot::from_parse_result(&SchemaParser::parse(previous), Dialect::PostgreSQL, None);
-        let curr =
-            Snapshot::from_parse_result(&SchemaParser::parse(current), Dialect::PostgreSQL, None);
+        let prev = Snapshot::from_parse_result(&SchemaParser::parse(previous), Dialect::PostgreSQL);
+        let curr = Snapshot::from_parse_result(&SchemaParser::parse(current), Dialect::PostgreSQL);
 
         let plan = generate_push_sql(&prev, &curr, false, &drizzle_migrations::DiffOptions::new())
             .expect("push sql generation");
@@ -4530,9 +4535,8 @@ pub struct Users {
 }
 "#;
         let current =
-            Snapshot::from_parse_result(&SchemaParser::parse(introspected), Dialect::MySQL, None);
-        let desired =
-            Snapshot::from_parse_result(&SchemaParser::parse(desired), Dialect::MySQL, None);
+            Snapshot::from_parse_result(&SchemaParser::parse(introspected), Dialect::MySQL);
+        let desired = Snapshot::from_parse_result(&SchemaParser::parse(desired), Dialect::MySQL);
         let options = drizzle_migrations::DiffOptions::new()
             .mysql_catalog_defaults(MySQLCatalogDefaults::new().engine("InnoDB"));
 
@@ -4579,7 +4583,7 @@ pub struct Users {
 "#;
 
         let parsed = SchemaParser::parse(code);
-        let mut snapshot = Snapshot::from_parse_result(&parsed, BaseDialect::PostgreSQL, None);
+        let mut snapshot = Snapshot::from_parse_result(&parsed, BaseDialect::PostgreSQL);
         let filters = SnapshotFilters {
             tables: Some(vec!["admin.*".to_string()]),
             schemas: None,
@@ -4629,7 +4633,7 @@ pub struct UsersPublic {
 "#;
 
         let parsed = SchemaParser::parse(code);
-        let mut snapshot = Snapshot::from_parse_result(&parsed, BaseDialect::PostgreSQL, None);
+        let mut snapshot = Snapshot::from_parse_result(&parsed, BaseDialect::PostgreSQL);
         let filters = SnapshotFilters {
             tables: Some(vec!["users_*".to_string()]),
             schemas: Some(vec!["!dev".to_string()]),
@@ -4688,7 +4692,7 @@ pub struct Users {
 "#;
 
         let parsed = SchemaParser::parse(code);
-        let mut snapshot = Snapshot::from_parse_result(&parsed, BaseDialect::PostgreSQL, None);
+        let mut snapshot = Snapshot::from_parse_result(&parsed, BaseDialect::PostgreSQL);
         let filters = SnapshotFilters {
             tables: None,
             schemas: None,
@@ -4745,7 +4749,7 @@ pub struct Users {
 
     #[test]
     fn regenerate_sqlite_schema_applies_introspect_casing() {
-        use crate::config::{Casing, IntrospectCasing};
+        use crate::config::IntrospectCasing;
         use drizzle_migrations::parser::SchemaParser;
         use drizzle_types::Dialect as BaseDialect;
 
@@ -4759,8 +4763,7 @@ pub struct AuditLogs {
 "#;
 
         let parsed = SchemaParser::parse(code);
-        let snapshot =
-            Snapshot::from_parse_result(&parsed, BaseDialect::SQLite, Some(Casing::SnakeCase));
+        let snapshot = Snapshot::from_parse_result(&parsed, BaseDialect::SQLite);
 
         let mut camel = IntrospectResult {
             schema_code: String::new(),
@@ -4845,7 +4848,7 @@ pub struct Schema {
 
     #[test]
     fn regenerate_postgres_schema_applies_introspect_casing() {
-        use crate::config::{Casing, IntrospectCasing};
+        use crate::config::IntrospectCasing;
         use drizzle_migrations::parser::SchemaParser;
         use drizzle_types::Dialect as BaseDialect;
 
@@ -4859,8 +4862,7 @@ pub struct AuditLogs {
 "#;
 
         let parsed = SchemaParser::parse(code);
-        let snapshot =
-            Snapshot::from_parse_result(&parsed, BaseDialect::PostgreSQL, Some(Casing::SnakeCase));
+        let snapshot = Snapshot::from_parse_result(&parsed, BaseDialect::PostgreSQL);
 
         let mut camel = IntrospectResult {
             schema_code: String::new(),
@@ -4945,7 +4947,6 @@ pub struct Schema {
 
     #[test]
     fn regenerate_postgres_schema_applies_introspect_datetime() {
-        use crate::config::Casing;
         use drizzle_migrations::parser::SchemaParser;
         use drizzle_types::Dialect as BaseDialect;
 
@@ -4959,8 +4960,7 @@ pub struct Events {
 }
 "#;
         let parsed = SchemaParser::parse(code);
-        let snapshot =
-            Snapshot::from_parse_result(&parsed, BaseDialect::PostgreSQL, Some(Casing::SnakeCase));
+        let snapshot = Snapshot::from_parse_result(&parsed, BaseDialect::PostgreSQL);
         let mut result = IntrospectResult {
             schema_code: String::new(),
             table_count: 0,
@@ -5046,6 +5046,52 @@ pub struct Events {
         let _ = verify_client.batch_execute(&format!(
             "DROP TABLE IF EXISTS \"{table}\" CASCADE; \
              DROP SCHEMA IF EXISTS \"{migration_schema}\" CASCADE;"
+        ));
+    }
+
+    /// PostgreSQL has a new enum value only once the transaction that adds it
+    /// is committed.
+    #[cfg(feature = "postgres-sync")]
+    #[test]
+    fn postgres_migrations_are_committed_one_by_one() {
+        use drizzle_migrations::{Migration, Migrations};
+        use drizzle_types::Dialect;
+
+        let creds = test_postgres_creds();
+        let mut client = connect_postgres_sync(&creds).expect("connect to PostgreSQL");
+        let level = unique_pg_name("cli_level");
+        let schema = unique_pg_name("cli_level_mig");
+        client
+            .batch_execute(&format!("CREATE TYPE \"{level}\" AS ENUM ('low')"))
+            .expect("create the enum");
+        let migrations = [
+            format!("ALTER TYPE \"{level}\" ADD VALUE 'high'"),
+            format!("CREATE TABLE \"{level}_t\" (l \"{level}\" DEFAULT 'high')"),
+            "SELECT no_such_column".to_owned(),
+        ];
+        let migrations = migrations
+            .iter()
+            .enumerate()
+            .map(|(index, sql)| Migration::new(&format!("2026021200000{index}_{level}"), sql));
+        let set = Migrations::with_tracking(
+            migrations.collect(),
+            Dialect::PostgreSQL,
+            drizzle_migrations::Tracking::POSTGRES.schema(schema.clone()),
+        );
+
+        let error = block_on(run_postgres_migrations(&set, &creds, false)).unwrap_err();
+        assert!(error.to_string().contains("no_such_column"), "{error}");
+        let applied: i64 = client
+            .query_one(
+                &format!("SELECT count(*) FROM \"{schema}\".\"__drizzle_migrations\""),
+                &[],
+            )
+            .expect("count the applied migrations")
+            .get(0);
+        assert_eq!(applied, 2);
+
+        let _ = client.batch_execute(&format!(
+            "DROP TABLE \"{level}_t\"; DROP TYPE \"{level}\"; DROP SCHEMA \"{schema}\" CASCADE"
         ));
     }
 

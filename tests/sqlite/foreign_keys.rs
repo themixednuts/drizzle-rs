@@ -223,3 +223,45 @@ fn test_foreign_key_impl(db: &mut TestDb<ComplexPostSchema>) {
 
     assert_eq!(Some(id), row.author_id);
 }
+
+#[SQLiteTable]
+struct DeferredChild {
+    #[column(primary)]
+    id: i32,
+    #[column(references = FkParent::id, initially_deferred)]
+    parent_id: i32,
+}
+
+#[derive(SQLiteSchema)]
+struct DeferredSchema {
+    parents: FkParent,
+    children: DeferredChild,
+}
+
+/// The check waits for the commit, so a row can be written before its parent.
+#[drizzle::test]
+fn initially_deferred_waits_for_the_commit(db: &mut TestDb<DeferredSchema>) {
+    let DeferredSchema { parents, children } = schema;
+    assert!(
+        DeferredChild::ddl_sql().contains("DEFERRABLE INITIALLY DEFERRED"),
+        "{}",
+        DeferredChild::ddl_sql()
+    );
+
+    result!(db.transaction(TransactionConfig::Deferred, |tx| {
+        result!(
+            tx.insert(children)
+                .value(InsertDeferredChild::new(7).with_id(1))
+                .execute()
+        )?;
+        result!(
+            tx.insert(parents)
+                .value(InsertFkParent::new("late").with_id(7))
+                .execute()
+        )?;
+        Ok(())
+    }))
+    .unwrap();
+    let rows: Vec<i32> = db.select(children.parent_id).from(children).all();
+    assert_eq!(rows, [7]);
+}

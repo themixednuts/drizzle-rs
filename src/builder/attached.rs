@@ -209,7 +209,7 @@ pub(crate) use attached_builder;
 /// an `ON CONFLICT` clause. MySQL has none.
 macro_rules! attached_on_conflict {
     (
-        $Value:ident;
+        $Value:ident, $SchemaType:ident;
         $(#[$on_conflict:meta])* on_conflict;
         $(#[$on_conflict_do_nothing:meta])* on_conflict_do_nothing;
         $(#[$do_nothing:meta])* do_nothing;
@@ -254,7 +254,13 @@ macro_rules! attached_on_conflict {
                 self.builder = self.builder.r#where(condition);
                 self
             }
+        }
 
+        impl<'db, 'q, Runner, Schema, Table>
+            DrizzleOnConflictBuilder<'db, 'q, Runner, Schema, Table>
+        where
+            Table: drizzle_core::SQLTable<'q, $SchemaType, $Value<'q>>,
+        {
             /// Skips the rows that conflict on the target:
             /// `ON CONFLICT (columns) DO NOTHING`.
             $(#[$do_nothing])*
@@ -267,12 +273,12 @@ macro_rules! attached_on_conflict {
             /// Updates the row that is there instead:
             /// `ON CONFLICT (columns) DO UPDATE SET ...`.
             ///
-            /// `set` is usually an `Update*` model. Chain `r#where` to update
+            /// `set` is the table's `Update*` model. Chain `r#where` to update
             /// only some of the conflicting rows.
             $(#[$do_update])*
             pub fn do_update(
                 self,
-                set: impl ToSQL<'q, $Value<'q>>,
+                set: Table::Update,
             ) -> Attached<'db, 'q, Runner, Schema, InsertDoUpdateSet, Table> {
                 DrizzleBuilder::new(self.runner, self.builder.do_update(set))
             }

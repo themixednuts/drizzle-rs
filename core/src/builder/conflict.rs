@@ -84,6 +84,8 @@ pub trait OnConflictOutput<'a, V: SQLParam, Schema, Table> {
     type OnConflictSet;
     /// Builder returned by `.do_update(...)`.
     type DoUpdateSet;
+    /// The table's update model.
+    type Update: ToSQL<'a, V>;
 
     /// Wraps the SQL so far in [`Self::OnConflictSet`].
     fn on_conflict(sql: SQL<'a, V>) -> Self::OnConflictSet;
@@ -112,8 +114,6 @@ where
 impl<'a, V, Schema, Table, Target, Output> OnConflictBuilder<'a, V, Schema, Table, Target, Output>
 where
     V: SQLParam,
-    Target: ConflictTargetSql<'a, V>,
-    Output: OnConflictOutput<'a, V, Schema, Table>,
 {
     /// Starts a conflict clause for the INSERT `sql` with the given target.
     #[inline]
@@ -160,7 +160,14 @@ where
         self.target_where = Some(condition.into_expr_sql());
         self
     }
+}
 
+impl<'a, V, Schema, Table, Target, Output> OnConflictBuilder<'a, V, Schema, Table, Target, Output>
+where
+    V: SQLParam,
+    Target: ConflictTargetSql<'a, V>,
+    Output: OnConflictOutput<'a, V, Schema, Table>,
+{
     fn into_parts(self) -> (SQL<'a, V>, SQL<'a, V>) {
         (self.sql, self.target.into_target_sql(self.target_where))
     }
@@ -173,8 +180,8 @@ where
     }
 
     /// Finishes the clause with `DO UPDATE SET <set>`, updating the
-    /// existing row.
-    pub fn do_update(self, set: impl ToSQL<'a, V>) -> Output::DoUpdateSet {
+    /// existing row. `set` is the table's `Update*` model.
+    pub fn do_update(self, set: Output::Update) -> Output::DoUpdateSet {
         let (sql, target) = self.into_parts();
         let conflict = target
             .push(Token::DO)

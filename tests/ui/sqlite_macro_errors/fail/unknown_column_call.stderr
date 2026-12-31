@@ -1,4 +1,4 @@
-error: unknown SQLite column attribute `varchar`; expected one of: primary, primary_key, unique, name, default, default_fn, generated, check, collate, references, fk_name, on_delete, on_update, relation, many_to_many, autoincrement, json, enum, integer, text, blob, real, numeric, boolean, any
+error: unknown SQLite column attribute `varchar`; expected one of: primary, primary_key, unique, name, default, default_fn, generated, check, collate, references, fk_name, on_delete, on_update, relation, many_to_many, initially_deferred, autoincrement, json, enum, integer, text, blob, real, numeric, boolean, any
  --> tests/ui/sqlite_macro_errors/fail/unknown_column_call.rs:8:14
   |
 8 |     #[column(varchar(255))]

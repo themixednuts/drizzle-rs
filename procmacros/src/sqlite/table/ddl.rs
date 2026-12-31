@@ -99,6 +99,9 @@ fn foreign_key(table: &Table<SQLite>, key: &ForeignKey) -> ConstSql {
     let mut sql = ddl::foreign_key(table, key);
     sql.push(&ddl::action("ON UPDATE", key.options.on_update))
         .push(&ddl::action("ON DELETE", key.options.on_delete));
+    if key.options.initially_deferred {
+        sql.push(" DEFERRABLE INITIALLY DEFERRED");
+    }
     sql
 }
 

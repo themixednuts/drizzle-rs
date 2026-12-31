@@ -172,7 +172,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Temporal,
 {
-    SQLExpr::new(SQL::func("DATE", expr.into_sql()))
+    SQLExpr::new(SQL::func("DATE", expr.into_expr_sql()))
 }
 
 /// The time part of a time value (`TIME`), on SQLite.
@@ -206,7 +206,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Temporal,
 {
-    SQLExpr::new(SQL::func("TIME", expr.into_sql()))
+    SQLExpr::new(SQL::func("TIME", expr.into_expr_sql()))
 }
 
 /// A time value as `YYYY-MM-DD HH:MM:SS` (`DATETIME`), on SQLite.
@@ -247,7 +247,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Temporal,
 {
-    SQLExpr::new(SQL::func("DATETIME", expr.into_sql()))
+    SQLExpr::new(SQL::func("DATETIME", expr.into_expr_sql()))
 }
 
 /// Formats a time value as text (`STRFTIME(format, expr)`), on SQLite.
@@ -298,7 +298,10 @@ where
 {
     SQLExpr::new(SQL::func(
         "STRFTIME",
-        format.into_sql().push(Token::COMMA).append(expr.into_sql()),
+        format
+            .into_expr_sql()
+            .push(Token::COMMA)
+            .append(expr.into_expr_sql()),
     ))
 }
 
@@ -333,7 +336,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Temporal,
 {
-    SQLExpr::new(SQL::func("JULIANDAY", expr.into_sql()))
+    SQLExpr::new(SQL::func("JULIANDAY", expr.into_expr_sql()))
 }
 
 /// A time value as seconds since 1970-01-01 (`UNIXEPOCH`), on SQLite 3.38+.
@@ -367,7 +370,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Temporal,
 {
-    SQLExpr::new(SQL::func("UNIXEPOCH", expr.into_sql()))
+    SQLExpr::new(SQL::func("UNIXEPOCH", expr.into_expr_sql()))
 }
 
 // =============================================================================
@@ -451,9 +454,9 @@ where
     SQLExpr::new(SQL::func(
         "DATE_TRUNC",
         precision
-            .into_sql()
+            .into_expr_sql()
             .push(Token::COMMA)
-            .append(expr.into_sql()),
+            .append(expr.into_expr_sql()),
     ))
 }
 
@@ -499,10 +502,11 @@ where
 {
     // EXTRACT uses special syntax: EXTRACT(field FROM timestamp). PostgreSQL 14+
     // returns NUMERIC, so the result is cast to the declared double type.
-    let extracted = SQL::raw("EXTRACT(")
+    let extracted = SQL::raw("EXTRACT")
+        .push(Token::LPAREN)
         .append(SQL::raw(field))
         .append(SQL::raw(" FROM "))
-        .append(expr.into_sql())
+        .append(expr.into_expr_sql())
         .push(Token::RPAREN);
     SQLExpr::new(SQL::func(
         "CAST",
@@ -558,9 +562,9 @@ where
     SQLExpr::new(SQL::func(
         "AGE",
         timestamp1
-            .into_sql()
+            .into_expr_sql()
             .push(Token::COMMA)
-            .append(timestamp2.into_sql()),
+            .append(timestamp2.into_expr_sql()),
     ))
 }
 
@@ -609,7 +613,9 @@ where
 {
     SQLExpr::new(SQL::func(
         "TO_CHAR",
-        expr.into_sql().push(Token::COMMA).append(format.into_sql()),
+        expr.into_expr_sql()
+            .push(Token::COMMA)
+            .append(format.into_expr_sql()),
     ))
 }
 
@@ -643,7 +649,7 @@ where
     E: Expr<'a, V>,
     E::SQLType: Numeric,
 {
-    SQLExpr::new(SQL::func("TO_TIMESTAMP", expr.into_sql()))
+    SQLExpr::new(SQL::func("TO_TIMESTAMP", expr.into_expr_sql()))
 }
 
 // =============================================================================
@@ -694,7 +700,9 @@ where
 {
     SQLExpr::new(SQL::func(
         "TO_DATE",
-        expr.into_sql().push(Token::COMMA).append(format.into_sql()),
+        expr.into_expr_sql()
+            .push(Token::COMMA)
+            .append(format.into_expr_sql()),
     ))
 }
 
@@ -742,7 +750,9 @@ where
 {
     SQLExpr::new(SQL::func(
         "TO_NUMBER",
-        expr.into_sql().push(Token::COMMA).append(format.into_sql()),
+        expr.into_expr_sql()
+            .push(Token::COMMA)
+            .append(format.into_expr_sql()),
     ))
 }
 
@@ -806,11 +816,11 @@ where
     // prepare time, so the cast keeps the bound and inferred types aligned.
     SQLExpr::new(SQL::func(
         "DATE_BIN",
-        super::math::pg_cast(stride.into_sql(), "INTERVAL")
+        super::math::pg_cast(stride.into_expr_sql(), "INTERVAL")
             .push(Token::COMMA)
-            .append(source.into_sql())
+            .append(source.into_expr_sql())
             .push(Token::COMMA)
-            .append(origin.into_sql()),
+            .append(origin.into_expr_sql()),
     ))
 }
 
@@ -868,11 +878,11 @@ where
 {
     SQLExpr::new(SQL::func(
         "MAKE_DATE",
-        year.into_sql()
+        year.into_expr_sql()
             .push(Token::COMMA)
-            .append(month.into_sql())
+            .append(month.into_expr_sql())
             .push(Token::COMMA)
-            .append(day.into_sql()),
+            .append(day.into_expr_sql()),
     ))
 }
 
@@ -946,17 +956,17 @@ where
 {
     SQLExpr::new(SQL::func(
         "MAKE_TIMESTAMP",
-        year.into_sql()
+        year.into_expr_sql()
             .push(Token::COMMA)
-            .append(month.into_sql())
+            .append(month.into_expr_sql())
             .push(Token::COMMA)
-            .append(day.into_sql())
+            .append(day.into_expr_sql())
             .push(Token::COMMA)
-            .append(hour.into_sql())
+            .append(hour.into_expr_sql())
             .push(Token::COMMA)
-            .append(minute.into_sql())
+            .append(minute.into_expr_sql())
             .push(Token::COMMA)
-            .append(second.into_sql()),
+            .append(second.into_expr_sql()),
     ))
 }
 
@@ -1102,6 +1112,9 @@ where
 {
     SQLExpr::new(SQL::func(
         "TIMEDIFF",
-        time1.into_sql().push(Token::COMMA).append(time2.into_sql()),
+        time1
+            .into_expr_sql()
+            .push(Token::COMMA)
+            .append(time2.into_expr_sql()),
     ))
 }

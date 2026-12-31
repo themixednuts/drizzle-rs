@@ -7,25 +7,12 @@ error[E0277]: this query cannot lock rows
    = help: the trait `drizzle_core::builder::select::LockableRows<PostgresDialect, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, (((), ((), At<Cons<Posts, Nil>, (Src<Posts, posts::Title>, ())>)), At<Cons<Users, Nil>, ()>)>>` is not implemented for `drizzle_core::row::group::CompoundGroups<(), Scoped<SelectCols<(posts::Title,)>, Cons<Posts, Nil>>, ()>`
    = note: PostgreSQL cannot lock rows with GROUP BY, DISTINCT or aggregates, and no database can with UNION, INTERSECT or EXCEPT
    = note: lock the rows in a query of their own, or in a derived table
-help: the following other types implement trait `drizzle_core::builder::select::LockableRows<Dialect, Marker>`
-  --> core/src/builder/select.rs
-   |
-   | / impl<M, Scope, Used> LockableRows<PostgresDialect, Scoped<M, Scope, Used>> for ()
-   | | where
-   | |     Scoped<M, Scope, Used>: SelectionRows<Rows: RowPerTableRow>,
-   | |     M: SelectSources<Sources: NoWindows>,
-   | |     Used: ClausesWithoutWindows,
-   | |________________________________^ `()` implements `drizzle_core::builder::select::LockableRows<PostgresDialect, Scoped<M, Scope, Used>>`
-...
-   |   impl<Marker> LockableRows<MySQLDialect, Marker> for () {}
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `()` implements `drizzle_core::builder::select::LockableRows<MySQLDialect, Marker>`
-   |
-   |   impl<Marker> LockableRows<MySQLDialect, Marker> for DistinctRows {}
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle_core::row::group::DistinctRows` implements `drizzle_core::builder::select::LockableRows<MySQLDialect, Marker>`
-   |
-   | / impl<Tables, Columns, Exprs, Marker> LockableRows<MySQLDialect, Marker>
-   | |     for GroupedBy<Tables, Columns, Exprs>
-   | |_________________________________________^ `GroupedBy<Tables, Columns, Exprs>` implements `drizzle_core::builder::select::LockableRows<MySQLDialect, Marker>`
+   = help: the following other types implement trait `drizzle_core::builder::select::LockableRows<Dialect, Marker>`:
+             `()` implements `drizzle_core::builder::select::LockableRows<MySQLDialect, Marker>`
+             `()` implements `drizzle_core::builder::select::LockableRows<PostgresDialect, Scoped<M, Scope, Used>>`
+             `GroupedBy<Tables, Columns, Exprs>` implements `drizzle_core::builder::select::LockableRows<MySQLDialect, Marker>`
+             `drizzle_core::row::group::DistinctGroups<Groups>` implements `drizzle_core::builder::select::LockableRows<MySQLDialect, Marker>`
+             `drizzle_core::row::group::DistinctRows` implements `drizzle_core::builder::select::LockableRows<MySQLDialect, Marker>`
 note: required by a bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::for_update`
   --> core/src/builder/select.rs
    |

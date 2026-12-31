@@ -14,40 +14,31 @@ drizzle_core::model_values!(
     crate::types::Any
 );
 
-impl<'a, T> From<T> for MySQLInsertValue<'a, MySQLValue<'a>, T>
-where
-    T: Into<MySQLValue<'a>>,
-{
-    fn from(value: T) -> Self {
-        Self::Value(ColumnValue::param(value.into()))
-    }
+macro_rules! from_rust_values {
+    ($($Model:ident)*) => {$(
+        impl<'a, T, Target, TargetNull> From<T>
+            for $Model<'a, MySQLValue<'a>, T, Target, TargetNull>
+        where
+            T: Into<MySQLValue<'a>>,
+            Target: DataType,
+            TargetNull: Nullability,
+        {
+            fn from(value: T) -> Self {
+                Self::Value(ColumnValue::param(value.into()))
+            }
+        }
+
+        impl<'a, Target, TargetNull> From<&'a str>
+            for $Model<'a, MySQLValue<'a>, String, Target, TargetNull>
+        where
+            Target: DataType,
+            TargetNull: Nullability,
+        {
+            fn from(value: &'a str) -> Self {
+                Self::Value(ColumnValue::param(value.into()))
+            }
+        }
+    )*};
 }
 
-impl<'a, T, Target, TargetNull> From<T>
-    for MySQLUpdateValue<'a, MySQLValue<'a>, T, Target, TargetNull>
-where
-    T: Into<MySQLValue<'a>>,
-    Target: DataType,
-    TargetNull: Nullability,
-{
-    fn from(value: T) -> Self {
-        Self::Value(ColumnValue::param(value.into()))
-    }
-}
-
-impl<'a> From<&'a str> for MySQLInsertValue<'a, MySQLValue<'a>, String> {
-    fn from(value: &'a str) -> Self {
-        Self::Value(ColumnValue::param(value.into()))
-    }
-}
-
-impl<'a, Target, TargetNull> From<&'a str>
-    for MySQLUpdateValue<'a, MySQLValue<'a>, String, Target, TargetNull>
-where
-    Target: DataType,
-    TargetNull: Nullability,
-{
-    fn from(value: &'a str) -> Self {
-        Self::Value(ColumnValue::param(value.into()))
-    }
-}
+from_rust_values!(MySQLInsertValue MySQLUpdateValue);

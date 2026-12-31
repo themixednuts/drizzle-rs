@@ -111,6 +111,7 @@ mod sqlite_parity {
         FOREIGN_KEY(
             columns(order_id, item_no),
             references(OrderItems, order_id, item_no),
+            initially_deferred,
             on_delete = "CASCADE"
         ),
         UNIQUE(columns(first, last), name = "shipments_name_unique"),
@@ -121,7 +122,7 @@ mod sqlite_parity {
         pub id: i64,
         pub order_id: i64,
         pub item_no: i64,
-        #[column(references = Users::id, on_delete = SET_NULL, on_update = CASCADE)]
+        #[column(references = Users::id, on_delete = SET_NULL, on_update = CASCADE, initially_deferred)]
         pub courier_id: Option<i64>,
         pub first: String,
         pub last: String,
@@ -308,14 +309,11 @@ mod sqlite_parity {
             "parser reported errors on the fixture: {:?}",
             parsed.errors
         );
-        let parser_snapshot = match drizzle::migrations::Snapshot::from_parse_result(
-            &parsed,
-            Dialect::SQLite,
-            None,
-        ) {
-            Snapshot::Sqlite(s) => s,
-            Snapshot::Postgres(_) | Snapshot::MySQL(_) => panic!("expected a SQLite snapshot"),
-        };
+        let parser_snapshot =
+            match drizzle::migrations::Snapshot::from_parse_result(&parsed, Dialect::SQLite) {
+                Snapshot::Sqlite(s) => s,
+                Snapshot::Postgres(_) | Snapshot::MySQL(_) => panic!("expected a SQLite snapshot"),
+            };
 
         super::parity_util::assert_entity_parity(
             "sqlite",
@@ -783,14 +781,11 @@ mod postgres_parity {
             "parser reported errors on the fixture: {:?}",
             parsed.errors
         );
-        let parser_snapshot = match drizzle::migrations::Snapshot::from_parse_result(
-            &parsed,
-            Dialect::PostgreSQL,
-            None,
-        ) {
-            Snapshot::Postgres(s) => s,
-            Snapshot::Sqlite(_) | Snapshot::MySQL(_) => panic!("expected a Postgres snapshot"),
-        };
+        let parser_snapshot =
+            match drizzle::migrations::Snapshot::from_parse_result(&parsed, Dialect::PostgreSQL) {
+                Snapshot::Postgres(s) => s,
+                Snapshot::Sqlite(_) | Snapshot::MySQL(_) => panic!("expected a Postgres snapshot"),
+            };
 
         super::parity_util::assert_entity_parity(
             "postgres",
@@ -1291,7 +1286,7 @@ mod mysql_parity {
             parsed.errors
         );
         let parser_snapshot =
-            match drizzle::migrations::Snapshot::from_parse_result(&parsed, Dialect::MySQL, None) {
+            match drizzle::migrations::Snapshot::from_parse_result(&parsed, Dialect::MySQL) {
                 Snapshot::MySQL(snapshot) => snapshot,
                 Snapshot::Sqlite(_) | Snapshot::Postgres(_) => panic!("expected a MySQL snapshot"),
             };

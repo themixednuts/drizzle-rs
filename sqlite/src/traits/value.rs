@@ -91,6 +91,42 @@ impl_sqlite_affinity! {
 /// assert_eq!(U32Be::from_sqlite_blob(&[0, 0, 1, 0]).unwrap().0, 256);
 /// assert!(U32Be::from_sqlite_text("7").is_err());
 /// ```
+///
+/// Table models and `#[derive(SQLiteFromRow)]` structs read the type with
+/// [`decode`]. For a query to return it by itself or in a tuple, the type
+/// also has to be a row of one column:
+///
+/// ```
+/// # use drizzle_core::error::DrizzleError;
+/// # use drizzle_sqlite::traits::DrizzleSQLiteColumn;
+/// # use drizzle_sqlite::values::{SQLiteValue, SQLiteValueRef};
+/// use drizzle_core::{Cons, FromDrizzleRow, Nil, RowColumnList};
+/// use drizzle_sqlite::traits::DrizzleRowByIndex;
+///
+/// struct Cents(i64);
+/// # impl DrizzleSQLiteColumn for Cents {
+/// #     type SQLType = drizzle_sqlite::types::Integer;
+/// #     fn decode(value: SQLiteValueRef<'_>) -> Result<Self, DrizzleError> {
+/// #         let SQLiteValueRef::Integer(value) = value else {
+/// #             return Err(DrizzleError::ConversionError("not an integer".into()));
+/// #         };
+/// #         Ok(Self(value))
+/// #     }
+/// #     fn encode(&self) -> SQLiteValue<'_> { SQLiteValue::Integer(self.0) }
+/// # }
+///
+/// impl<Row: DrizzleRowByIndex> FromDrizzleRow<Row> for Cents {
+///     const COLUMN_COUNT: usize = 1;
+///
+///     fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
+///         row.get_column(offset)
+///     }
+/// }
+///
+/// impl<Row> RowColumnList<Row> for Cents {
+///     type Columns = Cons<Self, Nil>;
+/// }
+/// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be used as a SQLite column type",
     note = "add #[derive(SQLiteEnum)] for enum types, or use a supported primitive type"
@@ -110,6 +146,11 @@ pub trait DrizzleSQLiteColumn: Sized {
     /// from `SQLType`, so overriding this constant does not change the
     /// column type.
     const SQL_TYPE: &'static str = <Self::SQLType as SQLiteAffinity>::SQL_TYPE;
+
+    /// Whether the type is an SQL expression by itself, as the enums are that
+    /// drizzle's derive macros handle.
+    #[doc(hidden)]
+    const IS_EXPRESSION: bool = false;
 
     /// Decodes a cell read from the database.
     ///

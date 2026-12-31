@@ -9,14 +9,12 @@ use drizzle_migrations::{
     sqlite::{
         SQLiteDDL,
         codegen::{CodegenOptions, GeneratedSchema, generate_rust_schema},
-        ddl::{
-            CheckConstraint, Column, Generated, GeneratedType, Table, UniqueConstraint,
-            parse_table_ddl,
-        },
+        ddl::{CheckConstraint, Column, Generated, GeneratedType, Table, UniqueConstraint},
         introspect::{
             IntrospectionResult, RawColumnInfo, RawForeignKey, RawIndexColumn, RawIndexInfo,
-            parse_generated_columns_from_table_sql, process_columns, process_foreign_keys,
-            process_indexes_with_sql, process_unique_constraints_from_indexes,
+            parse_generated_columns_from_table_sql, parse_table_options, process_columns,
+            process_foreign_keys, process_indexes_with_sql,
+            process_unique_constraints_from_indexes,
         },
     },
 };
@@ -102,12 +100,12 @@ fn introspect_database(conn: &Connection) -> IntrospectionResult {
     let mut table_sql_map: HashMap<String, String> = HashMap::new();
     for (name, sql) in &table_rows {
         // Parse table options from CREATE TABLE SQL
-        let parsed = parse_table_ddl(sql);
+        let (strict, without_rowid) = parse_table_options(sql);
         let mut table = Table::new(name.clone());
-        if parsed.strict {
+        if strict {
             table = table.strict();
         }
-        if parsed.without_rowid {
+        if without_rowid {
             table = table.without_rowid();
         }
         result.tables.push(table);

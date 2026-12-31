@@ -89,33 +89,31 @@ impl<'a, T: Serialize> Expr<'a, MySQLValue<'a>> for Json<T> {
     type Aggregate = Scalar;
 }
 
-impl<'a, T: Serialize> JsonColumnValue<T> for MySQLInsertValue<'a, MySQLValue<'a>, T> {
-    fn from_json(value: Json<T>) -> Self {
-        Self::Value(ColumnValue::param(json_bytes(&value)))
-    }
+macro_rules! json_columns {
+    ($($Model:ident)*) => {$(
+        impl<'a, T, Target, TargetNull> JsonColumnValue<T>
+            for $Model<'a, MySQLValue<'a>, T, Target, TargetNull>
+        where
+            T: Serialize,
+            Target: DataType,
+            TargetNull: Nullability,
+        {
+            fn from_json(value: Json<T>) -> Self {
+                Self::Value(ColumnValue::param(json_bytes(&value)))
+            }
+        }
+
+        impl<V, T, Target, TargetNull> JsonColumnOperand for $Model<'_, V, T, Target, TargetNull>
+        where
+            V: SQLParam,
+            Target: DataType,
+            TargetNull: Nullability,
+        {
+        }
+    )*};
 }
 
-impl<'a, T, Target, TargetNull> JsonColumnValue<T>
-    for MySQLUpdateValue<'a, MySQLValue<'a>, T, Target, TargetNull>
-where
-    T: Serialize,
-    Target: DataType,
-    TargetNull: Nullability,
-{
-    fn from_json(value: Json<T>) -> Self {
-        Self::Value(ColumnValue::param(json_bytes(&value)))
-    }
-}
-
-impl<V: SQLParam, T> JsonColumnOperand for MySQLInsertValue<'_, V, T> {}
-
-impl<V, T, Target, TargetNull> JsonColumnOperand for MySQLUpdateValue<'_, V, T, Target, TargetNull>
-where
-    V: SQLParam,
-    Target: DataType,
-    TargetNull: Nullability,
-{
-}
+json_columns!(MySQLInsertValue MySQLUpdateValue);
 
 #[cfg(test)]
 mod tests {

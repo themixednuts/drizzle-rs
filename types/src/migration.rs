@@ -1,51 +1,5 @@
 use crate::alloc_prelude::*;
 
-/// Identifier casing strategy for inferred names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-pub enum Casing {
-    /// `camelCase` (e.g. `userId`, `createdAt`).
-    #[default]
-    #[cfg_attr(feature = "serde", serde(rename = "camelCase"))]
-    CamelCase,
-    /// `snake_case` (e.g. `user_id`, `created_at`).
-    #[cfg_attr(feature = "serde", serde(rename = "snake_case"))]
-    SnakeCase,
-}
-
-impl Casing {
-    /// Returns the config spelling: `"camelCase"` or `"snake_case"`.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::CamelCase => "camelCase",
-            Self::SnakeCase => "snake_case",
-        }
-    }
-}
-
-impl core::fmt::Display for Casing {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-#[cfg(any(feature = "std", feature = "alloc"))]
-impl core::str::FromStr for Casing {
-    type Err = crate::alloc_prelude::String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "camelCase" | "camel" => Ok(Self::CamelCase),
-            "snake_case" | "snake" => Ok(Self::SnakeCase),
-            _ => Err(format!(
-                "invalid casing '{s}', expected 'camelCase' or 'snake_case'"
-            )),
-        }
-    }
-}
-
 /// Where applied migrations are recorded: the tracking table and its schema.
 ///
 /// Shared by the CLI and the runtime migrator. Each dialect has a default

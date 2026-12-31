@@ -1,7 +1,7 @@
 error[E0277]: `AliasKey<Peer>` is not in this query's FROM/JOIN scope
-  --> tests/ui/query_scope_sqlite/fail/alias_not_joined.rs:39:10
+  --> tests/ui/query_scope_sqlite/fail/alias_not_joined.rs:33:10
    |
-39 |         .all();
+33 |         .all();
    |          ^^^ this expression reads a source that the query never joins
    |
    = help: the trait `ScopeContains<AliasKey<Peer>, _>` is not implemented for `Cons<UsersAlias<Manager>, Cons<Users, Nil>>`
@@ -20,8 +20,8 @@ help: `Cons<Head, Tail>` implements trait `ScopeContains<Key, Witness>`
    | |     Tail: ScopeContains<AliasKey<Tag>, Witness>,
    | |________________________________________________^ `ScopeContains<AliasKey<Tag>, ScopeThere<Witness>>`
    = note: required for `Src<AliasKey<Peer>, users::Name<AliasKey<Peer>>>` to implement `SourcesIn<Cons<UsersAlias<Manager>, Cons<Users, Nil>>, _>`
-   = note: required for `Scoped<SelectCols<(users::Name<AliasKey<Manager>>, users::Name<AliasKey<Peer>>)>, Cons<UsersAlias<Manager>, Cons<Users, Nil>>, (((), ()), At<Cons<UsersAlias<Manager>, Cons<Users, Nil>>, ((drizzle::core::expr::Null, Src<Users, ManagerId>), (drizzle::core::expr::NonNull, Src<AliasKey<Manager>, Id<AliasKey<Manager>>>))>)>` to implement `for<'r> MarkerColumnCountValid<Row<'r>, (std::string::String, std::string::String), _, ((((), ()), (((), ScopeFound), ((), ScopeHere))), (ScopeHere, (_, ())))>`
-   = note: required for `Scoped<SelectCols<(users::Name<AliasKey<Manager>>, users::Name<AliasKey<Peer>>)>, Cons<UsersAlias<Manager>, Cons<Users, Nil>>, (((), ()), At<Cons<UsersAlias<Manager>, Cons<Users, Nil>>, ((drizzle::core::expr::Null, Src<Users, ManagerId>), (drizzle::core::expr::NonNull, Src<AliasKey<Manager>, Id<AliasKey<Manager>>>))>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (std::string::String, std::string::String), _, (), (((((), ()), (((), ScopeFound), ((), ScopeHere))), (ScopeHere, (_, ()))), ())>`
+   = note: required for `Scoped<SelectCols<(users::Name<AliasKey<Manager>>, users::Name<AliasKey<Peer>>)>, Cons<UsersAlias<Manager>, Cons<Users, Nil>>, (((), ()), At<Cons<UsersAlias<Manager>, Cons<Users, Nil>>, ((drizzle::core::types::Null, Src<Users, ManagerId>), (drizzle::core::types::NonNull, Src<AliasKey<Manager>, Id<AliasKey<Manager>>>))>)>` to implement `for<'r> MarkerColumnCountValid<Row<'r>, (std::string::String, std::string::String), _, ((((), ()), (((), ScopeFound), ((), ScopeHere))), (ScopeHere, (_, ())))>`
+   = note: required for `Scoped<SelectCols<(users::Name<AliasKey<Manager>>, users::Name<AliasKey<Peer>>)>, Cons<UsersAlias<Manager>, Cons<Users, Nil>>, (((), ()), At<Cons<UsersAlias<Manager>, Cons<Users, Nil>>, ((drizzle::core::types::Null, Src<Users, ManagerId>), (drizzle::core::types::NonNull, Src<AliasKey<Manager>, Id<AliasKey<Manager>>>))>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (std::string::String, std::string::String), _, (), (((((), ()), (((), ScopeFound), ((), ScopeHere))), (ScopeHere, (_, ()))), ())>`
 note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, &drizzle::builder::sqlite::common::Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
   --> src/builder/run.rs
    |

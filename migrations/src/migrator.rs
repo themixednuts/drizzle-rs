@@ -58,6 +58,7 @@
 //! ```
 
 use crate::config::Tracking;
+use crate::repair::ConcurrentIndex;
 use drizzle_types::Dialect;
 use sha2::{Digest, Sha256};
 
@@ -665,6 +666,17 @@ impl Migrations {
         )
     }
 
+    /// Returns the query that takes the advisory lock `$1` for this session.
+    ///
+    /// It returns `false` when another session has the lock, after waiting a
+    /// moment; run it until it returns `true`. A session that waits in
+    /// `pg_advisory_lock` keeps its snapshot, for which a
+    /// `CREATE INDEX CONCURRENTLY` of the lock's owner waits: a deadlock.
+    #[must_use]
+    pub const fn postgres_lock_sql(&self) -> &'static str {
+        "SELECT CASE WHEN pg_try_advisory_lock($1) THEN true ELSE pg_sleep(0.1)::text IS NULL END"
+    }
+
     /// Returns the `GET_LOCK` name used to serialize MySQL migration runners.
     ///
     /// `GET_LOCK` names are limited to 64 characters. A SHA-256 prefix keeps
@@ -684,15 +696,6 @@ impl Migrations {
             write!(&mut name, "{byte:02x}").expect("writing to String cannot fail");
         }
         name
-    }
-
-    /// Returns `true` if any migration must run outside a PostgreSQL
-    /// transaction (see [`Migration::has_postgres_concurrent_index`]).
-    #[must_use]
-    pub fn has_postgres_concurrent_index(&self) -> bool {
-        self.list
-            .iter()
-            .any(Migration::has_postgres_concurrent_index)
     }
 
     /// Returns SQL for a partial unique index that blocks duplicate non-null
@@ -891,25 +894,59 @@ impl Migrations {
         }
     }
 
-    /// Returns the `DELETE` that drops a migration's dirty marker.
+    /// Returns the `DELETE` that drops a migration's dirty marker, for a
+    /// non-transactional run whose *first* statement failed.
     ///
-    /// Used when a non-transactional run fails on its *first* statement, where
-    /// nothing can have been applied and leaving a dirty row would demand a
-    /// pointless repair. Never touches a completed row.
+    /// Nothing can have been applied then, and a dirty row would demand a
+    /// pointless repair. The exception is `PostgreSQL`'s `CREATE INDEX
+    /// CONCURRENTLY` and `DROP INDEX CONCURRENTLY`, which can leave an invalid
+    /// index: the row stays while there is one that the statement can have
+    /// left. Never touches a completed row.
     #[must_use]
     pub fn clear_migration_started_sql(&self, migration: &Migration) -> String {
         let table = self.table_ident();
         let name = escape_sql_string(migration.name());
         let dirty = self.dirty_predicate();
-
-        match self.dialect {
-            Dialect::MySQL => {
-                format!(r"DELETE FROM {table} WHERE `name` = '{name}' AND {dirty};")
-            }
-            _ => {
-                format!(r#"DELETE FROM {table} WHERE "name" = '{name}' AND {dirty};"#)
-            }
+        if self.dialect == Dialect::MySQL {
+            return format!(r"DELETE FROM {table} WHERE `name` = '{name}' AND {dirty};");
         }
+
+        let index = migration
+            .statements()
+            .iter()
+            .find(|statement| !statement.trim().is_empty())
+            .filter(|_| self.dialect == Dialect::PostgreSQL)
+            .and_then(|first| ConcurrentIndex::parse(skip_leading_comments(first)));
+        // The cast cuts a name as the database did.
+        let is_named = |class: &str, name: &str| {
+            format!("{class}.relname = '{}'::name", escape_sql_string(name))
+        };
+        let is_in = |class: &str, schema: Option<String>| match schema {
+            Some(schema) => format!("n.nspname = '{}'::name", escape_sql_string(&schema)),
+            None => format!("pg_catalog.pg_table_is_visible({class}.oid)"),
+        };
+        let index = match index {
+            Some(ConcurrentIndex::Created {
+                schema,
+                table,
+                name,
+            }) => {
+                let named =
+                    name.map_or_else(String::new, |name| format!(" AND {}", is_named("c", &name)));
+                format!(
+                    "{} AND {}{named}",
+                    is_named("t", &table),
+                    is_in("t", schema)
+                )
+            }
+            Some(ConcurrentIndex::Dropped { schema, name }) => {
+                format!("{} AND {}", is_named("c", &name), is_in("c", schema))
+            }
+            None => return format!(r#"DELETE FROM {table} WHERE "name" = '{name}' AND {dirty};"#),
+        };
+        format!(
+            r#"DELETE FROM {table} WHERE "name" = '{name}' AND {dirty} AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid JOIN pg_catalog.pg_class t ON t.oid = i.indrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE NOT i.indisvalid AND c.relkind = 'i' AND {index});"#
+        )
     }
 
     /// Returns the whole v0 → v1 tracking-table upgrade: an `ALTER TABLE` for

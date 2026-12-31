@@ -188,7 +188,7 @@ impl<'a, Schema, State: StartState> QueryBuilder<'a, Schema, State> {
         (),
         Columns::Marker,
         (),
-        drizzle_core::row::DistinctRows,
+        drizzle_core::row::DistinctOnRows,
     >
     where
         On: ToSQL<'a, PostgresValue<'a>>,

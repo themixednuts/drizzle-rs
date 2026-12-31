@@ -59,7 +59,7 @@ pub enum ObjectKind {
 pub struct CatalogObject {
     /// What kind of object this is.
     pub kind: ObjectKind,
-    /// Schema the object lives in (`None` for `SQLite`).
+    /// Schema the object lives in (`main` for `SQLite`).
     pub schema: Option<String>,
     /// Object name, unqualified.
     pub name: String,
@@ -70,11 +70,19 @@ pub struct CatalogObject {
     pub members: Vec<String>,
     /// Whether an index is unique. Meaningless for other kinds.
     pub unique: bool,
+    /// `false` for an index that `CREATE INDEX CONCURRENTLY` did not finish:
+    /// it exists, but queries do not use it.
+    pub valid: bool,
 }
 
 /// Snapshot of the live database objects repair needs to reason about.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Catalog {
+    /// The database's dialect.
+    pub dialect: Dialect,
+    /// The schemas in which a name without one is looked up, in order. The
+    /// first is where a statement creates its object: `main` in `SQLite`.
+    pub search_path: Vec<String>,
     /// Every observed object.
     pub objects: Vec<CatalogObject>,
 }
@@ -82,8 +90,10 @@ pub struct Catalog {
 impl Catalog {
     /// Creates an empty catalog.
     #[must_use]
-    pub const fn new() -> Self {
+    pub const fn new(dialect: Dialect, search_path: Vec<String>) -> Self {
         Self {
+            dialect,
+            search_path,
             objects: Vec::new(),
         }
     }
@@ -93,10 +103,8 @@ impl Catalog {
         self.objects.push(object);
     }
 
-    /// Finds an object by kind and (optionally schema-qualified) name.
-    ///
-    /// An unqualified lookup prefers `public` (the `PostgreSQL` default
-    /// `search_path` head) and otherwise accepts a unique name match.
+    /// Finds the object that a statement creates under `name`: without a
+    /// schema, in the first one of the search path.
     #[must_use]
     pub fn find(
         &self,
@@ -104,32 +112,41 @@ impl Catalog {
         schema: Option<&str>,
         name: &str,
     ) -> Option<&CatalogObject> {
-        let same_name =
-            |object: &&CatalogObject| object.kind == kind && object.name.eq_ignore_ascii_case(name);
-
-        if let Some(schema) = schema {
-            return self.objects.iter().find(|object| {
-                same_name(object)
-                    && object
-                        .schema
-                        .as_deref()
-                        .is_some_and(|live| live.eq_ignore_ascii_case(schema))
-            });
-        }
-
-        if let Some(object) = self.objects.iter().find(|object| {
-            same_name(object)
+        let schema = schema.or_else(|| self.search_path.first().map(String::as_str))?;
+        self.objects.iter().find(|object| {
+            object.kind == kind
+                && self.same_name(&object.name, name)
                 && object
                     .schema
                     .as_deref()
-                    .is_none_or(|live| live.eq_ignore_ascii_case("public"))
-        }) {
-            return Some(object);
-        }
+                    .is_some_and(|live| self.same_name(live, schema))
+        })
+    }
 
-        let mut matches = self.objects.iter().filter(same_name);
-        let first = matches.next()?;
-        matches.next().is_none().then_some(first)
+    /// Whether two names are the same. Both have the case that the database
+    /// stores: unquoted `PostgreSQL` names were folded to lowercase.
+    fn same_name(&self, a: &str, b: &str) -> bool {
+        match self.dialect {
+            Dialect::PostgreSQL => a == b,
+            _ => a.eq_ignore_ascii_case(b),
+        }
+    }
+
+    /// Finds the index `name` on a `table` without a schema, which is the
+    /// first of that name in the search path. A table and its indexes are in
+    /// one schema.
+    fn find_index_on(&self, table: &str, name: &str) -> Option<&CatalogObject> {
+        let index_in = |schema: &String| self.find(ObjectKind::Index, Some(schema), name);
+        let table_schema = self.search_path.iter().find(|schema| {
+            [ObjectKind::Table, ObjectKind::View]
+                .iter()
+                .any(|kind| self.find(*kind, Some(schema), table).is_some())
+        });
+        match table_schema {
+            Some(schema) => index_in(schema),
+            // The table is not known here, so any index of that name counts.
+            None => self.search_path.iter().find_map(index_in),
+        }
     }
 }
 
@@ -147,10 +164,13 @@ pub enum StatementTarget {
     },
     /// `CREATE [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] <name> ON ...`.
     Index {
-        /// Qualifying schema, when the statement carries one.
+        /// Schema of the index. `PostgreSQL` makes an index in the schema of
+        /// its table, and `SQLite` takes the schema before the index's name.
         schema: Option<String>,
         /// Index name.
         name: String,
+        /// Name of the table, without its schema.
+        table: String,
         /// Whether the index is unique.
         unique: bool,
         /// Leading token of each indexed element, in order.
@@ -327,7 +347,7 @@ impl Plan {
 ///     Some("CREATE TABLE users (id INTEGER, name TEXT)".to_string()),
 /// )]);
 ///
-/// let plan = repair::plan(Dialect::SQLite, &migration, &catalog);
+/// let plan = repair::plan(&migration, &catalog);
 /// assert_eq!(plan.skipped_count(), 1);
 ///
 /// let remaining = plan.into_executable(r#""__drizzle_migrations""#)?;
@@ -336,7 +356,8 @@ impl Plan {
 /// # Ok::<(), drizzle_migrations::MigratorError>(())
 /// ```
 #[must_use]
-pub fn plan(dialect: Dialect, migration: &Migration, catalog: &Catalog) -> Plan {
+pub fn plan(migration: &Migration, catalog: &Catalog) -> Plan {
+    let dialect = catalog.dialect;
     let mut steps = Vec::new();
     // True while every statement so far was proven already-applied. Once a
     // statement is proven *missing*, nothing after it can have run.
@@ -360,9 +381,9 @@ pub fn plan(dialect: Dialect, migration: &Migration, catalog: &Catalog) -> Plan 
                     Disposition::Execute
                 }
             }
-            _ => match reconcile(dialect, &target, sql, catalog) {
+            target => match reconcile(target, sql, catalog, in_applied_prefix) {
                 Reconciled::Present => Disposition::Skip {
-                    reason: describe_present(&target),
+                    reason: describe_present(target),
                 },
                 Reconciled::Absent => {
                     in_applied_prefix = false;
@@ -396,10 +417,10 @@ enum Reconciled {
 }
 
 fn reconcile(
-    dialect: Dialect,
     target: &StatementTarget,
     sql: &str,
     catalog: &Catalog,
+    in_applied_prefix: bool,
 ) -> Reconciled {
     match target {
         StatementTarget::Table {
@@ -410,7 +431,7 @@ fn reconcile(
             let Some(object) = catalog.find(ObjectKind::Table, schema.as_deref(), name) else {
                 return Reconciled::Absent;
             };
-            if object_matches_sql(dialect, object, sql) || members_match(&object.members, columns) {
+            if object_matches_sql(object, sql) || members_match(&object.members, columns) {
                 Reconciled::Present
             } else {
                 Reconciled::Conflict(format!(
@@ -424,12 +445,25 @@ fn reconcile(
         StatementTarget::Index {
             schema,
             name,
+            table,
             unique,
             columns,
         } => {
-            let Some(object) = catalog.find(ObjectKind::Index, schema.as_deref(), name) else {
+            let object = match schema {
+                None if in_applied_prefix => catalog.find_index_on(table, name),
+                // The statements that still have to run can create the table
+                // in the first schema, before the one that is there now.
+                _ => catalog.find(ObjectKind::Index, schema.as_deref(), name),
+            };
+            let Some(object) = object else {
                 return Reconciled::Absent;
             };
+            if !object.valid {
+                return Reconciled::Conflict(format!(
+                    "index `{name}` exists, but its build was interrupted and it is not valid; \
+                     drop it, then repair again"
+                ));
+            }
             // Only meaningful once we actually know something about the live
             // index; an object with neither DDL text nor columns falls through
             // to the (failing) equivalence check below.
@@ -441,7 +475,7 @@ fn reconcile(
                     object.unique, unique
                 ));
             }
-            if object_matches_sql(dialect, object, sql) || members_match(&object.members, columns) {
+            if object_matches_sql(object, sql) || members_match(&object.members, columns) {
                 Reconciled::Present
             } else {
                 Reconciled::Conflict(format!(
@@ -455,7 +489,7 @@ fn reconcile(
             let Some(object) = catalog.find(ObjectKind::View, schema.as_deref(), name) else {
                 return Reconciled::Absent;
             };
-            if object_matches_sql(dialect, object, sql) {
+            if object_matches_sql(object, sql) {
                 Reconciled::Present
             } else {
                 Reconciled::Conflict(format!(
@@ -485,10 +519,11 @@ fn reconcile(
     }
 }
 
-fn object_matches_sql(dialect: Dialect, object: &CatalogObject, sql: &str) -> bool {
-    object.sql.as_deref().is_some_and(|live_sql| {
-        canonical_tokens(dialect, live_sql) == canonical_tokens(dialect, sql)
-    })
+fn object_matches_sql(object: &CatalogObject, sql: &str) -> bool {
+    object
+        .sql
+        .as_deref()
+        .is_some_and(|live_sql| canonical_tokens(live_sql) == canonical_tokens(sql))
 }
 
 fn members_match(live: &[String], target: &[String]) -> bool {
@@ -571,7 +606,7 @@ impl Tok {
     fn canonical(&self) -> String {
         match self {
             Self::Word(value) => value.clone(),
-            Self::Quoted(value) => value.to_lowercase(),
+            Self::Quoted(value) => value.to_ascii_lowercase(),
             Self::Str(value) => format!("'{value}'"),
             Self::Punct(value) => value.to_string(),
         }
@@ -655,7 +690,7 @@ fn tokenize(sql: &str) -> Vec<Tok> {
                 value.push(bytes[index]);
                 index += 1;
             }
-            tokens.push(Tok::Word(value.to_lowercase()));
+            tokens.push(Tok::Word(value.to_ascii_lowercase()));
             continue;
         }
 
@@ -670,7 +705,7 @@ fn tokenize(sql: &str) -> Vec<Tok> {
 ///
 /// Drops the noise that never changes an object's shape: trailing semicolons,
 /// `IF NOT EXISTS`, and `CONCURRENTLY`.
-fn canonical_tokens(_dialect: Dialect, sql: &str) -> Vec<String> {
+fn canonical_tokens(sql: &str) -> Vec<String> {
     let tokens = tokenize(sql);
     let mut out = Vec::with_capacity(tokens.len());
     let mut index = 0;
@@ -737,14 +772,13 @@ pub fn classify_statement(dialect: Dialect, sql: &str) -> StatementTarget {
                 unique = true;
                 index += 1;
             }
-            Some(t)
-                if t.is_word("temp")
-                    || t.is_word("temporary")
-                    || t.is_word("unlogged")
-                    || t.is_word("global")
-                    || t.is_word("local") =>
-            {
+            Some(t) if t.is_word("unlogged") || t.is_word("global") || t.is_word("local") => {
                 index += 1;
+            }
+            // A temporary object went away with the connection that made it,
+            // and the name may belong to another one.
+            Some(t) if t.is_word("temp") || t.is_word("temporary") => {
+                return StatementTarget::Unclassified;
             }
             _ => break,
         }
@@ -800,7 +834,11 @@ pub fn classify_statement(dialect: Dialect, sql: &str) -> StatementTarget {
                 return StatementTarget::Unclassified;
             }
             next += 1;
-            let Some((_, _, after_table)) = read_qualified_name(&tokens, next) else {
+            if tokens.get(next).is_some_and(|t| t.is_word("only")) {
+                next += 1;
+            }
+            let Some((table_schema, table, after_table)) = read_qualified_name(&tokens, next)
+            else {
                 return StatementTarget::Unclassified;
             };
             // Skip `USING <method>` and anything else before the column list.
@@ -812,8 +850,9 @@ pub fn classify_statement(dialect: Dialect, sql: &str) -> StatementTarget {
                 return StatementTarget::Unclassified;
             };
             StatementTarget::Index {
-                schema,
+                schema: schema.or(table_schema),
                 name,
+                table,
                 unique,
                 columns,
             }
@@ -854,6 +893,60 @@ pub fn classify_statement(dialect: Dialect, sql: &str) -> StatementTarget {
             }
         }
         _ => StatementTarget::Unclassified,
+    }
+}
+
+/// The index that a `PostgreSQL` `CONCURRENTLY` statement builds or drops.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ConcurrentIndex {
+    /// `CREATE [UNIQUE] INDEX CONCURRENTLY [name] ON [schema.]table`.
+    Created {
+        schema: Option<String>,
+        table: String,
+        /// The index name, unless the database chooses it.
+        name: Option<String>,
+    },
+    /// `DROP INDEX CONCURRENTLY [schema.]name`.
+    Dropped {
+        schema: Option<String>,
+        name: String,
+    },
+}
+
+impl ConcurrentIndex {
+    /// Reads the statement, if it is one.
+    pub(crate) fn parse(sql: &str) -> Option<Self> {
+        fn after(tokens: &[Tok], words: &[&str]) -> Option<usize> {
+            let found = words.len() <= tokens.len()
+                && tokens
+                    .iter()
+                    .zip(words)
+                    .all(|(token, word)| token.is_word(word));
+            found.then_some(words.len())
+        }
+
+        let tokens = tokenize(sql);
+        if let Some(mut at) = after(&tokens, &["drop", "index", "concurrently"]) {
+            at += after(&tokens[at..], &["if", "exists"]).unwrap_or(0);
+            let (schema, name, _) = read_qualified_name(&tokens, at)?;
+            return Some(Self::Dropped { schema, name });
+        }
+        let mut at = after(&tokens, &["create", "unique", "index", "concurrently"])
+            .or_else(|| after(&tokens, &["create", "index", "concurrently"]))?;
+        at += after(&tokens[at..], &["if", "not", "exists"]).unwrap_or(0);
+        let mut name = None;
+        if !tokens.get(at)?.is_word("on") {
+            name = Some(tokens.get(at)?.ident()?.to_string());
+            at += 1;
+        }
+        at += after(&tokens[at..], &["on"])?;
+        at += after(&tokens[at..], &["only"]).unwrap_or(0);
+        let (schema, table, _) = read_qualified_name(&tokens, at)?;
+        Some(Self::Created {
+            schema,
+            table,
+            name,
+        })
     }
 }
 
@@ -970,7 +1063,7 @@ pub mod sqlite {
     /// the snapshot.
     #[must_use]
     pub fn catalog(rows: &[(String, String, Option<String>)]) -> Catalog {
-        let mut catalog = Catalog::new();
+        let mut catalog = Catalog::new(Dialect::SQLite, vec!["main".to_string()]);
         for (kind, name, sql) in rows {
             let kind = match kind.as_str() {
                 "table" => ObjectKind::Table,
@@ -993,11 +1086,12 @@ pub mod sqlite {
 
             catalog.push(CatalogObject {
                 kind,
-                schema: None,
+                schema: Some("main".to_string()),
                 name: name.clone(),
                 sql: sql.clone(),
                 members,
                 unique,
+                valid: true,
             });
         }
         catalog
@@ -1022,6 +1116,11 @@ pub mod sqlite {
 /// `pg_toast_temp_N`).
 pub mod postgres {
     use super::{Catalog, CatalogObject, ObjectKind};
+    use drizzle_types::Dialect;
+
+    /// The schemas of the `search_path` that exist, in order. Column:
+    /// `schema`.
+    pub const SEARCH_PATH_QUERY: &str = "SELECT unnest(pg_catalog.current_schemas(false))::text";
 
     /// Base and partitioned tables. Columns: `schema`, `name`.
     pub const TABLES_QUERY: &str = "SELECT n.nspname::text, c.relname::text \
@@ -1050,8 +1149,13 @@ pub mod postgres {
            AND n.nspname NOT IN ('pg_catalog', 'information_schema') \
            AND n.nspname NOT LIKE 'pg\\_%'";
 
-    /// Indexes. Columns: `schema`, `name`, `is_unique` (bool).
-    pub const INDEXES_QUERY: &str = "SELECT n.nspname::text, c.relname::text, i.indisunique \
+    /// Indexes. Columns: `schema`, `name`, `is_unique` (bool), `is_valid`
+    /// (bool).
+    ///
+    /// The index of a partitioned table is not valid until every partition
+    /// has one, which no build has to finish, so it counts as valid.
+    pub const INDEXES_QUERY: &str = "SELECT n.nspname::text, c.relname::text, \
+         i.indisunique, i.indisvalid OR c.relkind = 'I' \
          FROM pg_catalog.pg_index i \
          JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid \
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
@@ -1091,6 +1195,8 @@ pub mod postgres {
     /// their query's `ORDER BY` produced.
     #[derive(Debug, Clone, Default)]
     pub struct CatalogRows {
+        /// Rows of [`SEARCH_PATH_QUERY`].
+        pub search_path: Vec<String>,
         /// Rows of [`TABLES_QUERY`].
         pub tables: Vec<(String, String)>,
         /// Rows of [`COLUMNS_QUERY`].
@@ -1098,7 +1204,7 @@ pub mod postgres {
         /// Rows of [`VIEWS_QUERY`].
         pub views: Vec<(String, String)>,
         /// Rows of [`INDEXES_QUERY`].
-        pub indexes: Vec<(String, String, bool)>,
+        pub indexes: Vec<(String, String, bool, bool)>,
         /// Rows of [`INDEX_COLUMNS_QUERY`].
         pub index_columns: Vec<(String, String, String)>,
         /// Rows of [`ENUMS_QUERY`].
@@ -1116,7 +1222,7 @@ pub mod postgres {
                 .collect()
         }
 
-        let mut catalog = Catalog::new();
+        let mut catalog = Catalog::new(Dialect::PostgreSQL, rows.search_path.clone());
 
         for (schema, name) in &rows.tables {
             catalog.push(CatalogObject {
@@ -1126,6 +1232,7 @@ pub mod postgres {
                 sql: None,
                 members: members_of(&rows.columns, schema, name),
                 unique: false,
+                valid: true,
             });
         }
 
@@ -1137,10 +1244,11 @@ pub mod postgres {
                 sql: None,
                 members: Vec::new(),
                 unique: false,
+                valid: true,
             });
         }
 
-        for (schema, name, unique) in &rows.indexes {
+        for (schema, name, unique, valid) in &rows.indexes {
             catalog.push(CatalogObject {
                 kind: ObjectKind::Index,
                 schema: Some(schema.clone()),
@@ -1150,6 +1258,7 @@ pub mod postgres {
                 sql: None,
                 members: members_of(&rows.index_columns, schema, name),
                 unique: *unique,
+                valid: *valid,
             });
         }
 
@@ -1169,6 +1278,7 @@ pub mod postgres {
                 sql: None,
                 members,
                 unique: false,
+                valid: true,
             });
         }
 
@@ -1179,8 +1289,8 @@ pub mod postgres {
 #[cfg(test)]
 mod tests {
     use super::{
-        Catalog, Disposition, ObjectKind, StatementTarget, classify_statement, plan, postgres,
-        sqlite,
+        Catalog, ConcurrentIndex, Disposition, ObjectKind, StatementTarget, classify_statement,
+        plan, postgres, sqlite,
     };
     use crate::migrator::Migration;
     use drizzle_types::Dialect;
@@ -1241,6 +1351,7 @@ mod tests {
             StatementTarget::Index {
                 schema: None,
                 name: "users_email_idx".to_string(),
+                table: "users".to_string(),
                 unique: true,
                 columns: vec!["email".to_string()],
             }
@@ -1254,6 +1365,7 @@ mod tests {
             StatementTarget::Index {
                 schema: None,
                 name: "users_email_idx".to_string(),
+                table: "users".to_string(),
                 unique: false,
                 columns: vec!["email".to_string(), "name".to_string()],
             }
@@ -1307,7 +1419,7 @@ mod tests {
 
         let catalog = sqlite_table("a", "CREATE TABLE `a` (`id` integer PRIMARY KEY)");
 
-        let plan = plan(Dialect::SQLite, &migration, &catalog);
+        let plan = plan(&migration, &catalog);
         assert_eq!(plan.skipped_count(), 1);
         assert!(plan.is_resolvable());
         assert!(matches!(
@@ -1334,7 +1446,7 @@ mod tests {
             "CREATE TABLE \"a\" (\"id\" INTEGER PRIMARY KEY, \"name\" TEXT)",
         );
 
-        let plan = plan(Dialect::SQLite, &migration, &catalog);
+        let plan = plan(&migration, &catalog);
         assert!(plan.is_resolvable());
         assert_eq!(plan.skipped_count(), 1);
     }
@@ -1344,7 +1456,7 @@ mod tests {
         let migration = migration(&["CREATE TABLE `a` (`id` integer, `email` text)"]);
         let catalog = sqlite_table("a", "CREATE TABLE `a` (`id` integer)");
 
-        let plan = plan(Dialect::SQLite, &migration, &catalog);
+        let plan = plan(&migration, &catalog);
         assert!(!plan.is_resolvable());
         let error = plan
             .into_executable("\"__drizzle_migrations\"")
@@ -1356,7 +1468,7 @@ mod tests {
     #[test]
     fn mysql_manual_recovery_uses_backticked_tracking_columns() {
         let migration = migration(&["ALTER TABLE `a` ADD COLUMN `age` integer"]);
-        let error = plan(Dialect::MySQL, &migration, &Catalog::new())
+        let error = plan(&migration, &Catalog::new(Dialect::MySQL, Vec::new()))
             .into_executable("`__drizzle_migrations`")
             .expect_err("must refuse")
             .to_string();
@@ -1373,9 +1485,9 @@ mod tests {
             "ALTER TABLE `a` ADD COLUMN `age` integer",
             "CREATE TABLE `b` (`id` integer)",
         ]);
-        let catalog = Catalog::new();
+        let catalog = Catalog::new(Dialect::SQLite, Vec::new());
 
-        let plan = plan(Dialect::SQLite, &migration, &catalog);
+        let plan = plan(&migration, &catalog);
         assert!(!plan.is_resolvable());
         assert!(matches!(
             plan.steps[0].disposition,
@@ -1392,7 +1504,7 @@ mod tests {
         ]);
         let catalog = sqlite_table("a", "CREATE TABLE `a` (`id` integer)");
 
-        let plan = plan(Dialect::SQLite, &migration, &catalog);
+        let plan = plan(&migration, &catalog);
         assert!(plan.is_resolvable(), "{:?}", plan.steps);
         let executable = plan.into_executable("\"t\"").expect("resolvable");
         assert_eq!(executable.len(), 2);
@@ -1401,6 +1513,7 @@ mod tests {
     #[test]
     fn postgres_catalog_round_trips_through_the_planner() {
         let catalog = postgres::catalog(&postgres::CatalogRows {
+            search_path: vec!["public".to_string()],
             tables: vec![("public".to_string(), "users".to_string())],
             columns: vec![
                 ("public".to_string(), "users".to_string(), "id".to_string()),
@@ -1411,7 +1524,12 @@ mod tests {
                 ),
             ],
             views: Vec::new(),
-            indexes: vec![("public".to_string(), "users_email_idx".to_string(), true)],
+            indexes: vec![(
+                "public".to_string(),
+                "users_email_idx".to_string(),
+                true,
+                true,
+            )],
             index_columns: vec![(
                 "public".to_string(),
                 "users_email_idx".to_string(),
@@ -1436,7 +1554,7 @@ mod tests {
             "CREATE TABLE \"posts\" (\"id\" serial PRIMARY KEY)",
         ]);
 
-        let plan = plan(Dialect::PostgreSQL, &migration, &catalog);
+        let plan = plan(&migration, &catalog);
         assert!(plan.is_resolvable(), "{:?}", plan.steps);
         assert_eq!(plan.skipped_count(), 3);
         let executable = plan
@@ -1446,9 +1564,144 @@ mod tests {
         assert!(executable[0].contains("posts"));
     }
 
+    /// A name without a schema is one of the current schema, whatever other
+    /// schemas have, and an index is in the schema of its table.
+    #[test]
+    fn postgres_names_resolve_in_the_current_schema() {
+        let row = |schema: &str, name: &str| (schema.to_string(), name.to_string());
+        let column =
+            |schema: &str, owner: &str| (schema.to_string(), owner.to_string(), "id".to_string());
+        let index = |schema: &str, name: &str| (schema.to_string(), name.to_string(), false, true);
+        let catalog = postgres::catalog(&postgres::CatalogRows {
+            search_path: vec!["tenant".to_string()],
+            tables: vec![
+                row("public", "users"),
+                row("app", "posts"),
+                row("tenant", "Tags"),
+            ],
+            columns: vec![
+                column("public", "users"),
+                column("app", "posts"),
+                column("tenant", "Tags"),
+            ],
+            indexes: vec![index("app", "posts_idx"), index("app", "users_idx")],
+            index_columns: vec![column("app", "posts_idx"), column("app", "users_idx")],
+            ..Default::default()
+        });
+        let absent = |statement: &str| {
+            let plan = plan(&migration(&[statement]), &catalog);
+            assert!(plan.is_resolvable(), "{:?}", plan.steps);
+            plan.skipped_count() == 0
+        };
+        assert!(absent("CREATE TABLE users (id integer)"));
+        assert!(absent("CREATE TABLE posts (id integer)"));
+        assert!(absent("CREATE TABLE tags (id integer)"));
+        assert!(!absent("CREATE TABLE \"Tags\" (id integer)"));
+        assert!(!absent("CREATE TABLE app.posts (id integer)"));
+        assert!(!absent("CREATE INDEX posts_idx ON ONLY app.posts (id)"));
+        assert!(absent("CREATE INDEX users_idx ON users (id)"));
+    }
+
+    /// An index is in the schema of its table, which can be any of the search
+    /// path.
+    #[test]
+    fn postgres_finds_the_table_of_an_index_in_the_search_path() {
+        let row = |schema: &str, name: &str| (schema.to_string(), name.to_string());
+        let column = |owner: &str| ("public".to_string(), owner.to_string(), "id".to_string());
+        let catalog = postgres::catalog(&postgres::CatalogRows {
+            search_path: vec!["app".to_string(), "public".to_string()],
+            tables: vec![row("public", "users")],
+            columns: vec![column("users")],
+            indexes: vec![("public".to_string(), "users_idx".to_string(), false, true)],
+            index_columns: vec![column("users_idx")],
+            ..Default::default()
+        });
+        let index = "CREATE INDEX IF NOT EXISTS users_idx ON users (id)";
+
+        let step = |statements: &[&str], step: usize| {
+            plan(&migration(statements), &catalog).steps[step]
+                .disposition
+                .clone()
+        };
+        assert!(matches!(step(&[index], 0), Disposition::Skip { .. }));
+        assert!(matches!(
+            step(&[index, "INSERT INTO log VALUES (1)"], 1),
+            Disposition::Unresolvable { .. }
+        ));
+        // The new `app.users` has no index yet.
+        for create in [
+            "CREATE TABLE users (id integer)",
+            "CREATE TABLE app.users (id integer)",
+            "CREATE VIEW users AS SELECT 1 AS id",
+        ] {
+            assert_eq!(step(&[create, index], 1), Disposition::Execute, "{create}");
+        }
+    }
+
+    #[test]
+    fn a_temporary_table_is_not_the_permanent_one() {
+        let catalog = sqlite_table("a", "CREATE TABLE a (id integer)");
+        let migration = migration(&["CREATE TEMP TABLE a (id integer)"]);
+        assert!(!plan(&migration, &catalog).is_resolvable());
+    }
+
+    #[test]
+    fn reads_the_index_of_a_concurrent_statement() {
+        let created = |schema: Option<&str>, table: &str, name: Option<&str>| {
+            Some(ConcurrentIndex::Created {
+                schema: schema.map(str::to_string),
+                table: table.to_string(),
+                name: name.map(str::to_string),
+            })
+        };
+        for (sql, index) in [
+            (
+                "CREATE INDEX CONCURRENTLY IF NOT EXISTS Ada ON ONLY app.\"T\" (a)",
+                created(Some("app"), "T", Some("ada")),
+            ),
+            (
+                "CREATE UNIQUE INDEX CONCURRENTLY ON Ät USING btree (a)",
+                created(None, "Ät", None),
+            ),
+            (
+                "DROP INDEX CONCURRENTLY IF EXISTS app.i",
+                Some(ConcurrentIndex::Dropped {
+                    schema: Some("app".to_string()),
+                    name: "i".to_string(),
+                }),
+            ),
+            ("CREATE INDEX i ON t (a)", None),
+        ] {
+            assert_eq!(ConcurrentIndex::parse(sql), index, "{sql}");
+        }
+    }
+
+    /// An interrupted `CREATE INDEX CONCURRENTLY` leaves an index that no
+    /// query uses.
+    #[test]
+    fn an_index_that_was_not_finished_is_unresolvable() {
+        let catalog = postgres::catalog(&postgres::CatalogRows {
+            search_path: vec!["public".to_string()],
+            indexes: vec![("public".to_string(), "users_idx".to_string(), false, false)],
+            index_columns: vec![(
+                "public".to_string(),
+                "users_idx".to_string(),
+                "id".to_string(),
+            )],
+            ..Default::default()
+        });
+        let migration = migration(&["CREATE INDEX CONCURRENTLY users_idx ON users (id)"]);
+        let error = plan(&migration, &catalog)
+            .into_executable("\"t\"")
+            .expect_err("must refuse")
+            .to_string();
+        assert!(error.contains("drop it, then repair again"), "{error}");
+    }
+
     #[test]
     fn postgres_enum_label_mismatch_is_unresolvable() {
         let catalog = postgres::catalog(&postgres::CatalogRows {
+            search_path: vec!["public".to_string()],
             enums: vec![(
                 "public".to_string(),
                 "status".to_string(),
@@ -1458,7 +1711,7 @@ mod tests {
         });
         let migration = migration(&["CREATE TYPE \"status\" AS ENUM('active', 'archived')"]);
 
-        let plan = plan(Dialect::PostgreSQL, &migration, &catalog);
+        let plan = plan(&migration, &catalog);
         assert!(!plan.is_resolvable());
     }
 
@@ -1467,7 +1720,13 @@ mod tests {
         // PostgreSQL keeps no readable DDL text for indexes, so uniqueness has
         // to come from the catalog flag rather than a text comparison.
         let catalog = postgres::catalog(&postgres::CatalogRows {
-            indexes: vec![("public".to_string(), "users_email_idx".to_string(), false)],
+            search_path: vec!["public".to_string()],
+            indexes: vec![(
+                "public".to_string(),
+                "users_email_idx".to_string(),
+                false,
+                true,
+            )],
             index_columns: vec![(
                 "public".to_string(),
                 "users_email_idx".to_string(),
@@ -1478,7 +1737,7 @@ mod tests {
         let migration =
             migration(&["CREATE UNIQUE INDEX \"users_email_idx\" ON \"users\" (\"email\")"]);
 
-        let plan = plan(Dialect::PostgreSQL, &migration, &catalog);
+        let plan = plan(&migration, &catalog);
         assert!(!plan.is_resolvable(), "{:?}", plan.steps);
         let text = plan
             .into_executable("\"t\"")

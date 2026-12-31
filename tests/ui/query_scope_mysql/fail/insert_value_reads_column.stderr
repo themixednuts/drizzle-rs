@@ -1,0 +1,78 @@
+error[E0277]: the value of an inserted row cannot read a column
+  --> tests/ui/query_scope_mysql/fail/insert_value_reads_column.rs:34:56
+   |
+34 |     let _ = db.insert(users).value(InsertUsers::new(1, upper(users.name))).execute();
+   |                                    ----------------    ^^^^^^^^^^^^^^^^^ there is no row to read it from
+   |                                    |
+   |                                    required by a bound introduced by this call
+   |
+   = help: the trait `drizzle::core::scope::NoColumnRead` is not implemented for `False`
+   = note: insert a selected value with `db.insert(table).select(...)`
+help: the trait `drizzle::core::scope::NoColumnRead` is implemented for `True`
+  --> core/src/scope.rs
+   |
+   | impl NoColumnRead for True {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `MySQLInsertValue<'_, MySQLValue<'_>, std::string::String, drizzle::mysql::types::Varchar, drizzle::core::types::NonNull>` to implement `From<SQLExpr<'_, MySQLValue<'_>, drizzle::mysql::types::Text, drizzle::core::types::NonNull, Scalar, Src<Users, Name>>>`
+   = note: required for `SQLExpr<'_, MySQLValue<'_>, drizzle::mysql::types::Text, drizzle::core::types::NonNull, Scalar, Src<Users, Name>>` to implement `Into<MySQLInsertValue<'_, MySQLValue<'_>, std::string::String, drizzle::mysql::types::Varchar, drizzle::core::types::NonNull>>`
+note: required by a bound in `InsertUsers::<'a>::new`
+  --> tests/ui/query_scope_mysql/fail/insert_value_reads_column.rs:5:1
+   |
+ 5 | #[MySQLTable]
+   | ^^^^^^^^^^^^^ required by this bound in `InsertUsers::<'a>::new`
+   = note: this error originates in the attribute macro `MySQLTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: an aggregate or a window function cannot be used here
+  --> tests/ui/query_scope_mysql/fail/insert_value_reads_column.rs:35:53
+   |
+35 |     let _ = db.insert(users).value(InsertUsers::new(row_number().over(window()), "b")).execute();
+   |                                    ---------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^ reads more than one row
+   |                                    |
+   |                                    required by a bound introduced by this call
+   |
+   = help: the trait `RowSources` is not implemented for `Windowed<((), ())>`
+   = note: WHERE, ON, GROUP BY, FILTER, RETURNING and an aggregate's argument look at one row at a time
+   = note: filter groups with `.having(...)`; for a window function, filter a derived table
+   = help: the following other types implement trait `RowSources`:
+             ()
+             (A, B)
+             AnyColumn<T>
+             At<Scope, S>
+             Coalesce<A, B>
+             Src<T, Column>
+             drizzle::core::types::NonNull
+             drizzle::core::types::Null
+   = note: required for `MySQLInsertValue<'_, MySQLValue<'_>, u64, drizzle::mysql::types::BigIntUnsigned, drizzle::core::types::NonNull>` to implement `From<SQLExpr<'_, MySQLValue<'_>, drizzle::mysql::types::BigInt, drizzle::core::types::NonNull, Scalar, Windowed<((), ())>>>`
+   = note: required for `SQLExpr<'_, MySQLValue<'_>, drizzle::mysql::types::BigInt, drizzle::core::types::NonNull, Scalar, Windowed<((), ())>>` to implement `Into<MySQLInsertValue<'_, MySQLValue<'_>, u64, drizzle::mysql::types::BigIntUnsigned, drizzle::core::types::NonNull>>`
+note: required by a bound in `InsertUsers::<'a>::new`
+  --> tests/ui/query_scope_mysql/fail/insert_value_reads_column.rs:5:1
+   |
+ 5 | #[MySQLTable]
+   | ^^^^^^^^^^^^^ required by this bound in `InsertUsers::<'a>::new`
+   = note: this error originates in the attribute macro `MySQLTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: SQL type `drizzle::mysql::types::BigIntUnsigned` is not assignable from `drizzle::mysql::types::BigInt`
+  --> tests/ui/query_scope_mysql/fail/insert_value_reads_column.rs:35:53
+   |
+35 |     let _ = db.insert(users).value(InsertUsers::new(row_number().over(window()), "b")).execute();
+   |                                    ---------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^ this value type cannot be bound to the placeholder/column type
+   |                                    |
+   |                                    required by a bound introduced by this call
+   |
+   = help: the trait `Assignable<drizzle::mysql::types::BigInt>` is not implemented for `drizzle::mysql::types::BigIntUnsigned`
+   = note: assignment is stricter than comparison compatibility; use a value matching the target SQL marker
+   = help: `drizzle::mysql::types::BigIntUnsigned` implements trait `Assignable<Rhs>`:
+             Assignable<drizzle::mysql::types::IntUnsigned>
+             Assignable<drizzle::mysql::types::MediumIntUnsigned>
+             Assignable<drizzle::mysql::types::SmallIntUnsigned>
+             Assignable<drizzle::mysql::types::TinyIntUnsigned>
+             Assignable<drizzle::mysql::types::Year>
+             Assignable
+   = note: required for `MySQLInsertValue<'_, MySQLValue<'_>, u64, drizzle::mysql::types::BigIntUnsigned, drizzle::core::types::NonNull>` to implement `From<SQLExpr<'_, MySQLValue<'_>, drizzle::mysql::types::BigInt, drizzle::core::types::NonNull, Scalar, Windowed<((), ())>>>`
+   = note: required for `SQLExpr<'_, MySQLValue<'_>, drizzle::mysql::types::BigInt, drizzle::core::types::NonNull, Scalar, Windowed<((), ())>>` to implement `Into<MySQLInsertValue<'_, MySQLValue<'_>, u64, drizzle::mysql::types::BigIntUnsigned, drizzle::core::types::NonNull>>`
+note: required by a bound in `InsertUsers::<'a>::new`
+  --> tests/ui/query_scope_mysql/fail/insert_value_reads_column.rs:5:1
+   |
+ 5 | #[MySQLTable]
+   | ^^^^^^^^^^^^^ required by this bound in `InsertUsers::<'a>::new`
+   = note: this error originates in the attribute macro `MySQLTable` (in Nightly builds, run with -Z macro-backtrace for more info)

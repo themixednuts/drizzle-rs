@@ -31,53 +31,41 @@ where
     }))
 }
 
-/// Converts any value that converts to a [`PostgresValue`] (enums,
-/// `ArrayString`, `ArrayVec`, ...).
-///
-/// # Panics
-///
-/// Panics when the value fails to convert (a JSON payload that fails to
-/// serialize, for example), rather than storing NULL in its place.
-impl<'a, T> From<T> for PostgresInsertValue<'a, PostgresValue<'a>, T>
-where
-    T: TryInto<PostgresValue<'a>>,
-{
-    fn from(value: T) -> Self {
-        Self::Value(bind(value))
-    }
+macro_rules! from_rust_values {
+    ($($Model:ident)*) => {$(
+        /// Converts any value that converts to a [`PostgresValue`] (enums,
+        /// `ArrayString`, `ArrayVec`, ...).
+        ///
+        /// # Panics
+        ///
+        /// Panics when the value fails to convert (a JSON payload that fails to
+        /// serialize, for example), rather than storing NULL in its place.
+        impl<'a, T, Target, TargetNull> From<T>
+            for $Model<'a, PostgresValue<'a>, T, Target, TargetNull>
+        where
+            T: TryInto<PostgresValue<'a>>,
+            Target: DataType,
+            TargetNull: Nullability,
+        {
+            fn from(value: T) -> Self {
+                Self::Value(bind(value))
+            }
+        }
+    )*};
 }
 
-/// Converts any value that converts to a [`PostgresValue`].
-///
-/// # Panics
-///
-/// Panics when the value fails to convert (a JSON payload that fails to
-/// serialize, for example), rather than storing NULL in its place.
-impl<'a, T, Target, TargetNull> From<T>
-    for PostgresUpdateValue<'a, PostgresValue<'a>, T, Target, TargetNull>
-where
-    T: TryInto<PostgresValue<'a>>,
-    Target: DataType,
-    TargetNull: Nullability,
-{
-    fn from(value: T) -> Self {
-        Self::Value(bind(value))
-    }
-}
+from_rust_values!(PostgresInsertValue PostgresUpdateValue);
 
 /// Arguments of a `String` column other than a `String`.
 macro_rules! string_column {
     ($($(#[$attr:meta])* $from:ty, |$value:ident| $convert:expr;)*) => {$(
-        $(#[$attr])*
-        impl<'a> From<$from> for PostgresInsertValue<'a, PostgresValue<'a>, String> {
-            fn from($value: $from) -> Self {
-                Self::Value(bind($convert))
-            }
-        }
-
+        string_column!(@model PostgresInsertValue $(#[$attr])* $from, |$value| $convert);
+        string_column!(@model PostgresUpdateValue $(#[$attr])* $from, |$value| $convert);
+    )*};
+    (@model $Model:ident $(#[$attr:meta])* $from:ty, |$value:ident| $convert:expr) => {
         $(#[$attr])*
         impl<'a, Target, TargetNull> From<$from>
-            for PostgresUpdateValue<'a, PostgresValue<'a>, String, Target, TargetNull>
+            for $Model<'a, PostgresValue<'a>, String, Target, TargetNull>
         where
             Target: DataType,
             TargetNull: Nullability,
@@ -86,7 +74,7 @@ macro_rules! string_column {
                 Self::Value(bind($convert))
             }
         }
-    )*};
+    };
 }
 
 string_column! {

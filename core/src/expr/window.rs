@@ -187,7 +187,7 @@ impl<'a, V: SQLParam + 'a, S> WindowSpec<'a, V, S> {
         self.partition = Some(
             SQL::from(Token::PARTITION)
                 .push(Token::BY)
-                .append(SQL::join(exprs, Token::COMMA)),
+                .append(SQL::join(exprs, Token::COMMA).without_aliases()),
         );
         self.with_sources()
     }
@@ -204,7 +204,7 @@ impl<'a, V: SQLParam + 'a, S> WindowSpec<'a, V, S> {
         self.order = Some(
             SQL::from(Token::ORDER)
                 .push(Token::BY)
-                .append(exprs.into_sql()),
+                .append(exprs.into_sql().without_aliases()),
         );
         self.with_sources()
     }
@@ -644,7 +644,7 @@ where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
 {
-    WindowFnExpr::new(SQL::func("LAG", expr.into_sql()))
+    WindowFnExpr::new(SQL::func("LAG", expr.into_expr_sql()))
 }
 
 /// The value of `expr` `offset` rows back, or `default` (`LAG(expr, offset, default)`).
@@ -690,11 +690,11 @@ where
     D::Nullable: Nullability,
 {
     let args = expr
-        .into_sql()
+        .into_expr_sql()
         .push(Token::COMMA)
         .append(SQL::number(offset))
         .push(Token::COMMA)
-        .append(default.into_sql());
+        .append(default.into_expr_sql());
     WindowFnExpr::new(SQL::func("LAG", args))
 }
 
@@ -726,7 +726,7 @@ where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
 {
-    WindowFnExpr::new(SQL::func("LEAD", expr.into_sql()))
+    WindowFnExpr::new(SQL::func("LEAD", expr.into_expr_sql()))
 }
 
 /// The value of `expr` `offset` rows ahead, or `default` (`LEAD(expr, offset, default)`).
@@ -772,11 +772,11 @@ where
     D::Nullable: Nullability,
 {
     let args = expr
-        .into_sql()
+        .into_expr_sql()
         .push(Token::COMMA)
         .append(SQL::number(offset))
         .push(Token::COMMA)
-        .append(default.into_sql());
+        .append(default.into_expr_sql());
     WindowFnExpr::new(SQL::func("LEAD", args))
 }
 
@@ -807,7 +807,7 @@ where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
 {
-    WindowFnExpr::new(SQL::func("FIRST_VALUE", expr.into_sql()))
+    WindowFnExpr::new(SQL::func("FIRST_VALUE", expr.into_expr_sql()))
 }
 
 /// The value of `expr` in the last row of the frame (`LAST_VALUE(expr)`).
@@ -839,7 +839,7 @@ where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
 {
-    WindowFnExpr::new(SQL::func("LAST_VALUE", expr.into_sql()))
+    WindowFnExpr::new(SQL::func("LAST_VALUE", expr.into_expr_sql()))
 }
 
 /// The value of `expr` in the `n`-th row of the frame, from 1 (`NTH_VALUE(expr, n)`).
@@ -870,6 +870,9 @@ where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
 {
-    let args = expr.into_sql().push(Token::COMMA).append(SQL::number(n));
+    let args = expr
+        .into_expr_sql()
+        .push(Token::COMMA)
+        .append(SQL::number(n));
     WindowFnExpr::new(SQL::func("NTH_VALUE", args))
 }

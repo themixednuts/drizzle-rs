@@ -321,12 +321,12 @@ impl<Schema> Drizzle<Schema> {
         all;
         /// Every row is fetched before this returns, and decoded when it is read.
         rows;
-        /// The query must not return more than one row; add `.limit(1)` if it
-        /// could.
+        /// Rows after the first are ignored; add `.limit(1)` to a query that could
+        /// match many.
         get;
     }
 
-    crate::builder::postgres::common::postgres_setting_method!(handle [], blocking);
+    crate::builder::postgres::common::postgres_setting_method!(handle [] []);
 
     /// Starts a relational query on `table` (requires the `query` feature).
     ///
@@ -542,11 +542,11 @@ impl<Schema> Drizzle<Schema> {
     /// pending migration in its own transaction together with its tracking
     /// row. When one fails, it rolls back and the migrations before it stay
     /// applied. Migrations that already ran are skipped. An advisory lock
-    /// (`pg_advisory_lock`) keeps concurrent `migrate` calls from overlapping.
+    /// keeps concurrent `migrate` calls from overlapping.
     ///
-    /// This differs from drizzle-orm, whose PostgreSQL `migrate` (like
-    /// `drizzle migrate`) runs all pending migrations in one transaction, so
-    /// a failure there leaves none of them applied.
+    /// This differs from drizzle-orm, whose PostgreSQL `migrate` runs all
+    /// pending migrations in one transaction, so a failure there leaves none
+    /// of them applied.
     ///
     /// Each `--> statement-breakpoint` chunk of a migration file runs whole,
     /// through the simple query protocol, as drizzle-orm runs it.
@@ -626,7 +626,10 @@ impl<Schema> Drizzle<Schema> {
         // safe against concurrent creation in PostgreSQL.
         let lock_key = set.postgres_advisory_lock_key();
         let client = self.client.get_mut();
-        client.query_one("SELECT pg_advisory_lock($1)", &[&lock_key])?;
+        while !client
+            .query_one(set.postgres_lock_sql(), &[&lock_key])?
+            .try_get::<_, bool>(0)?
+        {}
 
         let result = (|| {
             if let Some(schema_sql) = set.create_schema_sql() {
@@ -659,8 +662,8 @@ impl<Schema> Drizzle<Schema> {
                             continue;
                         }
                         if let Err(error) = client.batch_execute(statement) {
-                            // Nothing can have been applied yet, so drop the
-                            // marker rather than demand a pointless repair.
+                            // Nothing can have been applied yet, except
+                            // a concurrent index build that left its index.
                             if executed == 0 {
                                 let _ = client
                                     .execute(&set.clear_migration_started_sql(migration), &[]);
@@ -937,19 +940,6 @@ impl<Schema> run::Runner for Drizzle<Schema> {
             .query(&mut self.registered_client(), sql, params)
             .with_query(|| QueryContext::new(sql, params))
     }
-
-    fn run_query_opt(
-        &self,
-        sql: &str,
-        params: &[&PostgresValue<'_>],
-    ) -> drizzle_core::error::Result<Option<Row>> {
-        #[cfg(feature = "profiling")]
-        drizzle_core::drizzle_profile_scope!("postgres.sync", "query_opt");
-        let statement_cache = self.statement_cache();
-        statement_cache
-            .query_opt(&mut self.registered_client(), sql, params)
-            .with_query(|| QueryContext::new(sql, params))
-    }
 }
 
 crate::builder::run::query_methods! {
@@ -958,8 +948,8 @@ crate::builder::run::query_methods! {
     all;
     /// Every row is fetched before this returns, and decoded when it is read.
     rows;
-    /// The query must not return more than one row; add `.limit(1)` if it
-    /// could.
+    /// Rows after the first are ignored; add `.limit(1)` to a query that could
+    /// match many.
     get;
 }
 

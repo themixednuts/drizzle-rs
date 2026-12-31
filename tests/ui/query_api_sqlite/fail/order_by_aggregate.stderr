@@ -6,7 +6,7 @@ error[E0277]: an aggregate cannot order a query that returns plain rows
    |          |
    |          required by a bound introduced by this call
    |
-   = help: the trait `NoAggregates` is not implemented for `Aggregated<Coalesce<Src<User, Id>, drizzle::core::expr::NonNull>>`
+   = help: the trait `NoAggregates` is not implemented for `Aggregated<Coalesce<Src<User, Id>, drizzle::core::types::NonNull>>`
    = note: add `.group_by(...)`; the relational query API cannot group
    = help: the following other types implement trait `NoAggregates`:
              ()
@@ -16,8 +16,8 @@ error[E0277]: an aggregate cannot order a query that returns plain rows
              Coalesce<A, B>
              Src<T, Column>
              Windowed<S>
-             drizzle::core::expr::NonNull
-             drizzle::core::expr::Null
+             drizzle::core::types::NonNull
+             drizzle::core::types::Null
 note: required by a bound in `drizzle::core::query::QueryBuilder::<'a, V, T, Rels, Cols, Clauses<W, NoOrderBy, Lim>>::order_by`
   --> core/src/query/builder.rs
    |

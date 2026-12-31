@@ -8,7 +8,7 @@ use crate::common::driver_row::DriverRow;
 use crate::common::table::{Table, TableDialect};
 
 /// Every driver's rows come in one wrapper.
-fn driver_row() -> DriverRow {
+pub fn driver_row() -> DriverRow {
     DriverRow {
         generics: quote! {
             <'__drizzle_row, __DrizzleRow: drizzle::mysql::driver::MySQLRowAccess + ?Sized>
@@ -28,7 +28,7 @@ pub fn row_impls(table: &Table<MySQL>) -> TokenStream {
         .enumerate()
         .map(|(index, field)| read(field, &quote!(offset + #index)));
     let decoded = quote!(::core::result::Result::Ok(Self { #(#names: #values,)* }));
-    let decode = row.decode_impls(&select, &types, &decoded);
+    let decode = row.decode_impls(&select, &types, &decoded, None);
     let null_probe = row.null_probe_impl(&select, types.len(), &quote!(row.is_null_at(column)?));
     quote!(#decode #null_probe)
 }

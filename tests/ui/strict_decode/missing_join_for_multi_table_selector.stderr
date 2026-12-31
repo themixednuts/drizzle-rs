@@ -11,11 +11,12 @@ help: the trait `drizzle::core::scope::FindTable<Table>` is implemented for `Con
    |
    | / impl<Table, Head, Tail> FindTable<Table> for Cons<Head, Tail>
    | | where
+   | |     Table: ScopeEntry,
    | |     Head: ScopeEntry,
-   | |     Head::Key: IsTable<Table>,
-   | |     <Head::Key as IsTable<Table>>::Out: FoundOr<Head::Nullable, Tail, Table>,
-   | |_____________________________________________________________________________^
-   = note: required for `False` to implement `drizzle::core::scope::FoundOr<drizzle::core::expr::NonNull, Nil, Post>`
+   | |     Head::Key: IsKey<Table::Key>,
+   | |     <Head::Key as IsKey<Table::Key>>::Out: FoundOr<Head::Nullable, Tail, Table>,
+   | |________________________________________________________________________________^
+   = note: required for `False` to implement `drizzle::core::scope::FoundOr<drizzle::core::types::NonNull, Nil, Post>`
    = note: required for `Cons<TableFields<Post, Cons<i32, Nil>, Cons<post::Id, Nil>>, Nil>` to implement `drizzle_core::row::TableFieldsIn<Cons<User, Nil>, (ScopeFound, ())>`
    = note: 1 redundant requirement hidden
    = note: required for `Cons<TableFields<User, Cons<i32, Nil>, Cons<user::Id, Nil>>, Cons<TableFields<Post, Cons<i32, Nil>, Cons<post::Id, Nil>>, Nil>>` to implement `drizzle_core::row::TableFieldsIn<Cons<User, Nil>, (ScopeFound, (ScopeFound, ()))>`

@@ -56,9 +56,10 @@ use drizzle_types::{Array, Compatible, DataType, Placeholder};
 )]
 pub trait ArrayOperand<Rhs> {}
 
-impl<T: DataType, U: DataType> ArrayOperand<Array<U>> for Array<T> where T: Compatible<U> {}
-impl<T: DataType> ArrayOperand<Any> for Array<T> {}
-impl<T: DataType> ArrayOperand<Placeholder> for Array<T> {}
+impl<T: DataType, U: DataType, N, M> ArrayOperand<Array<U, M>> for Array<T, N> where T: Compatible<U>
+{}
+impl<T: DataType, N> ArrayOperand<Any> for Array<T, N> {}
+impl<T: DataType, N> ArrayOperand<Placeholder> for Array<T, N> {}
 impl<R> ArrayOperand<R> for Any {}
 
 /// Binds a `Vec<T>` as a single `PostgreSQL` array parameter.
@@ -148,7 +149,11 @@ where
     R: Expr<'a, PostgresValue<'a>>,
     L::SQLType: ArrayOperand<R::SQLType>,
 {
-    SQLExpr::new(raw_operator_sql(left.to_sql(), "@>", right.to_sql()))
+    SQLExpr::new(raw_operator_sql(
+        left.into_expr_sql(),
+        "@>",
+        right.into_expr_sql(),
+    ))
 }
 
 /// Tests whether every element of the left array is in the right array (`<@`).
@@ -186,7 +191,11 @@ where
     R: Expr<'a, PostgresValue<'a>>,
     L::SQLType: ArrayOperand<R::SQLType>,
 {
-    SQLExpr::new(raw_operator_sql(left.to_sql(), "<@", right.to_sql()))
+    SQLExpr::new(raw_operator_sql(
+        left.into_expr_sql(),
+        "<@",
+        right.into_expr_sql(),
+    ))
 }
 
 /// Tests whether two arrays share at least one element (`&&`).
@@ -224,7 +233,11 @@ where
     R: Expr<'a, PostgresValue<'a>>,
     L::SQLType: ArrayOperand<R::SQLType>,
 {
-    SQLExpr::new(raw_operator_sql(left.to_sql(), "&&", right.to_sql()))
+    SQLExpr::new(raw_operator_sql(
+        left.into_expr_sql(),
+        "&&",
+        right.into_expr_sql(),
+    ))
 }
 
 /// Method forms of the array operators, available on every `PostgreSQL` expression.

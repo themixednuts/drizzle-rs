@@ -80,6 +80,14 @@ impl NumberRange {
     }
 }
 
+/// The largest value that is rounded to a number with so many digits, `scale`
+/// of them after the point.
+pub(super) fn digits_max(digits: i32, scale: i32) -> f64 {
+    let end = 10_f64.powi(digits - scale) - 0.5 * 10_f64.powi(-scale);
+    // Of more digits, an `f64` does not know the last.
+    if digits > 15 { end } else { end.next_down() }
+}
+
 impl ColumnDefault {
     /// The value, if it is a literal.
     pub(super) fn literal(&self) -> Option<Literal> {

@@ -226,11 +226,21 @@ fn snapshot_shaped_ddl() -> SQLiteDDL {
         "pair_pk".to_string(),
         vec!["a".to_string(), "b".to_string()],
     ));
+    ddl.fks.push(
+        ForeignKey::from_strings(
+            "pair".to_string(),
+            "fk_pair_user_id_users_id_fk".to_string(),
+            vec!["user_id".to_string()],
+            "users".to_string(),
+            vec!["id".to_string()],
+        )
+        .initially_deferred(),
+    );
     ddl.fks.push(ForeignKey::from_strings(
         "pair".to_string(),
-        "fk_pair_user_id_users_id_fk".to_string(),
-        vec!["user_id".to_string()],
-        "users".to_string(),
+        "fk_pair_b_posts_id_fk".to_string(),
+        vec!["b".to_string()],
+        "posts".to_string(),
         vec!["id".to_string()],
     ));
 

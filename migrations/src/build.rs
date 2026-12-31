@@ -34,7 +34,6 @@ use crate::generate::{DiffOptions, diff_with};
 use crate::naming::{PrefixMode, generate_migration_tag_with_mode};
 use crate::parser::SchemaParser;
 use crate::schema::Snapshot;
-pub use drizzle_types::Casing;
 use drizzle_types::{ConfigValue, ConfigValueError, Dialect};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -48,7 +47,6 @@ pub struct Config {
     files: Vec<PathBuf>,
     out_dir: PathBuf,
     dialect: Dialect,
-    casing: Option<Casing>,
     breakpoints: bool,
     prefix_mode: PrefixMode,
     custom_name: Option<String>,
@@ -99,7 +97,6 @@ impl Config {
             files: Vec::new(),
             out_dir: PathBuf::from("./drizzle"),
             dialect,
-            casing: None,
             breakpoints: true,
             prefix_mode: PrefixMode::Timestamp,
             custom_name: None,
@@ -117,7 +114,7 @@ impl Config {
     /// Loads a config from a `drizzle.config.toml` file.
     ///
     /// Reads `dialect`, `schema` (one path or a list), `out`, `breakpoints`,
-    /// `casing`, `dbCredentials.url` (literal string or `{ env = "VAR" }`),
+    /// `dbCredentials.url` (literal string or `{ env = "VAR" }`),
     /// and an optional `[migrations]` section with `table`/`schema` tracking
     /// overrides and a `sqliteRebuildDataPlan` path (relative to the config
     /// file).
@@ -171,9 +168,6 @@ impl Config {
         if let Some(b) = raw.breakpoints {
             cfg.breakpoints = b;
         }
-        if let Some(c) = raw.casing {
-            cfg.casing = Some(c);
-        }
         if let Some(creds) = raw.db_credentials {
             if let ConfigValue::Env(ref var) = creds.url {
                 cfg.watched_env_vars.push(var.clone());
@@ -208,17 +202,6 @@ impl Config {
     #[must_use]
     pub fn out(mut self, out_dir: impl Into<PathBuf>) -> Self {
         self.out_dir = out_dir.into();
-        self
-    }
-
-    /// Records a [`Casing`] preference.
-    ///
-    /// Currently has no effect on generated migrations: the table macros
-    /// always snake_case inferred names, so the diff uses those names. Kept
-    /// for API compatibility.
-    #[must_use]
-    pub const fn casing(mut self, casing: Casing) -> Self {
-        self.casing = Some(casing);
         self
     }
 
@@ -484,8 +467,6 @@ struct RawConfig {
     #[serde(default)]
     breakpoints: Option<bool>,
     #[serde(default)]
-    casing: Option<Casing>,
-    #[serde(default)]
     db_credentials: Option<RawCreds>,
     #[serde(default)]
     migrations: Option<RawMigrations>,
@@ -696,8 +677,7 @@ pub fn run(config: &Config) -> Result<Output, BuildError> {
         return Ok(Output::NoChanges);
     }
 
-    let current_snapshot =
-        Snapshot::from_parse_result(&parse_result, config.dialect, config.casing);
+    let current_snapshot = Snapshot::from_parse_result(&parse_result, config.dialect);
     let merge_base =
         crate::history::load_merge_base(&config.out_dir, config.dialect, config.ignore_conflicts)?;
     let previous_snapshot = merge_base.snapshot;

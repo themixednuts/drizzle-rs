@@ -365,7 +365,7 @@ mod sync {
     fn snapshot(source: &str) -> Snapshot {
         let parsed = SchemaParser::parse(source);
         assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
-        Snapshot::from_parse_result(&parsed, Dialect::MySQL, None)
+        Snapshot::from_parse_result(&parsed, Dialect::MySQL)
     }
 
     /// Applies each schema version's generated migration in turn and

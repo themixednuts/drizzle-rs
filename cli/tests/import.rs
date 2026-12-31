@@ -120,7 +120,7 @@ fn assert_round_trip_with(rel: &str, dialect: Dialect, args: &[&str], expected: 
         "generated schema did not parse:\n{code}\nerrors: {:#?}",
         parsed.errors
     );
-    let regenerated = Snapshot::from_parse_result(&parsed, dialect, None);
+    let regenerated = Snapshot::from_parse_result(&parsed, dialect);
     let imported = newest_snapshot(&fixtures().join(rel), dialect);
     let plan = drizzle_migrations::diff(&imported, &regenerated).expect("diff");
     assert!(

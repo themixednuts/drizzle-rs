@@ -318,6 +318,8 @@ macro_rules! start_methods {
             }
 
             /// Starts a `SELECT DISTINCT`, which drops duplicate rows.
+            ///
+            /// `order_by` can only read columns that the query selects.
             pub fn select_distinct<Columns>(
                 $($receiver)+,
                 columns: Columns,

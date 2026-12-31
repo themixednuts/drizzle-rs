@@ -62,7 +62,6 @@ fn driver_impls(
     is_null: &TokenStream,
 ) -> TokenStream {
     let select = table.model_ident("Select");
-    let partial = table.model_ident("PartialSelect");
     let names: Vec<_> = table.fields.iter().map(|field| &field.ident).collect();
     let types: Vec<_> = table.fields.iter().map(|field| &field.field_type).collect();
     let values = table
@@ -71,26 +70,13 @@ fn driver_impls(
         .enumerate()
         .map(|(index, field)| read(field, &quote!(offset + #index), field.is_nullable));
     let decoded = quote!(::core::result::Result::Ok(Self { #(#names: #values,)* }));
-    // A column past the end of the row is not selected.
-    let partial_values = table.fields.iter().enumerate().map(|(index, field)| {
-        let value = read(field, &quote!(#index), true);
-        quote!(if #index < row.len() { #value } else { ::core::option::Option::None })
-    });
 
-    let decode = row.decode_impls(&select, &types, &decoded);
-    let try_from = row.try_from_impl(
-        &select,
-        &quote!(drizzle::core::FromDrizzleRow::from_row_at(row, 0)),
-    );
-    let partial = row.try_from_impl(
-        &partial,
-        &quote!(::core::result::Result::Ok(Self { #(#names: #partial_values,)* })),
-    );
+    let decode = row.decode_impls(&select, &types, &decoded, None);
+    let try_from = row.try_from_impl(&select);
     let null_probe = row.null_probe_impl(&select, types.len(), is_null);
     quote! {
         #decode
         #try_from
-        #partial
         #null_probe
     }
 }

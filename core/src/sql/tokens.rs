@@ -3,7 +3,7 @@
 macro_rules! tokens {
     ($(#[$meta:meta])* $($variant:ident $(= $text:literal)?,)+) => {
         $(#[$meta])*
-        #[derive(Debug, Clone, Copy)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum Token {
             $($variant,)+
         }

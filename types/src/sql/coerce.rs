@@ -213,9 +213,15 @@ macro_rules! any_assign {
 // Generic impls
 // =============================================================================
 
-impl<T: DataType> Compatible<Self> for crate::Array<T> {}
+impl<T: DataType, N, M> Compatible<crate::Array<T, M>> for crate::Array<T, N>
+where
+    N: Copy + 'static,
+    M: Copy + 'static,
+{
+}
 impl Compatible<Self> for crate::Placeholder {}
-impl<T: DataType> Assignable<Self> for crate::Array<T> {}
+impl<T: DataType, N: Copy + 'static> Assignable<Self> for crate::Array<T, N> {}
+impl<T: DataType> Assignable<crate::Array<T, crate::NonNull>> for crate::Array<T, crate::Null> {}
 
 // Reflexive compat & assign for all concrete types
 impl_reflexive!(

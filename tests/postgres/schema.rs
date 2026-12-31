@@ -721,10 +721,7 @@ fn view_alias_in_from_clause(db: &mut TestDb<ViewTestSchema>) {
         .values([InsertSimple::new("alpha"), InsertSimple::new("beta")]);
     stmt.execute();
 
-    struct SvTag;
-    impl drizzle::core::Tag for SvTag {
-        const NAME: &'static str = "sv";
-    }
+    tag!(SvTag, "sv");
 
     let sv = SimpleView::alias::<SvTag>();
     let stmt = db
@@ -753,10 +750,7 @@ fn view_alias_in_from_clause(db: &mut TestDb<ViewTestSchema>) {
     let _ = simple_view;
 }
 
-struct SimpleAliasTag;
-impl drizzle::core::Tag for SimpleAliasTag {
-    const NAME: &'static str = "s_alias";
-}
+tag!(SimpleAliasTag, "s_alias");
 
 #[drizzle::test]
 fn tagged_alias_forwards_alias_metadata(db: &mut TestDb<SimpleSchema>) {

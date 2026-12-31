@@ -43,10 +43,7 @@ fn main() {
     let qb = drizzle::sqlite::builder::QueryBuilder::new::<Schema>();
     let _ = (&users, &posts, &tags, &qb);
     // A derived table in FROM cannot read the sources joined beside it.
-    struct RecentPosts;
-    impl drizzle::core::Tag for RecentPosts {
-        const NAME: &'static str = "recent_posts";
-    }
+    tag!(RecentPosts, "recent_posts");
     let recent = qb
         .select((posts.id, posts.author_id))
         .from(posts)

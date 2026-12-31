@@ -10,11 +10,7 @@
 #![doc = include_str!("../doctest_setup.txt")]
 //! use drizzle::core::expr::gt;
 //!
-//! #[derive(Clone, Copy)]
-//! struct Recent;
-//! impl drizzle::core::Tag for Recent {
-//!     const NAME: &'static str = "recent";
-//! }
+//! tag!(Recent, "recent");
 //!
 //! let recent = db
 //!     .select((users.id, users.name))

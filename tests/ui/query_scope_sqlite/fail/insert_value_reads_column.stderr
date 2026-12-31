@@ -1,0 +1,138 @@
+error[E0277]: the trait bound `std::string::String: From<{integer}>` is not satisfied
+  --> tests/ui/query_scope_sqlite/fail/insert_value_reads_column.rs:34:55
+   |
+34 |     let _ = db.insert(users).values([InsertUsers::new(1, upper(users.name), 30)]).execute();
+   |                                      ---------------- ^ the trait `From<{integer}>` is not implemented for `std::string::String`
+   |                                      |
+   |                                      required by a bound introduced by this call
+   |
+   = help: `std::string::String` implements trait `From<T>`:
+             From<&mut str>
+             From<&std::string::String>
+             From<&str>
+             From<Cow<'_, str>>
+             From<char>
+             From<compact_str::CompactString>
+             From<std::boxed::Box<str>>
+             From<uuid::Uuid>
+   = note: required for `{integer}` to implement `Into<std::string::String>`
+   = note: required for `std::string::String` to implement `TryFrom<{integer}>`
+   = note: required for `{integer}` to implement `TryInto<std::string::String>`
+   = note: required for `SQLiteInsertValue<'_, SQLiteValue<'_>, std::string::String, drizzle::sqlite::types::Text, drizzle::core::types::NonNull>` to implement `From<{integer}>`
+   = note: 1 redundant requirement hidden
+   = note: required for `{integer}` to implement `Into<SQLiteInsertValue<'_, SQLiteValue<'_>, std::string::String, drizzle::sqlite::types::Text, drizzle::core::types::NonNull>>`
+note: required by a bound in `InsertUsers::<'a>::new`
+  --> tests/ui/query_scope_sqlite/fail/insert_value_reads_column.rs:5:1
+   |
+ 5 | #[SQLiteTable]
+   | ^^^^^^^^^^^^^^ required by this bound in `InsertUsers::<'a>::new`
+   = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `SQLiteInsertValue<'_, SQLiteValue<'_>, i32, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull>: From<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Text, drizzle::core::types::NonNull, Scalar, Src<Users, users::Name>>>` is not satisfied
+  --> tests/ui/query_scope_sqlite/fail/insert_value_reads_column.rs:34:58
+   |
+34 |     let _ = db.insert(users).values([InsertUsers::new(1, upper(users.name), 30)]).execute();
+   |                                      ----------------    ^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |                                      |
+   |                                      required by a bound introduced by this call
+   |
+   = help: the trait `From<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Text, drizzle::core::types::NonNull, Scalar, Src<Users, users::Name>>>` is not implemented for `SQLiteInsertValue<'_, SQLiteValue<'_>, i32, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull>`
+   = help: the following other types implement trait `From<T>`:
+             `SQLiteInsertValue<'_, SQLiteValue<'_>, T, Target, TargetNull>` implements `From<SQLExpr<'_, SQLiteValue<'_>, Actual, ActualNull, Scalar, Sources>>`
+             `SQLiteInsertValue<'_, SQLiteValue<'_>, T, Target, TargetNull>` implements `From<TypedPlaceholder<M, N>>`
+             `SQLiteInsertValue<'_, SQLiteValue<'_>, T, Target, TargetNull>` implements `From<drizzle::core::Placeholder>`
+             `SQLiteInsertValue<'_, SQLiteValue<'_>, U, Target, TargetNull>` implements `From<T>`
+             `SQLiteInsertValue<'_, SQLiteValue<'_>, Vec<u8>, Target, TargetNull>` implements `From<[u8; N]>`
+   = note: required for `SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Text, drizzle::core::types::NonNull, Scalar, Src<Users, users::Name>>` to implement `Into<SQLiteInsertValue<'_, SQLiteValue<'_>, i32, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull>>`
+note: required by a bound in `InsertUsers::<'a>::new`
+  --> tests/ui/query_scope_sqlite/fail/insert_value_reads_column.rs:5:1
+   |
+ 5 | #[SQLiteTable]
+   | ^^^^^^^^^^^^^^ required by this bound in `InsertUsers::<'a>::new`
+   = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0061]: this function takes 2 arguments but 3 arguments were supplied
+  --> tests/ui/query_scope_sqlite/fail/insert_value_reads_column.rs:34:38
+   |
+34 |     let _ = db.insert(users).values([InsertUsers::new(1, upper(users.name), 30)]).execute();
+   |                                      ^^^^^^^^^^^^^^^^                       -- unexpected argument #3 of type `{integer}`
+   |
+note: associated function defined here
+  --> tests/ui/query_scope_sqlite/fail/insert_value_reads_column.rs:5:1
+   |
+ 5 | #[SQLiteTable]
+   | ^^^^^^^^^^^^^^
+   = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: remove the extra argument
+   |
+34 -     let _ = db.insert(users).values([InsertUsers::new(1, upper(users.name), 30)]).execute();
+34 +     let _ = db.insert(users).values([InsertUsers::new(1, upper(users.name))]).execute();
+   |
+
+error[E0277]: the trait bound `SQLiteInsertValue<'_, SQLiteValue<'_>, std::string::String, drizzle::sqlite::types::Text, drizzle::core::types::NonNull>: From<SQLExpr<'_, _, _, drizzle::core::types::NonNull, Scalar, Windowed<((), ())>>>` is not satisfied
+  --> tests/ui/query_scope_sqlite/fail/insert_value_reads_column.rs:35:55
+   |
+35 |     let _ = db.insert(users).values([InsertUsers::new(row_number().over(window()), "b", 30)]).execute();
+   |                                      ---------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |                                      |
+   |                                      required by a bound introduced by this call
+   |
+   = help: the trait `From<SQLExpr<'_, _, _, drizzle::core::types::NonNull, Scalar, Windowed<((), ())>>>` is not implemented for `SQLiteInsertValue<'_, SQLiteValue<'_>, std::string::String, drizzle::sqlite::types::Text, drizzle::core::types::NonNull>`
+   = help: the following other types implement trait `From<T>`:
+             `SQLiteInsertValue<'_, SQLiteValue<'_>, T, Target, TargetNull>` implements `From<SQLExpr<'_, SQLiteValue<'_>, Actual, ActualNull, Scalar, Sources>>`
+             `SQLiteInsertValue<'_, SQLiteValue<'_>, T, Target, TargetNull>` implements `From<TypedPlaceholder<M, N>>`
+             `SQLiteInsertValue<'_, SQLiteValue<'_>, T, Target, TargetNull>` implements `From<drizzle::core::Placeholder>`
+             `SQLiteInsertValue<'_, SQLiteValue<'_>, U, Target, TargetNull>` implements `From<T>`
+             `SQLiteInsertValue<'_, SQLiteValue<'_>, Vec<u8>, Target, TargetNull>` implements `From<[u8; N]>`
+   = note: required for `SQLExpr<'_, _, _, drizzle::core::types::NonNull, Scalar, Windowed<((), ())>>` to implement `Into<SQLiteInsertValue<'_, SQLiteValue<'_>, std::string::String, drizzle::sqlite::types::Text, drizzle::core::types::NonNull>>`
+note: required by a bound in `InsertUsers::<'a>::new`
+  --> tests/ui/query_scope_sqlite/fail/insert_value_reads_column.rs:5:1
+   |
+ 5 | #[SQLiteTable]
+   | ^^^^^^^^^^^^^^ required by this bound in `InsertUsers::<'a>::new`
+   = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `i32: From<&str>` is not satisfied
+  --> tests/ui/query_scope_sqlite/fail/insert_value_reads_column.rs:35:84
+   |
+35 |     let _ = db.insert(users).values([InsertUsers::new(row_number().over(window()), "b", 30)]).execute();
+   |                                      ----------------                              ^^^ the trait `From<&str>` is not implemented for `i32`
+   |                                      |
+   |                                      required by a bound introduced by this call
+   |
+   = help: `i32` implements trait `From<T>`:
+             From<bool>
+             From<i16>
+             From<i8>
+             From<u16>
+             From<u8>
+   = note: required for `&str` to implement `Into<i32>`
+   = note: required for `i32` to implement `TryFrom<&str>`
+   = note: required for `&str` to implement `TryInto<i32>`
+   = note: required for `SQLiteInsertValue<'_, SQLiteValue<'_>, i32, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull>` to implement `From<&str>`
+   = note: 1 redundant requirement hidden
+   = note: required for `&str` to implement `Into<SQLiteInsertValue<'_, SQLiteValue<'_>, i32, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull>>`
+note: required by a bound in `InsertUsers::<'a>::new`
+  --> tests/ui/query_scope_sqlite/fail/insert_value_reads_column.rs:5:1
+   |
+ 5 | #[SQLiteTable]
+   | ^^^^^^^^^^^^^^ required by this bound in `InsertUsers::<'a>::new`
+   = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0061]: this function takes 2 arguments but 3 arguments were supplied
+  --> tests/ui/query_scope_sqlite/fail/insert_value_reads_column.rs:35:38
+   |
+35 |     let _ = db.insert(users).values([InsertUsers::new(row_number().over(window()), "b", 30)]).execute();
+   |                                      ^^^^^^^^^^^^^^^^                                   -- unexpected argument #3 of type `{integer}`
+   |
+note: associated function defined here
+  --> tests/ui/query_scope_sqlite/fail/insert_value_reads_column.rs:5:1
+   |
+ 5 | #[SQLiteTable]
+   | ^^^^^^^^^^^^^^
+   = note: this error originates in the attribute macro `SQLiteTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: remove the extra argument
+   |
+35 -     let _ = db.insert(users).values([InsertUsers::new(row_number().over(window()), "b", 30)]).execute();
+35 +     let _ = db.insert(users).values([InsertUsers::new(row_number().over(window()), "b")]).execute();
+   |

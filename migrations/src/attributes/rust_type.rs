@@ -205,6 +205,7 @@ impl RustType {
             Self::Rect => PostgreSQLType::Box,
             Self::LineString => PostgreSQLType::Path,
             Self::BitVec => PostgreSQLType::Varbit,
+            Self::Decimal => PostgreSQLType::Numeric,
             _ => return None,
         })
     }

@@ -133,6 +133,7 @@ fn foreign_key_entity(table: &str, key: &ForeignKeyRef) -> ForeignKey {
     entity.name_explicit = key.name_explicit;
     entity.on_delete = key.on_delete.map(Cow::Borrowed);
     entity.on_update = key.on_update.map(Cow::Borrowed);
+    entity.initially_deferred = key.initially_deferred;
     entity
 }
 

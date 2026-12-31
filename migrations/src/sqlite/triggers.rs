@@ -179,7 +179,8 @@ impl TriggerGuard {
     /// body mentions one. A trigger the migration creates or drops itself,
     /// and one whose table it drops for good, is left alone. A restored
     /// trigger that no longer fits (it reads a column the rebuild removed)
-    /// fails the migration instead of failing every later write.
+    /// fails the migration instead of failing every later write. Turso does not
+    /// make that check, so there the later write fails.
     #[must_use]
     pub fn save(&self, live: &[LiveTrigger]) -> SavedTriggers {
         let affected = |trigger: &&LiveTrigger| {

@@ -11,12 +11,13 @@ error[E0277]: PostgreSQL array operators cannot combine `drizzle::postgres::type
 help: the following other types implement trait `ArrayOperand<Rhs>`
   --> postgres/src/expr/array_ops.rs
    |
-   | impl<T: DataType, U: DataType> ArrayOperand<Array<U>> for Array<T> where T: Compatible<U> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle::core::types::Array<T>` implements `ArrayOperand<drizzle::core::types::Array<U>>`
-   | impl<T: DataType> ArrayOperand<Any> for Array<T> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle::core::types::Array<T>` implements `ArrayOperand<drizzle::postgres::types::Any>`
-   | impl<T: DataType> ArrayOperand<Placeholder> for Array<T> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle::core::types::Array<T>` implements `ArrayOperand<drizzle::core::types::Placeholder>`
+   | impl<T: DataType, U: DataType, N, M> ArrayOperand<Array<U, M>> for Array<T, N> where T: Compatible<U>
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle::core::types::Array<T, N>` implements `ArrayOperand<drizzle::core::types::Array<U, M>>`
+   | {}
+   | impl<T: DataType, N> ArrayOperand<Any> for Array<T, N> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle::core::types::Array<T, N>` implements `ArrayOperand<drizzle::postgres::types::Any>`
+   | impl<T: DataType, N> ArrayOperand<Placeholder> for Array<T, N> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle::core::types::Array<T, N>` implements `ArrayOperand<drizzle::core::types::Placeholder>`
    | impl<R> ArrayOperand<R> for Any {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle::postgres::types::Any` implements `ArrayOperand<R>`
 note: required by a bound in `drizzle::postgres::expr::array_contains`
@@ -37,15 +38,16 @@ error[E0277]: PostgreSQL array operators cannot combine `drizzle::core::types::A
    |
    = help: the trait `ArrayOperand<drizzle::postgres::types::Text>` is not implemented for `drizzle::core::types::Array<drizzle::postgres::types::Text>`
    = note: pass a bound array with `PgArray(vec![...])`; a bare value is not an array
-help: `drizzle::core::types::Array<T>` implements trait `ArrayOperand<Rhs>`
+help: `drizzle::core::types::Array<T, N>` implements trait `ArrayOperand<Rhs>`
   --> postgres/src/expr/array_ops.rs
    |
-   | impl<T: DataType, U: DataType> ArrayOperand<Array<U>> for Array<T> where T: Compatible<U> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ArrayOperand<drizzle::core::types::Array<U>>`
-   | impl<T: DataType> ArrayOperand<Any> for Array<T> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ArrayOperand<drizzle::postgres::types::Any>`
-   | impl<T: DataType> ArrayOperand<Placeholder> for Array<T> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ArrayOperand<drizzle::core::types::Placeholder>`
+   | impl<T: DataType, U: DataType, N, M> ArrayOperand<Array<U, M>> for Array<T, N> where T: Compatible<U>
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ArrayOperand<drizzle::core::types::Array<U, M>>`
+   | {}
+   | impl<T: DataType, N> ArrayOperand<Any> for Array<T, N> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ArrayOperand<drizzle::postgres::types::Any>`
+   | impl<T: DataType, N> ArrayOperand<Placeholder> for Array<T, N> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `ArrayOperand<drizzle::core::types::Placeholder>`
 note: required by a bound in `drizzle::postgres::expr::array_contains`
   --> postgres/src/expr/array_ops.rs
    |

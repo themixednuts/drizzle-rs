@@ -214,6 +214,8 @@ fn column_type_does_not_take_the_name_of_its_enum(db: &mut TestDb<MemberSchema>)
 
     let rows: Vec<SelectMember> = db.select(()).from(member).all();
     assert_eq!(rows[0].role, MemberRole::Admin);
+    let roles: Vec<MemberRole> = db.select(member.role).from(member).all();
+    assert_eq!(roles, [MemberRole::Admin]);
 
     let column: member::Role = member.role;
     assert_eq!(column, Member::role);

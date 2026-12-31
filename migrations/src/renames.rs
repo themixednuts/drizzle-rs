@@ -23,7 +23,7 @@
 //! use drizzle_types::Dialect;
 //!
 //! let snapshot = |src: &str| {
-//!     Snapshot::from_parse_result(&SchemaParser::parse(src), Dialect::SQLite, None)
+//!     Snapshot::from_parse_result(&SchemaParser::parse(src), Dialect::SQLite)
 //! };
 //! let v1 = snapshot("#[SQLiteTable] pub struct Users { #[column(primary)] pub id: i64, pub name: String }");
 //! let v2 = snapshot("#[SQLiteTable] pub struct Users { #[column(primary)] pub id: i64, pub full_name: String }");

@@ -14,7 +14,7 @@ set windows-shell := ["pwsh", "-NoLogo", "-NoProfile", "-Command"]
 # Additive features shared across all SQLite drivers
 _sqlite-ext := "uuid,serde,arrayvec,compact-str,bytes,smallvec-types,chrono,time,jiff,query"
 # Additive features shared across all PostgreSQL drivers
-_pg-ext := "uuid,serde,arrayvec,compact-str,bytes,smallvec-types,chrono,time,jiff,cidr,geo-types,bit-vec,query"
+_pg-ext := "uuid,serde,arrayvec,compact-str,bytes,smallvec-types,chrono,time,jiff,rust-decimal,cidr,geo-types,bit-vec,query"
 # Additive features supported by the MySQL dialect and both adapters.
 _mysql-ext := "uuid,serde,arrayvec,compact-str,bytes,smallvec-types,chrono,time,jiff,rust-decimal,query"
 

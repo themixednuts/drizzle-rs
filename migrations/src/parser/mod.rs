@@ -1989,8 +1989,7 @@ mod audit {
 "#;
         let result = SchemaParser::parse(code);
         assert!(result.errors.is_empty(), "{:?}", result.errors);
-        let snapshot =
-            crate::schema::Snapshot::from_parse_result(&result, Dialect::PostgreSQL, None);
+        let snapshot = crate::schema::Snapshot::from_parse_result(&result, Dialect::PostgreSQL);
         let crate::schema::Snapshot::Postgres(snapshot) = snapshot else {
             panic!("a PostgreSQL snapshot")
         };

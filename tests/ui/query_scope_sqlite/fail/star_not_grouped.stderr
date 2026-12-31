@@ -5,16 +5,23 @@ error[E0277]: `users::Id` is read outside of an aggregate but is not in GROUP BY
    |                                                        ^^^ this column must appear in .group_by(...) or be wrapped in an aggregate function
    |
    = help: the trait `drizzle_core::row::group::GroupedColumn<users::Id, _>` is not implemented for `Nil`
-   = note: with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read outside of an aggregate must be in GROUP BY, unless its table is grouped by its primary key (`.group_by(table.pk)`); that needs a key of one column and a table without an alias
-help: `Cons<Head, Tail>` implements trait `drizzle_core::row::group::GroupedColumn<Column, Witness>`
+   = note: with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read outside of an aggregate must be in GROUP BY, unless its table is grouped by its primary key (`.group_by(table.pk)`); that needs a key of one column
+help: the following other types implement trait `drizzle_core::row::group::GroupedColumn<Column, Witness>`
   --> core/src/row/group.rs
    |
    |   impl<Head, Tail> GroupedColumn<Head, ScopeHere> for Cons<Head, Tail> {}
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle_core::row::group::GroupedColumn<Head, ScopeHere>`
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Cons<Head, Tail>` implements `drizzle_core::row::group::GroupedColumn<Head, ScopeHere>`
    |
    | / impl<Head, Tail, Column, Witness> GroupedColumn<Column, ScopeThere<Witness>> for Cons<Head, Tail> where
    | |     Tail: GroupedColumn<Column, Witness>
-   | |________________________________________^ `drizzle_core::row::group::GroupedColumn<Column, ScopeThere<Witness>>`
+   | |________________________________________^ `Cons<Head, Tail>` implements `drizzle_core::row::group::GroupedColumn<Column, ScopeThere<Witness>>`
+...
+   |   impl<Column> GroupedColumn<Column, ScopeHere> for AnyOutput {}
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle_core::row::group::AnyOutput` implements `drizzle_core::row::group::GroupedColumn<Column, ScopeHere>`
+...
+   | / impl<Columns, Column> GroupedColumn<Column, ScopeHere> for Outputs<Columns> where
+   | |     Search<False, Columns>: DistinctColumn<Column>
+   | |__________________________________________________^ `drizzle_core::row::group::Outputs<Columns>` implements `drizzle_core::row::group::GroupedColumn<Column, ScopeHere>`
    = note: required for `Cons<users::Name, Nil>` to implement `drizzle_core::row::group::GroupedColumn<users::Id, ScopeThere<_>>`
    = note: required for `False` to implement `drizzle_core::row::group::FoundOrAllGrouped<Cons<users::Id, Cons<users::Name, Cons<Email, Cons<Age, Nil>>>>, Cons<users::Name, Nil>, (ScopeThere<_>, (ScopeHere, (ScopeThere<_>, (ScopeThere<_>, ()))))>`
    = note: required for `Users` to implement `drizzle_core::row::group::SourceGrouped<Cons<users::Id, Cons<users::Name, Cons<Email, Cons<Age, Nil>>>>, Nil, Cons<users::Name, Nil>, (ScopeThere<_>, (ScopeHere, (ScopeThere<_>, (ScopeThere<_>, ()))))>`
@@ -50,16 +57,23 @@ error[E0277]: `Email` is read outside of an aggregate but is not in GROUP BY
    |                                                        ^^^ this column must appear in .group_by(...) or be wrapped in an aggregate function
    |
    = help: the trait `drizzle_core::row::group::GroupedColumn<Email, _>` is not implemented for `Nil`
-   = note: with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read outside of an aggregate must be in GROUP BY, unless its table is grouped by its primary key (`.group_by(table.pk)`); that needs a key of one column and a table without an alias
-help: `Cons<Head, Tail>` implements trait `drizzle_core::row::group::GroupedColumn<Column, Witness>`
+   = note: with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read outside of an aggregate must be in GROUP BY, unless its table is grouped by its primary key (`.group_by(table.pk)`); that needs a key of one column
+help: the following other types implement trait `drizzle_core::row::group::GroupedColumn<Column, Witness>`
   --> core/src/row/group.rs
    |
    |   impl<Head, Tail> GroupedColumn<Head, ScopeHere> for Cons<Head, Tail> {}
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle_core::row::group::GroupedColumn<Head, ScopeHere>`
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Cons<Head, Tail>` implements `drizzle_core::row::group::GroupedColumn<Head, ScopeHere>`
    |
    | / impl<Head, Tail, Column, Witness> GroupedColumn<Column, ScopeThere<Witness>> for Cons<Head, Tail> where
    | |     Tail: GroupedColumn<Column, Witness>
-   | |________________________________________^ `drizzle_core::row::group::GroupedColumn<Column, ScopeThere<Witness>>`
+   | |________________________________________^ `Cons<Head, Tail>` implements `drizzle_core::row::group::GroupedColumn<Column, ScopeThere<Witness>>`
+...
+   |   impl<Column> GroupedColumn<Column, ScopeHere> for AnyOutput {}
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle_core::row::group::AnyOutput` implements `drizzle_core::row::group::GroupedColumn<Column, ScopeHere>`
+...
+   | / impl<Columns, Column> GroupedColumn<Column, ScopeHere> for Outputs<Columns> where
+   | |     Search<False, Columns>: DistinctColumn<Column>
+   | |__________________________________________________^ `drizzle_core::row::group::Outputs<Columns>` implements `drizzle_core::row::group::GroupedColumn<Column, ScopeHere>`
    = note: required for `Cons<users::Name, Nil>` to implement `drizzle_core::row::group::GroupedColumn<Email, ScopeThere<_>>`
    = note: required for `False` to implement `drizzle_core::row::group::FoundOrAllGrouped<Cons<Email, Cons<Age, Nil>>, Cons<users::Name, Nil>, (ScopeThere<_>, (ScopeThere<_>, ()))>`
    = note: 2 redundant requirements hidden
@@ -97,16 +111,23 @@ error[E0277]: `Age` is read outside of an aggregate but is not in GROUP BY
    |                                                        ^^^ this column must appear in .group_by(...) or be wrapped in an aggregate function
    |
    = help: the trait `drizzle_core::row::group::GroupedColumn<Age, _>` is not implemented for `Nil`
-   = note: with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read outside of an aggregate must be in GROUP BY, unless its table is grouped by its primary key (`.group_by(table.pk)`); that needs a key of one column and a table without an alias
-help: `Cons<Head, Tail>` implements trait `drizzle_core::row::group::GroupedColumn<Column, Witness>`
+   = note: with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read outside of an aggregate must be in GROUP BY, unless its table is grouped by its primary key (`.group_by(table.pk)`); that needs a key of one column
+help: the following other types implement trait `drizzle_core::row::group::GroupedColumn<Column, Witness>`
   --> core/src/row/group.rs
    |
    |   impl<Head, Tail> GroupedColumn<Head, ScopeHere> for Cons<Head, Tail> {}
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle_core::row::group::GroupedColumn<Head, ScopeHere>`
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Cons<Head, Tail>` implements `drizzle_core::row::group::GroupedColumn<Head, ScopeHere>`
    |
    | / impl<Head, Tail, Column, Witness> GroupedColumn<Column, ScopeThere<Witness>> for Cons<Head, Tail> where
    | |     Tail: GroupedColumn<Column, Witness>
-   | |________________________________________^ `drizzle_core::row::group::GroupedColumn<Column, ScopeThere<Witness>>`
+   | |________________________________________^ `Cons<Head, Tail>` implements `drizzle_core::row::group::GroupedColumn<Column, ScopeThere<Witness>>`
+...
+   |   impl<Column> GroupedColumn<Column, ScopeHere> for AnyOutput {}
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle_core::row::group::AnyOutput` implements `drizzle_core::row::group::GroupedColumn<Column, ScopeHere>`
+...
+   | / impl<Columns, Column> GroupedColumn<Column, ScopeHere> for Outputs<Columns> where
+   | |     Search<False, Columns>: DistinctColumn<Column>
+   | |__________________________________________________^ `drizzle_core::row::group::Outputs<Columns>` implements `drizzle_core::row::group::GroupedColumn<Column, ScopeHere>`
    = note: required for `Cons<users::Name, Nil>` to implement `drizzle_core::row::group::GroupedColumn<Age, ScopeThere<_>>`
    = note: required for `False` to implement `drizzle_core::row::group::FoundOrAllGrouped<Cons<Age, Nil>, Cons<users::Name, Nil>, (ScopeThere<_>, ())>`
    = note: 3 redundant requirements hidden

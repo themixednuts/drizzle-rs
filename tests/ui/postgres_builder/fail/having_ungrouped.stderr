@@ -7,23 +7,30 @@ error[E0277]: `posts::Title` is read outside of an aggregate but is not in GROUP
    |          required by a bound introduced by this call
    |
    = help: the trait `drizzle_core::row::group::GroupedColumn<posts::Title, _>` is not implemented for `Nil`
-   = note: with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read outside of an aggregate must be in GROUP BY, unless its table is grouped by its primary key (`.group_by(table.pk)`); that needs a key of one column and a table without an alias
-help: `Cons<Head, Tail>` implements trait `drizzle_core::row::group::GroupedColumn<Column, Witness>`
+   = note: with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read outside of an aggregate must be in GROUP BY, unless its table is grouped by its primary key (`.group_by(table.pk)`); that needs a key of one column
+help: the following other types implement trait `drizzle_core::row::group::GroupedColumn<Column, Witness>`
   --> core/src/row/group.rs
    |
    |   impl<Head, Tail> GroupedColumn<Head, ScopeHere> for Cons<Head, Tail> {}
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle_core::row::group::GroupedColumn<Head, ScopeHere>`
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Cons<Head, Tail>` implements `drizzle_core::row::group::GroupedColumn<Head, ScopeHere>`
    |
    | / impl<Head, Tail, Column, Witness> GroupedColumn<Column, ScopeThere<Witness>> for Cons<Head, Tail> where
    | |     Tail: GroupedColumn<Column, Witness>
-   | |________________________________________^ `drizzle_core::row::group::GroupedColumn<Column, ScopeThere<Witness>>`
+   | |________________________________________^ `Cons<Head, Tail>` implements `drizzle_core::row::group::GroupedColumn<Column, ScopeThere<Witness>>`
+...
+   |   impl<Column> GroupedColumn<Column, ScopeHere> for AnyOutput {}
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle_core::row::group::AnyOutput` implements `drizzle_core::row::group::GroupedColumn<Column, ScopeHere>`
+...
+   | / impl<Columns, Column> GroupedColumn<Column, ScopeHere> for Outputs<Columns> where
+   | |     Search<False, Columns>: DistinctColumn<Column>
+   | |__________________________________________________^ `drizzle_core::row::group::Outputs<Columns>` implements `drizzle_core::row::group::GroupedColumn<Column, ScopeHere>`
    = note: required for `Cons<UserId, Nil>` to implement `drizzle_core::row::group::GroupedColumn<posts::Title, ScopeThere<_>>`
    = note: required for `False` to implement `drizzle_core::row::group::FoundOrGrouped<Cons<UserId, Nil>, posts::Title, ScopeThere<_>>`
-   = note: required for `TableKey<Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H0, Cons<drizzle::core::scope::name::H6, Cons<drizzle::core::scope::name::HF, Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H3, Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H4, Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H3, Nil>>>>>>>>>>, Posts>` to implement `drizzle_core::row::group::GroupedKey<Nil, Nil, Cons<UserId, Nil>, posts::Title, ScopeThere<_>>`
+   = note: required for `TableKey<Cons<drizzle::core::scope::name::H7, Cons<drizzle::core::scope::name::H6, Cons<drizzle::core::scope::name::H1, Cons<drizzle::core::scope::name::HE, Cons<drizzle::core::scope::name::HE, Cons<drizzle::core::scope::name::HF, Cons<drizzle::core::scope::name::H5, Cons<drizzle::core::scope::name::HC, Nil>>>>>>>>, Posts>` to implement `drizzle_core::row::group::GroupedKey<Nil, Nil, Cons<UserId, Nil>, posts::Title, ScopeThere<_>>`
    = note: required for `Src<Posts, posts::Title>` to implement `drizzle_core::row::group::GroupedSources<Nil, Nil, Cons<UserId, Nil>, ScopeThere<_>>`
    = note: 3 redundant requirements hidden
-   = note: required for `(((drizzle::core::expr::NonNull, Aggregated<Coalesce<Src<Posts, posts::Id>, drizzle::core::expr::NonNull>>), (_, _)), ((drizzle::core::expr::NonNull, Src<Posts, posts::Title>), (drizzle::core::expr::NonNull, ())))` to implement `drizzle_core::row::group::GroupedSources<Nil, Nil, Cons<UserId, Nil>, ((((), ()), (_, _)), (((), ScopeThere<_>), ((), ())))>`
-   = note: required for `Scoped<SelectCols<(UserId,)>, Cons<Posts, Nil>, ((), At<Cons<Posts, Nil>, Src<Posts, UserId>>)>` to implement `drizzle_core::row::group::ClauseGrouped<GroupedBy<Nil, Cons<UserId, Nil>>, (((drizzle::core::expr::NonNull, Aggregated<Coalesce<Src<Posts, posts::Id>, drizzle::core::expr::NonNull>>), (_, _)), ((drizzle::core::expr::NonNull, Src<Posts, posts::Title>), (drizzle::core::expr::NonNull, ()))), ((((), ()), (_, _)), (((), ScopeThere<_>), ((), ())))>`
+   = note: required for `(((drizzle::core::types::NonNull, Aggregated<Coalesce<Src<Posts, posts::Id>, drizzle::core::types::NonNull>>), (_, _)), ((drizzle::core::types::NonNull, Src<Posts, posts::Title>), (drizzle::core::types::NonNull, ())))` to implement `drizzle_core::row::group::GroupedSources<Nil, Nil, Cons<UserId, Nil>, ((((), ()), (_, _)), (((), ScopeThere<_>), ((), ())))>`
+   = note: required for `Scoped<SelectCols<(UserId,)>, Cons<Posts, Nil>, ((), At<Cons<Posts, Nil>, Src<Posts, UserId>>)>` to implement `drizzle_core::row::group::ClauseGrouped<GroupedBy<Nil, Cons<UserId, Nil>>, (((drizzle::core::types::NonNull, Aggregated<Coalesce<Src<Posts, posts::Id>, drizzle::core::types::NonNull>>), (_, _)), ((drizzle::core::types::NonNull, Src<Posts, posts::Title>), (drizzle::core::types::NonNull, ()))), ((((), ()), (_, _)), (((), ScopeThere<_>), ((), ())))>`
 note: required by a bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::having`
   --> core/src/builder/select.rs
    |
@@ -31,8 +38,8 @@ note: required by a bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, 
 ...
    |               pub fn having<E, GroupProof>(
 ...
-   |                   M: $crate::HasScope + $crate::row::ClauseGrouped<G, E::Sources, GroupProof>,
-   |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::having`
+   |                   M: $crate::HasScope + $crate::row::ClauseGrouped<G::Having, E::Sources, GroupProof>,
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::having`
    |
   ::: postgres/src/builder/select.rs
    |

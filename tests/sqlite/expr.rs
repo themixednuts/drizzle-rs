@@ -562,10 +562,7 @@ fn test_multiple_aliases(db: &mut TestDb<SimpleSchema>) {
 fn test_cte_integration_simple(db: &mut TestDb<SimpleSchema>) {
     let SimpleSchema { simple } = schema;
 
-    struct FilteredUsersTag;
-    impl drizzle::core::Tag for FilteredUsersTag {
-        const NAME: &'static str = "filtered_users";
-    }
+    tag!(FilteredUsersTag, "filtered_users");
 
     #[derive(SQLiteFromRow)]
     struct CteSimpleRow {
@@ -606,10 +603,7 @@ fn test_cte_integration_simple(db: &mut TestDb<SimpleSchema>) {
 fn test_cte_integration_with_aggregation(db: &mut TestDb<SimpleSchema>) {
     let SimpleSchema { simple } = schema;
 
-    struct UserCountTag;
-    impl drizzle::core::Tag for UserCountTag {
-        const NAME: &'static str = "user_count";
-    }
+    tag!(UserCountTag, "user_count");
 
     // Insert test data
     let test_data = [
@@ -647,10 +641,7 @@ fn test_cte_integration_with_aggregation(db: &mut TestDb<SimpleSchema>) {
 fn test_cte_complex_two_levels(db: &mut TestDb<SimpleSchema>) {
     let SimpleSchema { simple } = schema;
 
-    struct FilteredUsersTag;
-    impl drizzle::core::Tag for FilteredUsersTag {
-        const NAME: &'static str = "filtered_users";
-    }
+    tag!(FilteredUsersTag, "filtered_users");
 
     // Insert test data
     let test_data = [
@@ -692,14 +683,8 @@ fn test_cte_complex_two_levels(db: &mut TestDb<SimpleSchema>) {
 fn test_cte_after_join(db: &mut TestDb<SimpleSchema>) {
     let SimpleSchema { simple } = schema;
 
-    struct SimpleTag;
-    impl drizzle::core::Tag for SimpleTag {
-        const NAME: &'static str = "simple_alias";
-    }
-    struct JoinedSimpleTag;
-    impl drizzle::core::Tag for JoinedSimpleTag {
-        const NAME: &'static str = "joined_simple";
-    }
+    tag!(SimpleTag, "simple_alias");
+    tag!(JoinedSimpleTag, "joined_simple");
 
     let test_data = [
         InsertSimple::new("Alpha").with_id(1),
@@ -732,10 +717,7 @@ fn test_cte_after_join(db: &mut TestDb<SimpleSchema>) {
 fn test_cte_after_order_limit_offset(db: &mut TestDb<SimpleSchema>) {
     let SimpleSchema { simple } = schema;
 
-    struct PagedSimpleTag;
-    impl drizzle::core::Tag for PagedSimpleTag {
-        const NAME: &'static str = "paged_simple";
-    }
+    tag!(PagedSimpleTag, "paged_simple");
 
     let test_data = [
         InsertSimple::new("One").with_id(1),

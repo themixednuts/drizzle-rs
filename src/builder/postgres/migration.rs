@@ -107,13 +107,9 @@ pub(super) fn repair_statements(
     migration: &Migration,
     live: &CatalogRows,
 ) -> Result<Vec<String>> {
-    repair::plan(
-        drizzle_types::Dialect::PostgreSQL,
-        migration,
-        &repair::postgres::catalog(live),
-    )
-    .into_executable(&set.table_ident_sql())
-    .map_err(migrator_error)
+    repair::plan(migration, &repair::postgres::catalog(live))
+        .into_executable(&set.table_ident_sql())
+        .map_err(migrator_error)
 }
 
 /// Assembles introspected rows into a snapshot.

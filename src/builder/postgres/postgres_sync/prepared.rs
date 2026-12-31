@@ -178,23 +178,6 @@ impl StatementCache {
         })
     }
 
-    /// Runs the query and returns its row, failing on more than one.
-    pub(crate) fn query_opt(
-        &self,
-        client: &mut Client,
-        sql: &str,
-        params: &[&PostgresValue<'_>],
-    ) -> Result<Option<Row>, postgres::Error> {
-        let entry = registered_client(client);
-        if entry.is_some_and(|entry| entry.pooler) {
-            return client.query_typed_opt(sql, &unnamed::params(params));
-        }
-        let (param_types, param_refs) = materialize_params(params);
-        self.run(entry, client, sql, &param_types, |client, statement| {
-            client.query_opt(statement, &param_refs)
-        })
-    }
-
     /// Runs `run` with the statement for `sql`, cached when `client` is
     /// registered.
     ///
@@ -394,13 +377,13 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
         Ok(results)
     }
 
-    /// Binds `params`, runs the query, and decodes its single row into `T`.
+    /// Binds `params`, runs the query, and decodes its first row into `T`.
     ///
     /// # Errors
     ///
     /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
     /// statement's placeholders (missing, duplicated, or extra), an error
-    /// when the query returns several rows or fails, or
+    /// when the query fails, or
     /// a decode error when the row does not fit `T`.
     ///
     /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
@@ -422,9 +405,10 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
         let params_refs: SmallVec<[&PostgresValue<'_>; 8]> = params.iter().collect();
 
         let context = || QueryContext::new(sql_str, &params.iter().collect::<Vec<_>>());
-        let result = self.cache.query_opt(client, sql_str, &params_refs);
-        let row = result.with_query(context)?;
-        row.map(|row| <Marker as drizzle_core::row::DecodeSelectedRef<&Row, T>>::decode(&row))
+        let result = self.cache.query(client, sql_str, &params_refs);
+        let rows = result.with_query(context)?;
+        rows.first()
+            .map(<Marker as drizzle_core::row::DecodeSelectedRef<&Row, T>>::decode)
             .transpose()
     }
 }

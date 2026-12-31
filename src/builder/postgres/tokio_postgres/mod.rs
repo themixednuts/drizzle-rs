@@ -382,12 +382,12 @@ impl<Schema> Drizzle<Schema> {
         all;
         /// Every row is fetched before this returns, and decoded when it is read.
         rows;
-        /// The query must not return more than one row; add `.limit(1)` if it
-        /// could.
+        /// Rows after the first are ignored; add `.limit(1)` to a query that could
+        /// match many.
         get;
     }
 
-    crate::builder::postgres::common::postgres_setting_method!(handle [async], awaited);
+    crate::builder::postgres::common::postgres_setting_method!(handle [async] [.await]);
 
     /// Starts a relational query on `table` (requires the `query` feature).
     ///
@@ -627,11 +627,11 @@ impl<Schema> Drizzle<Schema> {
     /// pending migration in its own transaction together with its tracking
     /// row. When one fails, it rolls back and the migrations before it stay
     /// applied. Migrations that already ran are skipped. An advisory lock
-    /// (`pg_advisory_lock`) keeps concurrent `migrate` calls from overlapping.
+    /// keeps concurrent `migrate` calls from overlapping.
     ///
-    /// This differs from drizzle-orm, whose PostgreSQL `migrate` (like
-    /// `drizzle migrate`) runs all pending migrations in one transaction, so
-    /// a failure there leaves none of them applied.
+    /// This differs from drizzle-orm, whose PostgreSQL `migrate` runs all
+    /// pending migrations in one transaction, so a failure there leaves none
+    /// of them applied.
     ///
     /// Each `--> statement-breakpoint` chunk of a migration file runs whole,
     /// through the simple query protocol, as drizzle-orm runs it.
@@ -710,9 +710,12 @@ impl<Schema> Drizzle<Schema> {
         // otherwise race on `CREATE SCHEMA/TABLE IF NOT EXISTS`, which is not
         // safe against concurrent creation in PostgreSQL.
         let lock_key = set.postgres_advisory_lock_key();
-        self.client
-            .query_one("SELECT pg_advisory_lock($1)", &[&lock_key])
-            .await?;
+        while !self
+            .client
+            .query_one(set.postgres_lock_sql(), &[&lock_key])
+            .await?
+            .try_get::<_, bool>(0)?
+        {}
 
         let result = async {
             if let Some(schema_sql) = set.create_schema_sql() {
@@ -747,8 +750,8 @@ impl<Schema> Drizzle<Schema> {
                             continue;
                         }
                         if let Err(error) = self.client.batch_execute(statement).await {
-                            // Nothing can have been applied yet, so drop the
-                            // marker rather than demand a pointless repair.
+                            // Nothing can have been applied yet, except
+                            // a concurrent index build that left its index.
                             if executed == 0 {
                                 let _ = self
                                     .client
@@ -1060,27 +1063,6 @@ impl<Schema> run::Runner for Drizzle<Schema> {
         .await
         .with_query(|| QueryContext::new(sql, params))
     }
-
-    async fn run_query_opt(
-        &self,
-        sql: &str,
-        params: &[&PostgresValue<'_>],
-    ) -> drizzle_core::error::Result<Option<Row>> {
-        if self.pooler {
-            return self
-                .client
-                .query_typed_opt(sql, &unnamed::params(params))
-                .await
-                .with_query(|| QueryContext::new(sql, params));
-        }
-        let (param_types, param_refs) = materialize_params(params);
-        let param_refs = &param_refs[..];
-        self.run_cached(sql, &param_types, |client, statement| async move {
-            client.query_opt(&statement, param_refs).await
-        })
-        .await
-        .with_query(|| QueryContext::new(sql, params))
-    }
 }
 
 crate::builder::run::query_methods! {
@@ -1089,8 +1071,8 @@ crate::builder::run::query_methods! {
     all;
     /// Every row is fetched before this returns, and decoded when it is read.
     rows;
-    /// The query must not return more than one row; add `.limit(1)` if it
-    /// could.
+    /// Rows after the first are ignored; add `.limit(1)` to a query that could
+    /// match many.
     get;
 }
 

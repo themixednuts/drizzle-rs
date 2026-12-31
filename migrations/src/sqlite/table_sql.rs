@@ -1,7 +1,7 @@
 //! Reads the parts of a stored `CREATE TABLE` statement that SQLite's
 //! PRAGMAs do not report: CHECK constraints, column collations, generated
-//! column expressions, and the names of PRIMARY KEY, UNIQUE and FOREIGN KEY
-//! constraints.
+//! column expressions, the names of PRIMARY KEY, UNIQUE and FOREIGN KEY
+//! constraints, and which foreign keys are deferred.
 //!
 //! SQLite keeps each table's original `CREATE TABLE` text in
 //! `sqlite_schema`. This scanner understands enough of its grammar to find
@@ -19,8 +19,8 @@ pub(crate) struct ParsedTableSql {
     pub checks: Vec<(Option<String>, String)>,
     /// Named UNIQUE constraints: `(name, columns)`.
     pub uniques: Vec<(String, Vec<String>)>,
-    /// Named FOREIGN KEY constraints: `(name, source columns)`.
-    pub foreign_keys: Vec<(String, Vec<String>)>,
+    /// The foreign keys, in order.
+    pub foreign_keys: Vec<ParsedForeignKeySql>,
     /// The PRIMARY KEY constraint's name, when it has one.
     pub primary_key: Option<String>,
 }
@@ -32,6 +32,14 @@ pub(crate) struct ParsedColumnSql {
     pub collate: Option<String>,
     /// `(expression, stored)` of a generated column.
     pub generated: Option<(String, bool)>,
+}
+
+/// One foreign key, of a column or of the table.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ParsedForeignKeySql {
+    pub name: Option<String>,
+    pub columns: Vec<String>,
+    pub initially_deferred: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -344,8 +352,8 @@ pub(crate) fn parse_table_sql(sql: &str) -> Option<ParsedTableSql> {
     Some(parsed)
 }
 
-/// Collects CHECK constraints and the names of PRIMARY KEY, UNIQUE and
-/// FOREIGN KEY constraints from `tokens`. `column` is set for a column definition,
+/// Collects CHECK constraints, foreign keys and the names of PRIMARY KEY and
+/// UNIQUE constraints from `tokens`. `column` is set for a column definition,
 /// whose constraints apply to that column.
 fn parse_constraints(tokens: &[Token<'_>], column: Option<&str>, parsed: &mut ParsedTableSql) {
     // `CONSTRAINT name` names only the constraint keyword right after it.
@@ -390,9 +398,21 @@ fn parse_constraints(tokens: &[Token<'_>], column: Option<&str>, parsed: &mut Pa
                 (None, true, Some(Token::Group(list))) => Some(column_list(list)),
                 _ => None,
             };
-            if let (Some(name), Some(columns)) = (name, columns) {
-                parsed.foreign_keys.push((name, columns));
+            if let Some(columns) = columns {
+                parsed.foreign_keys.push(ParsedForeignKeySql {
+                    name,
+                    columns,
+                    initially_deferred: false,
+                });
             }
+        } else if token.is_word("DEFERRABLE")
+            && let Some(foreign_key) = parsed.foreign_keys.last_mut()
+        {
+            // As in SQLite, this is about the foreign key before it, with or
+            // without other constraints in between.
+            let is = |at: usize, word: &str| tokens.get(at).is_some_and(|t| t.is_word(word));
+            foreign_key.initially_deferred =
+                !(i > 0 && is(i - 1, "NOT")) && is(i + 1, "INITIALLY") && is(i + 2, "DEFERRED");
         }
         i += 1;
     }
@@ -410,12 +430,12 @@ mod tests {
             "v" INTEGER CHECK (v > 0) CONSTRAINT v_small CHECK(v < 100),
             b INTEGER AS (id * 2) STORED,
             c TEXT GENERATED ALWAYS AS(length(note)),
-            pid INTEGER CONSTRAINT t_pid_fk REFERENCES p(id),
+            pid INTEGER CONSTRAINT t_pid_fk REFERENCES p(id) NOT NULL DEFERRABLE INITIALLY DEFERRED,
             [x y] TEXT, -- a comment, with (parens
             CONSTRAINT "named_chk" CHECK ((v + id) <> 3),
             CHECK (note <> 'a,b)'),
             CONSTRAINT my_uq UNIQUE ("v", b),
-            CONSTRAINT my_fk FOREIGN KEY (b) REFERENCES p(id) ON DELETE CASCADE
+            CONSTRAINT my_fk FOREIGN KEY (b) REFERENCES p(id) ON DELETE CASCADE NOT DEFERRABLE INITIALLY DEFERRED
         ) STRICT"#;
         let parsed = parse_table_sql(sql).unwrap();
         let names: Vec<&str> = parsed.columns.iter().map(|c| c.name.as_str()).collect();
@@ -446,8 +466,16 @@ mod tests {
         assert_eq!(
             parsed.foreign_keys,
             [
-                ("t_pid_fk".to_string(), vec!["pid".to_string()]),
-                ("my_fk".to_string(), vec!["b".to_string()]),
+                ParsedForeignKeySql {
+                    name: Some("t_pid_fk".to_string()),
+                    columns: vec!["pid".to_string()],
+                    initially_deferred: true,
+                },
+                ParsedForeignKeySql {
+                    name: Some("my_fk".to_string()),
+                    columns: vec!["b".to_string()],
+                    initially_deferred: false,
+                },
             ]
         );
     }

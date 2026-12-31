@@ -7,7 +7,8 @@
 //! clause, which returns one row even when no row matches its WHERE.
 
 use super::{
-    CompoundGroups, DistinctRows, GroupedBy, Scoped, SelectAs, SelectCols, SelectExpr, SelectStar,
+    CompoundGroups, DistinctGroups, DistinctOnRows, DistinctRows, GroupedBy, Scoped, SelectAs,
+    SelectCols, SelectExpr, SelectStar,
 };
 use crate::ExecutableState;
 use crate::error::DrizzleError;
@@ -111,27 +112,52 @@ where
     type Rows = <Cols::Status as StatusRows>::Rows;
 }
 
-/// The [`RowCount`] after GROUP BY: unchanged without one (`()`), else
-/// [`ZeroOrMore`].
+/// The grouping of a query: `()` without GROUP BY, else a [`GroupedBy`].
 pub trait GroupingRows {
-    /// The row count of a selection with [`RowCount`] `R`.
+    /// The row count of a selection with [`RowCount`] `R`: unchanged without
+    /// GROUP BY, else [`ZeroOrMore`].
     type Rows<R: RowCount>: RowCount;
+    /// What HAVING may read: the grouping without the DISTINCT, which comes
+    /// after it.
+    type Having;
+    /// The grouping after `.group_by(...)`, which alone gives `Groups`.
+    type GroupBy<Groups>;
 }
 
 impl GroupingRows for () {
     type Rows<R: RowCount> = R;
+    type Having = Self;
+    type GroupBy<Groups> = Groups;
 }
 
 impl GroupingRows for DistinctRows {
     type Rows<R: RowCount> = R;
+    type Having = ();
+    type GroupBy<Groups> = DistinctGroups<Groups>;
+}
+
+impl<Grouped> GroupingRows for DistinctGroups<Grouped> {
+    type Rows<R: RowCount> = ZeroOrMore;
+    type Having = Grouped;
+    type GroupBy<Groups> = DistinctGroups<Groups>;
+}
+
+impl GroupingRows for DistinctOnRows {
+    type Rows<R: RowCount> = R;
+    type Having = Self;
+    type GroupBy<Groups> = Groups;
 }
 
 impl<Tables, Columns, Exprs> GroupingRows for GroupedBy<Tables, Columns, Exprs> {
     type Rows<R: RowCount> = ZeroOrMore;
+    type Having = Self;
+    type GroupBy<Groups> = Groups;
 }
 
 impl<Left, Marker, Grouped> GroupingRows for CompoundGroups<Left, Marker, Grouped> {
     type Rows<R: RowCount> = ZeroOrMore;
+    type Having = Self;
+    type GroupBy<Groups> = Groups;
 }
 
 /// The [`RowCount`] a SELECT-list status gives without GROUP BY.

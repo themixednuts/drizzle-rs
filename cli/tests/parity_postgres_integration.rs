@@ -433,15 +433,15 @@ url = '{url}'
 }
 
 /// drizzle-orm#6495: PostgreSQL stores `random() * 10` with the cast it
-/// implies, which the pulled schema leaves out. (`numeric`, the column type
-/// of the issue, has no field type that keeps it.)
+/// implies, which the pulled schema leaves out.
 #[test]
 fn push_after_pull_keeps_expression_defaults() {
     let (schema_rs, push) = pull_then_explain_push(
         r#"CREATE TABLE "{schema}"."t" (
             "id" integer PRIMARY KEY,
             "ratio" double precision DEFAULT (random() * 10),
-            "amount" bigint DEFAULT (random() * 10)
+            "amount" bigint DEFAULT (random() * 10),
+            "price" numeric(10, 2) DEFAULT (random() * 10)
         );"#,
         &[],
     );
@@ -449,6 +449,7 @@ fn push_after_pull_keeps_expression_defaults() {
         schema_rs.contains("default = (random() * (10))"),
         "{schema_rs}"
     );
+    assert!(schema_rs.contains("NUMERIC(10, 2)"), "{schema_rs}");
     assert!(
         push.contains("No schema changes detected."),
         "{schema_rs}\n{push}"

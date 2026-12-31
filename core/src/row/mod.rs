@@ -35,14 +35,15 @@ pub use count::{
     first_row,
 };
 pub use group::{
-    AggSkip, CompoundGroups, DistinctRows, GroupByIdentity, GroupedBy, IntoGroupBy,
-    MarkerAggValidFor, ScalarCheck, ScalarColumnsIn, SingleColGroupCheck,
+    AggSkip, CompoundGroups, DistinctGroups, DistinctOnRows, DistinctRows, GroupByIdentity,
+    GroupedBy, IntoGroupBy, MarkerAggValidFor, ScalarCheck, ScalarColumnsIn, SingleColGroupCheck,
 };
 #[doc(hidden)]
 pub use group::{
-    AndGroupedBy, ClauseGrouped, FoundOrAllGrouped, FoundOrGrouped, GroupedColumn, GroupedExprs,
-    GroupedKey, GroupedSources, InGroupBy, InSubquery, KnownOrListed, OneRow, OneRowStatus,
-    ReadsOnly, SourceGrouped, StarGrouped, TableFieldsGrouped, UngroupedList,
+    AndGroupedBy, AnyOutput, ClauseGrouped, DistinctColumn, DistinctOutputs, FieldColumns,
+    FoundOrAllGrouped, FoundOrGrouped, GroupedColumn, GroupedExprs, GroupedKey, GroupedSources,
+    KnownOrListed, OneRow, OneRowStatus, Outputs, ReadsOnly, Search, SourceGrouped, StarGrouped,
+    TableFieldsGrouped, UngroupedList,
 };
 
 // Driver-specific leaf FromDrizzleRow implementations
@@ -415,8 +416,7 @@ impl_row_column_list_one!(
     f32,
     f64,
     bool,
-    crate::prelude::String,
-    crate::prelude::Vec<u8>
+    crate::prelude::String
 );
 
 impl<Row: ?Sized> RowColumnList<Row> for () {
@@ -567,6 +567,10 @@ impl<Row: ?Sized> RowColumnList<Row> for bytes::BytesMut {
 }
 
 impl<Row: ?Sized, A: smallvec::Array> RowColumnList<Row> for smallvec::SmallVec<A> {
+    type Columns = crate::Cons<Self, crate::Nil>;
+}
+
+impl<Row: ?Sized, T> RowColumnList<Row> for crate::prelude::Vec<T> {
     type Columns = crate::Cons<Self, crate::Nil>;
 }
 
@@ -854,7 +858,7 @@ where
     R: FromDrizzleRow<Row>,
 {
     fn decode(row: RowRef) -> Result<R, DrizzleError> {
-        R::from_row(&*row)
+        R::from_row_at(&*row, 0)
     }
 }
 
@@ -864,7 +868,7 @@ where
     R: FromDrizzleRow<Row>,
 {
     fn decode(row: RowRef) -> Result<R, DrizzleError> {
-        R::from_row(&*row)
+        R::from_row_at(&*row, 0)
     }
 }
 
@@ -874,7 +878,7 @@ where
     R: FromDrizzleRow<Row>,
 {
     fn decode(row: RowRef) -> Result<R, DrizzleError> {
-        R::from_row(&*row)
+        R::from_row_at(&*row, 0)
     }
 }
 
@@ -893,7 +897,8 @@ where
 #[diagnostic::on_unimplemented(
     message = "cannot deserialize `{Self}` from a database row",
     label = "this type does not implement FromDrizzleRow",
-    note = "derive #[SQLiteFromRow], #[PostgresFromRow], or #[MySQLFromRow]"
+    note = "derive `SQLiteFromRow`, `PostgresFromRow` or `MySQLFromRow`",
+    note = "implement FromDrizzleRow for a custom column type; the docs of its column trait show how"
 )]
 pub trait FromDrizzleRow<Row: ?Sized>: Sized {
     /// Number of columns this type reads from the row.
@@ -907,7 +912,11 @@ pub trait FromDrizzleRow<Row: ?Sized>: Sized {
     /// `offset + COLUMN_COUNT - 1` cannot be read or converted.
     fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError>;
 
-    /// Reads this type from `row`, starting at column 0.
+    /// Reads this type from the whole `row`, as raw queries do.
+    ///
+    /// The structs of the `FromRow` derives read their fields by column name
+    /// here, where the driver's rows have the names. Any other type starts at
+    /// column 0.
     ///
     /// # Errors
     ///
@@ -992,11 +1001,12 @@ pub trait SQLTypeToRust<D> {
 
 use crate::dialect::{MySQLDialect, PostgresDialect, SQLiteDialect};
 
-impl<D, T> SQLTypeToRust<D> for crate::types::Array<T>
+impl<D, T, N> SQLTypeToRust<D> for crate::types::Array<T, N>
 where
     T: crate::types::DataType + SQLTypeToRust<D>,
+    N: crate::expr::Nullability,
 {
-    type RustType = crate::prelude::Vec<<T as SQLTypeToRust<D>>::RustType>;
+    type RustType = crate::prelude::Vec<N::Pick<T::RustType, Option<T::RustType>>>;
 }
 
 impl SQLTypeToRust<SQLiteDialect> for drizzle_types::sqlite::types::Integer {

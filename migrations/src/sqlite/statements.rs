@@ -8,7 +8,6 @@ use crate::sqlite::ddl::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
 /// The line that separates statements in `migration.sql` (drizzle-kit's
 /// marker).
@@ -411,36 +410,14 @@ fn convert_add_column(st: &AddColumnStatement) -> String {
     let column = &st.column;
     let column_def = column.to_column_sql(false, false);
 
-    let reference = st
-        .fk
-        .as_ref()
-        .map(|fk| {
-            let to_cols = fk
-                .columns_to
-                .iter()
-                .map(|c| quote_ident(c))
-                .collect::<Vec<_>>()
-                .join(",");
-            let mut reference = if fk.name_explicit {
-                format!(
-                    " CONSTRAINT {} REFERENCES {}({})",
-                    quote_ident(&fk.name),
-                    quote_ident(&fk.table_to),
-                    to_cols
-                )
-            } else {
-                format!(" REFERENCES {}({})", quote_ident(&fk.table_to), to_cols)
-            };
-            // Same rule as `CREATE TABLE`: `NO ACTION` is the default.
-            if let Some(action) = fk.on_update.as_deref().filter(|a| *a != "NO ACTION") {
-                let _ = write!(reference, " ON UPDATE {action}");
-            }
-            if let Some(action) = fk.on_delete.as_deref().filter(|a| *a != "NO ACTION") {
-                let _ = write!(reference, " ON DELETE {action}");
-            }
-            reference
-        })
-        .unwrap_or_default();
+    let reference = st.fk.as_ref().map_or_else(String::new, |fk| {
+        let reference = fk.to_reference_sql();
+        if fk.name_explicit {
+            format!(" CONSTRAINT {} {reference}", quote_ident(&fk.name))
+        } else {
+            format!(" {reference}")
+        }
+    });
 
     format!(
         "ALTER TABLE {} ADD {}{};",

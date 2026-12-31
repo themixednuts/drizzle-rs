@@ -64,7 +64,7 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: ExportOptions) -> Resul
 
     // Build snapshot from parsed schema (use config dialect)
     let dialect = effective_dialect.to_base();
-    let snapshot = Snapshot::from_parse_result(&parse_result, dialect, db.casing);
+    let snapshot = Snapshot::from_parse_result(&parse_result, dialect);
     if snapshot.is_empty() {
         println!("{}", output::warning("No schema entities found."));
         return Ok(());

@@ -49,6 +49,25 @@ impl DrizzleMySQLColumn for U32Be {
     }
 }
 
+impl<'row, R: drizzle::mysql::driver::MySQLRowAccess + ?Sized>
+    drizzle::core::FromDrizzleRow<drizzle::mysql::driver::MySQLRow<'row, R>> for U32Be
+{
+    const COLUMN_COUNT: usize = 1;
+
+    fn from_row_at(
+        row: &drizzle::mysql::driver::MySQLRow<'row, R>,
+        offset: usize,
+    ) -> Result<Self, DrizzleError> {
+        row.decode_column(offset)
+    }
+}
+
+impl<'row, R: drizzle::mysql::driver::MySQLRowAccess + ?Sized>
+    drizzle::core::RowColumnList<drizzle::mysql::driver::MySQLRow<'row, R>> for U32Be
+{
+    type Columns = drizzle::core::Cons<Self, drizzle::core::Nil>;
+}
+
 impl DrizzleMySQLColumn for SignedValue {
     type SQLType = drizzle::mysql::types::BigInt;
 
@@ -86,11 +105,7 @@ struct CustomU32BeSchema {
 #[MySQLIndex]
 struct CustomU32BePayloadIdx(CustomU32BeTest::payload);
 
-struct CustomU32BeAlias;
-
-impl drizzle::core::Tag for CustomU32BeAlias {
-    const NAME: &'static str = "mysql_custom_u32_alias";
-}
+tag!(CustomU32BeAlias, "mysql_custom_u32_alias");
 
 #[cfg(feature = "serde")]
 #[MySQLTable(NAME = "mysql_custom_json_test")]
@@ -304,4 +319,35 @@ fn json_columns_take_application_defaults(db: &mut TestDb<JsonDefaultSchema>) {
     assert_eq!(row.document, new_document());
     assert_eq!(row.backup, Some(new_document()));
     assert_eq!(row.missing, None);
+}
+
+/// A type that is a row of one column can be the whole result, a part of it,
+/// or a field of a row struct.
+#[drizzle::test]
+fn a_custom_column_is_selected_by_itself(db: &mut TestDb<CustomU32BeSchema>) {
+    #[derive(Debug, PartialEq, MySQLFromRow)]
+    #[from(CustomU32BeTest)]
+    struct Payloads {
+        payload: U32Be,
+        optional_payload: Option<U32Be>,
+    }
+
+    let CustomU32BeSchema { values, .. } = schema;
+    db.insert(values)
+        .value(InsertCustomU32BeTest::new(1, U32Be(7), SignedValue(2)))
+        .execute();
+
+    let alone: Vec<U32Be> = db.select(values.payload).from(values).all();
+    assert_eq!(alone, [U32Be(7)]);
+    let together: Vec<(i32, U32Be, Option<U32Be>)> = db
+        .select((values.id, values.payload, values.optional_payload))
+        .from(values)
+        .all();
+    assert_eq!(together, [(1, U32Be(7), None)]);
+    let fields: Vec<Payloads> = db.select(Payloads::Select).from(values).all();
+    let expected = Payloads {
+        payload: U32Be(7),
+        optional_payload: None,
+    };
+    assert_eq!(fields, [expected]);
 }

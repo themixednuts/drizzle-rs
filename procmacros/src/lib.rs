@@ -283,7 +283,7 @@ pub fn sqlite_enum_derive(input: TokenStream) -> TokenStream {
 /// | `without_rowid` | Create a [WITHOUT ROWID table](https://sqlite.org/withoutrowid.html). Needs a primary key and rules out `autoincrement`. |
 /// | `unique(a, b)` or `unique(columns(a, b), name = "...")` | Table-level `UNIQUE` constraint over the named fields. |
 /// | `check(expr = "a < b", name = "...")` | Table-level `CHECK` constraint. The expression is raw SQL. |
-/// | `foreign_key(columns(a, b), references(Parent, x, y), name = "...", on_delete = "CASCADE", on_update = "...", relation = "...", many_to_many = "...")` | Composite foreign key from fields `a, b` to `Parent`'s fields `x, y`. `name` defaults to `fk_{table}_{a}_{b}_{parent}_{x}_{y}_fk`. The actions are SQL text, such as `"SET NULL"`. `relation` and `many_to_many` name its relations (see [Relations](#relations)). |
+/// | `foreign_key(columns(a, b), references(Parent, x, y), name = "...", on_delete = "CASCADE", on_update = "...", initially_deferred, relation = "...", many_to_many = "...")` | Composite foreign key from fields `a, b` to `Parent`'s fields `x, y`. `name` defaults to `fk_{table}_{a}_{b}_{parent}_{x}_{y}_fk`. The actions are SQL text, such as `"SET NULL"`. `relation` and `many_to_many` name its relations (see [Relations](#relations)). |
 /// | `primary_key(name = "...")` | Name the primary key formed by the `primary` fields (default `{table}_pk`). The key is then written as a table constraint, even on one field; an `INTEGER` key still aliases the rowid, but cannot use `autoincrement`. |
 ///
 /// # Column attributes
@@ -304,6 +304,7 @@ pub fn sqlite_enum_derive(input: TokenStream) -> TokenStream {
 /// | `references = Table::column` | Foreign key to another table's column. |
 /// | `fk_name = "..."` | Name of that foreign key constraint (default `fk_{table}_{column}_{target_table}_{target_column}_fk`). Needs `references`. |
 /// | `on_delete = ACTION`, `on_update = ACTION` | Referential action for `references`: `CASCADE`, `SET_NULL`, `SET_DEFAULT`, `RESTRICT` or `NO_ACTION`. |
+/// | `initially_deferred` | Leaves the check of the column's foreign key until the transaction commits. Needs `references`. |
 /// | `relation = "name"` | Name of the reverse accessor the referenced table gets through this column (see [Relations](#relations)). Needs `references`. |
 /// | `many_to_many = "name"` | Name of the many-to-many accessor the referenced table gets through this link table; also makes a table with two foreign keys a link (see [Relations](#relations)). Needs `references`. |
 /// | `collate = NOCASE` | Column collation: `BINARY`, `NOCASE`, `RTRIM`, or any name as a string. |
@@ -343,8 +344,8 @@ pub fn sqlite_enum_derive(input: TokenStream) -> TokenStream {
 /// `default`, `default_fn` or `generated` value, or is an `INTEGER` primary
 /// key of a rowid table (which `SQLite` fills from the rowid).
 ///
-/// Row conversions for `SelectUsers` and `PartialSelectUsers` are generated
-/// for every enabled driver (`rusqlite`, `libsql`, `turso`).
+/// Row conversions for `SelectUsers` are generated for every enabled driver
+/// (`rusqlite`, `libsql`, `turso`).
 ///
 /// # Relations
 ///
@@ -737,8 +738,9 @@ pub fn SQLiteIndex(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///   name with `rusqlite` and `libsql` if the struct uses no `#[from]` or
 ///   `#[column]`, and by position otherwise. `turso` rows carry no column
 ///   names, so `turso` always reads by position.
-/// - `TryFrom<&Row>` reads named fields by name with `rusqlite` and
-///   `libsql`, and by position with `turso`.
+/// - Raw queries (`db.all(sql!(...))`) and `TryFrom<&Row>` read named fields
+///   by name with `rusqlite` and `libsql`, unless the struct is a part of a
+///   tuple, and by position with `turso`.
 /// - Tuple structs decode by position (field 0 is column 0) and get no
 ///   selector.
 /// - `Option<T>` fields accept `NULL`.
@@ -847,10 +849,10 @@ pub fn sqlite_from_row_derive(input: TokenStream) -> TokenStream {
 /// rows.
 ///
 /// When the query builder decodes a row, named fields are read by column
-/// name if no field uses `#[column]` (`#[from]` alone keeps name lookup) and
-/// the struct starts at the row's first column, and by position otherwise.
-/// `TryFrom<&Row>` always reads named fields by name. Tuple structs decode by
-/// position.
+/// name if the struct uses no `#[from]` or `#[column]` and starts at the
+/// row's first column, and by position otherwise. Raw queries
+/// (`db.all(sql!(...))`) and `TryFrom<&Row>` read named fields by name, unless
+/// the struct is a part of a tuple. Tuple structs decode by position.
 ///
 /// # Examples
 ///
@@ -1439,6 +1441,7 @@ pub fn postgres_enum_derive(input: TokenStream) -> TokenStream {
 /// | `serial`, `smallserial`, `bigserial` | Auto-incrementing column. The field must be `i32`, `i16` or `i64` respectively. |
 /// | `identity`, `identity(always)`, `identity(by_default)` | `GENERATED ... AS IDENTITY` (`always` when no mode is given). Sequence options may follow the mode: `identity(always, start = 100, increment = 10, min_value = 1, max_value = 1000, cache = 5, cycle)`. |
 /// | `varchar(n)`, `char(n)` | `VARCHAR(n)` / `CHAR(n)` instead of `TEXT`, on a `String` field. |
+/// | `numeric(p, s)` | At most `p` digits, `s` of them after the point, in a `rust_decimal::Decimal` field, whose column is otherwise `NUMERIC`. |
 /// | `timestamp(p)`, `timestamptz(p)`, `time(p)` | Fractional-second precision `p` (0 to 6) of a field whose type already maps to `TIMESTAMP` / `TIMESTAMPTZ` / `TIME`, like drizzle-orm's `{ precision }`. |
 /// | `enum` | The field's type derives [`PostgresEnum`]; the enum decides native enum or `integer` storage. |
 /// | `json`, `jsonb` | Store a `serde` type as `JSON` / `JSONB` (needs the `serde` feature). |
