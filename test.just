@@ -29,6 +29,21 @@ default: sqlite-matrix pg-matrix mysql-matrix bench-runner
 sqlite features="rusqlite,uuid" *ARGS:
     cargo test --workspace --exclude bench-runner --features "{{features}}" {{ARGS}}
 
+# Run the libsql driver against a real server (x86-64 Linux): remotely, and as an
+# embedded replica.
+libsql-server version="0.24.32":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir="$(mktemp -d)"
+    trap 'kill "${server:-}" 2>/dev/null || true; rm -rf "$dir"' EXIT
+    curl -sSfL "https://github.com/tursodatabase/libsql/releases/download/libsql-server-v{{version}}/libsql-server-x86_64-unknown-linux-gnu.tar.xz" \
+        | tar -xJ -C "$dir" --strip-components=1
+    "$dir/sqld" --http-listen-addr 127.0.0.1:8089 --db-path "$dir/data" > "$dir/log" 2>&1 &
+    server=$!
+    curl -sSf --retry 30 --retry-delay 1 --retry-connrefused --noproxy '*' http://127.0.0.1:8089/health
+    DRIZZLE_LIBSQL_URL=http://127.0.0.1:8089 cargo test -p drizzle --features libsql,uuid --test lib \
+        -- --ignored --test-threads=1 libsql_server
+
 # Run PostgreSQL tests. Starts the container automatically.
 pg features="postgres-sync,tokio-postgres,uuid" *ARGS:
     #!/usr/bin/env bash

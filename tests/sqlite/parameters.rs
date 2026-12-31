@@ -18,10 +18,7 @@ fn models_take_placeholders(db: &mut TestDb<SimpleSchema>) {
     );
 
     let insert = db.insert(simple).values([InsertSimple::new(new)]).to_sql();
-    assert_eq!(
-        insert.sql(),
-        r#"INSERT INTO "simple" ("name") VALUES (:new)"#
-    );
+    assert_eq!(insert.sql(), r#"INSERT INTO "simple" ("name") VALUES (?)"#);
     assert_eq!(insert.params().count(), 0);
 
     let update = db
@@ -31,7 +28,7 @@ fn models_take_placeholders(db: &mut TestDb<SimpleSchema>) {
         .to_sql();
     assert_eq!(
         update.sql(),
-        r#"UPDATE "simple" SET "name" = :new WHERE "simple"."name" = :old"#
+        r#"UPDATE "simple" SET "name" = ? WHERE "simple"."name" = ?"#
     );
     assert_eq!(update.params().count(), 0);
 }
@@ -78,7 +75,7 @@ fn a_stored_prepared_statement_lends_its_values() {
         .bind([ParamBind::new("age", SQLiteValue::from(age.as_str()))])
         .expect("the binding matches");
 
-    assert_eq!(text, "SELECT ?, :age, ?");
+    assert_eq!(text, "SELECT ?, ?, ?");
     assert_eq!(
         values.as_slice(),
         [

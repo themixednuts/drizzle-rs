@@ -6,6 +6,8 @@
 use core::marker::PhantomData;
 
 use crate::builder::attached::{attached_builder, attached_on_conflict, start_methods};
+#[cfg(feature = "libsql")]
+use crate::builder::sqlite::libsql::cache::LibSQLStatementCache;
 use drizzle_core::builder::{
     InsertDoUpdateSet, InsertOnConflictSet, InsertValuesSet, IntoSelectQuery,
 };
@@ -365,15 +367,6 @@ attached_on_conflict! {
     do_update;
 }
 
-/// Whether `sql` is a PRAGMA. Many return a row when they change a setting,
-/// which the drivers' `execute` rejects after the change is made.
-#[cfg(feature = "libsql")]
-pub(crate) fn is_pragma(sql: &str) -> bool {
-    sql.trim_start()
-        .get(..6)
-        .is_some_and(|keyword| keyword.eq_ignore_ascii_case("pragma"))
-}
-
 /// Defines the `pragma` method of a driver's handle or transaction, with the
 /// `run` module of the place where it is called.
 macro_rules! sqlite_pragma_method {
@@ -458,71 +451,6 @@ macro_rules! sqlite_pragma_method {
 }
 pub(crate) use sqlite_pragma_method;
 
-#[cfg(feature = "libsql")]
-pub(crate) struct LibSQLCachedStatement {
-    pub(crate) sql: Box<str>,
-    pub(crate) statement: ::libsql::Statement,
-}
-
-#[cfg(feature = "libsql")]
-pub(crate) struct LibSQLStatementCache(pub(crate) std::sync::Mutex<Option<LibSQLCachedStatement>>);
-
-#[cfg(feature = "libsql")]
-impl LibSQLStatementCache {
-    pub(crate) const fn new() -> Self {
-        Self(std::sync::Mutex::new(None))
-    }
-
-    /// Drops the cached statement.
-    pub(crate) fn clear(&self) {
-        *self.0.lock().unwrap_or_else(|err| err.into_inner()) = None;
-    }
-
-    pub(crate) fn take(&self, sql: &str) -> Option<LibSQLCachedStatement> {
-        let mut cache = self.0.lock().unwrap_or_else(|err| err.into_inner());
-        if cache
-            .as_ref()
-            .is_some_and(|cached| cached.sql.as_ref() == sql)
-        {
-            cache.take()
-        } else {
-            None
-        }
-    }
-
-    /// Keeps `cached` for reuse, reset first: a statement left mid-step
-    /// (after `get()` read one row) holds the connection's read transaction
-    /// open, which can serve later reads a stale snapshot and blocks WAL
-    /// checkpoints until the statement is reused or evicted.
-    pub(crate) fn store(&self, cached: LibSQLCachedStatement) {
-        cached.statement.reset();
-        let mut cache = self.0.lock().unwrap_or_else(|err| err.into_inner());
-        *cache = Some(cached);
-    }
-}
-
-#[cfg(feature = "libsql")]
-impl Clone for LibSQLStatementCache {
-    fn clone(&self) -> Self {
-        Self::new()
-    }
-}
-
-#[cfg(feature = "libsql")]
-impl Default for LibSQLStatementCache {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[cfg(feature = "libsql")]
-impl core::fmt::Debug for LibSQLStatementCache {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("LibSQLStatementCache")
-            .finish_non_exhaustive()
-    }
-}
-
 /// A SQLite connection paired with its schema: the handle every query starts
 /// from.
 ///
@@ -600,7 +528,7 @@ impl<Conn, Schema: Default> Drizzle<Conn, Schema> {
             conn,
             schema: Schema::default(),
             #[cfg(feature = "libsql")]
-            libsql_statement_cache: LibSQLStatementCache::new(),
+            libsql_statement_cache: LibSQLStatementCache::default(),
         };
         (drizzle, Schema::default())
     }
@@ -626,7 +554,9 @@ impl<Conn, Schema> Drizzle<Conn, Schema> {
         // The caller may replace the connection; a statement cached on the old
         // one would keep running there.
         #[cfg(feature = "libsql")]
-        self.libsql_statement_cache.clear();
+        {
+            self.libsql_statement_cache = LibSQLStatementCache::default();
+        }
         &mut self.conn
     }
 

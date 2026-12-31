@@ -768,7 +768,7 @@ pub enum SQLChunk<'a, V: SQLParam> {
     /// such as `LIMIT` and `OFFSET` that are not parameterized.
     Number(usize),
 
-    /// A placeholder and its bound value: `?`, `$1` or `:name`, depending on
+    /// A placeholder and its bound value: `?` or `$1`, depending on
     /// the dialect and the placeholder.
     Param(Param<'a, V>),
 

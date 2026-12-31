@@ -84,4 +84,4 @@ impl PreparedDriver for Connection {
     type Cache = ();
 }
 
-sqlite_async_prepared_impl!(TursoExecutor, Row, turso::Value);
+sqlite_async_prepared_impl!(TursoExecutor, Row, TursoExecutor::fetch, drop);

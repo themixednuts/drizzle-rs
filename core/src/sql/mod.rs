@@ -553,7 +553,8 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     /// Renders the SQL text.
     ///
     /// Placeholders follow the dialect of `V`: `$1, $2, ...` for PostgreSQL,
-    /// `:name` (named) or `?` for SQLite, and `?` for MySQL. Use
+    /// and `?` for SQLite and MySQL. On SQLite a named placeholder that
+    /// repeats is written `?1`, with the position of the first one. Use
     /// [`SQL::build`] to get the parameters in the same pass.
     ///
     /// An empty projection, and a table that is all a `SELECT` or `RETURNING`
@@ -608,8 +609,8 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     ///
     /// Drivers use this to execute a statement. Placeholders without a bound
     /// value are rendered but not collected. For SQLite, a named placeholder
-    /// that appears more than once is collected once, since SQLite gives each
-    /// distinct `:name` a single slot.
+    /// that appears more than once is collected once, and read again by its
+    /// position.
     ///
     /// # Examples
     ///
@@ -648,13 +649,14 @@ impl<'a, V: SQLParam> SQL<'a, V> {
         let (sql_cap, param_cap) = self.render_capacity_estimate();
         let mut buf = String::with_capacity(sql_cap);
         let mut params: SmallVec<[&V; 8]> = SmallVec::with_capacity(param_cap);
-        let mut placeholders = Placeholders::new(style);
-        let mut sqlite_names = SQLiteNamedParams::default();
+        let mut slots = ParamSlots::default();
 
         self.render(&mut buf, |buf, param| {
-            placeholders.write(param, buf);
-            let repeated = sqlite_names.is_repeat(param);
-            if !repeated && let Some(value) = &param.value {
+            let slot = slots.next(param);
+            slot.write(style, buf);
+            if slot.is_new()
+                && let Some(value) = &param.value
+            {
                 params.push(value.as_ref());
             }
             true
@@ -679,9 +681,9 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     ) {
         #[cfg(feature = "profiling")]
         crate::drizzle_profile_scope!("sql_render", "write_to");
-        let mut placeholders = Placeholders::new(style);
+        let mut slots = ParamSlots::default();
         self.render(buf, |buf, param| {
-            placeholders.write(param, buf);
+            slots.next(param).write(style, buf);
             true
         });
     }
@@ -994,7 +996,7 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     /// assert_eq!(sql.params().count(), 0);
     ///
     /// let bound = sql.bind([ParamBind::new("id", Value(3))]);
-    /// assert_eq!(bound.sql(), r#""id" = :id"#);
+    /// assert_eq!(bound.sql(), r#""id" = ?"#);
     /// assert_eq!(bound.params().collect::<Vec<_>>(), [&Value(3)]);
     /// ```
     #[must_use]
@@ -1024,68 +1026,61 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     }
 }
 
-/// Writes the placeholders of one statement.
-pub(crate) struct Placeholders {
-    style: crate::dialect::ParamStyle,
-    /// The 1-based position of the next parameter.
-    index: usize,
-}
-
-impl Placeholders {
-    pub(crate) const fn new(style: crate::dialect::ParamStyle) -> Self {
-        Self { style, index: 1 }
-    }
-
-    /// Writes the placeholder of `param`: `:name` for a named parameter on
-    /// SQLite, else the next one of the statement's style.
-    pub(crate) fn write<V: SQLParam>(
-        &mut self,
-        param: &Param<'_, V>,
-        buf: &mut impl core::fmt::Write,
-    ) {
-        if let Some(name) = sqlite_name(param) {
-            let _ = buf.write_char(':');
-            let _ = buf.write_str(name);
-        } else {
-            self.style.write(self.index, buf);
-        }
-        self.index += 1;
-    }
-}
-
-/// The name `param` renders as on SQLite. Other dialects have no named
-/// parameters.
-fn sqlite_name<V: SQLParam>(param: &Param<'_, V>) -> Option<&'static str> {
-    param
-        .placeholder
-        .name
-        .filter(|name| matches!(V::DIALECT, crate::Dialect::SQLite) && !name.is_empty())
-}
-
-/// Tracks the `:name` parameters already bound for one `SQLite` statement.
+/// Hands out the slots that the values of one statement are bound to.
 ///
-/// `SQLite` gives every distinct parameter name a single slot, however often
-/// the name appears, while each positional `?` takes its own slot. A value
-/// list for the statement therefore holds one entry per distinct name, at the
-/// position of the name's first occurrence.
+/// Every parameter takes the next slot, except a named one on SQLite that
+/// appeared before: it reads the slot of its first occurrence.
 #[derive(Default)]
-pub(crate) struct SQLiteNamedParams {
-    seen: SmallVec<[&'static str; 4]>,
+pub(crate) struct ParamSlots {
+    taken: usize,
+    named: SmallVec<[(&'static str, usize); 4]>,
 }
 
-impl SQLiteNamedParams {
-    /// Records the name of `param`, if it has one, and reports whether an
-    /// earlier occurrence already took its slot. Always `false` outside
-    /// SQLite.
-    pub(crate) fn is_repeat<V: SQLParam>(&mut self, param: &Param<'_, V>) -> bool {
-        let Some(name) = sqlite_name(param) else {
-            return false;
-        };
-        let repeated = self.seen.contains(&name);
-        if !repeated {
-            self.seen.push(name);
+/// The 1-based slot of a parameter.
+#[derive(Clone, Copy)]
+pub(crate) enum ParamSlot {
+    /// No earlier parameter reads it, so it needs a value.
+    New(usize),
+    /// An earlier parameter of the same name reads it too.
+    Repeated(usize),
+}
+
+impl ParamSlots {
+    /// The slot of `param`, the next parameter of the statement.
+    pub(crate) fn next<V: SQLParam>(&mut self, param: &Param<'_, V>) -> ParamSlot {
+        // Only SQLite can read one value in two places.
+        let name = param
+            .placeholder
+            .name
+            .filter(|name| matches!(V::DIALECT, crate::Dialect::SQLite) && !name.is_empty());
+        if let Some(name) = name
+            && let Some((_, slot)) = self.named.iter().find(|(taken, _)| *taken == name)
+        {
+            return ParamSlot::Repeated(*slot);
         }
-        repeated
+        self.taken += 1;
+        if let Some(name) = name {
+            self.named.push((name, self.taken));
+        }
+        ParamSlot::New(self.taken)
+    }
+}
+
+impl ParamSlot {
+    pub(crate) const fn is_new(self) -> bool {
+        matches!(self, Self::New(_))
+    }
+
+    /// Writes the placeholder that reads this slot.
+    pub(crate) fn write(self, style: crate::dialect::ParamStyle, buf: &mut impl core::fmt::Write) {
+        match self {
+            // A plain `?` would take the next slot.
+            Self::Repeated(slot) if matches!(style, crate::dialect::ParamStyle::Question) => {
+                let _ = buf.write_char('?');
+                crate::dialect::write_number(buf, slot);
+            }
+            Self::New(slot) | Self::Repeated(slot) => style.write(slot, buf),
+        }
     }
 }
 

@@ -2,13 +2,20 @@ use drizzle_sqlite::values::SQLiteValue;
 use libsql::{Connection, Row};
 
 use super::super::prepared_common::sqlite_async_prepared_impl;
+use super::{
+    Drizzle,
+    run::{Runner, Running, Statements, run_statement},
+};
 use crate::builder::prepared::{PreparedDriver, PreparedStatement as SharedPreparedStatement};
-use drizzle_core::error::ResultExt as _;
+use crate::transaction::sqlite::libsql::Transaction;
+use drizzle_core::error::{Result, ResultExt as _};
 
-/// A libsql connection or transaction that a prepared statement can run on.
+/// What a prepared statement can run on: the database handle, a transaction,
+/// or libsql's own [`Connection`] or [`Transaction`](libsql::Transaction).
 ///
-/// Implemented for [`libsql::Connection`] and [`libsql::Transaction`], so the same
-/// prepared statement runs inside or outside a transaction.
+/// The handle and drizzle's transaction keep the statement that a prepared
+/// statement compiled for its next run. libsql's own types have no place for
+/// it, so there SQLite parses the query on every run.
 pub trait LibSQLExecutor {
     /// Runs `sql` with `params` and returns its rows.
     ///
@@ -19,7 +26,7 @@ pub trait LibSQLExecutor {
         &self,
         sql: &str,
         params: Vec<libsql::Value>,
-    ) -> impl std::future::Future<Output = drizzle_core::error::Result<libsql::Rows>>;
+    ) -> impl std::future::Future<Output = Result<libsql::Rows>>;
 
     /// Runs `sql` with `params` and returns the number of rows it changed.
     ///
@@ -30,48 +37,64 @@ pub trait LibSQLExecutor {
         &self,
         sql: &str,
         params: Vec<libsql::Value>,
-    ) -> impl std::future::Future<Output = drizzle_core::error::Result<u64>>;
+    ) -> impl std::future::Future<Output = Result<u64>>;
+
+    /// The connection with its compiled statements, if this keeps them.
+    #[doc(hidden)]
+    fn statements(&self) -> Result<Option<Statements<'_>>> {
+        Ok(None)
+    }
 }
 
 impl LibSQLExecutor for Connection {
-    async fn fetch(
-        &self,
-        sql: &str,
-        params: Vec<libsql::Value>,
-    ) -> drizzle_core::error::Result<libsql::Rows> {
+    async fn fetch(&self, sql: &str, params: Vec<libsql::Value>) -> Result<libsql::Rows> {
         Ok(self.query(sql, params).await?)
     }
 
-    async fn exec(
-        &self,
-        sql: &str,
-        params: Vec<libsql::Value>,
-    ) -> drizzle_core::error::Result<u64> {
+    async fn exec(&self, sql: &str, params: Vec<libsql::Value>) -> Result<u64> {
         let statement = self.prepare(sql).await?;
-        super::run::run_statement(&statement, params)
-            .await
-            .map_err(Into::into)
+        Ok(run_statement(&statement, params).await?)
     }
 }
 
 impl LibSQLExecutor for libsql::Transaction {
-    async fn fetch(
-        &self,
-        sql: &str,
-        params: Vec<libsql::Value>,
-    ) -> drizzle_core::error::Result<libsql::Rows> {
-        Ok(self.query(sql, params).await?)
+    async fn fetch(&self, sql: &str, params: Vec<libsql::Value>) -> Result<libsql::Rows> {
+        Connection::fetch(self, sql, params).await
     }
 
-    async fn exec(
-        &self,
-        sql: &str,
-        params: Vec<libsql::Value>,
-    ) -> drizzle_core::error::Result<u64> {
-        let statement = self.prepare(sql).await?;
-        super::run::run_statement(&statement, params)
-            .await
-            .map_err(Into::into)
+    async fn exec(&self, sql: &str, params: Vec<libsql::Value>) -> Result<u64> {
+        Connection::exec(self, sql, params).await
+    }
+}
+
+macro_rules! runner_executor {
+    ($($runner:ty),+) => {$(
+        impl<Schema> LibSQLExecutor for $runner {
+            async fn fetch(&self, sql: &str, params: Vec<libsql::Value>) -> Result<libsql::Rows> {
+                Runner::statements(self)?.conn.fetch(sql, params).await
+            }
+
+            async fn exec(&self, sql: &str, params: Vec<libsql::Value>) -> Result<u64> {
+                Ok(Runner::statements(self)?.execute(sql, params).await?)
+            }
+
+            fn statements(&self) -> Result<Option<Statements<'_>>> {
+                Runner::statements(self).map(Some)
+            }
+        }
+    )+};
+}
+runner_executor!(Drizzle<Schema>, Transaction<Schema>);
+
+/// Starts a query, with a statement the executor kept if it has one.
+pub(super) async fn query<'c>(
+    executor: &'c impl LibSQLExecutor,
+    sql: &str,
+    params: Vec<libsql::Value>,
+) -> Result<Running<'c>> {
+    match executor.statements()? {
+        Some(statements) => Ok(statements.query(sql, params).await?),
+        None => Ok(Running::uncached(executor.fetch(sql, params).await?)),
     }
 }
 
@@ -88,4 +111,4 @@ impl PreparedDriver for Connection {
     type Cache = ();
 }
 
-sqlite_async_prepared_impl!(LibSQLExecutor, Row, libsql::Value);
+sqlite_async_prepared_impl!(LibSQLExecutor, Row, query, Running::finish);

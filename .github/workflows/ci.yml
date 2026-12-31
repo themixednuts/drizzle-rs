@@ -101,6 +101,10 @@ jobs:
       - name: Run tests
         run: just test::sqlite "${{ matrix.features }}"
 
+      - name: Run the libsql driver against a libsql server
+        if: startsWith(matrix.features, 'libsql,')
+        run: just test::libsql-server
+
       - name: Run SQLite math-extension tests
         # .cargo/config.toml builds bundled rusqlite with SQLITE_ENABLE_MATH_FUNCTIONS.
         if: startsWith(matrix.features, 'rusqlite,')
@@ -361,6 +365,11 @@ jobs:
         # Turso's runtime tests run in the SQLite matrix. This proves that its
         # feature unifies with every other driver.
         run: cargo test --workspace --all-features --no-run
+
+      - name: Compile the AWS Data API driver alone
+        # Its tests run above with every feature, which hides code that needs
+        # one of them.
+        run: cargo check -p drizzle --features aws-data-api
 
       - name: Test the CLI with every driver
         # The release binaries and `sqlite-all` link rusqlite and libsql

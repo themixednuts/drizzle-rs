@@ -27,9 +27,9 @@
 #![cfg(feature = "aws-data-api")]
 
 use crate::prelude::*;
+use crate::values::PostgresValue;
 #[cfg(any(feature = "chrono", feature = "time", feature = "jiff"))]
 use crate::values::temporal_text;
-use crate::values::{FromPostgresText, PostgresValue};
 use aws_sdk_rdsdata::primitives::Blob;
 use aws_sdk_rdsdata::types::{ArrayValue, ColumnMetadata, Field, SqlParameter, TypeHint};
 use drizzle_core::error::DrizzleError;
@@ -425,73 +425,6 @@ mod serde_impls {
     }
 }
 
-#[cfg(any(feature = "chrono", feature = "time", feature = "jiff"))]
-const TIMETZ_REASON: &str = "Data API converts `timetz` values to UTC dropping their offset and \
-                             accepts no per-query result formats";
-
-/// The error for a column type the Data API returns with its data already
-/// lost.
-#[cfg(any(feature = "chrono", feature = "time", feature = "jiff"))]
-fn unsupported_column_type(type_name: &str, reason: &str) -> DrizzleError {
-    DrizzleError::ConversionError(
-        format!(
-            "Column type \"{type_name}\" is not supported with the aws-data-api driver: {reason}"
-        )
-        .into(),
-    )
-}
-
-/// Decodes a column that the Data API returns as the text `PostgreSQL` prints.
-///
-/// The Data API returns a `timestamptz` converted to UTC without an offset,
-/// which reads as UTC. Two of its quirks are decoded as returned: it drops
-/// ` BC` from a `timestamp` with fractional seconds, which then reads as the
-/// AD year, and it cuts `time` fractions to milliseconds. A `timetz` column
-/// is an error: the Data API has already converted it to UTC and dropped its
-/// offset.
-fn text_at<T: FromPostgresText>(row: &Row, offset: usize) -> Result<T, DrizzleError> {
-    let column_type = row
-        .metadata
-        .get(offset)
-        .and_then(|column| column.type_name.as_deref());
-    if column_type == Some("timetz") {
-        return Err(unsupported_column_type(
-            "time with time zone",
-            TIMETZ_REASON,
-        ));
-    }
-    text_value(expect_string(field_at(row, offset)?)?)
-}
-
-fn text_value<T: FromPostgresText>(text: &str) -> Result<T, DrizzleError> {
-    T::from_postgres_text(text)
-        .map_err(|error| DrizzleError::ConversionError(format!("AWS Data API: {error}").into()))
-}
-
-/// Decodes [`FromPostgresText`] types, and arrays of them.
-macro_rules! impl_text_leaf {
-    ($($ty:ty),+ $(,)?) => {$(
-        impl FromDrizzleRow<Row> for $ty {
-            const COLUMN_COUNT: usize = 1;
-            fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-                text_at(row, offset)
-            }
-        }
-
-        impl FromDrizzleRow<Row> for Option<$ty> {
-            const COLUMN_COUNT: usize = 1;
-            fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-                if field_is_null(field_at(row, offset)?) {
-                    return Ok(None);
-                }
-                text_at(row, offset).map(Some)
-            }
-        }
-
-        impl_array_leaf!($ty, StringValues, |text: String| text_value(&text));
-    )+};
-}
-
 /// The elements of a flat array returned as the `ArrayValue` variant
 /// `variant` (nested arrays are not supported here; flat arrays are the
 /// common case for the Aurora Data API). The SDK models elements as
@@ -598,52 +531,124 @@ impl_array_leaf!(
     |v: String| Ok::<String, DrizzleError>(v)
 );
 
-#[cfg(feature = "chrono")]
-impl_text_leaf!(
-    chrono::NaiveDate,
-    chrono::NaiveTime,
-    chrono::NaiveDateTime,
-    chrono::DateTime<chrono::Utc>,
-    chrono::DateTime<chrono::FixedOffset>,
-    chrono::Duration,
-);
+/// Types read from the text `PostgreSQL` prints.
+#[cfg(any(
+    feature = "chrono",
+    feature = "time",
+    feature = "jiff",
+    feature = "uuid",
+    feature = "rust-decimal",
+    feature = "bit-vec",
+    feature = "cidr",
+    feature = "geo-types",
+))]
+mod text_impls {
+    use super::{
+        ArrayValue, DrizzleError, FromDrizzleRow, Row, String, Vec, array_elements, expect_array,
+        expect_string, field_at, field_is_null, format, non_null_element, null_error,
+    };
+    use crate::values::FromPostgresText;
 
-#[cfg(feature = "time")]
-impl_text_leaf!(
-    time::Date,
-    time::Time,
-    time::PrimitiveDateTime,
-    time::OffsetDateTime,
-    time::Duration,
-);
+    /// Decodes a column that the Data API returns as the text `PostgreSQL` prints.
+    ///
+    /// The Data API returns a `timestamptz` converted to UTC without an offset,
+    /// which reads as UTC. Two of its quirks are decoded as returned: it drops
+    /// ` BC` from a `timestamp` with fractional seconds, which then reads as the
+    /// AD year, and it cuts `time` fractions to milliseconds. A `timetz` column
+    /// is an error: the Data API has already converted it to UTC and dropped its
+    /// offset.
+    fn text_at<T: FromPostgresText>(row: &Row, offset: usize) -> Result<T, DrizzleError> {
+        let column_type = row
+            .metadata
+            .get(offset)
+            .and_then(|column| column.type_name.as_deref());
+        if column_type == Some("timetz") {
+            return Err(DrizzleError::ConversionError(
+                "Column type \"time with time zone\" is not supported with the aws-data-api driver: \
+                 Data API converts `timetz` values to UTC dropping their offset and accepts no \
+                 per-query result formats"
+                    .into(),
+            ));
+        }
+        text_value(expect_string(field_at(row, offset)?)?)
+    }
 
-#[cfg(feature = "jiff")]
-impl_text_leaf!(
-    jiff::civil::Date,
-    jiff::civil::Time,
-    jiff::civil::DateTime,
-    jiff::Timestamp,
-);
+    fn text_value<T: FromPostgresText>(text: &str) -> Result<T, DrizzleError> {
+        T::from_postgres_text(text)
+            .map_err(|error| DrizzleError::ConversionError(format!("AWS Data API: {error}").into()))
+    }
 
-#[cfg(feature = "uuid")]
-impl_text_leaf!(uuid::Uuid);
+    /// Decodes [`FromPostgresText`] types, and arrays of them.
+    macro_rules! impl_text_leaf {
+        ($($ty:ty),+ $(,)?) => {$(
+            impl FromDrizzleRow<Row> for $ty {
+                const COLUMN_COUNT: usize = 1;
+                fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
+                    text_at(row, offset)
+                }
+            }
 
-#[cfg(feature = "rust-decimal")]
-impl_text_leaf!(rust_decimal::Decimal);
+            impl FromDrizzleRow<Row> for Option<$ty> {
+                const COLUMN_COUNT: usize = 1;
+                fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
+                    if field_is_null(field_at(row, offset)?) {
+                        return Ok(None);
+                    }
+                    text_at(row, offset).map(Some)
+                }
+            }
 
-#[cfg(feature = "bit-vec")]
-impl_text_leaf!(bit_vec::BitVec);
+            impl_array_leaf!($ty, StringValues, |text: String| text_value(&text));
+        )+};
+    }
 
-#[cfg(feature = "cidr")]
-impl_text_leaf!(cidr::IpInet, cidr::IpCidr, core::net::IpAddr);
+    #[cfg(feature = "chrono")]
+    impl_text_leaf!(
+        chrono::NaiveDate,
+        chrono::NaiveTime,
+        chrono::NaiveDateTime,
+        chrono::DateTime<chrono::Utc>,
+        chrono::DateTime<chrono::FixedOffset>,
+        chrono::Duration,
+    );
 
-// `(x,y)`, `[(x,y),...]` and the like; PostGIS's WKT is an error.
-#[cfg(feature = "geo-types")]
-impl_text_leaf!(
-    geo_types::Point<f64>,
-    geo_types::LineString<f64>,
-    geo_types::Rect<f64>,
-);
+    #[cfg(feature = "time")]
+    impl_text_leaf!(
+        time::Date,
+        time::Time,
+        time::PrimitiveDateTime,
+        time::OffsetDateTime,
+        time::Duration,
+    );
+
+    #[cfg(feature = "jiff")]
+    impl_text_leaf!(
+        jiff::civil::Date,
+        jiff::civil::Time,
+        jiff::civil::DateTime,
+        jiff::Timestamp,
+    );
+
+    #[cfg(feature = "uuid")]
+    impl_text_leaf!(uuid::Uuid);
+
+    #[cfg(feature = "rust-decimal")]
+    impl_text_leaf!(rust_decimal::Decimal);
+
+    #[cfg(feature = "bit-vec")]
+    impl_text_leaf!(bit_vec::BitVec);
+
+    #[cfg(feature = "cidr")]
+    impl_text_leaf!(cidr::IpInet, cidr::IpCidr, core::net::IpAddr);
+
+    // `(x,y)`, `[(x,y),...]` and the like; PostGIS's WKT is an error.
+    #[cfg(feature = "geo-types")]
+    impl_text_leaf!(
+        geo_types::Point<f64>,
+        geo_types::LineString<f64>,
+        geo_types::Rect<f64>,
+    );
+}
 
 // The Data API returns decoded `Field`s, so the `FromSql` impls of these crates
 // do not apply: decode a `String` or `Vec<u8>` and convert it.

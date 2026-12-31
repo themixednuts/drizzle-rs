@@ -3,7 +3,7 @@ use crate::{
     dialect::ParamStyle,
     error::DrizzleError,
     param::{Param, ParamBind},
-    sql::{Placeholders, SQL, SQLChunk, SQLiteNamedParams},
+    sql::{ParamSlots, SQL, SQLChunk},
     traits::{BorrowedParam, SQLParam, ToSQL},
 };
 use compact_str::CompactString;
@@ -43,11 +43,11 @@ use smallvec::SmallVec;
 /// let sql: SQL<'_, Value> = SQL::raw("SELECT * FROM users WHERE id =")
 ///     .append(Placeholder::named("id").to_sql());
 /// let prepared = prepare_render(&sql);
-/// assert_eq!(prepared.sql(), "SELECT * FROM users WHERE id = :id");
+/// assert_eq!(prepared.sql(), "SELECT * FROM users WHERE id = ?");
 /// assert_eq!(prepared.external_param_count(), 1);
 ///
 /// let (text, values) = prepared.bind([ParamBind::new("id", Value(5))])?;
-/// assert_eq!(text, "SELECT * FROM users WHERE id = :id");
+/// assert_eq!(text, "SELECT * FROM users WHERE id = ?");
 /// assert_eq!(values.as_slice(), [Value(5)]);
 /// # Ok::<(), drizzle_core::error::DrizzleError>(())
 /// ```
@@ -157,12 +157,10 @@ fn bind_values<'b, V: BorrowedParam>(
     let mut positional_iter = positional_params.into_iter();
 
     let mut bound_params = SmallVec::<[V::At<'b>; 8]>::with_capacity(params.len());
-    let mut sqlite_names = SQLiteNamedParams::default();
+    let mut slots = ParamSlots::default();
 
     for param in params {
-        // SQLite renders a named parameter as `:name` and gives each distinct
-        // name one slot, so only its first occurrence binds a value.
-        if sqlite_names.is_repeat(param) {
+        if !slots.next(param).is_new() {
             continue;
         }
 
@@ -284,10 +282,11 @@ pub fn prepare_render<'a, V: SQLParam>(sql: &SQL<'a, V>) -> PreparedStatement<'a
     let mut text = String::with_capacity(sql.chunks.len().saturating_mul(12));
     let mut params = Vec::new();
     let mut spans = Vec::new();
-    let mut placeholders = Placeholders::new(ParamStyle::for_dialect(V::DIALECT));
+    let style = ParamStyle::for_dialect(V::DIALECT);
+    let mut slots = ParamSlots::default();
     sql.render(&mut text, |text, param| {
         let start = text.len();
-        placeholders.write(param, text);
+        slots.next(param).write(style, text);
         spans.push(start..text.len());
         params.push(param.clone());
         true

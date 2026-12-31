@@ -101,11 +101,20 @@
 //!
 //! # Statement caching
 //!
-//! The handle keeps the statement it ran last and reuses it when the next query
-//! has the same SQL, which suits a loop over one query.
+//! The handle keeps the 16 statements it used last compiled, and reuses one
+//! when a query has the same SQL. A transaction does the same with statements of
+//! its own.
 //!
-//! Queries in a transaction prepare their statement each time.
+//! A prepared statement uses these too when it runs on the handle or on the
+//! transaction, as in `find.all(&db, [])`. On `db.conn()` every run compiles it
+//! again.
+//!
+//! On a remote database compiling a statement is a request, so a repeated query
+//! saves one. An `INSERT`, `UPDATE` or `DELETE` without `RETURNING` is sent
+//! without compiling it first. An embedded replica compiles its local reads each
+//! time.
 
+pub(crate) mod cache;
 pub(crate) mod prepared;
 pub(crate) mod run;
 
@@ -228,7 +237,12 @@ impl<Schema> common::Drizzle<Connection, Schema> {
     {
         drizzle_core::drizzle_trace_tx!("begin", "sqlite.libsql");
         let tx = self.conn.transaction_with_behavior(config.into()).await?;
-        Ok(Transaction::new(tx, config, self.schema))
+        Ok(Transaction::new(
+            tx,
+            config,
+            self.schema,
+            self.libsql_statement_cache.for_transaction(),
+        ))
     }
 }
 
@@ -997,11 +1011,12 @@ impl<T, Rels, Cols> common::DrizzlePreparedQuery<'_, Connection, T, Rels, Cols> 
     {
         let (sql, params) = self.inner.bind(params)?;
         let params = params.into_iter().map(Into::into).collect();
-        let mut rows = conn.fetch(sql, params).await?;
+        let mut rows = prepared::query(conn, sql, params).await?;
         let mut results = Vec::new();
         while let Some(row) = rows.next().await? {
             results.push(Cols::decode::<Rels>(&row)?);
         }
+        rows.finish();
         Ok(results)
     }
 

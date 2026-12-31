@@ -74,7 +74,7 @@ hashbrown = { version = "0.17", default-features = false, features = [
   "default-hasher",
 ] }
 futures-util = { version = "0.3" }
-libsql = { version = ">=0.9.1, <0.11" }
+libsql = { version = ">=0.9.26, <0.11" }
 rand = { version = "0.10" }
 # 0.40 is supported for rusqlite-only builds. Lock the workspace on 0.39:
 # rusqlite 0.40 bundles SQLite 3.53, which duplicate-symbols with libsql-ffi

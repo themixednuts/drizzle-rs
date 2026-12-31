@@ -30,7 +30,7 @@ pub type TransactionBuilder<'tx, Schema, Builder, State> =
         State,
     >;
 
-use crate::builder::sqlite::libsql::{prepared, run};
+use crate::builder::sqlite::libsql::{cache::LibSQLStatementCache, prepared, run};
 use drizzle_core::prepared::prepare_render;
 
 /// An open libsql transaction, passed to the closure given to `transaction`.
@@ -46,6 +46,7 @@ pub struct Transaction<Schema = ()> {
     tx_type: SQLiteTransactionType,
     savepoints: AsyncSavepointState,
     schema: Schema,
+    cache: LibSQLStatementCache,
 }
 
 impl<Schema> std::fmt::Debug for Transaction<Schema> {
@@ -63,12 +64,14 @@ impl<Schema> Transaction<Schema> {
         tx: libsql::Transaction,
         tx_type: SQLiteTransactionType,
         schema: Schema,
+        cache: LibSQLStatementCache,
     ) -> Self {
         Self {
             tx,
             tx_type,
             savepoints: AsyncSavepointState::new(),
             schema,
+            cache,
         }
     }
 
@@ -78,8 +81,8 @@ impl<Schema> Transaction<Schema> {
         &self.schema
     }
 
-    /// Returns the driver's transaction, for calls drizzle does not cover,
-    /// such as running a prepared statement inside this transaction.
+    /// Returns the driver's transaction, for calls drizzle does not cover. A
+    /// prepared statement runs on this transaction itself: `find.all(tx, [])`.
     #[inline]
     pub const fn inner(&self) -> &libsql::Transaction {
         &self.tx
@@ -199,13 +202,12 @@ impl<Schema> Transaction<Schema> {
 }
 
 impl<Schema> run::Runner for Transaction<Schema> {
-    fn conn(&self) -> drizzle_core::error::Result<&libsql::Connection> {
+    fn statements(&self) -> drizzle_core::error::Result<run::Statements<'_>> {
         self.savepoints.ensure_usable()?;
-        Ok(&self.tx)
-    }
-
-    fn cache(&self) -> Option<&crate::builder::sqlite::common::LibSQLStatementCache> {
-        None
+        Ok(run::Statements {
+            conn: &self.tx,
+            cache: &self.cache,
+        })
     }
 }
 

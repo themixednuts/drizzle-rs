@@ -186,7 +186,7 @@ drizzle_core::builder_methods! {
     ///     .from(user)
     ///     .r#where(eq(user.name, user.name.placeholder("name")))
     ///     .prepare();
-    /// assert_eq!(prepared.sql(), r#"SELECT "users"."id" FROM "users" WHERE "users"."name" = :name"#);
+    /// assert_eq!(prepared.sql(), r#"SELECT "users"."id" FROM "users" WHERE "users"."name" = ?"#);
     /// ```
     prepare;
 }

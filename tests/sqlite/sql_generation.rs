@@ -232,7 +232,7 @@ fn pagination_takes_untyped_placeholders(db: &mut TestDb<SimpleSchema>) {
         .offset(Placeholder::named("offset"));
     assert_eq!(
         page.to_sql().sql(),
-        r#"SELECT "simple"."id" FROM "simple" LIMIT :limit OFFSET :offset"#
+        r#"SELECT "simple"."id" FROM "simple" LIMIT ? OFFSET ?"#
     );
 }
 
@@ -254,7 +254,7 @@ fn repeated_named_placeholder_binds_one_value(db: &mut TestDb<SimpleSchema>) {
         .r#where(or(eq(simple.name, name), eq(simple.name, name)));
     assert_eq!(
         query.to_sql().sql(),
-        r#"SELECT "simple"."id", "simple"."name" FROM "simple" WHERE ("simple"."name" = :name OR "simple"."name" = :name)"#
+        r#"SELECT "simple"."id", "simple"."name" FROM "simple" WHERE ("simple"."name" = ? OR "simple"."name" = ?1)"#
     );
 
     // Builder path: bind the placeholder on the SQL itself.
