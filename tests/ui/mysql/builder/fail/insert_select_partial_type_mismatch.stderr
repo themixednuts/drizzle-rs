@@ -15,19 +15,17 @@ error[E0277]: SQL type `drizzle::mysql::types::BigIntUnsigned` is not assignable
              Assignable<drizzle::mysql::types::TinyIntUnsigned>
              Assignable<drizzle::mysql::types::Year>
              Assignable
-   = note: required for `Cons<UserId, Cons<posts::Title, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, MySQLValue<'_>, Cons<Name, Cons<users::Id, Nil>>>`
-   = note: required for `SelectCols<(Name, users::Id)>` to implement `drizzle_core::builder::insert_select::PartialInsertSelectCompatible<'_, MySQLValue<'_>, Cons<UserId, Cons<posts::Title, Nil>>>`
-   = note: 1 redundant requirement hidden
-   = note: required for `Scoped<SelectCols<(Name, users::Id)>, Cons<Users, Nil>>` to implement `drizzle_core::builder::insert_select::PartialInsertSelectCompatible<'_, MySQLValue<'_>, Cons<UserId, Cons<posts::Title, Nil>>>`
+   = note: required for `Cons<UserId, Cons<posts::Title, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, MySQLValue<'_>, Cons<Name, Cons<users::Id, Nil>>, Cons<Users, Nil>, (ScopeFound, (ScopeFound, ()))>`
+   = note: required for `Scoped<SelectCols<(Name, users::Id)>, Cons<Users, Nil>>` to implement `drizzle_core::builder::insert_select::PartialInsertSelectCompatible<'_, MySQLValue<'_>, Cons<UserId, Cons<posts::Title, Nil>>, (ScopeFound, (ScopeFound, ()))>`
 note: required by a bound in `insert::<impl QueryBuilder<'a, S, InsertColumnsSet<Targets>, T>>::select`
   --> core/src/builder/change.rs
    |
    |           impl<$($g)*, S, T, Targets> $B<$($g)*, S, $crate::builder::InsertColumnsSet<Targets>, T>
 ...
-   |               pub fn select<Q, Row, RequiredProof, ScopeProof, AggProof>(
+   |               pub fn select<Q, Row, RequiredProof, ColumnsProof, ScopeProof, AggProof>(
 ...
-   |                   Q::Marker: $crate::PartialInsertSelectCompatible<$a, $V, Targets>
-   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, S, InsertColumnsSet<Targets>, T>>::select`
+   |                   Q::Marker: $crate::PartialInsertSelectCompatible<$a, $V, Targets, ColumnsProof>
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, S, InsertColumnsSet<Targets>, T>>::select`
    |
   ::: mysql/src/builder/insert.rs
    |
@@ -60,21 +58,19 @@ error[E0277]: SQL type `drizzle::mysql::types::Text` is not assignable from `dri
              Assignable<drizzle::mysql::types::TinyText>
              Assignable<drizzle::mysql::types::Varchar>
              Assignable
-   = note: required for `Cons<posts::Title, Nil>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, MySQLValue<'_>, Cons<users::Id, Nil>>`
+   = note: required for `Cons<posts::Title, Nil>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, MySQLValue<'_>, Cons<users::Id, Nil>, Cons<Users, Nil>, (ScopeFound, ())>`
    = note: 1 redundant requirement hidden
-   = note: required for `Cons<UserId, Cons<posts::Title, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, MySQLValue<'_>, Cons<Name, Cons<users::Id, Nil>>>`
-   = note: required for `SelectCols<(Name, users::Id)>` to implement `drizzle_core::builder::insert_select::PartialInsertSelectCompatible<'_, MySQLValue<'_>, Cons<UserId, Cons<posts::Title, Nil>>>`
-   = note: 1 redundant requirement hidden
-   = note: required for `Scoped<SelectCols<(Name, users::Id)>, Cons<Users, Nil>>` to implement `drizzle_core::builder::insert_select::PartialInsertSelectCompatible<'_, MySQLValue<'_>, Cons<UserId, Cons<posts::Title, Nil>>>`
+   = note: required for `Cons<UserId, Cons<posts::Title, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, MySQLValue<'_>, Cons<Name, Cons<users::Id, Nil>>, Cons<Users, Nil>, (ScopeFound, (ScopeFound, ()))>`
+   = note: required for `Scoped<SelectCols<(Name, users::Id)>, Cons<Users, Nil>>` to implement `drizzle_core::builder::insert_select::PartialInsertSelectCompatible<'_, MySQLValue<'_>, Cons<UserId, Cons<posts::Title, Nil>>, (ScopeFound, (ScopeFound, ()))>`
 note: required by a bound in `insert::<impl QueryBuilder<'a, S, InsertColumnsSet<Targets>, T>>::select`
   --> core/src/builder/change.rs
    |
    |           impl<$($g)*, S, T, Targets> $B<$($g)*, S, $crate::builder::InsertColumnsSet<Targets>, T>
 ...
-   |               pub fn select<Q, Row, RequiredProof, ScopeProof, AggProof>(
+   |               pub fn select<Q, Row, RequiredProof, ColumnsProof, ScopeProof, AggProof>(
 ...
-   |                   Q::Marker: $crate::PartialInsertSelectCompatible<$a, $V, Targets>
-   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, S, InsertColumnsSet<Targets>, T>>::select`
+   |                   Q::Marker: $crate::PartialInsertSelectCompatible<$a, $V, Targets, ColumnsProof>
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, S, InsertColumnsSet<Targets>, T>>::select`
    |
   ::: mysql/src/builder/insert.rs
    |

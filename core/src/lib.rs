@@ -167,10 +167,9 @@ pub use relation::{
 pub use row::AnyNullProbe;
 pub use row::{
     DecodeSelectedRef, ExprValueType, FromDrizzleRow, GroupByIdentity, GroupedBy, HasSelectModel,
-    IntoGroupBy, IntoSelectTarget, JoinedStarRow, LeftLateralSelection, MarkerAggValidFor,
-    MarkerColumnCountValid, MarkerScopeValidFor, NullProbeRow, ResolveRow, RowColumnList,
-    SQLTypeToRust, SelectAs, SelectAsFrom, SelectCols, SelectExpr, SelectStar, SelectTableFields,
-    TableFields, WrapNullable,
+    IntoGroupBy, IntoSelectTarget, JoinedStarRow, MarkerAggValidFor, MarkerColumnCountValid,
+    MarkerScopeValidFor, NullProbeRow, ResolveRow, RowColumnList, SQLTypeToRust, SelectAs,
+    SelectAsFrom, SelectCols, SelectExpr, SelectStar, SelectTableFields, TableFields, WrapNullable,
 };
 #[doc(hidden)]
 pub use row::{FieldOfColumn, ProjectionIn};

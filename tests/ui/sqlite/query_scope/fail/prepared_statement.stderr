@@ -29,19 +29,19 @@ note: required by a bound in `drizzle::builder::sqlite::rusqlite::prepared::<imp
    |         for<'r> Marker: drizzle_core::row::DecodeQuery<&'r Row<'r>, DecodedRow, T, Grouped, Proof>,
    |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::prepared::<impl PreparedStatement<'_, SQLiteValue<'_>, Connection, Marker, DecodedRow, Grouped>>::all`
 
-error[E0277]: `users::Name` is selected next to an aggregate but is not grouped
+error[E0277]: `users::Name` is selected in a query with groups but is not grouped
   --> tests/ui/sqlite/query_scope/fail/prepared_statement.rs:43:60
    |
 43 |     let _: drizzle::Result<Vec<(String, i64)>> = ungrouped.all(db.conn(), []);
-   |                                                            ^^^ this query mixes aggregated and ungrouped columns
+   |                                                            ^^^ this query, or a subquery in it, mixes aggregated and ungrouped columns
    |
-help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<Nil, Cons<Email, Nil>>, _>` is not implemented for `users::Name`
+help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<drizzle::core::scope::Outside<Cons<Users, Nil>>, Cons<Email, Nil>>, _>` is not implemented for `users::Name`
   --> tests/ui/sqlite/query_scope/fail/prepared_statement.rs:5:1
    |
  5 | #[SQLiteTable]
    | ^^^^^^^^^^^^^^
    = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
-   = note: required for `Cons<users::Name, Cons<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<(), drizzle::core::types::NonNull>>>, Nil>>` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<Nil, Cons<Email, Nil>>, (_, (drizzle_core::row::group::AggSkip, ()))>`
+   = note: required for `Cons<users::Name, Cons<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<(), drizzle::core::types::NonNull>>>, Nil>>` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<drizzle::core::scope::Outside<Cons<Users, Nil>>, Cons<Email, Nil>>, (_, (drizzle_core::row::group::AggSkip, ()))>`
    = note: required for `Scoped<SelectCols<(users::Name, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<(), drizzle::core::types::NonNull>>>)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users, Email>>)>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Nil, Cons<Email, Nil>>, (_, (drizzle_core::row::group::AggSkip, ()))>`
    = note: required for `Scoped<SelectCols<(users::Name, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<(), drizzle::core::types::NonNull>>>)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users, Email>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (std::string::String, i64), _, GroupedBy<Nil, Cons<Email, Nil>>, ((((), ScopeFound), (ScopeFound, (((), ()), ()))), (_, (drizzle_core::row::group::AggSkip, ())))>`
 note: required by a bound in `drizzle::builder::sqlite::rusqlite::prepared::<impl drizzle::builder::prepared::PreparedStatement<'_, SQLiteValue<'_>, Connection, Marker, DecodedRow, Grouped>>::all`

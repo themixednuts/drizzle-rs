@@ -4,7 +4,8 @@ macro_rules! shared_group_by_suite {
         mod shared_group_by {
             use super::*;
             use drizzle::core::expr::{
-                alias, coalesce, count, eq, gt, lower, max, rank, raw_non_null, sum, upper, window,
+                AliasExt as _, alias, and, coalesce, count, eq, exists, gt, in_subquery, lower,
+                max, not_in_subquery, rank, raw_non_null, sum, upper, window,
             };
 
             #[$table(NAME = "shared_group_authors")]
@@ -196,6 +197,163 @@ macro_rules! shared_group_by_suite {
                         .all()
                 )?;
                 assert_eq!((names[1].id, names[1].label.as_str()), (2, "Bob"));
+            }
+
+            /// In a subquery, the columns of the query around it have one value.
+            #[drizzle::test($dialect)]
+            fn a_subquery_reads_the_columns_around_it(db: &mut TestDb<GroupSchema>) {
+                let GroupSchema { authors, books } = schema;
+                seed!(db, authors, books);
+                let qb = drizzle::$dialect::builder::QueryBuilder::new::<GroupSchema>();
+
+                // Next to an aggregate, and next to a grouped column.
+                let counted = qb
+                    .select((count(()), authors.name))
+                    .from(books)
+                    .r#where(eq(books.author_id, authors.id));
+                let grouped = qb
+                    .select((books.author_id, authors.name))
+                    .from(books)
+                    .group_by(books.author_id);
+                let ids: Vec<i32> = result!(
+                    db.select(authors.id)
+                        .from(authors)
+                        .r#where(and(exists(counted), exists(grouped)))
+                        .order_by(asc(authors.id))
+                        .all()
+                )?;
+                assert_eq!(ids, [1, 2]);
+
+                // In HAVING.
+                let written = qb
+                    .select(books.author_id)
+                    .from(books)
+                    .group_by(books.author_id)
+                    .having(and(eq(books.author_id, authors.id), gt(count(books.id), 1)));
+                let ids: Vec<i32> = result!(
+                    db.select(authors.id)
+                        .from(authors)
+                        .r#where(exists(written))
+                        .all()
+                )?;
+                assert_eq!(ids, [1]);
+            }
+
+            /// Every statement around a subquery accepts one with groups.
+            #[drizzle::test($dialect)]
+            fn a_grouped_subquery_fits_any_statement(db: &mut TestDb<GroupSchema>) {
+                let GroupSchema { authors, books } = schema;
+                seed!(db, authors, books);
+                let qb = drizzle::$dialect::builder::QueryBuilder::new::<GroupSchema>();
+                macro_rules! busy_authors {
+                    () => {
+                        qb.select(books.author_id)
+                            .from(books)
+                            .group_by(books.author_id)
+                            .having(gt(count(books.id), 1))
+                    };
+                }
+
+                // In the SELECT list of a derived table.
+                tag!(Counted, "counted");
+                tag!(Titles, "titles");
+                let counted = qb
+                    .select((
+                        authors.id,
+                        qb.select(count(books.id))
+                            .from(books)
+                            .r#where(eq(books.author_id, authors.id))
+                            .group_by(books.author_id)
+                            .named::<Titles>(),
+                    ))
+                    .from(authors)
+                    .alias(Counted);
+                let (id, _) = counted.fields();
+                let rows: Vec<(i32, Option<i64>)> =
+                    result!(db.select(()).from(counted).order_by(asc(id)).all())?;
+                assert_eq!(rows, [(1, Some(2)), (2, Some(1))]);
+
+                result!(
+                    db.update(authors)
+                        .set(UpdateGroupAuthor::default().with_city("Bergen"))
+                        .r#where(in_subquery(authors.id, busy_authors!()))
+                        .execute()
+                )?;
+                result!(
+                    db.delete(authors)
+                        .r#where(not_in_subquery(authors.id, busy_authors!()))
+                        .execute()
+                )?;
+                let rows: Vec<(i32, Option<String>)> =
+                    result!(db.select((authors.id, authors.city)).from(authors).all())?;
+                assert_eq!(rows, [(1, Some("Bergen".into()))]);
+            }
+
+            /// `SELECT *` of a derived table starts a UNION like its columns.
+            /// The type of a UNION must not grow faster than the UNION: 25
+            /// queries would not compile in reasonable time if it doubled.
+            #[drizzle::test($dialect)]
+            fn a_union_has_many_queries(db: &mut TestDb<GroupSchema>) {
+                let GroupSchema { authors, books } = schema;
+                seed!(db, authors, books);
+                let qb = drizzle::$dialect::builder::QueryBuilder::new::<GroupSchema>();
+
+                tag!(People, "people");
+                let people = qb
+                    .select((authors.id, authors.name))
+                    .from(authors)
+                    .alias(People);
+                macro_rules! titles {
+                    () => {
+                        qb.select((books.id, books.title)).from(books)
+                    };
+                }
+                macro_rules! with_5 {
+                    ($query:expr) => {
+                        $query
+                            .union(titles!())
+                            .union(titles!())
+                            .union(titles!())
+                            .union(titles!())
+                            .union(titles!())
+                    };
+                }
+                let mut rows: Vec<(i32, String)> = result!(
+                    with_5!(with_5!(with_5!(with_5!(with_5!(
+                        db.select(()).from(people)
+                    )))))
+                    .all()
+                )?;
+                rows.sort();
+                assert_eq!(
+                    rows.iter()
+                        .map(|(id, name)| (*id, name.as_str()))
+                        .collect::<Vec<_>>(),
+                    [(1, "Ann"), (1, "x"), (2, "Bob"), (2, "y"), (3, "z")]
+                );
+            }
+
+            /// The first query of a UNION decides what it decodes into, so it
+            /// is the one that must allow NULL.
+            #[drizzle::test($dialect)]
+            fn a_union_starts_with_the_query_that_has_null(db: &mut TestDb<GroupSchema>) {
+                let GroupSchema { authors, books } = schema;
+                result!(
+                    db.insert(authors)
+                        .values([InsertGroupAuthor::new("Ann").with_id(1)])
+                        .execute()
+                )?;
+
+                let qb = drizzle::$dialect::builder::QueryBuilder::new::<GroupSchema>();
+                let mut names: Vec<(Option<String>,)> = result!(
+                    db.select((books.title,))
+                        .from(authors)
+                        .left_join((books, eq(books.author_id, authors.id)))
+                        .union(qb.select((authors.name,)).from(authors))
+                        .all()
+                )?;
+                names.sort();
+                assert_eq!(names, [(None,), (Some("Ann".into()),)]);
             }
 
             #[drizzle::test($dialect)]

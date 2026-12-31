@@ -2,8 +2,10 @@ use core::marker::PhantomData;
 
 use crate::{
     Cons, HasSelectModel, IntoSelectTarget, Nil, SQL, SQLChunk, SQLColumnInfo, SQLParam, Scoped,
-    SelectAs, SelectCols, SelectStar, Token, TupleList, TypeEq, TypeSet, expr::Expr,
-    scope::ListIncludes, types::Assignable,
+    SelectAs, SelectCols, SelectStar, Token, TupleList, TypeEq, TypeSet,
+    expr::{AcceptsNullability, Expr, ExprSources, Nullability},
+    scope::{ListIncludes, SourcesIn},
+    types::Assignable,
 };
 
 /// INSERT builder state after `.columns(...)`, waiting for its SELECT
@@ -73,26 +75,35 @@ pub trait InsertSelectAllColumns: InsertSelectTable {}
 
 impl<T> InsertSelectAllColumns for &T where T: InsertSelectAllColumns {}
 
-/// Pairwise compatibility between target columns and SELECT expressions.
+/// Pairwise compatibility between target columns and the expressions of a
+/// SELECT from `Scope`.
+///
+/// A column that an outer join of the SELECT can leave NULL is nullable.
 #[diagnostic::on_unimplemented(
     message = "the SELECT does not provide one value of a matching type for each INSERT column",
     label = "its columns do not line up with the target columns",
     note = "select one value per target column, in the same order, each assignable to its column"
 )]
 #[doc(hidden)]
-pub trait InsertSelectColumns<'a, V: SQLParam, Source> {}
+pub trait InsertSelectColumns<'a, V: SQLParam, Source, Scope, Proof> {}
 
-impl<'a, V: SQLParam> InsertSelectColumns<'a, V, Nil> for Nil {}
+impl<'a, V: SQLParam, Scope> InsertSelectColumns<'a, V, Nil, Scope, ()> for Nil {}
 
-impl<'a, V, TargetExpr, TargetTail, SourceExpr, SourceTail>
-    InsertSelectColumns<'a, V, Cons<SourceExpr, SourceTail>> for Cons<TargetExpr, TargetTail>
+impl<'a, V, TargetExpr, TargetTail, SourceExpr, SourceTail, Scope, HeadProof, TailProof>
+    InsertSelectColumns<'a, V, Cons<SourceExpr, SourceTail>, Scope, (HeadProof, TailProof)>
+    for Cons<TargetExpr, TargetTail>
 where
     V: SQLParam,
     TargetExpr: Expr<'a, V>,
-    SourceExpr: Expr<'a, V>,
+    SourceExpr: Expr<'a, V> + ExprSources,
+    SourceExpr::Sources: SourcesIn<Scope, HeadProof>,
     TargetExpr::SQLType: Assignable<SourceExpr::SQLType>,
-    TargetExpr::Nullable: crate::expr::AcceptsNullability<SourceExpr::Nullable>,
-    TargetTail: InsertSelectColumns<'a, V, SourceTail>,
+    TargetExpr::Nullable: AcceptsNullability<
+        <SourceExpr::Nullable as Nullability>::Or<
+            <SourceExpr::Sources as SourcesIn<Scope, HeadProof>>::Nullable,
+        >,
+    >,
+    TargetTail: InsertSelectColumns<'a, V, SourceTail, Scope, TailProof>,
 {
 }
 
@@ -205,22 +216,15 @@ impl<Targets, Required, Proof> IncludesRequired<Required, Proof> for Targets whe
 
 /// A checked SELECT projection for an explicit INSERT target list.
 #[doc(hidden)]
-pub trait PartialInsertSelectCompatible<'a, V: SQLParam, Targets> {}
+pub trait PartialInsertSelectCompatible<'a, V: SQLParam, Targets, Proof> {}
 
-impl<'a, V, M, Scope, Used, Targets> PartialInsertSelectCompatible<'a, V, Targets>
-    for Scoped<M, Scope, Used>
-where
-    V: SQLParam,
-    M: PartialInsertSelectCompatible<'a, V, Targets>,
-{
-}
-
-impl<'a, V, Targets, Selected> PartialInsertSelectCompatible<'a, V, Targets>
-    for SelectCols<Selected>
+impl<'a, V, Targets, Selected, Scope, Used, Proof>
+    PartialInsertSelectCompatible<'a, V, Targets, Proof>
+    for Scoped<SelectCols<Selected>, Scope, Used>
 where
     V: SQLParam,
     Selected: TupleList,
-    Targets: InsertSelectColumns<'a, V, Selected::List>,
+    Targets: InsertSelectColumns<'a, V, Selected::List, Scope, Proof>,
 {
 }
 
@@ -231,17 +235,10 @@ where
     note = "an UPDATE or DELETE, even with RETURNING, cannot feed an INSERT"
 )]
 #[doc(hidden)]
-pub trait InsertSelectCompatible<'a, V: SQLParam, Target, Row> {}
+pub trait InsertSelectCompatible<'a, V: SQLParam, Target, Row, Proof> {}
 
-impl<'a, V, M, Scope, Used, Target, Row> InsertSelectCompatible<'a, V, Target, Row>
-    for Scoped<M, Scope, Used>
-where
-    V: SQLParam,
-    M: InsertSelectCompatible<'a, V, Target, Row>,
-{
-}
-
-impl<'a, V, Target, Row> InsertSelectCompatible<'a, V, Target, Row> for SelectStar
+impl<'a, V, Target, Row, Scope, Used> InsertSelectCompatible<'a, V, Target, Row, ()>
+    for Scoped<SelectStar, Scope, Used>
 where
     V: SQLParam,
     Target: HasSelectModel + InsertSelectAllColumns,
@@ -249,17 +246,18 @@ where
 {
 }
 
-impl<'a, V, Target, Row, Selected> InsertSelectCompatible<'a, V, Target, Row>
-    for SelectCols<Selected>
+impl<'a, V, Target, Row, Selected, Scope, Used, Proof>
+    InsertSelectCompatible<'a, V, Target, Row, Proof> for Scoped<SelectCols<Selected>, Scope, Used>
 where
     V: SQLParam,
     Target: InsertSelectTable,
     Selected: TupleList,
-    Target::Columns: InsertSelectColumns<'a, V, Selected::List>,
+    Target::Columns: InsertSelectColumns<'a, V, Selected::List, Scope, Proof>,
 {
 }
 
-impl<'a, V, Target, Row, Selected> InsertSelectCompatible<'a, V, Target, Row> for SelectAs<Selected>
+impl<'a, V, Target, Row, Selected, Scope, Used> InsertSelectCompatible<'a, V, Target, Row, ()>
+    for Scoped<SelectAs<Selected>, Scope, Used>
 where
     V: SQLParam,
     Target: HasSelectModel + InsertSelectAllColumns,

@@ -540,10 +540,9 @@ pub mod core {
     #[doc(inline)]
     pub use drizzle_core::row::{
         DecodeSelectedRef, ExprValueType, FromDrizzleRow, GroupByIdentity, GroupedBy,
-        HasSelectModel, IntoGroupBy, IntoSelectTarget, JoinedStarRow, LeftLateralSelection,
-        MarkerColumnCountValid, MarkerScopeValidFor, NullProbeRow, OuterJoined, ResolveRow,
-        RowColumnList, SQLTypeToRust, Scoped, SelectAs, SelectAsFrom, SelectCols, SelectExpr,
-        SelectStar, WrapNullable,
+        HasSelectModel, IntoGroupBy, IntoSelectTarget, JoinedStarRow, MarkerColumnCountValid,
+        MarkerScopeValidFor, NullProbeRow, OuterJoined, ResolveRow, RowColumnList, SQLTypeToRust,
+        Scoped, SelectAs, SelectAsFrom, SelectCols, SelectExpr, SelectStar, WrapNullable,
     };
     #[doc(inline)]
     pub use drizzle_core::scope::{

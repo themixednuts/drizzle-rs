@@ -1,0 +1,126 @@
+error[E0277]: `posts::Title` is selected in a query with groups but is not grouped
+  --> tests/ui/sqlite/query_scope/fail/subquery_not_grouped.rs:36:10
+   |
+36 |         .all();
+   |          ^^^ this query, or a subquery in it, mixes aggregated and ungrouped columns
+   |
+help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<drizzle::core::scope::Outside<Cons<Posts, Nil>>, Cons<AuthorId, Nil>>, _>` is not implemented for `posts::Title`
+  --> tests/ui/sqlite/query_scope/fail/subquery_not_grouped.rs:13:1
+   |
+13 | #[SQLiteTable]
+   | ^^^^^^^^^^^^^^
+   = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
+   = note: required for `Cons<posts::Title, Nil>` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<drizzle::core::scope::Outside<Cons<Posts, Nil>>, Cons<AuthorId, Nil>>, (_, ())>`
+   = note: required for `Scoped<SelectCols<(posts::Title,)>, Cons<Posts, Nil>>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Nil, Cons<AuthorId, Nil>>, (_, ()), Cons<Users, Nil>>`
+   = note: required for `drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(posts::Title,)>, Cons<Posts, Nil>>, GroupedBy<Nil, Cons<AuthorId, Nil>>>` to implement `drizzle::core::scope::QueryCheck<Cons<Users, Nil>, (_, ())>`
+   = note: required for `drizzle::core::scope::Checked<drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(posts::Title,)>, Cons<Posts, Nil>>, GroupedBy<Nil, Cons<AuthorId, Nil>>>>` to implement `SourcesIn<Cons<Users, Nil>, (_, ())>`
+   = note: 5 redundant requirements hidden
+   = note: required for `((), At<Cons<Users, Nil>, ((drizzle::core::types::NonNull, Src<Users, Name>), (drizzle::core::types::Null, ((((), At<Cons<Posts, Nil>, Src<Posts, AuthorId>>), At<Cons<Posts, Nil>, (Src<Posts, posts::Title>, ())>), drizzle::core::scope::Checked<drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(posts::Title,)>, Cons<Posts, Nil>>, GroupedBy<Nil, Cons<AuthorId, Nil>>>>)))>)` to implement `SourcesIn<Nil, ((), (((), ScopeFound), ((), ((((), ScopeFound), (ScopeFound, ())), (_, ())))))>`
+   = note: required for `Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, ((drizzle::core::types::NonNull, Src<Users, Name>), (drizzle::core::types::Null, ((((), At<Cons<Posts, Nil>, Src<Posts, AuthorId>>), At<Cons<Posts, Nil>, (Src<Posts, posts::Title>, ())>), drizzle::core::scope::Checked<drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(posts::Title,)>, Cons<Posts, Nil>>, GroupedBy<Nil, Cons<AuthorId, Nil>>>>)))>)>` to implement `MarkerScopeValidFor<(((), (((), ScopeFound), ((), ((((), ScopeFound), (ScopeFound, ())), (_, ()))))), (ScopeFound, ()))>`
+   = note: required for `Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, ((drizzle::core::types::NonNull, Src<Users, Name>), (drizzle::core::types::Null, ((((), At<Cons<Posts, Nil>, Src<Posts, AuthorId>>), At<Cons<Posts, Nil>, (Src<Posts, posts::Title>, ())>), drizzle::core::scope::Checked<drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(posts::Title,)>, Cons<Posts, Nil>>, GroupedBy<Nil, Cons<AuthorId, Nil>>>>)))>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (i32,), _, (), ((((), (((), ScopeFound), ((), ((((), ScopeFound), (ScopeFound, ())), (_, ()))))), (ScopeFound, ())), ())>`
+note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, &drizzle::builder::sqlite::common::Drizzle<rusqlite::Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+  --> src/builder/run.rs
+   |
+   |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
+...
+   |               pub $($async)? fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
+...
+   |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, &Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |
+  ::: src/builder/sqlite/rusqlite/mod.rs
+   |
+   | / crate::builder::run::query_methods! {
+   | |     impl[] DrizzleBuilder<'_>, for<'r> &'r ::rusqlite::Row<'r>;
+   | |     /// # Examples
+   | |     ///
+...  |
+   | |     get;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the attribute macro `SQLiteTable` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `posts::Title` is selected in a query with groups but is not grouped
+  --> tests/ui/sqlite/query_scope/fail/subquery_not_grouped.rs:43:10
+   |
+43 |         .all();
+   |          ^^^ this query, or a subquery in it, mixes aggregated and ungrouped columns
+   |
+help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<drizzle::core::scope::Outside<Cons<Posts, Nil>>>, _>` is not implemented for `posts::Title`
+  --> tests/ui/sqlite/query_scope/fail/subquery_not_grouped.rs:13:1
+   |
+13 | #[SQLiteTable]
+   | ^^^^^^^^^^^^^^
+   = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
+   = note: required for `Cons<posts::Title, Cons<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<(), drizzle::core::types::NonNull>>>, Nil>>` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<drizzle::core::scope::Outside<Cons<Posts, Nil>>>, (_, (drizzle_core::row::group::AggSkip, ()))>`
+   = note: required for `MixedAgg` to implement `drizzle_core::row::group::UngroupedList<(posts::Title, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<(), drizzle::core::types::NonNull>>>), (_, (drizzle_core::row::group::AggSkip, ())), Cons<Posts, Nil>>`
+   = note: required for `Scoped<SelectCols<(posts::Title, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<(), drizzle::core::types::NonNull>>>)>, Cons<Posts, Nil>>` to implement `drizzle_core::row::group::MarkerAggValidFor<(), (_, (drizzle_core::row::group::AggSkip, ())), Cons<Users, Nil>>`
+   = note: required for `drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(posts::Title, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<(), drizzle::core::types::NonNull>>>)>, Cons<Posts, Nil>>, ()>` to implement `drizzle::core::scope::QueryCheck<Cons<Users, Nil>, (_, (drizzle_core::row::group::AggSkip, ()))>`
+   = note: required for `drizzle::core::scope::Checked<drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(posts::Title, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<(), drizzle::core::types::NonNull>>>)>, Cons<Posts, Nil>>, ()>>` to implement `SourcesIn<Cons<Users, Nil>, (_, (drizzle_core::row::group::AggSkip, ()))>`
+   = note: 4 redundant requirements hidden
+   = note: required for `((), At<Cons<Users, Nil>, Coalesce<(((), At<Cons<Posts, Nil>, (Src<Posts, posts::Title>, (Aggregated<Coalesce<(), drizzle::core::types::NonNull>>, ()))>), drizzle::core::scope::Checked<drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(posts::Title, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<(), drizzle::core::types::NonNull>>>)>, Cons<Posts, Nil>>, ()>>), drizzle::core::types::NonNull>>)` to implement `SourcesIn<Nil, ((), ((((), (ScopeFound, (((), ()), ()))), (_, (drizzle_core::row::group::AggSkip, ()))), ()))>`
+   = note: required for `Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Coalesce<(((), At<Cons<Posts, Nil>, (Src<Posts, posts::Title>, (Aggregated<Coalesce<(), drizzle::core::types::NonNull>>, ()))>), drizzle::core::scope::Checked<drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(posts::Title, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<(), drizzle::core::types::NonNull>>>)>, Cons<Posts, Nil>>, ()>>), drizzle::core::types::NonNull>>)>` to implement `MarkerScopeValidFor<(((), ((((), (ScopeFound, (((), ()), ()))), (_, (drizzle_core::row::group::AggSkip, ()))), ())), (ScopeFound, ()))>`
+   = note: required for `Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Coalesce<(((), At<Cons<Posts, Nil>, (Src<Posts, posts::Title>, (Aggregated<Coalesce<(), drizzle::core::types::NonNull>>, ()))>), drizzle::core::scope::Checked<drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(posts::Title, SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<(), drizzle::core::types::NonNull>>>)>, Cons<Posts, Nil>>, ()>>), drizzle::core::types::NonNull>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (i32,), _, (), ((((), ((((), (ScopeFound, (((), ()), ()))), (_, (drizzle_core::row::group::AggSkip, ()))), ())), (ScopeFound, ())), ())>`
+note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, &drizzle::builder::sqlite::common::Drizzle<rusqlite::Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+  --> src/builder/run.rs
+   |
+   |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
+...
+   |               pub $($async)? fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
+...
+   |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, &Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |
+  ::: src/builder/sqlite/rusqlite/mod.rs
+   |
+   | / crate::builder::run::query_methods! {
+   | |     impl[] DrizzleBuilder<'_>, for<'r> &'r ::rusqlite::Row<'r>;
+   | |     /// # Examples
+   | |     ///
+...  |
+   | |     get;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the attribute macro `SQLiteTable` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Name` is selected in a query with groups but is not grouped
+  --> tests/ui/sqlite/query_scope/fail/subquery_not_grouped.rs:51:10
+   |
+51 |         .all();
+   |          ^^^ this query, or a subquery in it, mixes aggregated and ungrouped columns
+   |
+help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<drizzle::core::scope::Outside<Cons<Users, Nil>>, Cons<Age, Nil>>, _>` is not implemented for `Name`
+  --> tests/ui/sqlite/query_scope/fail/subquery_not_grouped.rs:5:1
+   |
+ 5 | #[SQLiteTable]
+   | ^^^^^^^^^^^^^^
+   = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
+   = note: required for `Cons<Name, Nil>` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<drizzle::core::scope::Outside<Cons<Users, Nil>>, Cons<Age, Nil>>, (_, ())>`
+   = note: required for `Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Nil, Cons<Age, Nil>>, (_, ()), Cons<Users, Nil>>`
+   = note: required for `drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, GroupedBy<Nil, Cons<Age, Nil>>>` to implement `drizzle::core::scope::QueryCheck<Cons<Users, Nil>, (_, ())>`
+   = note: required for `drizzle::core::scope::Checked<drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, GroupedBy<Nil, Cons<Age, Nil>>>>` to implement `SourcesIn<Cons<Users, Nil>, (_, ())>`
+   = note: 5 redundant requirements hidden
+   = note: required for `((), At<Cons<Users, Nil>, ((drizzle::core::types::NonNull, Src<Users, Name>), (drizzle::core::types::Null, ((((), At<Cons<Users, Nil>, Src<Users, Age>>), At<Cons<Users, Nil>, (Src<Users, Name>, ())>), drizzle::core::scope::Checked<drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, GroupedBy<Nil, Cons<Age, Nil>>>>)))>)` to implement `SourcesIn<Nil, ((), (((), ScopeFound), ((), ((((), ScopeFound), (ScopeFound, ())), (_, ())))))>`
+   = note: required for `Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, ((drizzle::core::types::NonNull, Src<Users, Name>), (drizzle::core::types::Null, ((((), At<Cons<Users, Nil>, Src<Users, Age>>), At<Cons<Users, Nil>, (Src<Users, Name>, ())>), drizzle::core::scope::Checked<drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, GroupedBy<Nil, Cons<Age, Nil>>>>)))>)>` to implement `MarkerScopeValidFor<(((), (((), ScopeFound), ((), ((((), ScopeFound), (ScopeFound, ())), (_, ()))))), (ScopeFound, ()))>`
+   = note: required for `Scoped<SelectCols<(users::Id,)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, ((drizzle::core::types::NonNull, Src<Users, Name>), (drizzle::core::types::Null, ((((), At<Cons<Users, Nil>, Src<Users, Age>>), At<Cons<Users, Nil>, (Src<Users, Name>, ())>), drizzle::core::scope::Checked<drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, GroupedBy<Nil, Cons<Age, Nil>>>>)))>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (i32,), _, (), ((((), (((), ScopeFound), ((), ((((), ScopeFound), (ScopeFound, ())), (_, ()))))), (ScopeFound, ())), ())>`
+note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, &drizzle::builder::sqlite::common::Drizzle<rusqlite::Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+  --> src/builder/run.rs
+   |
+   |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
+...
+   |               pub $($async)? fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
+...
+   |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, &Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |
+  ::: src/builder/sqlite/rusqlite/mod.rs
+   |
+   | / crate::builder::run::query_methods! {
+   | |     impl[] DrizzleBuilder<'_>, for<'r> &'r ::rusqlite::Row<'r>;
+   | |     /// # Examples
+   | |     ///
+...  |
+   | |     get;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the attribute macro `SQLiteTable` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

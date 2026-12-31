@@ -253,4 +253,17 @@ fn distinct_on_is_ordered_by_a_column_it_does_not_select(db: &mut TestDb<SimpleS
         .order_by((asc(simple.name), desc(simple.id)))
         .all();
     assert_eq!(latest, [("a".to_owned(),), ("b".to_owned(),)]);
+
+    // A subquery decides which rows are the same.
+    tag!(Same, "same");
+    let same = Simple::alias::<Same>();
+    let named = db
+        .select(count(same.id))
+        .from(same)
+        .r#where(eq(same.name, simple.name));
+    let distinct: Vec<(i32,)> = db
+        .select_distinct_on(named, (simple.id,))
+        .from(simple)
+        .all();
+    assert_eq!(distinct.len(), 2);
 }

@@ -35,15 +35,16 @@ pub use count::{
     first_row,
 };
 pub use group::{
-    AggSkip, CompoundGroups, DistinctGroups, DistinctOnRows, DistinctRows, GroupByIdentity,
-    GroupedBy, IntoGroupBy, MarkerAggValidFor, ScalarCheck, ScalarColumnsIn, SingleColGroupCheck,
+    AggSkip, CompoundGroups, DistinctGroups, DistinctOnGroups, DistinctOnRows, DistinctRows,
+    GroupByIdentity, GroupedBy, IntoGroupBy, MarkerAggValidFor, ScalarCheck, ScalarColumnsIn,
+    SingleColGroupCheck,
 };
 #[doc(hidden)]
 pub use group::{
     AndGroupedBy, AnyOutput, ClauseGrouped, DistinctColumn, DistinctOutputs, FieldColumns,
     FoundOrGrouped, GroupedColumn, GroupedExprs, GroupedKey, GroupedSources, KnownOrListed, OneRow,
-    OneRowStatus, Outputs, ReadsOnly, Search, SourceGrouped, StarGrouped, TableFieldsGrouped,
-    UngroupedList,
+    OneRowStatus, Outputs, ReadsOnly, Search, SourceGrouped, StarGrouped, SubqueryGroups,
+    TableFieldsGrouped, UngroupedList,
 };
 
 // Driver-specific leaf FromDrizzleRow implementations
@@ -207,7 +208,8 @@ where
 {
 }
 
-use crate::scope::SourcesIn;
+use crate::Concat;
+use crate::scope::{QueryCheck, SourcesIn};
 
 /// Checks an explicit SELECT list against the query scope.
 ///
@@ -238,6 +240,104 @@ where
         Tail::Columns,
     >;
 }
+
+/// The [`QueryCheck`](crate::scope::QueryCheck) of a `UNION`: the rows of the
+/// query `Right` decode like those of `Left`.
+///
+/// Both select the same types, but an outer join in `Right` can leave NULL in a
+/// column that is never NULL in `Left`.
+#[doc(hidden)]
+pub struct UnionRows<Left, Right>(PhantomData<(Left, Right)>);
+
+impl<Left, Scope, Used, Outer> QueryCheck<Outer, ()>
+    for UnionRows<Left, Scoped<SelectStar, Scope, Used>>
+{
+}
+
+impl<Left, Scope, Used, Outer> QueryCheck<Outer, ()>
+    for UnionRows<Left, Scoped<SelectExpr, Scope, Used>>
+{
+}
+
+impl<Left, Row, Scope, Used, Outer, Proof> QueryCheck<Outer, Proof>
+    for UnionRows<Left, Scoped<SelectAs<Row>, Scope, Used>>
+where
+    Row: SelectTableFields,
+    Scope: Concat<Outer>,
+    Row::TableFields: TableFieldsIn<Scope::Output, Proof>,
+{
+}
+
+impl<Left, LeftScope, LeftUsed, Right, Scope, Used, Outer, LeftProof, Proof>
+    QueryCheck<Outer, (LeftProof, Proof)>
+    for UnionRows<
+        Scoped<SelectCols<Left>, LeftScope, LeftUsed>,
+        Scoped<SelectCols<Right>, Scope, Used>,
+    >
+where
+    Left: TupleList,
+    LeftScope: Concat<Outer>,
+    Left::List: ProjectionIn<LeftScope::Output, LeftProof>,
+    Right: TupleList,
+    Scope: Concat<Outer>,
+    Right::List: ProjectionIn<Scope::Output, Proof>,
+    <Left::List as ProjectionIn<LeftScope::Output, LeftProof>>::Columns:
+        HoldsColumns<<Right::List as ProjectionIn<Scope::Output, Proof>>::Columns>,
+{
+}
+
+// `SELECT *` of a derived table does not list its columns. It decodes as the
+// types that the columns of the second query have without an outer join.
+impl<LeftScope, LeftUsed, Right, Scope, Used, Outer, Proof> QueryCheck<Outer, Proof>
+    for UnionRows<Scoped<SelectStar, LeftScope, LeftUsed>, Scoped<SelectCols<Right>, Scope, Used>>
+where
+    Right: TupleList,
+    Right::List: DeclaredColumns + ProjectionIn<Scope::Output, Proof>,
+    Scope: Concat<Outer>,
+    <Right::List as DeclaredColumns>::Columns:
+        HoldsColumns<<Right::List as ProjectionIn<Scope::Output, Proof>>::Columns>,
+{
+}
+
+/// The types that the columns in the list `Self` decode as without an outer
+/// join.
+#[doc(hidden)]
+pub trait DeclaredColumns {
+    type Columns;
+}
+
+impl DeclaredColumns for Nil {
+    type Columns = Self;
+}
+
+impl<Head: ExprValueType, Tail: DeclaredColumns> DeclaredColumns for Cons<Head, Tail> {
+    type Columns = Cons<Head::ValueType, Tail::Columns>;
+}
+
+/// A column list that decodes as the list `Self` can hold the columns `Other`.
+#[doc(hidden)]
+pub trait HoldsColumns<Other> {}
+
+impl HoldsColumns<Nil> for Nil {}
+
+impl<Head, Tail, OtherHead, OtherTail> HoldsColumns<Cons<OtherHead, OtherTail>> for Cons<Head, Tail>
+where
+    Head: HoldsColumn<OtherHead>,
+    Tail: HoldsColumns<OtherTail>,
+{
+}
+
+/// A column that decodes as `Self` can hold values that decode as `Other`.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "a column of this UNION is `{Self}` in the first query but `{Other}` in the second",
+    label = "an outer join can leave this column of the second query NULL",
+    note = "start the UNION with the query that can return NULL"
+)]
+pub trait HoldsColumn<Other> {}
+
+impl<T> HoldsColumn<T> for T {}
+impl<T> HoldsColumn<T> for Option<T> {}
 
 /// Field types of a `FromRow` selector, grouped by the source each reads.
 ///
@@ -1543,42 +1643,6 @@ where
     SelectStar: JoinRow<R, T, Kind>,
 {
     type Row = <SelectStar as JoinRow<R, T, Kind>>::Row;
-}
-
-/// Selections that stay valid after a `LEFT JOIN LATERAL`.
-///
-/// `SELECT *` decodes the joined source as `Option<JoinedTable::SelectModel>`.
-/// Explicit columns and `FromRow` selections are accepted only when they read
-/// sources already in scope before the lateral join: a column of the lateral
-/// source would have to become nullable on unmatched rows.
-#[doc(hidden)]
-pub trait LeftLateralSelection<Proof = ()>: left_lateral_private::Sealed {}
-
-mod left_lateral_private {
-    pub trait Sealed {}
-
-    impl Sealed for super::SelectStar {}
-    impl<Scope, Used> Sealed for super::Scoped<super::SelectStar, Scope, Used> {}
-    impl<Columns, Scope, Used> Sealed for super::Scoped<super::SelectCols<Columns>, Scope, Used> {}
-    impl<Row, Scope, Used> Sealed for super::Scoped<super::SelectAs<Row>, Scope, Used> {}
-}
-
-impl LeftLateralSelection for SelectStar {}
-impl<Scope, Used> LeftLateralSelection for Scoped<SelectStar, Scope, Used> {}
-
-impl<Columns, Scope, Used, Proof> LeftLateralSelection<Proof>
-    for Scoped<SelectCols<Columns>, Scope, Used>
-where
-    Columns: TupleList,
-    Columns::List: ProjectionIn<Scope, Proof>,
-{
-}
-
-impl<Row, Scope, Used, Proof> LeftLateralSelection<Proof> for Scoped<SelectAs<Row>, Scope, Used>
-where
-    Row: SelectTableFields,
-    Row::TableFields: TableFieldsIn<Scope, Proof>,
-{
 }
 
 /// `SELECT *` + JOIN → `(CurrentRow, JoinedTable::SelectModel)`.

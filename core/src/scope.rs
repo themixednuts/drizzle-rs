@@ -46,6 +46,7 @@
 //! | [`Coalesce<A, B>`] | both, NULL-absorbing | `A` and `B` are NULL |
 //! | [`NonNull`] / [`Null`] | an operand's declared nullability | `Null` |
 //! | [`At<Scope, S>`] | sources of another query or an earlier clause | never |
+//! | `Checked<C>` | a [`QueryCheck`] of a query inside this one | never |
 //! | [`Aggregated<S>`] | what an aggregate reads | `S` is NULL |
 //! | [`Windowed<S>`] | what a window function reads | `S` is NULL |
 //!
@@ -751,6 +752,44 @@ impl<Key, Tail: HasKey<Key>> OrHasKey<Key, Tail> for False {
     type Out = Tail::Out;
 }
 
+/// The list of every source that is not in `Scope`, followed by the list
+/// `Rest`.
+///
+/// A clause of a subquery reads those from the query around it, so each has
+/// one value for the whole subquery. The scope check finds the ones that no
+/// query has.
+#[doc(hidden)]
+pub struct Outside<Scope, Rest = Nil>(PhantomData<(Scope, Rest)>);
+
+impl<Scope, Rest> crate::TypeSet for Outside<Scope, Rest> {}
+
+impl<Scope, Rest> crate::Concat<Rest> for Outside<Scope> {
+    type Output = Outside<Scope, Rest>;
+}
+
+impl<Key, Scope, Rest> HasKey<Key> for Outside<Scope, Rest>
+where
+    Scope: HasKey<Key>,
+    Scope::Out: OutsideOr<Key, Rest>,
+{
+    type Out = <Scope::Out as OutsideOr<Key, Rest>>::Out;
+}
+
+/// Continues an [`Outside`] search: [`False`] is outside of the scope,
+/// [`True`] searches the rest of the list.
+#[doc(hidden)]
+pub trait OutsideOr<Key, Rest> {
+    type Out;
+}
+
+impl<Key, Rest> OutsideOr<Key, Rest> for False {
+    type Out = True;
+}
+
+impl<Key, Rest: HasKey<Key>> OutsideOr<Key, Rest> for True {
+    type Out = Rest::Out;
+}
+
 /// SELECT marker that also carries the query's scope and the sources its
 /// clauses read.
 ///
@@ -838,6 +877,7 @@ macro_rules! sources_without {
         impl<A: $name, B: $name> $name for (A, B) {}
         impl<A: $name, B: $name> $name for Coalesce<A, B> {}
         impl<Scope, S> $name for At<Scope, S> {}
+        impl<Check> $name for Checked<Check> {}
         $(impl<S: $name> $name for $allowed<S> {})?
     };
 }
@@ -869,7 +909,7 @@ impl NoColumnRead for True {}
 sources_without! {
     /// The sources of an expression without aggregates.
     #[diagnostic::on_unimplemented(
-        message = "an aggregate cannot order a query that returns plain rows",
+        message = "an aggregate is used in a query that returns plain rows",
         label = "this query has no GROUP BY and selects no aggregate",
         note = "add `.group_by(...)`; the relational query API cannot group"
     )]
@@ -934,6 +974,10 @@ impl<A: WindowRows, B: WindowRows> WindowRows for Coalesce<A, B> {
 
 /// A subquery groups its own rows.
 impl<Scope, S> WindowRows for At<Scope, S> {
+    type Aggregate = Scalar;
+}
+
+impl<Check> WindowRows for Checked<Check> {
     type Aggregate = Scalar;
 }
 
@@ -1046,6 +1090,23 @@ where
     type Nullable = NonNull;
 }
 
+/// Something to check about a query inside another, once the scope `Outer`
+/// around it is known: the inner query may read the columns of that scope.
+#[doc(hidden)]
+pub trait QueryCheck<Outer, Proof> {}
+
+/// Sources-tree leaf that reads nothing and holds when the [`QueryCheck`]
+/// `Check` does.
+#[doc(hidden)]
+pub struct Checked<Check>(PhantomData<Check>);
+
+impl<Outer, Check, Proof> SourcesIn<Outer, Proof> for Checked<Check>
+where
+    Check: QueryCheck<Outer, Proof>,
+{
+    type Nullable = NonNull;
+}
+
 /// Reduces a sources tree to a list of the tables it reads: every [`Src`]
 /// leaf becomes [`AnyColumn`], and nullability, aggregates and window
 /// functions are dropped.
@@ -1092,6 +1153,10 @@ impl<S: WithoutColumns> WithoutColumns for Windowed<S> {
 
 impl<Scope, S: WithoutColumns> WithoutColumns for At<Scope, S> {
     type Tables<Rest> = (At<Scope, S::Tables<()>>, Rest);
+}
+
+impl<Check> WithoutColumns for Checked<Check> {
+    type Tables<Rest> = (Self, Rest);
 }
 
 /// The columns that a sources tree reads, as a `Cons` list.
@@ -1142,6 +1207,10 @@ impl<Scope, S: ColumnsRead> ColumnsRead for At<Scope, S> {
     type Columns<Rest> = S::Columns<Rest>;
 }
 
+impl<Check> ColumnsRead for Checked<Check> {
+    type Columns<Rest> = Rest;
+}
+
 /// Sources a SELECT reads when it is used as a subquery expression.
 ///
 /// A scoped query resolves its clauses and projection against its own
@@ -1150,18 +1219,23 @@ impl<Scope, S: ColumnsRead> ColumnsRead for At<Scope, S> {
 pub trait SelectSources {
     /// The sources tree the outer query must contain.
     type Sources;
+    /// This marker without its clauses.
+    type Selection;
 }
 
 impl SelectSources for crate::row::SelectStar {
     type Sources = ();
+    type Selection = Self;
 }
 
 impl SelectSources for crate::row::SelectExpr {
     type Sources = ();
+    type Selection = Self;
 }
 
 impl<R> SelectSources for crate::row::SelectAs<R> {
     type Sources = ();
+    type Selection = Self;
 }
 
 impl<Cols> SelectSources for crate::row::SelectCols<Cols>
@@ -1170,40 +1244,62 @@ where
     Cols::List: crate::expr::ExprSources,
 {
     type Sources = <Cols::List as crate::expr::ExprSources>::Sources;
+    type Selection = Self;
 }
 
 impl<M: SelectSources, Scope, Used> SelectSources for Scoped<M, Scope, Used> {
     type Sources = (Used, At<Scope, M::Sources>);
+    type Selection = Scoped<M, Scope>;
 }
 
 /// The marker of a compound query (`UNION`, `INTERSECT`, `EXCEPT`) built
 /// from a query with marker `Self` and an operand with marker `Other`.
 ///
 /// The compound decodes like the left query. The operand's sources are kept
-/// so the compound is scope-checked as a whole.
-pub trait SetOperand<Other> {
+/// so the compound is scope-checked as a whole. `Kind` is [`AddsRows`] or
+/// [`FiltersRows`].
+pub trait SetOperand<Other, Kind> {
     /// The marker of the compound query.
     type Combined;
 }
 
-impl<M, Scope, Used, Other: SelectSources> SetOperand<Other> for Scoped<M, Scope, Used> {
-    type Combined = Scoped<M, Scope, (Used, Other::Sources)>;
+impl<M, Scope, Used, Other: SelectSources, Kind: SetKind> SetOperand<Other, Kind>
+    for Scoped<M, Scope, Used>
+{
+    type Combined = Scoped<
+        M,
+        Scope,
+        (
+            Used,
+            (
+                Other::Sources,
+                Kind::Check<Scoped<M, Scope>, Other::Selection>,
+            ),
+        ),
+    >;
 }
 
-impl<Other> SetOperand<Other> for crate::row::SelectStar {
-    type Combined = Self;
+/// Whether the rows of a set operation's second query are in its result.
+#[doc(hidden)]
+pub trait SetKind {
+    /// What to check about the queries `Left` and `Right`, as a sources tree.
+    type Check<Left, Right>;
 }
 
-impl<Other> SetOperand<Other> for crate::row::SelectExpr {
-    type Combined = Self;
+/// `UNION`: the result has rows of both queries.
+#[doc(hidden)]
+pub struct AddsRows;
+
+/// `INTERSECT` and `EXCEPT`: the result has rows of the first query only.
+#[doc(hidden)]
+pub struct FiltersRows;
+
+impl SetKind for AddsRows {
+    type Check<Left, Right> = Checked<crate::row::UnionRows<Left, Right>>;
 }
 
-impl<Cols, Other> SetOperand<Other> for crate::row::SelectCols<Cols> {
-    type Combined = Self;
-}
-
-impl<R, Other> SetOperand<Other> for crate::row::SelectAs<R> {
-    type Combined = Self;
+impl SetKind for FiltersRows {
+    type Check<Left, Right> = ();
 }
 
 /// Sources of a COALESCE-style operand: its declared nullability `N` plus

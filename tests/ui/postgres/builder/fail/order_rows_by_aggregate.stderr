@@ -1,4 +1,4 @@
-error[E0277]: an aggregate cannot order a query that returns plain rows
+error[E0277]: an aggregate is used in a query that returns plain rows
   --> tests/ui/postgres/builder/fail/order_rows_by_aggregate.rs:32:19
    |
 32 |         .order_by(desc(count(users.id)));

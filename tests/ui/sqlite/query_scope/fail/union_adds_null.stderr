@@ -1,0 +1,83 @@
+error[E0277]: a column of this UNION is `std::string::String` in the first query but `std::option::Option<std::string::String>` in the second
+  --> tests/ui/sqlite/query_scope/fail/union_adds_null.rs:38:63
+   |
+38 |         db.select((users.name,)).from(users).union(titles!()).all();
+   |                                                               ^^^ an outer join can leave this column of the second query NULL
+   |
+   = help: the trait `drizzle_core::row::HoldsColumn<std::option::Option<std::string::String>>` is not implemented for `std::string::String`
+   = note: start the UNION with the query that can return NULL
+help: the trait `drizzle_core::row::HoldsColumn<T>` is implemented for `std::option::Option<T>`
+  --> core/src/row/mod.rs
+   |
+   | impl<T> HoldsColumn<T> for Option<T> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `Cons<std::string::String, Nil>` to implement `drizzle_core::row::HoldsColumns<Cons<std::option::Option<std::string::String>, Nil>>`
+   = note: required for `drizzle_core::row::UnionRows<Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, Scoped<SelectCols<(posts::Title,)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>>>` to implement `drizzle::core::scope::QueryCheck<Nil, ((ScopeFound, ()), (ScopeFound, ()))>`
+   = note: required for `drizzle::core::scope::Checked<drizzle_core::row::UnionRows<Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, Scoped<SelectCols<(posts::Title,)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>>>>` to implement `SourcesIn<Nil, ((ScopeFound, ()), (ScopeFound, ()))>`
+   = note: 2 redundant requirements hidden
+   = note: required for `((), (((((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::types::NonNull, Src<Posts, AuthorId>), (drizzle::core::types::NonNull, Src<Users, users::Id>))>), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (Src<Posts, posts::Title>, ())>), drizzle::core::scope::Checked<drizzle_core::row::UnionRows<Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, Scoped<SelectCols<(posts::Title,)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>>>>))` to implement `SourcesIn<Nil, ((), (((((), ()), (((), ScopeFound), ((), ScopeFound))), (ScopeFound, ())), ((ScopeFound, ()), (ScopeFound, ()))))>`
+   = note: required for `Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), (((((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::types::NonNull, Src<Posts, AuthorId>), (drizzle::core::types::NonNull, Src<Users, users::Id>))>), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (Src<Posts, posts::Title>, ())>), drizzle::core::scope::Checked<drizzle_core::row::UnionRows<Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, Scoped<SelectCols<(posts::Title,)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>>>>))>` to implement `MarkerScopeValidFor<(((), (((((), ()), (((), ScopeFound), ((), ScopeFound))), (ScopeFound, ())), ((ScopeFound, ()), (ScopeFound, ())))), (ScopeFound, ()))>`
+   = note: required for `Scoped<SelectCols<(Name,)>, Cons<Users, Nil>, ((), (((((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::types::NonNull, Src<Posts, AuthorId>), (drizzle::core::types::NonNull, Src<Users, users::Id>))>), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (Src<Posts, posts::Title>, ())>), drizzle::core::scope::Checked<drizzle_core::row::UnionRows<Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, Scoped<SelectCols<(posts::Title,)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>>>>))>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (std::string::String,), _, drizzle_core::row::group::CompoundGroups<(), Scoped<SelectCols<(posts::Title,)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::types::NonNull, Src<Posts, AuthorId>), (drizzle::core::types::NonNull, Src<Users, users::Id>))>)>, ()>, ((((), (((((), ()), (((), ScopeFound), ((), ScopeFound))), (ScopeFound, ())), ((ScopeFound, ()), (ScopeFound, ())))), (ScopeFound, ())), ((), ()))>`
+note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, &drizzle::builder::sqlite::common::Drizzle<rusqlite::Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+  --> src/builder/run.rs
+   |
+   |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
+...
+   |               pub $($async)? fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
+...
+   |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, &Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |
+  ::: src/builder/sqlite/rusqlite/mod.rs
+   |
+   | / crate::builder::run::query_methods! {
+   | |     impl[] DrizzleBuilder<'_>, for<'r> &'r ::rusqlite::Row<'r>;
+   | |     /// # Examples
+   | |     ///
+...  |
+   | |     get;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::builder::run::query_methods` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a column of this UNION is `std::string::String` in the first query but `std::option::Option<std::string::String>` in the second
+  --> tests/ui/sqlite/query_scope/fail/union_adds_null.rs:41:89
+   |
+41 |     let _: drizzle::Result<Vec<(String,)>> = db.select(()).from(names).union(titles!()).all();
+   |                                                                                         ^^^ an outer join can leave this column of the second query NULL
+   |
+   = help: the trait `drizzle_core::row::HoldsColumn<std::option::Option<std::string::String>>` is not implemented for `std::string::String`
+   = note: start the UNION with the query that can return NULL
+help: the trait `drizzle_core::row::HoldsColumn<T>` is implemented for `std::option::Option<T>`
+  --> core/src/row/mod.rs
+   |
+   | impl<T> HoldsColumn<T> for Option<T> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `Cons<std::string::String, Nil>` to implement `drizzle_core::row::HoldsColumns<Cons<std::option::Option<std::string::String>, Nil>>`
+   = note: required for `drizzle_core::row::UnionRows<Scoped<SelectStar, Cons<Derived<'_, SQLiteValue<'_>, Names, SelectCols<(Name,)>, QueryBuilder<'_, Schema, SelectFromSet, Users, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, (std::string::String,)>>, Nil>>, Scoped<SelectCols<(posts::Title,)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>>>` to implement `drizzle::core::scope::QueryCheck<Nil, (ScopeFound, ())>`
+   = note: required for `drizzle::core::scope::Checked<drizzle_core::row::UnionRows<Scoped<SelectStar, Cons<Derived<'_, SQLiteValue<'_>, Names, SelectCols<(Name,)>, QueryBuilder<'_, Schema, SelectFromSet, Users, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, (std::string::String,)>>, Nil>>, Scoped<SelectCols<(posts::Title,)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>>>>` to implement `SourcesIn<Nil, (ScopeFound, ())>`
+   = note: 2 redundant requirements hidden
+   = note: required for `((((), At<Cons<Users, Nil>, (Src<Users, Name>, ())>), drizzle::core::scope::Checked<drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, ()>>), (((((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::types::NonNull, Src<Posts, AuthorId>), (drizzle::core::types::NonNull, Src<Users, users::Id>))>), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (Src<Posts, posts::Title>, ())>), drizzle::core::scope::Checked<drizzle_core::row::UnionRows<Scoped<SelectStar, Cons<Derived<'_, SQLiteValue<'_>, Names, SelectCols<(Name,)>, QueryBuilder<'_, Schema, SelectFromSet, Users, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, (std::string::String,)>>, Nil>>, Scoped<SelectCols<(posts::Title,)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>>>>))` to implement `SourcesIn<Nil, ((((), (ScopeFound, ())), ()), (((((), ()), (((), ScopeFound), ((), ScopeFound))), (ScopeFound, ())), (ScopeFound, ())))>`
+   = note: required for `Scoped<SelectStar, Cons<Derived<'_, SQLiteValue<'_>, Names, SelectCols<(Name,)>, QueryBuilder<'_, Schema, SelectFromSet, Users, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, (std::string::String,)>>, Nil>, ((((), At<Cons<Users, Nil>, (Src<Users, Name>, ())>), drizzle::core::scope::Checked<drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, ()>>), (((((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::types::NonNull, Src<Posts, AuthorId>), (drizzle::core::types::NonNull, Src<Users, users::Id>))>), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (Src<Posts, posts::Title>, ())>), drizzle::core::scope::Checked<drizzle_core::row::UnionRows<Scoped<SelectStar, Cons<Derived<'_, SQLiteValue<'_>, Names, SelectCols<(Name,)>, QueryBuilder<'_, Schema, SelectFromSet, Users, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, (std::string::String,)>>, Nil>>, Scoped<SelectCols<(posts::Title,)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>>>>))>` to implement `MarkerScopeValidFor<((((), (ScopeFound, ())), ()), (((((), ()), (((), ScopeFound), ((), ScopeFound))), (ScopeFound, ())), (ScopeFound, ())))>`
+   = note: required for `Scoped<SelectStar, Cons<Derived<'_, SQLiteValue<'_>, Names, SelectCols<(Name,)>, QueryBuilder<'_, Schema, SelectFromSet, Users, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, (std::string::String,)>>, Nil>, ((((), At<Cons<Users, Nil>, (Src<Users, Name>, ())>), drizzle::core::scope::Checked<drizzle_core::row::group::SubqueryGroups<Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, ()>>), (((((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::types::NonNull, Src<Posts, AuthorId>), (drizzle::core::types::NonNull, Src<Users, users::Id>))>), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (Src<Posts, posts::Title>, ())>), drizzle::core::scope::Checked<drizzle_core::row::UnionRows<Scoped<SelectStar, Cons<Derived<'_, SQLiteValue<'_>, Names, SelectCols<(Name,)>, QueryBuilder<'_, Schema, SelectFromSet, Users, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, (std::string::String,)>>, Nil>>, Scoped<SelectCols<(posts::Title,)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>>>>))>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (std::string::String,), _, drizzle_core::row::group::CompoundGroups<(), Scoped<SelectCols<(posts::Title,)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::types::NonNull, Src<Posts, AuthorId>), (drizzle::core::types::NonNull, Src<Users, users::Id>))>)>, ()>, (((((), (ScopeFound, ())), ()), (((((), ()), (((), ScopeFound), ((), ScopeFound))), (ScopeFound, ())), (ScopeFound, ()))), ((), ()))>`
+note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, &drizzle::builder::sqlite::common::Drizzle<rusqlite::Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+  --> src/builder/run.rs
+   |
+   |           impl<$($generics)* S, Schema, State, Table, Mk, Rw, Grouped>
+...
+   |               pub $($async)? fn all<R, Proof>(self) -> drizzle_core::error::Result<Vec<R>>
+...
+   |                   for<$r> Mk: drizzle_core::row::DecodeQuery<$row, Rw, R, Grouped, Proof>,
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `drizzle::builder::sqlite::rusqlite::<impl DrizzleBuilder<'_, &Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
+   |
+  ::: src/builder/sqlite/rusqlite/mod.rs
+   |
+   | / crate::builder::run::query_methods! {
+   | |     impl[] DrizzleBuilder<'_>, for<'r> &'r ::rusqlite::Row<'r>;
+   | |     /// # Examples
+   | |     ///
+...  |
+   | |     get;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::builder::run::query_methods` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

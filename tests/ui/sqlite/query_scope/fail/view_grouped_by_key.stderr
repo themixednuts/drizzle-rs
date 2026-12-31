@@ -1,18 +1,18 @@
-error[E0277]: `people::Name` is selected next to an aggregate but is not grouped
+error[E0277]: `people::Name` is selected in a query with groups but is not grouped
   --> tests/ui/sqlite/query_scope/fail/view_grouped_by_key.rs:24:10
    |
 24 |         .all();
-   |          ^^^ this query mixes aggregated and ungrouped columns
+   |          ^^^ this query, or a subquery in it, mixes aggregated and ungrouped columns
    |
-help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<Nil, Cons<Id, Nil>>, _>` is not implemented for `people::Name`
+help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<drizzle::core::scope::Outside<Cons<People, Nil>>, Cons<Id, Nil>>, _>` is not implemented for `people::Name`
   --> tests/ui/sqlite/query_scope/fail/view_grouped_by_key.rs:4:1
    |
  4 | #[SQLiteView(definition = "SELECT 1 AS id, 'Ada' AS name UNION ALL SELECT 1, 'Bob'")]
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
-   = note: required for `Cons<people::Name, Nil>` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<Nil, Cons<Id, Nil>>, (_, ())>`
+   = note: required for `Cons<people::Name, Nil>` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<drizzle::core::scope::Outside<Cons<People, Nil>>, Cons<Id, Nil>>, (_, ())>`
    = note: 1 redundant requirement hidden
-   = note: required for `Cons<Id, Cons<people::Name, Nil>>` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<Nil, Cons<Id, Nil>>, (drizzle_core::row::group::ScalarCheck<(ScopeHere, ())>, (_, ()))>`
+   = note: required for `Cons<Id, Cons<people::Name, Nil>>` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<drizzle::core::scope::Outside<Cons<People, Nil>>, Cons<Id, Nil>>, (drizzle_core::row::group::ScalarCheck<(ScopeHere, ())>, (_, ()))>`
    = note: required for `Scoped<SelectCols<(Id, people::Name)>, Cons<People, Nil>, ((), At<Cons<People, Nil>, Src<People, Id>>)>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Nil, Cons<Id, Nil>>, (drizzle_core::row::group::ScalarCheck<(ScopeHere, ())>, (_, ()))>`
    = note: required for `Scoped<SelectCols<(Id, people::Name)>, Cons<People, Nil>, ((), At<Cons<People, Nil>, Src<People, Id>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r Row<'r>, (i32, std::string::String), _, GroupedBy<Nil, Cons<Id, Nil>>, ((((), ScopeFound), (ScopeFound, (ScopeFound, ()))), (drizzle_core::row::group::ScalarCheck<(ScopeHere, ())>, (_, ())))>`
 note: required by a bound in `drizzle::builder::sqlite::rusqlite::<impl drizzle::builder::sqlite::common::DrizzleBuilder<'_, &drizzle::builder::sqlite::common::Drizzle<Connection, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::all`
