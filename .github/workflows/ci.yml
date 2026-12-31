@@ -366,6 +366,11 @@ jobs:
         # feature unifies with every other driver.
         run: cargo test --workspace --all-features --no-run
 
+      - name: Compile the AWS Data API driver alone
+        # Its tests run above with every feature, which hides code that needs
+        # one of them.
+        run: cargo check -p drizzle --features aws-data-api
+
       - name: Test the CLI with every driver
         # The release binaries and `sqlite-all` link rusqlite and libsql
         # together, which depends on the order of the crates. With --workspace
