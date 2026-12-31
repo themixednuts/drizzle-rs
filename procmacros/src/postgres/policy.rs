@@ -3,7 +3,8 @@
 use drizzle_migrations::attributes::default_name;
 use drizzle_migrations::attributes::postgres::PolicyAttributes;
 use proc_macro2::TokenStream;
-use quote::quote;
+use quote::{quote, quote_spanned};
+use syn::spanned::Spanned;
 use syn::{Data, DeriveInput, Error, Fields, Result, Type};
 
 use super::table::Postgres;
@@ -55,6 +56,16 @@ pub fn expand(attrs: PolicyAttributes, input: &DeriveInput) -> Result<TokenStrea
     let for_clause = option(for_clause);
     let using = option(using);
     let with_check = option(with_check);
+    let is_postgres_table = quote_spanned! {table.span()=>
+        const _: () = {
+            const fn is_postgres_table<T>()
+            where
+                T: drizzle::core::SQLTable<'static, #schema_type, #value<'static>>,
+            {
+            }
+            is_postgres_table::<#table>();
+        };
+    };
     Ok(quote! {
         #markers
         #(#attrs)*
@@ -91,10 +102,6 @@ pub fn expand(attrs: PolicyAttributes, input: &DeriveInput) -> Result<TokenStrea
             }
         }
 
-        impl<'a> drizzle::core::SQLPolicy<'a, #schema_type, #value<'a>> for #ident {
-            type Table = #table;
-        }
-
         impl<'a> drizzle::core::SQLSchema<'a, #schema_type, #value<'a>> for #ident {
             const NAME: &'static str = #name;
             const TYPE: #schema_type = {
@@ -114,6 +121,8 @@ pub fn expand(attrs: PolicyAttributes, input: &DeriveInput) -> Result<TokenStrea
         impl drizzle::core::SchemaItemTables for #ident {
             type Tables = drizzle::core::Nil;
         }
+
+        #is_postgres_table
     })
 }
 

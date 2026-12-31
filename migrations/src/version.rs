@@ -25,16 +25,6 @@ pub const MYSQL_SNAPSHOT_VERSION: &str = "6";
 /// Current SingleStore snapshot version (drizzle-kit compatibility only).
 pub const SINGLESTORE_SNAPSHOT_VERSION: &str = "1";
 
-/// Oldest SQLite snapshot version that [`upgrade_to_latest`](crate::upgrade_to_latest)
-/// reads.
-pub const SQLITE_MIN_SUPPORTED_VERSION: u32 = 5;
-/// Oldest PostgreSQL snapshot version that
-/// [`upgrade_to_latest`](crate::upgrade_to_latest) reads.
-pub const POSTGRES_MIN_SUPPORTED_VERSION: u32 = 5;
-/// Oldest MySQL snapshot version that
-/// [`upgrade_to_latest`](crate::upgrade_to_latest) reads.
-pub const MYSQL_MIN_SUPPORTED_VERSION: u32 = 5;
-
 /// Returns the current snapshot version for `dialect`.
 #[must_use]
 pub const fn snapshot_version(dialect: Dialect) -> &'static str {
@@ -45,22 +35,13 @@ pub const fn snapshot_version(dialect: Dialect) -> &'static str {
     }
 }
 
-/// Returns `true` if `version` is the current snapshot version for `dialect`.
+/// Returns the oldest snapshot version of `dialect` that
+/// [`upgrade_to_latest`](crate::upgrade_to_latest) reads.
 #[must_use]
-pub const fn is_latest_version(dialect: Dialect, version: &str) -> bool {
-    let a = version.as_bytes();
-    let b = snapshot_version(dialect).as_bytes();
-    if a.len() != b.len() {
-        return false;
+pub const fn min_supported_version(dialect: Dialect) -> u32 {
+    match dialect {
+        Dialect::SQLite | Dialect::PostgreSQL | Dialect::MySQL => 5,
     }
-    let mut i = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
 }
 
 /// Returns `true` if [`upgrade_to_latest`](crate::upgrade_to_latest) reads
@@ -70,17 +51,10 @@ pub const fn is_latest_version(dialect: Dialect, version: &str) -> bool {
 /// [`postgres::reconstruct`](crate::postgres::reconstruct).
 #[must_use]
 pub fn is_supported_version(dialect: Dialect, version: &str) -> bool {
-    let Ok(v) = version.parse::<u32>() else {
-        return false;
-    };
-
-    let (min, max) = match dialect {
-        Dialect::SQLite => (SQLITE_MIN_SUPPORTED_VERSION, 7),
-        Dialect::PostgreSQL => (POSTGRES_MIN_SUPPORTED_VERSION, 8),
-        Dialect::MySQL => (MYSQL_MIN_SUPPORTED_VERSION, 6),
-    };
-
-    v >= min && v <= max
+    let latest = snapshot_version(dialect).parse().unwrap_or(0);
+    version
+        .parse()
+        .is_ok_and(|version| (min_supported_version(dialect)..=latest).contains(&version))
 }
 
 /// Returns `true` if `version` is older than this crate reads, or not a number.
@@ -98,17 +72,9 @@ pub fn is_supported_version(dialect: Dialect, version: &str) -> bool {
 /// ```
 #[must_use]
 pub fn needs_upgrade(dialect: Dialect, version: &str) -> bool {
-    let Ok(v) = version.parse::<u32>() else {
-        return true;
-    };
-
-    let min = match dialect {
-        Dialect::SQLite => SQLITE_MIN_SUPPORTED_VERSION,
-        Dialect::PostgreSQL => POSTGRES_MIN_SUPPORTED_VERSION,
-        Dialect::MySQL => MYSQL_MIN_SUPPORTED_VERSION,
-    };
-
-    v < min
+    version
+        .parse::<u32>()
+        .map_or(true, |version| version < min_supported_version(dialect))
 }
 
 #[cfg(test)]
@@ -120,16 +86,6 @@ mod tests {
         assert_eq!(snapshot_version(Dialect::SQLite), "7");
         assert_eq!(snapshot_version(Dialect::PostgreSQL), "8");
         assert_eq!(snapshot_version(Dialect::MySQL), "6");
-    }
-
-    #[test]
-    fn test_is_latest_version() {
-        assert!(is_latest_version(Dialect::SQLite, "7"));
-        assert!(!is_latest_version(Dialect::SQLite, "6"));
-        assert!(is_latest_version(Dialect::PostgreSQL, "8"));
-        assert!(!is_latest_version(Dialect::PostgreSQL, "7"));
-        assert!(is_latest_version(Dialect::MySQL, "6"));
-        assert!(!is_latest_version(Dialect::MySQL, "5"));
     }
 
     #[test]

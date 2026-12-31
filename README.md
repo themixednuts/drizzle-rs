@@ -190,9 +190,13 @@ Use `let (db, ()) = Drizzle::new(conn)` to run queries with no schema.
 | `arrayvec`, `compact-str`, `bytes`, `smallvec-types` | Inline and zero-copy string/byte column types |
 | `cidr`, `geo-types`, `bit-vec` | PostgreSQL network, geometric, and bit-string types |
 | `math` | SQLite math functions (see [Expressions](#expressions)) |
+| `col16`, `col32`, `col64`, `col128`, `col200` | Tuples of up to that many columns in `select`, `group_by` and row values. Without one: 8 |
 | `tracing`, `profiling` | Query spans and puffin profiling scopes |
 | `sqlite`, `postgres`, `mysql` | The schema macros and query builders without a driver; each driver enables its own |
 | `std` (default), `alloc` | Turn `std` off for `no_std`, which leaves the schema macros and query builders; `alloc` alone enables no driver or migrations |
+
+> [!NOTE]
+> A table has no limit on its columns, but one with more than about 120 needs `#![recursion_limit = "256"]` in your crate.
 
 > [!NOTE]
 > `rusqlite` and `libsql` both link a copy of SQLite, and a binary keeps only one. With both features on, `rusqlite` runs on libSQL's fork.

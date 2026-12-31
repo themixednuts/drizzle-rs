@@ -10,7 +10,9 @@ use drizzle_core::builder::{
     InsertDoUpdateSet, InsertOnConflictSet, InsertValuesSet, IntoSelectQuery,
 };
 use drizzle_core::{ConflictTarget, ToSQL};
-use drizzle_sqlite::builder::{OnConflictBuilder, select::SelectBuilder};
+use drizzle_sqlite::builder::{
+    OnConflictBuilder, insert::SQLiteOnConflictOutput, select::SelectBuilder,
+};
 use drizzle_sqlite::common::SQLiteSchemaType;
 use drizzle_sqlite::values::SQLiteValue;
 
@@ -310,7 +312,7 @@ drizzle_core::builder_methods! {
 }
 
 attached_on_conflict! {
-    SQLiteValue, SQLiteSchemaType;
+    SQLiteValue, SQLiteSchemaType, SQLiteOnConflictOutput;
     on_conflict;
     ///
     /// # Examples

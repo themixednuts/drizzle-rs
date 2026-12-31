@@ -6,13 +6,13 @@ error[E0271]: type mismatch resolving `<&str as ValueTypeForDialect<SQLiteDialec
    |                             |
    |                             required by a bound introduced by this call
    |
-   = note: required for `&str` to implement `drizzle_core::bind::BindValue<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer>`
+   = note: required for `&str` to implement `drizzle_core::bind::BindValue<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, drizzle_core::bind::BindSome>`
 note: required by a bound in `TypedPlaceholder::<T, N>::bind`
   --> core/src/placeholder.rs
    |
    | impl<T: DataType, N: Nullability> TypedPlaceholder<T, N> {
 ...
-   |     pub fn bind<'a, V, R>(self, value: R) -> ParamBind<'a, V>
+   |     pub fn bind<'a, V, R, Kind>(self, value: R) -> ParamBind<'a, V>
 ...
-   |         R: BindValue<'a, V, T>,
-   |            ^^^^^^^^^^^^^^^^^^^ required by this bound in `TypedPlaceholder::<T, N>::bind`
+   |         R: BindValue<'a, V, T, N, Kind>,
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `TypedPlaceholder::<T, N>::bind`

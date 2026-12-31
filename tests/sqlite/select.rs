@@ -151,3 +151,91 @@ fn integers_stored_as_text_or_real_decode_in_selected_columns(db: &mut TestDb<Lo
         result!(db.select(()).from(loose_integers).all());
     assert!(models.is_err());
 }
+
+/// A tuple of more than 32 columns can be selected with and without a
+/// GROUP BY.
+#[cfg(feature = "col64")]
+mod wide {
+    use super::*;
+
+    #[SQLiteTable]
+    struct Wide {
+        c0: i32,
+        c1: i32,
+        c2: i32,
+        c3: i32,
+        c4: i32,
+        c5: i32,
+        c6: i32,
+        c7: i32,
+        c8: i32,
+        c9: i32,
+        c10: i32,
+        c11: i32,
+        c12: i32,
+        c13: i32,
+        c14: i32,
+        c15: i32,
+        c16: i32,
+        c17: i32,
+        c18: i32,
+        c19: i32,
+        c20: i32,
+        c21: i32,
+        c22: i32,
+        c23: i32,
+        c24: i32,
+        c25: i32,
+        c26: i32,
+        c27: i32,
+        c28: i32,
+        c29: i32,
+        c30: i32,
+        c31: i32,
+        c32: i32,
+        c33: i32,
+        c34: i32,
+        c35: i32,
+        c36: i32,
+        c37: i32,
+        c38: i32,
+        c39: i32,
+    }
+
+    #[derive(SQLiteSchema)]
+    struct Schema {
+        wide: Wide,
+    }
+
+    #[drizzle::test]
+    fn forty_columns_are_read_as_one_tuple(db: &mut TestDb<Schema>) {
+        let Schema { wide } = schema;
+        let values = (0..40).map(|i| i.to_string()).collect::<Vec<_>>();
+        result!(db.execute(SQL::raw(format!(
+            "INSERT INTO wide VALUES ({})",
+            values.join(",")
+        ))))?;
+
+        let query = db
+            .select((
+                wide.c0, wide.c1, wide.c2, wide.c3, wide.c4, wide.c5, wide.c6, wide.c7, wide.c8,
+                wide.c9, wide.c10, wide.c11, wide.c12, wide.c13, wide.c14, wide.c15, wide.c16,
+                wide.c17, wide.c18, wide.c19, wide.c20, wide.c21, wide.c22, wide.c23, wide.c24,
+                wide.c25, wide.c26, wide.c27, wide.c28, wide.c29, wide.c30, wide.c31, wide.c32,
+                wide.c33, wide.c34, wide.c35, wide.c36, wide.c37, wide.c38, wide.c39,
+            ))
+            .from(wide)
+            .r#where(eq(wide.c39, 39))
+            .group_by((
+                wide.c0, wide.c1, wide.c2, wide.c3, wide.c4, wide.c5, wide.c6, wide.c7, wide.c8,
+                wide.c9, wide.c10, wide.c11, wide.c12, wide.c13, wide.c14, wide.c15, wide.c16,
+                wide.c17, wide.c18, wide.c19, wide.c20, wide.c21, wide.c22, wide.c23, wide.c24,
+                wide.c25, wide.c26, wide.c27, wide.c28, wide.c29, wide.c30, wide.c31, wide.c32,
+                wide.c33, wide.c34, wide.c35, wide.c36, wide.c37, wide.c38, wide.c39,
+            ));
+        let mut rows = collect_rows!(result!(query.rows())?)?;
+        let row = rows.pop().expect("one row");
+        assert!(rows.is_empty());
+        assert_eq!((row.0, row.32, row.39), (0, 32, 39));
+    }
+}

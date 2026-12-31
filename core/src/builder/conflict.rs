@@ -3,80 +3,19 @@
 use core::marker::PhantomData;
 
 use crate::expr::Expr;
-use crate::prelude::Box;
 use crate::sql::{SQL, Token};
-use crate::traits::{SQLParam, ToSQL};
+use crate::traits::{ConflictTarget, NamedConstraint, SQLParam, ToSQL};
 use crate::types::BooleanLike;
 
-/// A conflict target that renders as `ON CONFLICT ...`.
-pub trait ConflictTargetSql<'a, V: SQLParam> {
-    /// Renders the target, followed by `WHERE target_where` when given.
-    fn into_target_sql(self, target_where: Option<SQL<'a, V>>) -> SQL<'a, V>;
-}
+/// Marks an [`OnConflictBuilder`] whose target is a list of columns:
+/// `ON CONFLICT (col1, col2)`. It can take a `WHERE`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ConflictColumns;
 
-/// Shared column-list conflict target: `ON CONFLICT (col1, col2)`.
-#[derive(Debug, Clone)]
-pub struct ConflictColumnsTarget<'a, V: SQLParam> {
-    columns: SQL<'a, V>,
-}
-
-impl<'a, V: SQLParam> ConflictColumnsTarget<'a, V> {
-    /// Creates a target from a comma-separated column list.
-    #[inline]
-    #[must_use]
-    pub fn new(columns: SQL<'a, V>) -> Self {
-        Self { columns }
-    }
-}
-
-impl<'a, V: SQLParam> ConflictTargetSql<'a, V> for ConflictColumnsTarget<'a, V> {
-    fn into_target_sql(self, target_where: Option<SQL<'a, V>>) -> SQL<'a, V> {
-        let mut target = SQL::from_iter([Token::ON, Token::CONFLICT, Token::LPAREN])
-            .append(self.columns)
-            .push(Token::RPAREN);
-        if let Some(target_where) = target_where {
-            target = target.push(Token::WHERE).append(target_where);
-        }
-        target
-    }
-}
-
-/// PostgreSQL conflict target, including `ON CONSTRAINT`.
-#[derive(Debug, Clone)]
-pub enum PostgresConflictTarget<'a, V: SQLParam> {
-    /// `ON CONFLICT (col1, col2)`.
-    Columns(Box<ConflictColumnsTarget<'a, V>>),
-    /// `ON CONFLICT ON CONSTRAINT "name"`. Takes no `WHERE`.
-    Constraint(&'static str),
-}
-
-impl<'a, V: SQLParam> PostgresConflictTarget<'a, V> {
-    /// Creates a column-list target.
-    #[inline]
-    #[must_use]
-    pub fn columns(columns: SQL<'a, V>) -> Self {
-        Self::Columns(Box::new(ConflictColumnsTarget::new(columns)))
-    }
-
-    /// Creates a named-constraint target.
-    #[inline]
-    #[must_use]
-    pub const fn constraint(name: &'static str) -> Self {
-        Self::Constraint(name)
-    }
-}
-
-impl<'a, V: SQLParam> ConflictTargetSql<'a, V> for PostgresConflictTarget<'a, V> {
-    fn into_target_sql(self, target_where: Option<SQL<'a, V>>) -> SQL<'a, V> {
-        match self {
-            Self::Columns(columns) => (*columns).into_target_sql(target_where),
-            Self::Constraint(name) => {
-                SQL::from_iter([Token::ON, Token::CONFLICT, Token::ON, Token::CONSTRAINT])
-                    .append(SQL::ident(name))
-            }
-        }
-    }
-}
+/// Marks an [`OnConflictBuilder`] whose target is a constraint:
+/// `ON CONFLICT ON CONSTRAINT "name"`. SQL allows no `WHERE` after it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ConflictConstraint;
 
 /// Builds the dialect's insert builder after an `ON CONFLICT` clause.
 pub trait OnConflictOutput<'a, V: SQLParam, Schema, Table> {
@@ -99,42 +38,33 @@ pub trait OnConflictOutput<'a, V: SQLParam, Schema, Table> {
 /// Finish it with [`do_nothing`](Self::do_nothing) or
 /// [`do_update`](Self::do_update).
 #[derive(Debug, Clone)]
-pub struct OnConflictBuilder<'a, V, Schema, Table, Target, Output>
+pub struct OnConflictBuilder<'a, V, Schema, Table, Output, Target = ConflictColumns>
 where
     V: SQLParam,
 {
+    /// The INSERT, up to and with the conflict target.
     sql: SQL<'a, V>,
-    target: Target,
+    /// The condition of the target's `WHERE`.
     target_where: Option<SQL<'a, V>>,
-    schema: PhantomData<Schema>,
-    table: PhantomData<Table>,
-    output: PhantomData<Output>,
+    types: PhantomData<(Schema, Table, Output, Target)>,
 }
 
-impl<'a, V, Schema, Table, Target, Output> OnConflictBuilder<'a, V, Schema, Table, Target, Output>
+impl<'a, V, Schema, Table, Output> OnConflictBuilder<'a, V, Schema, Table, Output>
 where
     V: SQLParam,
 {
-    /// Starts a conflict clause for the INSERT `sql` with the given target.
-    #[inline]
+    /// Starts the conflict clause of the INSERT `sql` for `target`. Of a
+    /// partial index, this adds the `WHERE` too.
     #[must_use]
-    pub fn new(sql: SQL<'a, V>, target: Target) -> Self {
+    pub fn on_columns(sql: SQL<'a, V>, target: &impl ConflictTarget<Table>) -> Self {
         Self {
-            sql,
-            target,
-            target_where: None,
-            schema: PhantomData,
-            table: PhantomData,
-            output: PhantomData,
+            sql: sql
+                .append(SQL::from_iter([Token::ON, Token::CONFLICT, Token::LPAREN]))
+                .append(SQL::raw(target.conflict_keys()))
+                .push(Token::RPAREN),
+            target_where: target.conflict_where_clause().map(SQL::raw),
+            types: PhantomData,
         }
-    }
-
-    /// Seeds a partial-index predicate supplied by a typed conflict target.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn with_target_where_sql(mut self, target_where: Option<SQL<'a, V>>) -> Self {
-        self.target_where = target_where;
-        self
     }
 
     /// Adds a `WHERE` to the conflict target, to match a partial unique
@@ -162,32 +92,53 @@ where
     }
 }
 
-impl<'a, V, Schema, Table, Target, Output> OnConflictBuilder<'a, V, Schema, Table, Target, Output>
+impl<'a, V, Schema, Table, Output>
+    OnConflictBuilder<'a, V, Schema, Table, Output, ConflictConstraint>
 where
     V: SQLParam,
-    Target: ConflictTargetSql<'a, V>,
+{
+    /// Starts the conflict clause of the INSERT `sql` for the constraint
+    /// `target`.
+    #[must_use]
+    pub fn on_constraint(sql: SQL<'a, V>, target: &impl NamedConstraint<Table>) -> Self {
+        let on = [Token::ON, Token::CONFLICT, Token::ON, Token::CONSTRAINT];
+        Self {
+            sql: sql
+                .append(SQL::from_iter(on))
+                .append(SQL::ident(target.constraint_name())),
+            target_where: None,
+            types: PhantomData,
+        }
+    }
+}
+
+impl<'a, V, Schema, Table, Output, Target> OnConflictBuilder<'a, V, Schema, Table, Output, Target>
+where
+    V: SQLParam,
     Output: OnConflictOutput<'a, V, Schema, Table>,
 {
-    fn into_parts(self) -> (SQL<'a, V>, SQL<'a, V>) {
-        (self.sql, self.target.into_target_sql(self.target_where))
+    fn into_target_sql(self) -> SQL<'a, V> {
+        match self.target_where {
+            Some(condition) => self.sql.push(Token::WHERE).append(condition),
+            None => self.sql,
+        }
     }
 
     /// Finishes the clause with `DO NOTHING`.
     #[must_use]
     pub fn do_nothing(self) -> Output::OnConflictSet {
-        let (sql, target) = self.into_parts();
-        Output::on_conflict(sql.append(target.push(Token::DO).push(Token::NOTHING)))
+        let sql = self.into_target_sql();
+        Output::on_conflict(sql.push(Token::DO).push(Token::NOTHING))
     }
 
     /// Finishes the clause with `DO UPDATE SET <set>`, updating the
     /// existing row. `set` is the table's `Update*` model.
     pub fn do_update(self, set: Output::Update) -> Output::DoUpdateSet {
-        let (sql, target) = self.into_parts();
-        let conflict = target
+        let sql = self
+            .into_target_sql()
             .push(Token::DO)
             .push(Token::UPDATE)
-            .push(Token::SET)
-            .append(set.into_sql());
-        Output::do_update(sql.append(conflict))
+            .push(Token::SET);
+        Output::do_update(sql.append(set.into_sql()))
     }
 }

@@ -1538,45 +1538,6 @@ pub fn upgrade_to_latest(json: Value, dialect: Dialect) -> Value {
     }
 }
 
-/// Returns `true` if `version` is supported for `dialect` but older than the
-/// latest, so [`upgrade_to_latest`] would change it.
-///
-/// Unlike [`needs_upgrade`](crate::needs_upgrade), versions below the
-/// supported minimum return `false`.
-///
-/// # Examples
-///
-/// ```rust
-/// use drizzle_migrations::needs_upgrade_for_dialect;
-/// use drizzle_types::Dialect;
-///
-/// assert!(needs_upgrade_for_dialect(Dialect::SQLite, 6));
-/// assert!(!needs_upgrade_for_dialect(Dialect::SQLite, 7));
-/// assert!(!needs_upgrade_for_dialect(Dialect::SQLite, 4));
-/// ```
-#[must_use]
-pub fn needs_upgrade_for_dialect(dialect: Dialect, version: u32) -> bool {
-    use crate::traits::{Dialect as DialectTrait, Mysql, Postgres, Sqlite};
-
-    match dialect {
-        Dialect::SQLite => Sqlite::needs_upgrade_from(version),
-        Dialect::PostgreSQL => Postgres::needs_upgrade_from(version),
-        Dialect::MySQL => Mysql::needs_upgrade_from(version),
-    }
-}
-
-/// Returns the latest snapshot version number for `dialect`.
-#[must_use]
-pub const fn latest_version_for_dialect(dialect: Dialect) -> u32 {
-    use crate::traits::{Dialect as DialectTrait, Mysql, Postgres, Sqlite, Version};
-
-    match dialect {
-        Dialect::SQLite => <Sqlite as DialectTrait>::LatestVersion::NUMBER,
-        Dialect::PostgreSQL => <Postgres as DialectTrait>::LatestVersion::NUMBER,
-        Dialect::MySQL => <Mysql as DialectTrait>::LatestVersion::NUMBER,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -10,11 +10,13 @@ use core::marker::PhantomData;
 
 use crate::cte::CTEView;
 use crate::expr::{AllScalar, Expr, ExprSources, HasAggStatus, Null, Nullability, Scalar};
+use crate::prelude::Vec;
 use crate::row::{
     ExprValueType, GroupByIdentity, GroupedBy, HasSelectModel, IntoGroupBy, IntoSelectTarget,
-    ListToTuple, Scoped, SelectCols, SelectStar, SelectedExpressionList,
+    Scoped, SelectCols, SelectStar, ValueTypes,
 };
 use crate::scope::{AliasKey, OuterQuery, SourcesIn};
+use crate::traits::{ListToTuple, TupleList};
 use crate::{
     Concat, Cons, Nil, SQL, SQLColumnInfo, SQLParam, SQLSchemaType, SQLTable, Tag, ToSQL, Token,
 };
@@ -236,13 +238,13 @@ impl<'a, V, Schema, Table, Columns, Scope, Used, Proof>
     DerivedSelection<'a, V, Schema, Table, Proof> for Scoped<SelectCols<Columns>, Scope, Used>
 where
     V: SQLParam,
-    Columns: SelectedExpressionList,
+    Columns: TupleList,
     Scope: Concat<OuterQuery>,
-    Columns::Expressions: OutputsIn<Scope::Output, Proof>,
-    <Columns::Expressions as OutputsIn<Scope::Output, Proof>>::Outputs: ListToTuple,
+    Columns::List: OutputsIn<Scope::Output, Proof>,
+    <Columns::List as OutputsIn<Scope::Output, Proof>>::Outputs: ListToTuple,
 {
     type Projection = SelectCols<
-        <<Columns::Expressions as OutputsIn<Scope::Output, Proof>>::Outputs as ListToTuple>::Tuple,
+        <<Columns::List as OutputsIn<Scope::Output, Proof>>::Outputs as ListToTuple>::Tuple,
     >;
 }
 
@@ -508,58 +510,89 @@ where
 {
 }
 
-macro_rules! impl_derived_projection_tuple {
-    ($($output:ident),+; $($_index:tt),+) => {
-        impl<Name, $($output),+> DerivedProjection<Name> for SelectCols<($($output,)+)>
-        where
-            Name: Tag,
-            $($output: ProjectionOutput + ExprValueType,)+
-        {
-            type Fields = ($(DerivedField<Name, $output>,)+);
-            type Columns = impl_derived_projection_tuple!(@cons Name $($output),+);
-            type Owner = DerivedColumns<Name>;
-            type Row = ($(<$output as ExprValueType>::ValueType,)+);
+impl<Name, Columns> DerivedProjection<Name> for SelectCols<Columns>
+where
+    Name: Tag,
+    Columns: DerivedFields<Name> + TupleList,
+    Columns::List: OutputNames + ValueTypes<Values: ListToTuple>,
+{
+    type Fields = <Columns as DerivedFields<Name>>::Fields;
+    type Columns = <Columns as DerivedFields<Name>>::Columns;
+    type Owner = DerivedColumns<Name>;
+    type Row = <<Columns::List as ValueTypes>::Values as ListToTuple>::Tuple;
 
-            const COLUMN_COUNT: usize = impl_derived_projection_tuple!(@count $($output),+);
+    const COLUMN_COUNT: usize = <Columns::List as OutputNames>::COUNT;
 
-            fn validate() {
-                let names = [$(<$output as ProjectionOutput>::output_name(),)+];
-                let mut left = 0;
-                while left < names.len() {
-                    let mut right = left + 1;
-                    while right < names.len() {
-                        assert!(
-                            names[left] != names[right],
-                            "derived projection contains duplicate output name `{}`; name one expression with `.named::<Tag>()`",
-                            names[left],
-                        );
-                        right += 1;
-                    }
-                    left += 1;
-                }
-            }
+    fn validate() {
+        let mut names = Vec::with_capacity(Self::COLUMN_COUNT);
+        <Columns::List as OutputNames>::append_to(&mut names);
+        for (index, name) in names.iter().enumerate() {
+            assert!(
+                !names[index + 1..].contains(name),
+                "derived projection contains duplicate output name `{name}`; name one expression with `.named::<Tag>()`",
+            );
+        }
+    }
+
+    fn fields() -> Self::Fields {
+        <Columns as DerivedFields<Name>>::fields()
+    }
+}
+
+impl<Columns> private::Projection for SelectCols<Columns> where Columns: TupleList<List: OutputNames>
+{}
+
+/// The output names of the expressions in the list `Self`.
+#[doc(hidden)]
+pub trait OutputNames {
+    const COUNT: usize;
+
+    fn append_to(names: &mut Vec<&'static str>);
+}
+
+impl OutputNames for Nil {
+    const COUNT: usize = 0;
+
+    fn append_to(_: &mut Vec<&'static str>) {}
+}
+
+impl<Head: ProjectionOutput, Tail: OutputNames> OutputNames for Cons<Head, Tail> {
+    const COUNT: usize = 1 + Tail::COUNT;
+
+    fn append_to(names: &mut Vec<&'static str>) {
+        names.push(Head::output_name());
+        Tail::append_to(names);
+    }
+}
+
+/// The tuple `Self` of selected expressions as the columns of a derived source
+/// named `Name`.
+#[doc(hidden)]
+pub trait DerivedFields<Name> {
+    type Fields;
+    type Columns;
+
+    fn fields() -> Self::Fields;
+}
+
+macro_rules! impl_derived_fields {
+    ($($Output:ident),+; $($_index:tt),+) => {
+        impl<Name, $($Output),+> DerivedFields<Name> for ($($Output,)+) {
+            type Fields = ($(DerivedField<Name, $Output>,)+);
+            type Columns = impl_derived_fields!(@list Name $($Output),+);
 
             fn fields() -> Self::Fields {
-                ($(DerivedField::<Name, $output>::default(),)+)
+                ($(DerivedField::<Name, $Output>::default(),)+)
             }
         }
-
-        impl<$($output),+> private::Projection for SelectCols<($($output,)+)>
-        where
-            $($output: ProjectionOutput + ExprValueType,)+
-        {
-        }
     };
-    (@cons $name:ident $head:ident) => { Cons<DerivedField<$name, $head>, Nil> };
-    (@cons $name:ident $head:ident, $($tail:ident),+) => {
-        Cons<DerivedField<$name, $head>, impl_derived_projection_tuple!(@cons $name $($tail),+)>
-    };
-    (@count $head:ident $(,$tail:ident)*) => {
-        1usize $(+ { let _ = stringify!($tail); 1usize })*
+    (@list $name:ident) => { Nil };
+    (@list $name:ident $head:ident $(, $tail:ident)*) => {
+        Cons<DerivedField<$name, $head>, impl_derived_fields!(@list $name $($tail),*)>
     };
 }
 
-with_col_sizes!(impl_derived_projection_tuple);
+with_col_sizes!(impl_derived_fields);
 
 #[cfg(test)]
 mod tests {

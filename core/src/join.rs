@@ -448,11 +448,11 @@ pub trait UsingColumns<Table> {
 
 impl<Table, Columns> UsingColumns<Table> for crate::row::SelectCols<Columns>
 where
-    Columns: crate::row::SelectedExpressionList,
-    Columns::Expressions: ColumnListOf<Table>,
+    Columns: crate::TupleList,
+    Columns::List: ColumnListOf<Table>,
 {
     fn names() -> impl Iterator<Item = &'static str> {
-        Columns::Expressions::names()
+        Columns::List::names()
     }
 }
 

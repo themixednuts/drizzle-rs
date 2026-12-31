@@ -27,7 +27,7 @@ pub use introspect::*;
 pub use snapshot::*;
 
 pub use crate::collection::EntityCollection;
-pub use crate::traits::{Entity, EntityKey, EntityKind};
+pub use crate::traits::EntityKind;
 
 pub use ddl::{
     CheckConstraint, Column, Enum, ForeignKey, Generated, GeneratedType, Identity, Index,

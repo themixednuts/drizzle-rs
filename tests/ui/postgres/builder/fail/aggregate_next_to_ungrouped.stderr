@@ -16,9 +16,9 @@ error[E0277]: `SQLExpr<'_, PostgresValue<'_>, Int8, drizzle::core::types::NonNul
              `Scoped<SelectCols<Cols>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<(), Proof>`
              `Scoped<SelectCols<Cols>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>`
            and $N others
-   = note: required for `(SQLExpr<'_, PostgresValue<'_>, Int8, drizzle::core::types::NonNull, Agg, (Aggregated<Coalesce<Src<Users, Name>, drizzle::core::types::NonNull>>, Src<Users, users::Id>)>,)` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy, (_,)>`
-   = note: required for `AllAgg` to implement `drizzle_core::row::group::UngroupedList<(SQLExpr<'_, PostgresValue<'_>, Int8, drizzle::core::types::NonNull, Agg, (Aggregated<Coalesce<Src<Users, Name>, drizzle::core::types::NonNull>>, Src<Users, users::Id>)>,), (_,)>`
-   = note: required for `Scoped<SelectCols<(SQLExpr<'_, PostgresValue<'_>, Int8, drizzle::core::types::NonNull, Agg, (Aggregated<Coalesce<Src<Users, Name>, drizzle::core::types::NonNull>>, Src<Users, users::Id>)>,)>, Cons<Users, Nil>>` to implement `drizzle_core::row::group::MarkerAggValidFor<(), (_,)>`
+   = note: required for `Cons<SQLExpr<'_, PostgresValue<'_>, Int8, drizzle::core::types::NonNull, Agg, (Aggregated<Coalesce<Src<Users, Name>, drizzle::core::types::NonNull>>, Src<Users, users::Id>)>, Nil>` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy, (_, ())>`
+   = note: required for `AllAgg` to implement `drizzle_core::row::group::UngroupedList<(SQLExpr<'_, PostgresValue<'_>, Int8, drizzle::core::types::NonNull, Agg, (Aggregated<Coalesce<Src<Users, Name>, drizzle::core::types::NonNull>>, Src<Users, users::Id>)>,), (_, ())>`
+   = note: required for `Scoped<SelectCols<(SQLExpr<'_, PostgresValue<'_>, Int8, drizzle::core::types::NonNull, Agg, (Aggregated<Coalesce<Src<Users, Name>, drizzle::core::types::NonNull>>, Src<Users, users::Id>)>,)>, Cons<Users, Nil>>` to implement `drizzle_core::row::group::MarkerAggValidFor<(), (_, ())>`
 note: required by a bound in `QueryBuilder::<'a, S, State, T, M, R, G>::prepare`
   --> core/src/builder/change.rs
    |

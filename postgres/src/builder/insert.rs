@@ -7,7 +7,8 @@
 use crate::common::PostgresSchemaType;
 use crate::values::PostgresValue;
 use drizzle_core::builder::{
-    OnConflictBuilder as CoreOnConflictBuilder, OnConflictOutput, PostgresConflictTarget,
+    ConflictColumns, ConflictConstraint, OnConflictBuilder as CoreOnConflictBuilder,
+    OnConflictOutput,
 };
 use drizzle_core::{ConflictTarget, NamedConstraint, SQL, SQLTable, Token};
 
@@ -22,14 +23,10 @@ pub use drizzle_core::builder::{
 /// [`InsertBuilder::on_conflict_on_constraint()`].
 /// Call [`do_nothing()`](Self::do_nothing) or [`do_update()`](Self::do_update)
 /// to complete the clause.
-pub type OnConflictBuilder<'a, S, T> = CoreOnConflictBuilder<
-    'a,
-    PostgresValue<'a>,
-    S,
-    T,
-    PostgresConflictTarget<'a, PostgresValue<'a>>,
-    PostgresOnConflictOutput,
->;
+///
+/// `Target` is [`ConflictColumns`] or [`ConflictConstraint`].
+pub type OnConflictBuilder<'a, S, T, Target = ConflictColumns> =
+    CoreOnConflictBuilder<'a, PostgresValue<'a>, S, T, PostgresOnConflictOutput, Target>;
 
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default)]
@@ -159,10 +156,7 @@ impl<'a, S, T> InsertBuilder<'a, S, InsertValuesSet, T> {
     /// # }
     /// ```
     pub fn on_conflict<C: ConflictTarget<T>>(self, target: C) -> OnConflictBuilder<'a, S, T> {
-        let target_where = target.conflict_where_clause().map(SQL::raw);
-        let target_sql = SQL::raw(target.conflict_keys());
-        OnConflictBuilder::new(self.sql, PostgresConflictTarget::columns(target_sql))
-            .with_target_where_sql(target_where)
+        OnConflictBuilder::on_columns(self.sql, &target)
     }
 
     /// Starts `ON CONFLICT ON CONSTRAINT name`, naming the unique constraint
@@ -192,11 +186,8 @@ impl<'a, S, T> InsertBuilder<'a, S, InsertValuesSet, T> {
     pub fn on_conflict_on_constraint<C: NamedConstraint<T>>(
         self,
         target: C,
-    ) -> OnConflictBuilder<'a, S, T> {
-        OnConflictBuilder::new(
-            self.sql,
-            PostgresConflictTarget::constraint(target.constraint_name()),
-        )
+    ) -> OnConflictBuilder<'a, S, T, ConflictConstraint> {
+        OnConflictBuilder::on_constraint(self.sql, &target)
     }
 
     /// Adds `ON CONFLICT DO NOTHING` with no target: rows that violate any

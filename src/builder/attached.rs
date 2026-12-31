@@ -209,7 +209,7 @@ pub(crate) use attached_builder;
 /// an `ON CONFLICT` clause. MySQL has none.
 macro_rules! attached_on_conflict {
     (
-        $Value:ident, $SchemaType:ident;
+        $Value:ident, $SchemaType:ident, $Output:ident;
         $(#[$on_conflict:meta])* on_conflict;
         $(#[$on_conflict_do_nothing:meta])* on_conflict_do_nothing;
         $(#[$do_nothing:meta])* do_nothing;
@@ -220,23 +220,25 @@ macro_rules! attached_on_conflict {
         /// Finish it with [`do_nothing`](Self::do_nothing) or
         /// [`do_update`](Self::do_update).
         #[must_use = "a query builder does nothing until it runs (`.execute()`, `.all()`, `.get()`, ...)"]
-        pub struct DrizzleOnConflictBuilder<'db, 'q, Runner, Schema, Table> {
+        pub struct DrizzleOnConflictBuilder<'db, Runner, Builder> {
             runner: Runner,
-            builder: OnConflictBuilder<'q, Schema, Table>,
+            builder: Builder,
             db: PhantomData<&'db ()>,
         }
 
-        impl<'db, 'q, Runner, Schema, Table>
-            DrizzleOnConflictBuilder<'db, 'q, Runner, Schema, Table>
-        {
-            const fn new(runner: Runner, builder: OnConflictBuilder<'q, Schema, Table>) -> Self {
+        impl<Runner, Builder> DrizzleOnConflictBuilder<'_, Runner, Builder> {
+            const fn new(runner: Runner, builder: Builder) -> Self {
                 Self {
                     runner,
                     builder,
                     db: PhantomData,
                 }
             }
+        }
 
+        impl<'q, Runner, Schema, Table>
+            DrizzleOnConflictBuilder<'_, Runner, OnConflictBuilder<'q, Schema, Table>>
+        {
             /// Restricts the conflict target to rows matching `condition`, to
             /// match a partial unique index:
             /// `ON CONFLICT (columns) WHERE condition`.
@@ -256,8 +258,19 @@ macro_rules! attached_on_conflict {
             }
         }
 
-        impl<'db, 'q, Runner, Schema, Table>
-            DrizzleOnConflictBuilder<'db, 'q, Runner, Schema, Table>
+        impl<'db, 'q, Runner, Schema, Table, Target>
+            DrizzleOnConflictBuilder<
+                'db,
+                Runner,
+                drizzle_core::builder::OnConflictBuilder<
+                    'q,
+                    $Value<'q>,
+                    Schema,
+                    Table,
+                    $Output,
+                    Target,
+                >,
+            >
         where
             Table: drizzle_core::SQLTable<'q, $SchemaType, $Value<'q>>,
         {
@@ -297,7 +310,7 @@ macro_rules! attached_on_conflict {
             pub fn on_conflict<Target: ConflictTarget<Table>>(
                 self,
                 target: Target,
-            ) -> DrizzleOnConflictBuilder<'db, 'q, Runner, Schema, Table> {
+            ) -> DrizzleOnConflictBuilder<'db, Runner, OnConflictBuilder<'q, Schema, Table>> {
                 DrizzleOnConflictBuilder::new(self.runner, self.builder.on_conflict(target))
             }
 

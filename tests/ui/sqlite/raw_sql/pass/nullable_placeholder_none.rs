@@ -25,5 +25,5 @@ fn main() {
         .r#where(eq(user.nickname, nickname))
         .prepare();
 
-    let _: drizzle::Result<Vec<SelectUser>> = q.all(db.conn(), [nickname.bind_opt(None::<String>)]);
+    let _: drizzle::Result<Vec<SelectUser>> = q.all(db.conn(), [nickname.bind(None::<String>)]);
 }

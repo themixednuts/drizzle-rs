@@ -1,5 +1,5 @@
-use crate::bind::{BindValue, NullableBindValue};
-use crate::expr::{Expr, NonNull, Null, Nullability, Scalar};
+use crate::bind::BindValue;
+use crate::expr::{Expr, NonNull, Nullability, Scalar};
 use crate::param::ParamBind;
 use crate::traits::{SQLParam, ToSQL};
 use crate::types::DataType;
@@ -46,7 +46,8 @@ pub struct Placeholder {
 
 /// A named placeholder that knows its SQL type `T` and nullability `N`.
 ///
-/// Create one with [`Placeholder::typed`] or [`Placeholder::typed_nullable`].
+/// Create one with [`Placeholder::typed`], or for a value that can be NULL with
+/// `TypedPlaceholder::<T, Null>::named`.
 /// It works as a typed expression, and [`bind`](Self::bind) only accepts
 /// values that can be stored in `T`.
 ///
@@ -141,16 +142,6 @@ impl Placeholder {
             _marker: PhantomData,
         }
     }
-
-    /// Creates a named placeholder for a nullable value of SQL type `T`.
-    /// Bind it with [`TypedPlaceholder::bind_opt`].
-    #[must_use]
-    pub const fn typed_nullable<T: DataType>(name: &'static str) -> TypedPlaceholder<T, Null> {
-        TypedPlaceholder {
-            inner: Self::named(name),
-            _marker: PhantomData,
-        }
-    }
 }
 
 impl<T: DataType, N: Nullability> TypedPlaceholder<T, N> {
@@ -166,11 +157,12 @@ impl<T: DataType, N: Nullability> TypedPlaceholder<T, N> {
     /// Pairs this placeholder's name with `value`, for
     /// [`SQL::bind`](crate::SQL::bind) or a prepared statement.
     ///
-    /// Only values whose SQL type can be stored in `T` are accepted.
-    pub fn bind<'a, V, R>(self, value: R) -> ParamBind<'a, V>
+    /// Only values whose SQL type can be stored in `T` are accepted. For a
+    /// nullable column, that is an `Option` too; `None` binds NULL.
+    pub fn bind<'a, V, R, Kind>(self, value: R) -> ParamBind<'a, V>
     where
         V: SQLParam,
-        R: BindValue<'a, V, T>,
+        R: BindValue<'a, V, T, N, Kind>,
     {
         ParamBind {
             name: self.inner.name.unwrap_or(""),
@@ -182,21 +174,6 @@ impl<T: DataType, N: Nullability> TypedPlaceholder<T, N> {
     #[must_use]
     pub const fn name(self) -> Option<&'static str> {
         self.inner.name
-    }
-}
-
-impl<T: DataType> TypedPlaceholder<T, Null> {
-    /// Pairs this placeholder's name with an optional value; `None` binds
-    /// NULL.
-    pub fn bind_opt<'a, V, R>(self, value: Option<R>) -> ParamBind<'a, V>
-    where
-        V: SQLParam,
-        Option<R>: NullableBindValue<'a, V, T>,
-    {
-        ParamBind {
-            name: self.inner.name.unwrap_or(""),
-            value: value.into_nullable_bind_value(),
-        }
     }
 }
 

@@ -7,12 +7,14 @@ use core::marker::PhantomData;
 
 use crate::builder::attached::{attached_builder, attached_on_conflict};
 use drizzle_core::builder::{
-    CTEInit, InsertDoUpdateSet, InsertOnConflictSet, InsertValuesSet, IntoSelectQuery,
-    SelectInitial,
+    CTEInit, ConflictConstraint, InsertDoUpdateSet, InsertOnConflictSet, InsertValuesSet,
+    IntoSelectQuery, SelectInitial,
 };
 use drizzle_core::row::DistinctOnRows;
 use drizzle_core::{ConflictTarget, IntoSelectTarget, NamedConstraint, ToSQL};
-use drizzle_postgres::builder::{OnConflictBuilder, select::SelectBuilder};
+use drizzle_postgres::builder::{
+    OnConflictBuilder, insert::PostgresOnConflictOutput, select::SelectBuilder,
+};
 use drizzle_postgres::common::PostgresSchemaType;
 use drizzle_postgres::values::PostgresValue;
 
@@ -78,7 +80,7 @@ impl<'db, 'q, Runner, Schema> Attached<'db, 'q, Runner, Schema, CTEInit> {
 }
 
 attached_on_conflict! {
-    PostgresValue, PostgresSchemaType;
+    PostgresValue, PostgresSchemaType, PostgresOnConflictOutput;
     on_conflict;
     on_conflict_do_nothing;
     do_nothing;
@@ -95,7 +97,11 @@ impl<'db, 'q, Runner, Schema, Table> Attached<'db, 'q, Runner, Schema, InsertVal
     pub fn on_conflict_on_constraint<Target: NamedConstraint<Table>>(
         self,
         target: Target,
-    ) -> DrizzleOnConflictBuilder<'db, 'q, Runner, Schema, Table> {
+    ) -> DrizzleOnConflictBuilder<
+        'db,
+        Runner,
+        OnConflictBuilder<'q, Schema, Table, ConflictConstraint>,
+    > {
         DrizzleOnConflictBuilder::new(self.runner, self.builder.on_conflict_on_constraint(target))
     }
 }

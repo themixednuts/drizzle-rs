@@ -27,6 +27,7 @@ pub use param::*;
 pub use policy::*;
 pub use table::*;
 pub use to_sql::*;
+pub use tuple::{ListToTuple, TupleList};
 pub use type_set::*;
 pub use view::*;
 

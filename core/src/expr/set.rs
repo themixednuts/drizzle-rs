@@ -7,11 +7,13 @@
 
 use crate::dialect::DialectTypes;
 use crate::sql::{SQL, Token};
-use crate::traits::{SQLParam, ToSQL};
+use crate::traits::{ListToTuple, SQLParam, ToSQL};
 use crate::types::{Compatible, DataType};
+use crate::{Cons, Nil};
 
 use super::cmp::left_operand_sql;
 use super::ops::comparison_operand_sql;
+use super::subquery::SQLTypes;
 use super::{AggregateKind, ComparisonOperand, Expr, ExprSources, NonNull, SQLExpr, Scalar};
 use crate::scope::{Arg, ScopeOnly};
 
@@ -79,25 +81,39 @@ macro_rules! impl_in_subquery_lhs_tuple {
         impl<'a, V, $($E),+> InSubqueryLhs<'a, V, Multi> for ($($E,)+)
         where
             V: SQLParam + 'a,
-            $($E: Expr<'a, V>,)+
+            Self: ToSQL<'a, V>,
+            cons_list!($($E),+): OperandSources<'a, V>
+                + SQLTypes<'a, V, Types: ListToTuple<Tuple: DataType>>,
         {
-            type SQLType = ($($E::SQLType,)+);
+            type SQLType =
+                <<cons_list!($($E),+) as SQLTypes<'a, V>>::Types as ListToTuple>::Tuple;
             type Aggregate = Scalar;
-            type Sources = impl_in_subquery_lhs_tuple!(@sources $($E),+);
+            type Sources = <cons_list!($($E),+) as OperandSources<'a, V>>::Sources;
             fn into_lhs_sql(self) -> SQL<'a, V> {
                 ToSQL::into_sql(self).parens()
             }
         }
     };
-    (@sources $E:ident) => {
-        Arg<<$E as Expr<'a, V>>::Nullable, <$E as ExprSources>::Sources>
-    };
-    (@sources $E:ident, $($rest:ident),+) => {
-        (
-            Arg<<$E as Expr<'a, V>>::Nullable, <$E as ExprSources>::Sources>,
-            impl_in_subquery_lhs_tuple!(@sources $($rest),+),
-        )
-    };
+}
+
+/// The sources of the operands in the list `Self`, each with its declared
+/// nullability.
+#[doc(hidden)]
+pub trait OperandSources<'a, V: SQLParam> {
+    type Sources;
+}
+
+impl<V: SQLParam> OperandSources<'_, V> for Nil {
+    type Sources = ();
+}
+
+impl<'a, V, Head, Tail> OperandSources<'a, V> for Cons<Head, Tail>
+where
+    V: SQLParam + 'a,
+    Head: Expr<'a, V>,
+    Tail: OperandSources<'a, V>,
+{
+    type Sources = (Arg<Head::Nullable, Head::Sources>, Tail::Sources);
 }
 
 with_col_sizes!(impl_in_subquery_lhs_tuple);

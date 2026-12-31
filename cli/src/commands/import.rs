@@ -24,7 +24,9 @@ use crate::output;
 use drizzle_migrations::postgres::reconstruct;
 use drizzle_migrations::schema::Snapshot;
 use drizzle_migrations::upgrade::upgrade_to_latest;
-use drizzle_migrations::version::{is_supported_version, needs_upgrade, snapshot_version};
+use drizzle_migrations::version::{
+    is_supported_version, min_supported_version, needs_upgrade, snapshot_version,
+};
 use serde_json::Value;
 use std::fmt::Display;
 use std::fs;
@@ -439,15 +441,7 @@ fn load_snapshot(json: Value, dialect: Dialect, path: &Path) -> Result<Snapshot,
         }
     };
     if !is_supported_version(base, &version) {
-        use drizzle_migrations::version::{
-            MYSQL_MIN_SUPPORTED_VERSION, POSTGRES_MIN_SUPPORTED_VERSION,
-            SQLITE_MIN_SUPPORTED_VERSION,
-        };
-        let min = match base {
-            drizzle_types::Dialect::SQLite => SQLITE_MIN_SUPPORTED_VERSION,
-            drizzle_types::Dialect::PostgreSQL => POSTGRES_MIN_SUPPORTED_VERSION,
-            drizzle_types::Dialect::MySQL => MYSQL_MIN_SUPPORTED_VERSION,
-        };
+        let min = min_supported_version(base);
         let latest = snapshot_version(base);
         let hint = if needs_upgrade(base, &version) {
             "Run `npx drizzle-kit up` in the TypeScript project to upgrade its snapshots, then import again."

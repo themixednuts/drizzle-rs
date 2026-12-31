@@ -1166,10 +1166,10 @@ impl<R> SelectSources for crate::row::SelectAs<R> {
 
 impl<Cols> SelectSources for crate::row::SelectCols<Cols>
 where
-    Cols: crate::row::SelectedExpressionList,
-    Cols::Expressions: crate::expr::ExprSources,
+    Cols: crate::TupleList,
+    Cols::List: crate::expr::ExprSources,
 {
-    type Sources = <Cols::Expressions as crate::expr::ExprSources>::Sources;
+    type Sources = <Cols::List as crate::expr::ExprSources>::Sources;
 }
 
 impl<M: SelectSources, Scope, Used> SelectSources for Scoped<M, Scope, Used> {

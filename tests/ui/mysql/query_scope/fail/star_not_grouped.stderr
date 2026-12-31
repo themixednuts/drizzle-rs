@@ -23,7 +23,7 @@ help: the following other types implement trait `drizzle_core::row::group::Group
    | |     Search<False, Columns>: DistinctColumn<Column>
    | |__________________________________________________^ `drizzle_core::row::group::Outputs<Columns>` implements `drizzle_core::row::group::GroupedColumn<Column, ScopeHere>`
    = note: required for `Cons<Name, Nil>` to implement `drizzle_core::row::group::GroupedColumn<users::Id, ScopeThere<_>>`
-   = note: required for `False` to implement `drizzle_core::row::group::FoundOrAllGrouped<Cons<users::Id, Cons<Name, Cons<Email, Nil>>>, Cons<Name, Nil>, (ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ())))>`
+   = note: required for `False` to implement `drizzle_core::row::group::FoundOrGrouped<Cons<users::Id, Cons<Name, Cons<Email, Nil>>>, Cons<Name, Nil>, (ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ())))>`
    = note: required for `Users` to implement `drizzle_core::row::group::SourceGrouped<Cons<users::Id, Cons<Name, Cons<Email, Nil>>>, Nil, Cons<Name, Nil>, (ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ())))>`
    = note: required for `Cons<Users, Nil>` to implement `drizzle_core::row::group::StarGrouped<Nil, Cons<Name, Nil>, ((ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ()))), ())>`
    = note: required for `Scoped<SelectStar, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users, Name>>)>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Nil, Cons<Name, Nil>>, ((ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ()))), ())>`
@@ -75,9 +75,9 @@ help: the following other types implement trait `drizzle_core::row::group::Group
    | |     Search<False, Columns>: DistinctColumn<Column>
    | |__________________________________________________^ `drizzle_core::row::group::Outputs<Columns>` implements `drizzle_core::row::group::GroupedColumn<Column, ScopeHere>`
    = note: required for `Cons<Name, Nil>` to implement `drizzle_core::row::group::GroupedColumn<Email, ScopeThere<_>>`
-   = note: required for `False` to implement `drizzle_core::row::group::FoundOrAllGrouped<Cons<Email, Nil>, Cons<Name, Nil>, (ScopeThere<_>, ())>`
+   = note: required for `False` to implement `drizzle_core::row::group::FoundOrGrouped<Cons<Email, Nil>, Cons<Name, Nil>, (ScopeThere<_>, ())>`
    = note: 2 redundant requirements hidden
-   = note: required for `False` to implement `drizzle_core::row::group::FoundOrAllGrouped<Cons<users::Id, Cons<Name, Cons<Email, Nil>>>, Cons<Name, Nil>, (ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ())))>`
+   = note: required for `False` to implement `drizzle_core::row::group::FoundOrGrouped<Cons<users::Id, Cons<Name, Cons<Email, Nil>>>, Cons<Name, Nil>, (ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ())))>`
    = note: required for `Users` to implement `drizzle_core::row::group::SourceGrouped<Cons<users::Id, Cons<Name, Cons<Email, Nil>>>, Nil, Cons<Name, Nil>, (ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ())))>`
    = note: required for `Cons<Users, Nil>` to implement `drizzle_core::row::group::StarGrouped<Nil, Cons<Name, Nil>, ((ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ()))), ())>`
    = note: required for `Scoped<SelectStar, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users, Name>>)>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Nil, Cons<Name, Nil>>, ((ScopeThere<_>, (ScopeHere, (ScopeThere<_>, ()))), ())>`

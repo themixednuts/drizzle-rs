@@ -3,8 +3,9 @@
 //! A one-column select has that column's SQL type; a select of several
 //! columns has a tuple of their SQL types.
 
-use crate::traits::SQLParam;
+use crate::traits::{ListToTuple, SQLParam, TupleList};
 use crate::types::DataType;
+use crate::{Cons, Nil, TypeSet};
 
 use super::Expr;
 
@@ -15,7 +16,15 @@ pub trait SubqueryType<'a, V: SQLParam> {
     type SQLType: DataType;
 }
 
-impl<'a, V, E> SubqueryType<'a, V> for crate::row::SelectCols<(E,)>
+impl<'a, V, Cols> SubqueryType<'a, V> for crate::row::SelectCols<Cols>
+where
+    V: SQLParam + 'a,
+    Cols: TupleList<List: SubqueryType<'a, V>>,
+{
+    type SQLType = <Cols::List as SubqueryType<'a, V>>::SQLType;
+}
+
+impl<'a, V, E> SubqueryType<'a, V> for Cons<E, Nil>
 where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
@@ -23,31 +32,32 @@ where
     type SQLType = E::SQLType;
 }
 
-macro_rules! impl_subquery_type_tuple {
-    ($($E:ident),+; $($idx:tt),+) => {
-        impl<'a, V, $($E),+> SubqueryType<'a, V> for crate::row::SelectCols<($($E,)+)>
-        where
-            V: SQLParam + 'a,
-            $($E: Expr<'a, V>,)+
-        {
-            type SQLType = ($($E::SQLType,)+);
-        }
-    };
+impl<'a, V, First, Second, Rest> SubqueryType<'a, V> for Cons<First, Cons<Second, Rest>>
+where
+    V: SQLParam + 'a,
+    Self: SQLTypes<'a, V, Types: ListToTuple<Tuple: DataType>>,
+{
+    type SQLType = <<Self as SQLTypes<'a, V>>::Types as ListToTuple>::Tuple;
 }
 
-macro_rules! with_col_sizes_2_to_8 {
-    ($callback:ident) => {
-        seq_tuples!(@from $callback
-            [E0]
-            [0];
-            (E1,1) (E2,2) (E3,3)
-            (E4,4) (E5,5) (E6,6) (E7,7)
-        );
-    };
+/// The SQL types of the expressions in the list `Self`, as a list.
+#[doc(hidden)]
+pub trait SQLTypes<'a, V: SQLParam> {
+    type Types: TypeSet;
 }
 
-with_col_sizes_2_to_8!(impl_subquery_type_tuple);
-with_col_sizes_above_8!(impl_subquery_type_tuple);
+impl<V: SQLParam> SQLTypes<'_, V> for Nil {
+    type Types = Self;
+}
+
+impl<'a, V, Head, Tail> SQLTypes<'a, V> for Cons<Head, Tail>
+where
+    V: SQLParam + 'a,
+    Head: Expr<'a, V>,
+    Tail: SQLTypes<'a, V>,
+{
+    type Types = Cons<Head::SQLType, Tail::Types>;
+}
 
 impl<'a, V, M, Scope, Used> SubqueryType<'a, V> for crate::row::Scoped<M, Scope, Used>
 where
