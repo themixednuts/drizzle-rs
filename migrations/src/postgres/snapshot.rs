@@ -4,12 +4,16 @@
 //! what only PostgreSQL needs, mostly for comparing a live database with a
 //! schema.
 
+use crate::RenameHints;
+use crate::postgres::collection::PostgresDDL;
 use crate::postgres::ddl::PostgresEntity;
+use crate::postgres::dependents::Changes;
 use crate::postgres::grammar::{extract_nextval_sequence, is_serial_expression};
+use crate::postgres::statements::Generator;
 use crate::snapshot::{Snapshot, SnapshotEntity};
 use crate::version::POSTGRES_SNAPSHOT_VERSION;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 impl SnapshotEntity for PostgresEntity {
     // drizzle-kit's name for the dialect.
@@ -31,84 +35,6 @@ pub type PostgresSnapshot = Snapshot<PostgresEntity>;
 // concrete instantiation.
 
 impl Snapshot<PostgresEntity> {
-    /// Returns a snapshot of only `tables`, given as `(schema, table)` pairs.
-    ///
-    /// It keeps the columns, indexes, constraints and policies of these tables,
-    /// the schemas they are in, and the enums, sequences and views of those
-    /// schemas. Roles and privileges, which belong to no schema, are all kept.
-    #[must_use]
-    pub fn scoped_to_tables(&self, tables: &HashSet<(String, String)>) -> Self {
-        let schemas: HashSet<&str> = tables.iter().map(|(s, _)| s.as_str()).collect();
-
-        let mut scoped = Self::new();
-        for entity in &self.ddl {
-            match entity {
-                PostgresEntity::Schema(s) => {
-                    if schemas.contains(s.name.as_ref()) {
-                        scoped.ddl.push(entity.clone());
-                    }
-                }
-                PostgresEntity::Table(t) => {
-                    if tables.contains(&(t.schema.to_string(), t.name.to_string())) {
-                        scoped.ddl.push(entity.clone());
-                    }
-                }
-                PostgresEntity::Column(c) => {
-                    if tables.contains(&(c.schema.to_string(), c.table.to_string())) {
-                        scoped.ddl.push(entity.clone());
-                    }
-                }
-                PostgresEntity::Index(i) => {
-                    if tables.contains(&(i.schema.to_string(), i.table.to_string())) {
-                        scoped.ddl.push(entity.clone());
-                    }
-                }
-                PostgresEntity::ForeignKey(f) => {
-                    if tables.contains(&(f.schema.to_string(), f.table.to_string())) {
-                        scoped.ddl.push(entity.clone());
-                    }
-                }
-                PostgresEntity::PrimaryKey(p) => {
-                    if tables.contains(&(p.schema.to_string(), p.table.to_string())) {
-                        scoped.ddl.push(entity.clone());
-                    }
-                }
-                PostgresEntity::UniqueConstraint(u) => {
-                    if tables.contains(&(u.schema.to_string(), u.table.to_string())) {
-                        scoped.ddl.push(entity.clone());
-                    }
-                }
-                PostgresEntity::CheckConstraint(c) => {
-                    if tables.contains(&(c.schema.to_string(), c.table.to_string())) {
-                        scoped.ddl.push(entity.clone());
-                    }
-                }
-                PostgresEntity::Policy(p) => {
-                    if tables.contains(&(p.schema.to_string(), p.table.to_string())) {
-                        scoped.ddl.push(entity.clone());
-                    }
-                }
-                PostgresEntity::Sequence(s) => {
-                    if schemas.contains(s.schema.as_ref()) {
-                        scoped.ddl.push(entity.clone());
-                    }
-                }
-                PostgresEntity::Enum(e) => {
-                    if schemas.contains(e.schema.as_ref()) {
-                        scoped.ddl.push(entity.clone());
-                    }
-                }
-                PostgresEntity::View(v) => {
-                    if schemas.contains(v.schema.as_ref()) {
-                        scoped.ddl.push(entity.clone());
-                    }
-                }
-                _ => scoped.ddl.push(entity.clone()),
-            }
-        }
-        scoped
-    }
-
     /// Returns a snapshot of only what lives in `schemas`: those
     /// schemas, and the tables, columns, constraints, indexes, policies,
     /// sequences, enums and views in them. Roles and privileges, which
@@ -138,47 +64,6 @@ impl Snapshot<PostgresEntity> {
             .cloned()
             .collect();
         scoped
-    }
-
-    /// Removes the sequences that belong to serial columns.
-    ///
-    /// PostgreSQL creates and drops them with the column, so a diff must not
-    /// see them. A sequence counts as one when a column of its schema has
-    /// `nextval('<sequence>')` as the default. Introspection by this crate leaves
-    /// them out already, more precisely, by ownership.
-    pub fn filter_serial_sequences(&mut self) {
-        self.filter_serial_sequences_except(&HashSet::new());
-    }
-
-    /// Like [`filter_serial_sequences`](Self::filter_serial_sequences), but keeps
-    /// the sequences in `keep`, given as `(schema, name)`: those the schema
-    /// declares itself.
-    pub fn filter_serial_sequences_except(&mut self, keep: &HashSet<(String, String)>) {
-        let serial_seqs: HashSet<(String, String)> = self
-            .ddl
-            .iter()
-            .filter_map(|e| {
-                if let PostgresEntity::Column(c) = e {
-                    let default = c.default.as_deref()?;
-                    if is_serial_expression(default, &c.schema) {
-                        let name = extract_nextval_sequence(default)?;
-                        return Some((c.schema.to_string(), name));
-                    }
-                }
-                None
-            })
-            .collect();
-
-        if !serial_seqs.is_empty() {
-            self.ddl.retain(|e| {
-                if let PostgresEntity::Sequence(s) = e {
-                    let key = (s.schema.to_string(), s.name.to_string());
-                    keep.contains(&key) || !serial_seqs.contains(&key)
-                } else {
-                    true
-                }
-            });
-        }
     }
 
     /// Brings introspected columns into the form a schema gives them.
@@ -234,65 +119,93 @@ impl Snapshot<PostgresEntity> {
             .collect()
     }
 
-    /// Keeps only the sequences in `managed`, given as `(schema, name)`.
-    ///
-    /// A push uses it to leave alone the live sequences that the schema does
-    /// not declare.
-    pub fn retain_sequences(&mut self, managed: &HashSet<(String, String)>) {
-        self.ddl.retain(|e| {
-            if let PostgresEntity::Sequence(s) = e {
-                managed.contains(&(s.schema.to_string(), s.name.to_string()))
-            } else {
-                true
-            }
-        });
-    }
-
-    /// Returns `(schema, name)` of every table.
-    #[must_use]
-    pub fn table_names(&self) -> HashSet<(String, String)> {
-        let mut tables = HashSet::new();
-        for entity in &self.ddl {
-            if let PostgresEntity::Table(t) = entity {
-                tables.insert((t.schema.to_string(), t.name.to_string()));
-            }
-        }
-        tables
-    }
-
-    /// Returns the schemas that have a table, sorted.
+    /// Returns the schemas that something in the snapshot is in, sorted.
     #[must_use]
     pub fn schema_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self
-            .table_names()
+        schema_names(&self.ddl)
             .into_iter()
-            .map(|(s, _)| s)
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        names.sort();
-        names
+            .map(ToString::to_string)
+            .collect()
     }
 
-    /// Prepares an introspected snapshot for the diff of a push to `desired`.
+    /// Prepares an introspected snapshot for the diff of a push to `desired`,
+    /// with the rename hints `renames`.
     ///
-    /// The result leaves out what the schema does not manage, so a push does
-    /// not drop it: other tables, and the sequences and roles that `desired`
-    /// does not declare. Then it removes the differences that are only
-    /// spelling (see
+    /// The result leaves out what the schema does not declare, so that a push
+    /// does not drop it: other tables and schemas, and the enums, sequences,
+    /// views and roles that `desired` does not have. What a hint renames counts
+    /// as declared under its old name.
+    ///
+    /// Then it removes the differences that are only spelling (see
     /// [`normalize_columns_for_push`](Self::normalize_columns_for_push) and
     /// [`align_push_insensitive_fields`](Self::align_push_insensitive_fields)).
     #[must_use]
-    pub fn prepare_for_push(&self, desired: &Self) -> Self {
-        let tables = desired.table_names();
-        let managed = desired.sequence_names();
-        let mut scoped = self.scoped_to_tables(&tables);
-        scoped.filter_serial_sequences_except(&managed);
-        scoped.normalize_columns_for_push();
-        scoped.retain_sequences(&managed);
-        scoped.retain_roles_declared_by(desired);
-        scoped.align_push_insensitive_fields(desired);
-        scoped
+    pub fn prepare_for_push(&self, desired: &Self, renames: &RenameHints) -> Self {
+        let mut live = self.clone();
+        let wanted = PostgresDDL::from_entities(desired.ddl.clone());
+        let (desired, applied) = self.names_before(&wanted, renames);
+        // Before it leaves out the sequences, which tell serial columns.
+        live.normalize_columns_for_push();
+        live.retain_declared(&desired);
+        live.align_with(&desired, &applied, &wanted);
+        live
+    }
+
+    /// `desired` with the names its entities have in this snapshot, before the
+    /// ones of `renames` that apply, and those.
+    fn names_before(
+        &self,
+        desired: &PostgresDDL,
+        renames: &RenameHints,
+    ) -> (PostgresDDL, RenameHints) {
+        if *renames == RenameHints::default() {
+            return (desired.clone(), RenameHints::default());
+        }
+        let live = PostgresDDL::from_entities(self.ddl.clone());
+        crate::generate::undo_postgres_renames(&live, desired.clone(), renames)
+    }
+
+    /// Leaves out what is not in `desired` or on one of its tables.
+    fn retain_declared(&mut self, desired: &PostgresDDL) {
+        let tables: HashSet<(&str, &str)> = desired
+            .tables
+            .list()
+            .iter()
+            .map(|table| (table.schema.as_ref(), table.name.as_ref()))
+            .collect();
+        let entities = desired.to_entities();
+        let schemas = schema_names(&entities);
+        let roles: HashSet<&str> = desired
+            .roles
+            .list()
+            .iter()
+            .map(|role| role.name.as_ref())
+            .collect();
+        let has = |schema: &str, table: &str| tables.contains(&(schema, table));
+        self.ddl.retain(|entity| match entity {
+            PostgresEntity::Schema(s) => schemas.contains(s.name.as_ref()),
+            PostgresEntity::Table(t) => has(&t.schema, &t.name),
+            PostgresEntity::Column(c) => has(&c.schema, &c.table),
+            PostgresEntity::Index(i) => {
+                has(&i.schema, &i.table) || desired.indexes.one(&i.schema, &i.name).is_some()
+            }
+            PostgresEntity::ForeignKey(f) => has(&f.schema, &f.table),
+            PostgresEntity::PrimaryKey(p) => has(&p.schema, &p.table),
+            PostgresEntity::UniqueConstraint(u) => has(&u.schema, &u.table),
+            PostgresEntity::CheckConstraint(c) => has(&c.schema, &c.table),
+            PostgresEntity::Policy(p) => has(&p.schema, &p.table),
+            PostgresEntity::Sequence(s) => desired.sequences.one(&s.schema, &s.name).is_some(),
+            PostgresEntity::Enum(e) => desired.enums.one(&e.schema, &e.name).is_some(),
+            // One that becomes a table goes. The other way round would lose rows.
+            PostgresEntity::View(v) => {
+                has(&v.schema, &v.name) || desired.views.one(&v.schema, &v.name).is_some()
+            }
+            // The database's own roles, a hosting provider's (`rdsadmin`,
+            // `anon`) or an application's login role.
+            PostgresEntity::Role(r) => roles.contains(r.name.as_ref()),
+            // The diff does not compare them.
+            PostgresEntity::Privilege(_) => false,
+        });
     }
 
     /// Removes the differences that a push ignores, as drizzle-kit does.
@@ -302,24 +215,108 @@ impl Snapshot<PostgresEntity> {
     /// expressions. Comparing them as text would recreate the object on every
     /// push. So where both sides have such an expression, the live one takes
     /// the text of `desired`. A push therefore does not notice a changed
-    /// expression.
+    /// expression. One that reads something that changes stays as it is, which
+    /// has the push make its view, policy, check, index or column again.
     ///
     /// A role takes each option that `desired` does not declare from there, and
     /// its password and expiry, which the catalog does not tell.
     ///
-    /// A constraint or index also takes the name in `desired` when it differs
-    /// only in name from exactly one entity there with a derived name.
+    /// Keys, foreign keys and indexes count as having a derived name, so the diff
+    /// keeps the one in the database where `desired` did not choose another.
+    ///
+    /// `renames` are the hints that the diff will get: an entity that one of
+    /// them renames is compared with the one it becomes.
     ///
     /// [`prepare_for_push`](Self::prepare_for_push) runs this. Call it alone to
     /// compare a whole database, without leaving out other tables.
-    pub fn align_push_insensitive_fields(&mut self, desired: &Self) {
-        use crate::postgres::collection::{
-            foreign_keys_equivalent, indexes_equivalent, pks_equivalent, uniques_equivalent,
-        };
-        use crate::postgres::ddl::{Generated, Index};
+    pub fn align_push_insensitive_fields(&mut self, desired: &Self, renames: &RenameHints) {
+        let wanted = PostgresDDL::from_entities(desired.ddl.clone());
+        let (desired, applied) = self.names_before(&wanted, renames);
+        self.align_with(&desired, &applied, &wanted);
+    }
 
-        let desired_ddl =
-            crate::postgres::collection::PostgresDDL::from_entities(desired.ddl.clone());
+    /// Gives generated columns the expression that `desired` has, but for those
+    /// that read something that the push changes. Returns what else does. The
+    /// arguments are those of [`align_with`](Self::align_with).
+    fn align_generated_columns(
+        &mut self,
+        desired: &PostgresDDL,
+        renames: &RenameHints,
+        wanted: &PostgresDDL,
+    ) -> Vec<PostgresEntity> {
+        let expressions: HashMap<_, _> = desired
+            .columns
+            .list()
+            .iter()
+            .filter_map(|c| Some(((&*c.schema, &*c.table, &*c.name), c.generated.as_ref()?)))
+            .collect();
+        let mut live_columns = Vec::new();
+        for (index, entity) in self.ddl.iter_mut().enumerate() {
+            if let PostgresEntity::Column(column) = entity
+                && let Some(live) = &mut column.generated
+                && let Some(wanted) =
+                    expressions.get(&(&*column.schema, &*column.table, &*column.name))
+                && live.expression != wanted.expression
+            {
+                let expression = wanted.expression.clone();
+                let expression = std::mem::replace(&mut live.expression, expression);
+                live_columns.push((index, expression));
+            }
+        }
+        let live = PostgresDDL::from_entities(self.ddl.clone());
+        let mut changes = Changes::between(&live, desired, renames, wanted);
+        for (index, expression) in live_columns {
+            if let PostgresEntity::Column(column) = &mut self.ddl[index]
+                && changes.are_read_in((&column.schema, &column.table), &expression)
+                && let Some(generated) = &mut column.generated
+            {
+                generated.expression = expression;
+            }
+        }
+        let live = PostgresDDL::from_entities(self.ddl.clone());
+        changes = Changes::between(&live, desired, renames, wanted);
+        Self::with_changes(&live, desired, changes)
+    }
+
+    /// The views, policies, checks and indexes of `live` that read one of the
+    /// `changes` of a push.
+    fn with_changes<'a>(
+        live: &'a PostgresDDL,
+        desired: &PostgresDDL,
+        mut changes: Changes<'a>,
+    ) -> Vec<PostgresEntity> {
+        let mut found: Vec<PostgresEntity> = Vec::new();
+        for live in live.views.list() {
+            let Some(wanted) = desired.views.one(&live.schema, &live.name) else {
+                continue;
+            };
+            let mut same = live.clone();
+            same.definition.clone_from(&wanted.definition);
+            if same != *wanted && Generator::view_needs_recreate(live, wanted) {
+                changes.add_view(live);
+                found.push(PostgresEntity::View(live.clone()));
+            }
+        }
+        let views = changes.add_readers(live.views.list()).into_iter();
+        found.extend(views.cloned().map(PostgresEntity::View));
+        let policies = live.policies.list().iter();
+        let policies = policies.filter(|policy| changes.are_read_by(policy));
+        found.extend(policies.cloned().map(PostgresEntity::Policy));
+        let checks = live.checks.list().iter();
+        let checks = checks.filter(|check| {
+            let table = (&*check.schema, &*check.table);
+            changes.invalidate(table, &check.value)
+        });
+        found.extend(checks.cloned().map(PostgresEntity::CheckConstraint));
+        let indexes = live.indexes.list().iter();
+        let indexes = indexes.filter(|index| changes.invalidate_index(index));
+        found.extend(indexes.cloned().map(PostgresEntity::Index));
+        found
+    }
+
+    /// See [`align_push_insensitive_fields`](Self::align_push_insensitive_fields).
+    /// `desired` is `wanted` with the names from before `renames`.
+    fn align_with(&mut self, desired: &PostgresDDL, renames: &RenameHints, wanted: &PostgresDDL) {
         let copy_if_both =
             |live: &mut Option<std::borrow::Cow<'static, str>>,
              wanted: Option<&std::borrow::Cow<'static, str>>| {
@@ -329,27 +326,31 @@ impl Snapshot<PostgresEntity> {
                     *live = Some(wanted.clone());
                 }
             };
-        /// The single desired entity with a derived name that matches
-        /// `live` apart from its name.
-        fn single_match<'d, T>(
-            live: &T,
-            desired: &'d [T],
-            same_but_name: impl Fn(&T, &T) -> bool,
-            explicit: impl Fn(&T) -> bool,
-        ) -> Option<&'d T> {
-            let mut matches = desired
-                .iter()
-                .filter(|d| !explicit(d) && same_but_name(live, d));
-            let found = matches.next()?;
-            matches.next().is_none().then_some(found)
+        // The catalog does not tell which names were chosen. The diff keeps a
+        // name that was not, and `desired` has it from here on.
+        for entity in &mut self.ddl {
+            match entity {
+                PostgresEntity::Index(index) => index.name_explicit = false,
+                PostgresEntity::PrimaryKey(pk) => pk.name_explicit = false,
+                PostgresEntity::UniqueConstraint(unique) => unique.name_explicit = false,
+                PostgresEntity::ForeignKey(fk) => fk.name_explicit = false,
+                _ => {}
+            }
         }
+        let live = PostgresDDL::from_entities(self.ddl.clone());
+        let mut desired = desired.clone();
+        crate::postgres::diff::preserve_entity_names(&live, &mut desired);
+        let desired = &desired;
+
+        let kept = self.align_generated_columns(desired, renames, wanted);
 
         for entity in &mut self.ddl {
+            // Its own text tells what it reads now.
+            let is_kept = kept.contains(entity);
             match entity {
                 PostgresEntity::Role(live) => {
                     let name = &live.name;
-                    let Some(wanted) = desired_ddl.roles.list().iter().find(|r| r.name == *name)
-                    else {
+                    let Some(wanted) = desired.roles.list().iter().find(|r| r.name == *name) else {
                         continue;
                     };
                     for (live, wanted) in [
@@ -368,62 +369,38 @@ impl Snapshot<PostgresEntity> {
                     live.valid_until.clone_from(&wanted.valid_until);
                 }
                 PostgresEntity::View(view) => {
-                    if let Some(wanted) = desired_ddl.views.one(&view.schema, &view.name) {
+                    if let Some(wanted) = desired.views.one(&view.schema, &view.name)
+                        && !is_kept
+                    {
                         copy_if_both(&mut view.definition, wanted.definition.as_ref());
                     }
                 }
                 PostgresEntity::CheckConstraint(check) => {
-                    if let Some(wanted) = desired_ddl
+                    if let Some(wanted) = desired
                         .checks
                         .for_table(&check.schema, &check.table)
                         .into_iter()
                         .find(|c| c.name == check.name)
+                        && !is_kept
                     {
                         check.value = wanted.value.clone();
                     }
                 }
                 PostgresEntity::Policy(policy) => {
                     if let Some(wanted) =
-                        desired_ddl
+                        desired
                             .policies
                             .one(&policy.schema, &policy.table, &policy.name)
+                        && !is_kept
                     {
                         copy_if_both(&mut policy.using, wanted.using.as_ref());
                         copy_if_both(&mut policy.with_check, wanted.with_check.as_ref());
                     }
                 }
-                PostgresEntity::Column(column) => {
-                    if let Some(wanted) =
-                        desired_ddl
-                            .columns
-                            .one(&column.schema, &column.table, &column.name)
-                        && let (Some(live), Some(wanted)) =
-                            (column.generated.as_mut(), wanted.generated.as_ref())
-                    {
-                        *live = Generated {
-                            expression: wanted.expression.clone(),
-                            gen_type: live.gen_type,
-                        };
-                    }
-                }
                 PostgresEntity::Index(index) => {
-                    let candidates = desired_ddl.indexes.for_table(&index.schema, &index.table);
-                    if !candidates.iter().any(|d| d.name == index.name) {
-                        let owned: Vec<Index> = candidates.iter().map(|i| (*i).clone()).collect();
-                        if let Some(wanted) = single_match(
-                            index,
-                            &owned,
-                            |live, wanted| {
-                                let mut live = live.clone();
-                                live.name.clone_from(&wanted.name);
-                                indexes_equivalent(&live, wanted)
-                            },
-                            |i| i.name_explicit,
-                        ) {
-                            index.name.clone_from(&wanted.name);
-                        }
-                    }
-                    if let Some(wanted) = desired_ddl.indexes.one(&index.schema, &index.name) {
+                    if let Some(wanted) = desired.indexes.one(&index.schema, &index.name)
+                        && !is_kept
+                    {
                         copy_if_both(&mut index.where_clause, wanted.where_clause.as_ref());
                         if index.columns.len() == wanted.columns.len() {
                             for (live, wanted) in index.columns.iter_mut().zip(&wanted.columns) {
@@ -434,81 +411,25 @@ impl Snapshot<PostgresEntity> {
                         }
                     }
                 }
-                PostgresEntity::PrimaryKey(pk) => {
-                    if desired_ddl.pks.one(&pk.schema, &pk.name).is_none()
-                        && let Some(wanted) = single_match(
-                            pk,
-                            desired_ddl.pks.list(),
-                            |live, wanted| {
-                                let mut live = live.clone();
-                                live.name.clone_from(&wanted.name);
-                                pks_equivalent(&live, wanted)
-                            },
-                            |p| p.name_explicit,
-                        )
-                    {
-                        pk.name.clone_from(&wanted.name);
-                    }
-                }
-                PostgresEntity::UniqueConstraint(unique) => {
-                    if desired_ddl
-                        .uniques
-                        .one(&unique.schema, &unique.name)
-                        .is_none()
-                        && let Some(wanted) = single_match(
-                            unique,
-                            desired_ddl.uniques.list(),
-                            |live, wanted| {
-                                let mut live = live.clone();
-                                live.name.clone_from(&wanted.name);
-                                uniques_equivalent(&live, wanted)
-                            },
-                            |u| u.name_explicit,
-                        )
-                    {
-                        unique.name.clone_from(&wanted.name);
-                    }
-                }
-                PostgresEntity::ForeignKey(fk) => {
-                    if desired_ddl.fks.one(&fk.schema, &fk.name).is_none()
-                        && let Some(wanted) = single_match(
-                            fk,
-                            desired_ddl.fks.list(),
-                            |live, wanted| {
-                                let mut live = live.clone();
-                                live.name.clone_from(&wanted.name);
-                                foreign_keys_equivalent(&live, wanted)
-                            },
-                            |f| f.name_explicit,
-                        )
-                    {
-                        fk.name.clone_from(&wanted.name);
-                    }
-                }
                 _ => {}
             }
         }
     }
+}
 
-    /// Keeps only the live roles (and the privileges granted to them) that
-    /// `desired` declares, so the diff never drops a role nothing manages:
-    /// the database's own, a hosting provider's (`rdsadmin`, `anon`), or an
-    /// application's login role.
-    fn retain_roles_declared_by(&mut self, desired: &Self) {
-        let declared: HashSet<&str> = desired
-            .ddl
-            .iter()
-            .filter_map(|entity| match entity {
-                PostgresEntity::Role(role) => Some(role.name.as_ref()),
-                _ => None,
-            })
-            .collect();
-        self.ddl.retain(|entity| match entity {
-            PostgresEntity::Role(role) => declared.contains(role.name.as_ref()),
-            PostgresEntity::Privilege(privilege) => declared.contains(privilege.grantee.as_ref()),
-            _ => true,
-        });
-    }
+/// The schemas that something in `entities` is in.
+fn schema_names(entities: &[PostgresEntity]) -> BTreeSet<&str> {
+    entities
+        .iter()
+        .filter_map(|entity| match entity {
+            PostgresEntity::Schema(s) => Some(s.name.as_ref()),
+            PostgresEntity::Table(t) => Some(t.schema.as_ref()),
+            PostgresEntity::Enum(e) => Some(e.schema.as_ref()),
+            PostgresEntity::Sequence(s) => Some(s.schema.as_ref()),
+            PostgresEntity::View(v) => Some(v.schema.as_ref()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The rename log of a [`SnapshotV7`].
@@ -633,35 +554,6 @@ mod tests {
     }
 
     #[test]
-    fn test_filter_serial_sequences() {
-        let mut snap = PostgresSnapshot::new();
-        snap.add_entity(make_table("public", "users"));
-        // Serial column with nextval default
-        let mut col = make_column("public", "users", "id", "int4");
-        col.default = Some("nextval('users_id_seq'::regclass)".into());
-        snap.add_entity(PostgresEntity::Column(col));
-        // The auto-created sequence
-        snap.add_entity(make_sequence("public", "users_id_seq"));
-        // An unrelated sequence that should survive
-        snap.add_entity(make_sequence("public", "custom_seq"));
-
-        snap.filter_serial_sequences();
-
-        let seq_names: Vec<&str> = snap
-            .ddl
-            .iter()
-            .filter_map(|e| {
-                if let PostgresEntity::Sequence(s) = e {
-                    Some(s.name.as_ref())
-                } else {
-                    None
-                }
-            })
-            .collect();
-        assert_eq!(seq_names, vec!["custom_seq"]);
-    }
-
-    #[test]
     fn test_normalize_columns_for_push() {
         let mut snap = PostgresSnapshot::new();
         // int4 + nextval → should become SERIAL
@@ -728,7 +620,7 @@ mod tests {
         let mut desired = PostgresSnapshot::new();
         desired.add_entity(make_table("public", "users"));
 
-        let result = live.prepare_for_push(&desired);
+        let result = live.prepare_for_push(&desired, &RenameHints::new());
         assert!(
             !result
                 .ddl
@@ -771,7 +663,9 @@ mod tests {
         let desired = snapshot(role);
 
         let plan = crate::diff(
-            &crate::schema::Snapshot::Postgres(live.prepare_for_push(&desired)),
+            &crate::schema::Snapshot::Postgres(
+                live.prepare_for_push(&desired, &RenameHints::new()),
+            ),
             &crate::schema::Snapshot::Postgres(desired),
         )
         .expect("diff");
@@ -790,13 +684,13 @@ mod tests {
         col.ordinal_position = Some(1);
         col.type_schema = Some("pg_catalog".into());
         live.add_entity(PostgresEntity::Column(col));
-        live.add_entity(make_sequence("public", "users_id_seq"));
+        live.add_entity(make_sequence("public", "unmanaged_seq"));
 
         // Desired only has "users"
         let mut desired = PostgresSnapshot::new();
         desired.add_entity(make_table("public", "users"));
 
-        let result = live.prepare_for_push(&desired);
+        let result = live.prepare_for_push(&desired, &RenameHints::new());
 
         // "unmanaged" table should be filtered out
         let table_names: Vec<&str> = result
@@ -812,7 +706,7 @@ mod tests {
             .collect();
         assert_eq!(table_names, vec!["users"]);
 
-        // Serial sequence should be filtered
+        // Introspection does not list a serial's sequence, only others.
         let seq_count = result
             .ddl
             .iter()
@@ -856,7 +750,7 @@ mod tests {
         desired.add_entity(make_table("public", "invoices"));
         desired.add_entity(make_sequence("public", "invoices_number_seq"));
 
-        let result = live.prepare_for_push(&desired);
+        let result = live.prepare_for_push(&desired, &RenameHints::new());
 
         let seq_count = result
             .ddl
@@ -954,7 +848,7 @@ mod tests {
         unique.name_explicit = false;
         desired.add_entity(PostgresEntity::UniqueConstraint(unique));
 
-        let live = live.prepare_for_push(&desired);
+        let live = live.prepare_for_push(&desired, &RenameHints::new());
         let plan = crate::diff(
             &crate::schema::Snapshot::Postgres(live),
             &crate::schema::Snapshot::Postgres(desired),
@@ -978,7 +872,7 @@ mod tests {
         let mut desired = PostgresSnapshot::new();
         desired.add_entity(make_table("public", "users"));
 
-        let result = live.prepare_for_push(&desired);
+        let result = live.prepare_for_push(&desired, &RenameHints::new());
 
         let seq_count = result
             .ddl
@@ -989,60 +883,5 @@ mod tests {
             seq_count, 0,
             "unmanaged sequence must not enter the diff at all"
         );
-    }
-
-    #[test]
-    fn test_scoped_to_tables_keeps_relevant_entities() {
-        let mut snap = PostgresSnapshot::new();
-        snap.add_entity(PostgresEntity::Schema(Schema::new("public")));
-        snap.add_entity(PostgresEntity::Schema(Schema::new("other")));
-        snap.add_entity(make_table("public", "users"));
-        snap.add_entity(make_table("other", "logs"));
-        snap.add_entity(make_sequence("public", "my_seq"));
-        snap.add_entity(make_sequence("other", "other_seq"));
-
-        let tables: HashSet<(String, String)> =
-            [("public".to_string(), "users".to_string())].into();
-        let scoped = snap.scoped_to_tables(&tables);
-
-        // Only "public" schema, "users" table, and "public" sequence
-        let schemas: Vec<&str> = scoped
-            .ddl
-            .iter()
-            .filter_map(|e| {
-                if let PostgresEntity::Schema(s) = e {
-                    Some(s.name.as_ref())
-                } else {
-                    None
-                }
-            })
-            .collect();
-        assert_eq!(schemas, vec!["public"]);
-
-        let tables: Vec<&str> = scoped
-            .ddl
-            .iter()
-            .filter_map(|e| {
-                if let PostgresEntity::Table(t) = e {
-                    Some(t.name.as_ref())
-                } else {
-                    None
-                }
-            })
-            .collect();
-        assert_eq!(tables, vec!["users"]);
-
-        let seqs: Vec<&str> = scoped
-            .ddl
-            .iter()
-            .filter_map(|e| {
-                if let PostgresEntity::Sequence(s) = e {
-                    Some(s.name.as_ref())
-                } else {
-                    None
-                }
-            })
-            .collect();
-        assert_eq!(seqs, vec!["my_seq"]);
     }
 }

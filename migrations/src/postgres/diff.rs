@@ -1,8 +1,14 @@
 //! Diffs two PostgreSQL DDL collections into migration statements.
 
-use super::collection::{DiffType, EntityDiff, PostgresDDL, diff_ddl};
+use super::collection::{
+    DiffType, EntityDiff, PostgresDDL, checks_equivalent, diff_ddl, foreign_keys_equivalent,
+    indexes_equivalent, pks_equivalent, uniques_equivalent,
+};
 use super::statements::{Generator, JsonStatement};
-use crate::postgres::ddl::{IndexColumn, PostgresEntity};
+use crate::generate::{ColumnRenameHint, RenameHints, TableRenameHint};
+use crate::postgres::ddl::{
+    CheckConstraint, ForeignKey, Index, IndexColumn, PostgresEntity, PrimaryKey, UniqueConstraint,
+};
 use crate::postgres::snapshot::PostgresSnapshot;
 use crate::traits::EntityKind;
 use std::borrow::Cow;
@@ -212,9 +218,42 @@ pub fn compute_migration_with_inference(
     cur: &PostgresDDL,
     infer_renames: bool,
 ) -> MigrationDiff {
+    migrate(prev, cur, infer_renames, RenameHints::default())
+}
+
+/// [`compute_migration`] without heuristic rename detection, after the
+/// `renames` that `prev` already has.
+pub(crate) fn compute_migration_after(
+    prev: &PostgresDDL,
+    cur: &PostgresDDL,
+    renames: RenameHints,
+) -> MigrationDiff {
+    migrate(prev, cur, false, renames)
+}
+
+/// Leaves out the columns of views, which only introspection lists: they
+/// change with the definition.
+fn drop_view_columns(ddl: &mut PostgresDDL) {
+    let tables: HashSet<(String, String)> = ddl
+        .tables
+        .list()
+        .iter()
+        .map(|table| (table.schema.to_string(), table.name.to_string()))
+        .collect();
+    let columns = ddl.columns.list_mut();
+    columns.retain(|c| tables.contains(&(c.schema.to_string(), c.table.to_string())));
+}
+
+fn migrate(
+    prev: &PostgresDDL,
+    cur: &PostgresDDL,
+    infer_renames: bool,
+    mut renames: RenameHints,
+) -> MigrationDiff {
     // Schemas and tables first, so that columns are compared under the new
     // names.
     let mut prev_normalized = prev.clone();
+    drop_view_columns(&mut prev_normalized);
     let mut schema_renames: Vec<SchemaRename> = Vec::new();
     let mut table_renames: Vec<TableRename> = Vec::new();
     let mut column_renames: Vec<ColumnRename> = Vec::new();
@@ -245,7 +284,24 @@ pub fn compute_migration_with_inference(
         );
     }
 
+    for rename in &table_renames {
+        renames.table_renames.push(TableRenameHint {
+            schema: Some(rename.schema.clone()),
+            from: rename.from.clone(),
+            to: rename.to.clone(),
+        });
+    }
+    for rename in &column_renames {
+        renames.column_renames.push(ColumnRenameHint {
+            schema: Some(rename.schema.clone()),
+            table: rename.table.clone(),
+            from: rename.from.clone(),
+            to: rename.to.clone(),
+        });
+    }
+
     let mut cur_preserved = cur.clone();
+    drop_view_columns(&mut cur_preserved);
     let preserved_names = preserve_entity_names(&prev_normalized, &mut cur_preserved);
     let cur = &cur_preserved;
 
@@ -253,12 +309,17 @@ pub fn compute_migration_with_inference(
     let generator = Generator::new();
     let (mut sql_statements, mut footprints) =
         Generator::statements_with_footprints(rename_statements, Some(prev), Some(cur));
-    let (diff_statements, diff_footprints) =
-        generator.generate_with_footprints(&schema_diff.diffs, Some(&prev_normalized), Some(cur));
-    sql_statements.extend(diff_statements);
-    footprints.extend(diff_footprints);
+    let generated = generator.generate_with_footprints(
+        &schema_diff.diffs,
+        Some(&prev_normalized),
+        Some(cur),
+        &renames,
+    );
+    sql_statements.extend(generated.sqls);
+    footprints.extend(generated.footprints);
+    warnings.extend(generated.warnings);
     collect_enum_removal_warnings(&mut warnings, &schema_diff);
-    collect_new_enum_value_use_warnings(&mut warnings, &schema_diff);
+    collect_new_enum_value_use_warnings(&mut warnings, &schema_diff, cur);
     collect_generated_recreate_warnings(&mut warnings, &schema_diff);
     collect_table_storage_warnings(&mut warnings, &schema_diff);
 
@@ -308,57 +369,116 @@ fn collect_enum_removal_warnings(warnings: &mut Vec<String>, schema_diff: &Schem
     }
 }
 
-/// Warn when a column default uses an enum value added in the same
-/// migration: PostgreSQL rejects a value added by `ALTER TYPE ... ADD
-/// VALUE` until that transaction commits ("unsafe use of new value"), and
-/// each migration runs in one transaction.
-fn collect_new_enum_value_use_warnings(warnings: &mut Vec<String>, schema_diff: &SchemaDiff) {
-    use crate::postgres::collection::normalize_default_for_compare;
+/// The table, name and SQL texts of what a migration creates, if it has texts.
+fn created_expressions(entity: &PostgresEntity) -> Option<(String, Vec<&str>)> {
+    let on = |kind: &str, name: &str, schema: &str, table: &str| {
+        let table = qualified_name(schema, table);
+        format!("{kind} {} on {table}", quote_ident(name))
+    };
+    let (name, texts): (_, Vec<Option<&str>>) = match entity {
+        PostgresEntity::Column(column) => (
+            format!(
+                "Column {}.{}",
+                qualified_name(&column.schema, &column.table),
+                quote_ident(&column.name)
+            ),
+            vec![
+                column.default.as_deref(),
+                column.generated.as_ref().map(|g| &*g.expression),
+            ],
+        ),
+        PostgresEntity::CheckConstraint(check) => (
+            on("Check", &check.name, &check.schema, &check.table),
+            vec![Some(&check.value)],
+        ),
+        PostgresEntity::Index(index) => {
+            let keys = index.columns.iter().filter(|key| key.is_expression);
+            let texts = keys.map(|key| Some(&*key.value));
+            (
+                on("Index", &index.name, &index.schema, &index.table),
+                texts.chain([index.where_clause.as_deref()]).collect(),
+            )
+        }
+        PostgresEntity::Policy(policy) => (
+            on("Policy", &policy.name, &policy.schema, &policy.table),
+            vec![policy.using.as_deref(), policy.with_check.as_deref()],
+        ),
+        PostgresEntity::View(view) => (
+            format!("View {}", qualified_name(&view.schema, &view.name)),
+            vec![view.definition.as_deref()],
+        ),
+        _ => return None,
+    };
+    Some((name, texts.into_iter().flatten().collect()))
+}
 
-    for diff in schema_diff
-        .diffs
-        .iter()
-        .filter(|diff| diff.diff_type == DiffType::Alter && diff.kind == EntityKind::Enum)
-    {
+/// Warn when something uses an enum value added in the same migration:
+/// PostgreSQL rejects a value added by `ALTER TYPE ... ADD VALUE` until that
+/// transaction commits ("unsafe use of new value"), and each migration runs in
+/// one transaction.
+fn collect_new_enum_value_use_warnings(
+    warnings: &mut Vec<String>,
+    schema_diff: &SchemaDiff,
+    cur: &PostgresDDL,
+) {
+    for diff in &schema_diff.diffs {
         let (Some(PostgresEntity::Enum(old)), Some(PostgresEntity::Enum(new))) =
             (diff.left.as_ref(), diff.right.as_ref())
         else {
             continue;
         };
-        let added: Vec<&str> = new
+        // A recreated enum is a new type, which has no such limit.
+        if !Generator::enum_values_are_pure_additions(&old.values, &new.values) {
+            continue;
+        }
+        let added = new
             .values
             .iter()
-            .filter(|value| !old.values.contains(value))
-            .map(AsRef::as_ref)
+            .filter(|value| !old.values.contains(value));
+        let added: Vec<(&str, String)> = added
+            .map(|value| (&**value, format!("'{}'", value.replace('\'', "''"))))
             .collect();
         if added.is_empty() {
             continue;
         }
+        let has_enum = |schema: &str, table: &str| {
+            let mut columns = cur.columns.for_table(schema, table).into_iter();
+            columns.any(|column| Generator::column_is_enum(column, new))
+        };
 
-        for column_diff in schema_diff.diffs.iter().filter(|d| {
-            d.kind == EntityKind::Column
-                && matches!(d.diff_type, DiffType::Create | DiffType::Alter)
-        }) {
-            let Some(PostgresEntity::Column(column)) = column_diff.right.as_ref() else {
+        let created = schema_diff.diffs.iter();
+        let created = created.filter(|d| d.diff_type != DiffType::Drop);
+        for entity in created.filter_map(|d| d.right.as_ref()) {
+            let Some((name, texts)) = created_expressions(entity) else {
                 continue;
             };
-            if column.sql_type != new.name
-                || column.type_schema.as_deref().unwrap_or("public") != new.schema.as_ref()
-            {
-                continue;
-            }
-            let Some(default) = column.default.as_deref() else {
-                continue;
+            // The same text can be a value of another type.
+            let can_be_enum = match entity {
+                PostgresEntity::Column(c) if c.generated.is_none() => {
+                    Generator::column_is_enum(c, new)
+                }
+                PostgresEntity::Column(c) => has_enum(&c.schema, &c.table),
+                PostgresEntity::CheckConstraint(c) => has_enum(&c.schema, &c.table),
+                PostgresEntity::Index(i) => has_enum(&i.schema, &i.table),
+                _ => false,
+            } || texts.iter().any(|text| text.contains(&*new.name));
+            // An array has its values without quotation marks of their own.
+            let is_in_array = |text: &str, value: &str| {
+                let items = text
+                    .strip_prefix("'{")
+                    .and_then(|rest| rest.split_once("}'"));
+                items.is_some_and(|(items, _)| {
+                    let mut items = items.split([',', '{', '}']);
+                    items.any(|item| item.trim().trim_matches('"') == value)
+                })
             };
-            let default = normalize_default_for_compare(default);
-            if let Some(value) = added
-                .iter()
-                .find(|value| default == format!("'{}'", value.replace('\'', "''")))
-            {
+            let used = added.iter().find(|(value, literal)| {
+                can_be_enum
+                    && (texts.iter()).any(|text| text.contains(literal) || is_in_array(text, value))
+            });
+            if let Some((value, _)) = used {
                 warnings.push(format!(
-                    "Column {}.{} defaults to enum value '{value}', which this migration adds to {}; PostgreSQL cannot use a new enum value in the transaction that adds it, so apply the ALTER TYPE ... ADD VALUE in an earlier migration.",
-                    qualified_name(&column.schema, &column.table),
-                    quote_ident(&column.name),
+                    "{name} uses enum value '{value}', which this migration adds to {}; PostgreSQL cannot use a new enum value in the transaction that adds it, so apply the ALTER TYPE ... ADD VALUE in an earlier migration.",
                     qualified_name(&new.schema, &new.name),
                 ));
             }
@@ -718,168 +838,110 @@ pub(crate) fn preserve_entity_names(
     prev: &PostgresDDL,
     cur: &mut PostgresDDL,
 ) -> Vec<PreservedName> {
-    use crate::postgres::collection::{
-        foreign_keys_equivalent, indexes_equivalent, pks_equivalent, uniques_equivalent,
-    };
-
-    /// Keeps `old`'s name on the single derived-name entity of `cur` that
-    /// matches it, if there is exactly one and the name is free.
-    fn keep<T: Clone>(
-        old: &T,
-        cur: &mut [T],
-        name: impl Fn(&T) -> &str,
-        set_name: impl Fn(&mut T, &str),
-        derived: impl Fn(&T) -> bool,
-        name_taken: impl Fn(&T, &T) -> bool,
-        same_but_name: impl Fn(&T, &T) -> bool,
-    ) -> Option<String> {
-        if !derived(old) || cur.iter().any(|c| name_taken(old, c)) {
-            return None;
+    fn keep_names<T: Named>(prev: &[T], cur: &mut [T], preserved: &mut Vec<PreservedName>) {
+        for old in prev {
+            let is_taken = |all: &[T], name: &T| all.iter().any(|other| name.has_name_of(other));
+            if !old.is_derived() || is_taken(cur, old) {
+                continue;
+            }
+            let mut matches = cur.iter().enumerate().filter(|(_, new)| {
+                let mut renamed = (*new).clone();
+                *renamed.name_mut() = old.name().clone();
+                new.is_derived() && renamed.is_same(old)
+            });
+            let (Some((index, new)), None) = (matches.next(), matches.next()) else {
+                continue;
+            };
+            // Another one in the database is what `new` stands for.
+            if is_taken(prev, new) {
+                continue;
+            }
+            let derived = std::mem::replace(cur[index].name_mut(), old.name().clone());
+            let (schema, table) = old.table();
+            preserved.push(PreservedName {
+                kind: T::KIND,
+                schema: schema.to_string(),
+                table: table.to_string(),
+                derived: derived.into_owned(),
+                kept: old.name().to_string(),
+            });
         }
-        let mut matches = cur
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| derived(c) && same_but_name(old, c));
-        let (index, _) = matches.next()?;
-        if matches.next().is_some() {
-            return None;
-        }
-        let derived_name = name(&cur[index]).to_string();
-        set_name(&mut cur[index], name(old));
-        Some(derived_name)
-    }
-
-    /// `entity` under `name`, for comparing everything but the name.
-    fn with_name<T: Clone>(entity: &T, set_name: impl Fn(&mut T, &str), name: &str) -> T {
-        let mut copy = entity.clone();
-        set_name(&mut copy, name);
-        copy
-    }
-
-    fn derived_check_name(name: &str) -> bool {
-        let trimmed = name.trim_end_matches(|c: char| c.is_ascii_digit());
-        trimmed.ends_with("_check")
     }
 
     let mut preserved = Vec::new();
-    let mut record = |kind, schema: &str, table: &str, derived: String, kept: &str| {
-        preserved.push(PreservedName {
-            kind,
-            schema: schema.to_string(),
-            table: table.to_string(),
-            derived,
-            kept: kept.to_string(),
-        });
-    };
-
-    for old in prev.uniques.list() {
-        let set =
-            |u: &mut crate::postgres::ddl::UniqueConstraint, n: &str| u.name = n.to_string().into();
-        if let Some(derived) = keep(
-            old,
-            cur.uniques.list_mut(),
-            |u| &u.name,
-            set,
-            |u| !u.name_explicit,
-            |o, c| c.schema == o.schema && c.name == o.name,
-            |o, c| uniques_equivalent(&with_name(c, set, &o.name), o),
-        ) {
-            record(
-                PreservedKind::Unique,
-                &old.schema,
-                &old.table,
-                derived,
-                &old.name,
-            );
-        }
-    }
-    for old in prev.checks.list() {
-        let set =
-            |c: &mut crate::postgres::ddl::CheckConstraint, n: &str| c.name = n.to_string().into();
-        if let Some(derived) = keep(
-            old,
-            cur.checks.list_mut(),
-            |c| &c.name,
-            set,
-            |c| derived_check_name(&c.name),
-            |o, c| c.schema == o.schema && c.table == o.table && c.name == o.name,
-            |o, c| {
-                c.schema == o.schema
-                    && c.table == o.table
-                    && crate::postgres::collection::normalize_expression(&c.value)
-                        == crate::postgres::collection::normalize_expression(&o.value)
-            },
-        ) {
-            record(
-                PreservedKind::Check,
-                &old.schema,
-                &old.table,
-                derived,
-                &old.name,
-            );
-        }
-    }
-    for old in prev.indexes.list() {
-        let set = |i: &mut crate::postgres::ddl::Index, n: &str| i.name = n.to_string().into();
-        if let Some(derived) = keep(
-            old,
-            cur.indexes.list_mut(),
-            |i| &i.name,
-            set,
-            |i| !i.name_explicit,
-            |o, c| c.schema == o.schema && c.name == o.name,
-            |o, c| indexes_equivalent(&with_name(c, set, &o.name), o),
-        ) {
-            record(
-                PreservedKind::Index,
-                &old.schema,
-                &old.table,
-                derived,
-                &old.name,
-            );
-        }
-    }
-    for old in prev.pks.list() {
-        let set = |p: &mut crate::postgres::ddl::PrimaryKey, n: &str| p.name = n.to_string().into();
-        if let Some(derived) = keep(
-            old,
-            cur.pks.list_mut(),
-            |p| &p.name,
-            set,
-            |p| !p.name_explicit,
-            |o, c| c.schema == o.schema && c.name == o.name,
-            |o, c| pks_equivalent(&with_name(c, set, &o.name), o),
-        ) {
-            record(
-                PreservedKind::PrimaryKey,
-                &old.schema,
-                &old.table,
-                derived,
-                &old.name,
-            );
-        }
-    }
-    for old in prev.fks.list() {
-        let set = |f: &mut crate::postgres::ddl::ForeignKey, n: &str| f.name = n.to_string().into();
-        if let Some(derived) = keep(
-            old,
-            cur.fks.list_mut(),
-            |f| &f.name,
-            set,
-            |f| !f.name_explicit,
-            |o, c| c.schema == o.schema && c.table == o.table && c.name == o.name,
-            |o, c| foreign_keys_equivalent(&with_name(c, set, &o.name), o),
-        ) {
-            record(
-                PreservedKind::ForeignKey,
-                &old.schema,
-                &old.table,
-                derived,
-                &old.name,
-            );
-        }
-    }
+    keep_names(prev.uniques.list(), cur.uniques.list_mut(), &mut preserved);
+    keep_names(prev.checks.list(), cur.checks.list_mut(), &mut preserved);
+    keep_names(prev.indexes.list(), cur.indexes.list_mut(), &mut preserved);
+    keep_names(prev.pks.list(), cur.pks.list_mut(), &mut preserved);
+    keep_names(prev.fks.list(), cur.fks.list_mut(), &mut preserved);
     preserved
+}
+
+/// A constraint or index, whose name the schema can leave open.
+trait Named: Clone {
+    const KIND: PreservedKind;
+    /// Whether another table of the schema can have one of the same name.
+    const IS_TABLE_SCOPED: bool;
+
+    /// The schema and name of its table.
+    fn table(&self) -> (&str, &str);
+    fn name(&self) -> &Cow<'static, str>;
+    fn name_mut(&mut self) -> &mut Cow<'static, str>;
+    /// Whether the schema left the name open.
+    fn is_derived(&self) -> bool;
+    /// Whether it has the same name and definition as `other`.
+    fn is_same(&self, other: &Self) -> bool;
+
+    /// Whether PostgreSQL has room for only one of the two names.
+    fn has_name_of(&self, other: &Self) -> bool {
+        let (schema, table) = self.table();
+        let (other_schema, other_table) = other.table();
+        schema == other_schema
+            && (!Self::IS_TABLE_SCOPED || table == other_table)
+            && self.name() == other.name()
+    }
+}
+
+macro_rules! named {
+    ($($entity:ident $kind:ident $is_table_scoped:literal
+        |$this:ident| $is_derived:expr, $is_same:expr;)+) => {
+        $(impl Named for $entity {
+            const KIND: PreservedKind = PreservedKind::$kind;
+            const IS_TABLE_SCOPED: bool = $is_table_scoped;
+
+            fn table(&self) -> (&str, &str) {
+                (&self.schema, &self.table)
+            }
+
+            fn name(&self) -> &Cow<'static, str> {
+                &self.name
+            }
+
+            fn name_mut(&mut self) -> &mut Cow<'static, str> {
+                &mut self.name
+            }
+
+            fn is_derived(&self) -> bool {
+                let $this = self;
+                $is_derived
+            }
+
+            fn is_same(&self, other: &Self) -> bool {
+                $is_same(self, other)
+            }
+        })+
+    };
+}
+
+named! {
+    UniqueConstraint Unique false |it| !it.name_explicit, uniques_equivalent;
+    // No flag tells it, but the macros derive names like `users_check1`.
+    CheckConstraint Check true
+        |it| it.name.trim_end_matches(|c: char| c.is_ascii_digit()).ends_with("_check"),
+        checks_equivalent;
+    Index Index false |it| !it.name_explicit, indexes_equivalent;
+    PrimaryKey PrimaryKey false |it| !it.name_explicit, pks_equivalent;
+    ForeignKey ForeignKey true |it| !it.name_explicit, foreign_keys_equivalent;
 }
 
 fn rewrite_cow(value: &mut Cow<'static, str>, from: &str, to: &str) {
@@ -1154,8 +1216,8 @@ mod tests {
     use super::*;
     use crate::postgres::collection::PostgresDDL;
     use crate::postgres::ddl::{
-        Column, Enum, ForeignKey, Generated, GeneratedType, Index, IndexColumn, Policy, Schema,
-        Table,
+        CheckConstraint, Column, Enum, ForeignKey, Generated, GeneratedType, Index, IndexColumn,
+        Policy, Schema, Table,
     };
 
     fn postgres_table_with_id(schema: &str, table: &str) -> PostgresDDL {
@@ -1655,10 +1717,23 @@ mod tests {
             migration
                 .warnings
                 .iter()
-                .any(|warning| warning.contains("defaults to enum value 'c'")),
+                .any(|warning| warning.contains("uses enum value 'c'")),
             "{:?}",
             migration.warnings
         );
+
+        // The same goes for an expression.
+        let mut with_check = cur_ddl.clone();
+        with_check.columns.list_mut()[1].default = None;
+        with_check.checks.push(CheckConstraint::new(
+            "public",
+            "users",
+            "no_c",
+            "mood <> 'c'",
+        ));
+        let migration = compute_migration(&prev_ddl, &with_check);
+        assert_eq!(migration.warnings.len(), 1, "{:?}", migration.warnings);
+        assert!(migration.warnings[0].starts_with("Check \"no_c\" on \"users\" uses"));
 
         // A default on an existing value is fine.
         cur_ddl.columns.list_mut()[1].default = Some("'a'".into());

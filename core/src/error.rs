@@ -571,24 +571,31 @@ fn sqlstate_kind(code: &str) -> ErrorKind {
     }
 }
 
+#[cfg(all(feature = "postgres-sync", not(feature = "tokio-postgres")))]
+use postgres::Error as PostgresError;
+#[cfg(feature = "tokio-postgres")]
+use tokio_postgres::Error as PostgresError;
+
 /// The server's message and SQLSTATE for a Postgres error. The driver's own
 /// `Display` is only "db error". `DbError`'s `Display` adds the DETAIL line,
 /// which for a constraint violation holds the row's values
-/// (`Key (email)=(...) already exists.`), so it is left out.
-#[cfg(feature = "tokio-postgres")]
-fn postgres_message(error: &tokio_postgres::Error) -> String {
-    error.as_db_error().map_or_else(
-        || format!("{error}"),
-        |db| format!("{} ({})", db.message(), db.code().code()),
-    )
-}
-
-#[cfg(all(feature = "postgres-sync", not(feature = "tokio-postgres")))]
-fn postgres_message(error: &postgres::Error) -> String {
-    error.as_db_error().map_or_else(
-        || format!("{error}"),
-        |db| format!("{} ({})", db.message(), db.code().code()),
-    )
+/// (`Key (email)=(...) already exists.`), so it is left out. It stays for a
+/// statement that another object is in the way of (dependent objects still
+/// exist, or a feature is not supported), where it names that object.
+#[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
+#[doc(hidden)]
+#[must_use]
+pub fn postgres_message(error: &PostgresError) -> String {
+    let Some(db) = error.as_db_error() else {
+        return format!("{error}");
+    };
+    let (message, code) = (db.message(), db.code().code());
+    match db.detail() {
+        Some(detail) if matches!(code, "2BP01" | "0A000") => {
+            format!("{message}: {detail} ({code})")
+        }
+        _ => format!("{message} ({code})"),
+    }
 }
 
 /// `Result` with [`DrizzleError`] as the error type.

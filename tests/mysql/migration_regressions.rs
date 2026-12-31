@@ -4,7 +4,9 @@
 
 use drizzle::core::SQL;
 use drizzle::migrations::mysql::MySQLCatalogDefaults;
-use drizzle::migrations::{DiffOptions, Schema as MigrationSchema, Snapshot, diff_with};
+use drizzle::migrations::{
+    DiffOptions, RenameHints, Schema as MigrationSchema, Snapshot, diff_with,
+};
 use drizzle::mysql::prelude::*;
 
 #[MySQLTable(NAME = "mysql_regress_parents")]
@@ -131,7 +133,7 @@ fn push_plan(
         panic!("MySQL snapshots expected");
     };
     let live = live
-        .prepare_for_push(wanted, &database)
+        .prepare_for_push(wanted, &database, &RenameHints::new())
         .expect("prepare the live snapshot for push");
     let defaults = MySQLCatalogDefaults::new()
         .engine(engine)
@@ -152,6 +154,86 @@ const CATALOG_DEFAULTS: [&str; 4] = [
     "SELECT DEFAULT_CHARACTER_SET_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = DATABASE()",
     "SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = DATABASE()",
 ];
+
+#[MySQLTable(NAME = "mysql_push_renamed_new")]
+pub struct PushRenamed {
+    #[column(PRIMARY)]
+    pub id: i32,
+    #[column(VARCHAR(20))]
+    pub full_name: String,
+}
+
+#[MySQLIndex(NAME = "mysql_push_renamed_idx")]
+pub struct PushRenamedIdx(PushRenamed::full_name);
+
+#[MySQLView(
+    NAME = "mysql_push_renamed_view",
+    DEFINITION = "SELECT id, full_name FROM mysql_push_renamed_new"
+)]
+pub struct PushRenamedView {
+    pub id: i32,
+    pub full_name: String,
+}
+
+#[derive(MySQLSchema)]
+pub struct PushRenamedSchema {
+    pub renamed: PushRenamed,
+    pub view: PushRenamedView,
+    pub renamed_idx: PushRenamedIdx,
+}
+
+#[derive(MySQLSchema)]
+pub struct EmptySchema {}
+
+/// The rename hints say what the live tables are called.
+#[drizzle::test]
+fn push_renames_with_hints(db: &mut TestDb<EmptySchema>) {
+    const DROP: [&str; 3] = [
+        "DROP VIEW IF EXISTS mysql_push_renamed_view",
+        "DROP TABLE IF EXISTS mysql_push_renamed_old",
+        "DROP TABLE IF EXISTS mysql_push_renamed_new",
+    ];
+    for statement in DROP.into_iter().chain([
+        "CREATE TABLE mysql_push_renamed_old (id INT NOT NULL PRIMARY KEY, \
+         name VARCHAR(20) NOT NULL, legacy INT, INDEX mysql_push_renamed_idx (name))",
+        "CREATE VIEW mysql_push_renamed_view AS \
+         SELECT id, name AS full_name FROM mysql_push_renamed_old",
+        "INSERT INTO mysql_push_renamed_old VALUES (1, 'Ada', 7)",
+    ]) {
+        db.execute(SQL::raw(statement));
+    }
+    let desired = PushRenamedSchema::default();
+    let hints = RenameHints::new()
+        .rename_table("mysql_push_renamed_old", "mysql_push_renamed_new")
+        .rename_column("mysql_push_renamed_new", "name", "full_name");
+
+    let error = result!(db.push_with(&desired, &hints)).expect_err("a column with a value goes");
+    assert!(
+        error
+            .to_string()
+            .contains("column `mysql_push_renamed_old.legacy` holds 1 row(s)"),
+        "{error}"
+    );
+    db.execute(SQL::raw("UPDATE mysql_push_renamed_old SET legacy = NULL"));
+    result!(db.push_with(&desired, &hints))?;
+
+    let rows: Vec<SelectPushRenamed> = db.select(()).from(desired.renamed).all();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].id, rows[0].full_name.as_str()), (1, "Ada"));
+    // MySQL leaves a view of a renamed table broken.
+    let names: Vec<String> = db.select(desired.view.full_name).from(desired.view).all();
+    assert_eq!(names, ["Ada"]);
+    result!(db.push(&desired)).expect("nothing is left to do");
+
+    // The hint has done its work: the old name is not the schema's now.
+    db.execute(SQL::raw("CREATE TABLE mysql_push_renamed_old (id INT)"));
+    result!(db.push_with(&desired, &hints))?;
+    let others: Vec<i64> = db.all(SQL::raw("SELECT count(*) FROM mysql_push_renamed_old"));
+    assert_eq!(others, [0]);
+    for statement in DROP {
+        db.execute(SQL::raw(statement));
+    }
+}
 
 #[drizzle::test]
 fn created_and_pushed_schemas_need_no_further_push(db: &mut TestDb<RegressionSchema>) {
@@ -656,7 +738,7 @@ pub struct Charset { #[column(PRIMARY)] pub id: u64, #[column(VARCHAR(20))] pub 
             panic!("MySQL snapshots expected");
         };
         let live = live
-            .prepare_for_push(wanted, &database)
+            .prepare_for_push(wanted, &database, &RenameHints::new())
             .expect("prepare the live snapshot for push");
         diff_with(
             &Snapshot::MySQL(live),

@@ -434,6 +434,8 @@ impl<Schema> Drizzle<Conn, Schema> {
     /// rather than guess, and the error gives the hint for each answer; pass
     /// the answers to [`push_with`](Self::push_with).
     ///
+    /// Tables and views that `schema` does not have stay as they are.
+    ///
     /// A push that would drop a table or column holding rows fails and
     /// applies nothing, the way drizzle-kit's push stops to ask; dropping an
     /// empty one goes ahead.
@@ -448,6 +450,9 @@ impl<Schema> Drizzle<Conn, Schema> {
     }
 
     /// [`push`](Self::push), with answers to its rename-or-create questions.
+    ///
+    /// The answer stays right on a later push: a rename whose new name exists
+    /// is skipped.
     ///
     /// # Errors
     ///
@@ -534,6 +539,8 @@ impl<Schema> Drizzle<Pool, Schema> {
     /// rather than guess, and the error gives the hint for each answer; pass
     /// the answers to [`push_with`](Self::push_with).
     ///
+    /// Tables and views that `schema` does not have stay as they are.
+    ///
     /// A push that would drop a table or column holding rows fails and
     /// applies nothing, the way drizzle-kit's push stops to ask; dropping an
     /// empty one goes ahead.
@@ -548,6 +555,9 @@ impl<Schema> Drizzle<Pool, Schema> {
     }
 
     /// [`push`](Self::push), with answers to its rename-or-create questions.
+    ///
+    /// The answer stays right on a later push: a rename whose new name exists
+    /// is skipped.
     ///
     /// # Errors
     ///

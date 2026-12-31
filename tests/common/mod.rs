@@ -12,6 +12,7 @@ pub mod arrayvec;
 #[cfg(any(feature = "libsql", feature = "turso", feature = "tokio-postgres"))]
 pub mod async_handle;
 pub mod clauses;
+pub mod column_order;
 pub mod columns;
 pub mod comment;
 pub mod condition_list;

@@ -199,6 +199,9 @@ pub fn generate_columns_module(
         impl drizzle::core::expr::ExprSources for #table {
             type Sources = drizzle::core::Src<Self>;
         }
+        impl<__Tag: drizzle::core::Tag> drizzle::core::expr::ExprSources for #alias<__Tag> {
+            type Sources = drizzle::core::Src<drizzle::core::AliasKey<__Tag>, Self>;
+        }
 
         // Scope entries for tables and views compare by SQL name.
         impl drizzle::core::ScopeEntry for #table {

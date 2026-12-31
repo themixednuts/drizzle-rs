@@ -44,7 +44,7 @@ impl Catalog {
     ) -> Result<Plan> {
         let live = match (&self.snapshot, desired) {
             (Snapshot::MySQL(live), Snapshot::MySQL(desired)) => Snapshot::MySQL(
-                live.prepare_for_push(desired, &self.database)
+                live.prepare_for_push(desired, &self.database, renames)
                     .map_err(|error| DrizzleError::external("MySQL push", error))?,
             ),
             _ => self.snapshot.clone(),

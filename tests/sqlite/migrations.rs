@@ -594,6 +594,32 @@ fn push_converges_on_a_stored_generated_column(db: &mut TestDb<Empty>) {
     assert_no_changes(&live, &schema.to_snapshot());
 }
 
+/// The generated value takes the place of the stored one.
+#[drizzle::test]
+fn push_does_not_generate_over_values(db: &mut TestDb<Empty>) {
+    if DRIVER == "turso" {
+        return Ok(());
+    }
+    for statement in [
+        "CREATE TABLE push_stored (id integer PRIMARY KEY NOT NULL, doubled integer)",
+        "INSERT INTO push_stored VALUES (1, 42)",
+    ] {
+        db.execute(SQL::raw(statement));
+    }
+    let schema = PushStoredSchema::default();
+    let error = result!(db.push(&schema)).expect_err("a value goes");
+    assert!(
+        error
+            .to_string()
+            .contains("column `push_stored.doubled` holds 1 row(s)"),
+        "{error}"
+    );
+    db.execute(SQL::raw("UPDATE push_stored SET doubled = NULL"));
+    result!(db.push(&schema))?;
+    let doubled: Vec<i64> = db.select(schema.stored.doubled).from(schema.stored).all();
+    assert_eq!(doubled, [2]);
+}
+
 fn assert_no_changes(live: &Snapshot, schema: &Snapshot) {
     let plan = drizzle_migrations::diff(live, schema).expect("diff");
     assert!(plan.statements.is_empty(), "{:#?}", plan.statements);

@@ -5,6 +5,7 @@
 //! module, which also upgrades legacy v5 documents and validates the result.
 
 use super::{MySQLDDL, ValidationError, ddl::MySQLEntity};
+use crate::RenameHints;
 use crate::snapshot::{Snapshot, SnapshotEntity};
 use crate::version::MYSQL_SNAPSHOT_VERSION;
 use serde_json::{Map, Value};
@@ -44,7 +45,8 @@ impl Snapshot<MySQLEntity> {
     /// Scopes an introspected snapshot to the objects managed by `desired`.
     ///
     /// Introspection reads the whole selected database, and a push must leave
-    /// what the schema does not declare alone. If the schema names the selected
+    /// what the schema does not declare alone. What a hint of `renames` leads
+    /// from is kept too, for the diff to rename. If the schema names the selected
     /// database, the live entities get the same qualifier.
     ///
     /// # Errors
@@ -55,6 +57,7 @@ impl Snapshot<MySQLEntity> {
         &self,
         desired: &Self,
         selected_database: &str,
+        renames: &RenameHints,
     ) -> Result<Self, PushError> {
         let desired = MySQLDDL::try_from_entities(desired.ddl.clone())?;
         if let Some(table) = desired.tables.list().iter().find(|table| table.temporary) {
@@ -73,20 +76,24 @@ impl Snapshot<MySQLEntity> {
             });
         }
 
-        let tables = desired
-            .tables
-            .list()
-            .iter()
-            .map(|table| table.name.to_string())
-            .collect::<BTreeSet<_>>();
-        let views = desired
-            .views
-            .list()
-            .iter()
-            .map(|view| view.name.to_string())
-            .collect::<BTreeSet<_>>();
-
         let mut live = MySQLDDL::try_from_entities(self.ddl.clone())?;
+        let tables = names_before(
+            live.tables.list().iter().map(|table| &*table.name),
+            desired.tables.list().iter().map(|table| &*table.name),
+            renames
+                .table_renames
+                .iter()
+                .map(|hint| (&*hint.from, &*hint.to)),
+        );
+        let views = names_before(
+            live.views.list().iter().map(|view| &*view.name),
+            desired.views.list().iter().map(|view| &*view.name),
+            renames
+                .view_renames
+                .iter()
+                .map(|hint| (&*hint.from, &*hint.to)),
+        );
+
         live.tables
             .list_mut()
             .retain(|table| tables.contains(table.name.as_ref()));
@@ -110,13 +117,38 @@ impl Snapshot<MySQLEntity> {
             .retain(|check| tables.contains(check.table.as_ref()));
         live.views
             .list_mut()
-            .retain(|view| views.contains(view.name.as_ref()));
+            // One that becomes a table goes. The other way round would lose
+            // rows.
+            .retain(|view| views.contains(&*view.name) || tables.contains(&*view.name));
         live.set_database(database.map(Into::into));
 
         let mut snapshot = self.clone();
         snapshot.ddl = live.to_entities();
         Ok(snapshot)
     }
+}
+
+/// The names in `desired`, and the old names of what `renames` (pairs of old and
+/// new name) renames into one of them.
+///
+/// Once the new name exists, a rename has done its work, and something with the
+/// old name is not the schema's.
+fn names_before<'a>(
+    live: impl Iterator<Item = &'a str>,
+    desired: impl Iterator<Item = &'a str>,
+    renames: impl Iterator<Item = (&'a str, &'a str)>,
+) -> BTreeSet<String> {
+    let mut live: BTreeSet<_> = live.collect();
+    let desired: BTreeSet<_> = desired.collect();
+    let mut names = desired.clone();
+    for (from, to) in renames {
+        if desired.contains(to) && live.contains(from) && !live.contains(to) {
+            names.insert(from);
+            live.remove(from);
+            live.insert(to);
+        }
+    }
+    names.into_iter().map(ToString::to_string).collect()
 }
 
 /// Loads, upgrades, and validates a MySQL snapshot from disk.
@@ -339,7 +371,7 @@ mod tests {
         let desired = schema(Some("app"), false, false);
 
         let prepared = live
-            .prepare_for_push(&desired, "app")
+            .prepare_for_push(&desired, "app", &RenameHints::new())
             .expect("matching selected database");
         let ddl = MySQLDDL::try_from_entities(prepared.ddl).expect("valid prepared snapshot");
 
@@ -352,7 +384,11 @@ mod tests {
     #[test]
     fn prepare_for_push_rejects_another_database() {
         let error = schema(None, false, false)
-            .prepare_for_push(&schema(Some("other"), false, false), "app")
+            .prepare_for_push(
+                &schema(Some("other"), false, false),
+                "app",
+                &RenameHints::new(),
+            )
             .expect_err("another database must not be managed through this connection");
 
         assert_eq!(
@@ -367,7 +403,7 @@ mod tests {
     #[test]
     fn prepare_for_push_rejects_temporary_tables() {
         let error = schema(None, false, false)
-            .prepare_for_push(&schema(None, true, false), "app")
+            .prepare_for_push(&schema(None, true, false), "app", &RenameHints::new())
             .expect_err("temporary tables cannot be managed by push");
 
         assert_eq!(

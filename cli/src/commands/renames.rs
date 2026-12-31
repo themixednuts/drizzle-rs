@@ -272,6 +272,9 @@ pub struct Resolution {
 /// Decides every rename-or-create question between `prev` and `current`
 /// from `hints`, then from `mode`, the way drizzle-kit's resolver does.
 ///
+/// A rename hint also applies where there is no question, because `current` has
+/// something else under the old name.
+///
 /// # Errors
 ///
 /// Returns [`CliError::InvalidHints`] if a rename hint targets a created
@@ -294,6 +297,16 @@ pub fn resolve_renames(
     loop {
         let questions = drizzle_migrations::rename_questions(prev, current, &options)
             .map_err(|error| CliError::MigrationError(error.to_string()))?;
+        if let Some((question, answer)) = unasked_rename(prev, current, &options, hints, &questions)
+        {
+            group.enter(&question);
+            println!("{}", selection_line(&question, &answer));
+            group.decided = true;
+            question
+                .answer(&mut options.renames, &answer)
+                .map_err(|error| CliError::Other(error.to_string()))?;
+            continue;
+        }
         let Some(question) = questions.into_iter().next() else {
             break;
         };
@@ -408,6 +421,55 @@ pub fn resolve_for_command(
         )));
     }
     Ok(resolution.options)
+}
+
+/// The first rename of `hints` that applies on top of `options` although none
+/// of `questions` is about it, as a question with its answer.
+fn unasked_rename(
+    prev: &Snapshot,
+    current: &Snapshot,
+    options: &DiffOptions,
+    hints: &[Hint],
+    questions: &[RenameQuestion],
+) -> Option<(RenameQuestion, RenameAnswer)> {
+    let renames = hints.iter().filter_map(|hint| match hint {
+        Hint::Rename { kind, from, to } => {
+            let kind = RenameKind::from_hint_kind(kind)?;
+            let (name, scope) = to.split_last()?;
+            let (from, from_scope) = from.split_last()?;
+            let is_postgres = matches!(current, Snapshot::Postgres(_));
+            (scope == from_scope).then(|| {
+                let question = RenameQuestion {
+                    kind,
+                    schema: scope.first().filter(|_| is_postgres).cloned(),
+                    table: scope.get(1).cloned(),
+                    name: name.clone(),
+                    candidates: vec![from.clone()],
+                };
+                (question, RenameAnswer::RenameFrom(from.clone()))
+            })
+        }
+        _ => None,
+    });
+    let mut renames: Vec<_> = renames.collect();
+    // A table's hint applies before the ones of its columns.
+    renames.sort_by_key(|(question, _)| question.kind);
+    renames.into_iter().find(|(rename, answer)| {
+        let is_asked = questions.iter().any(|question| {
+            (
+                question.kind,
+                &question.schema,
+                &question.table,
+                &question.name,
+            ) == (rename.kind, &rename.schema, &rename.table, &rename.name)
+                && question.candidates.contains(&rename.candidates[0])
+        });
+        let mut options = options.clone().strict_renames(true);
+        // With strict renames, a hint that does not apply is an error.
+        !is_asked
+            && rename.answer(&mut options.renames, answer).is_ok()
+            && drizzle_migrations::rename_questions(prev, current, &options).is_ok()
+    })
 }
 
 /// The answer the hints give to `question`, if any.
@@ -910,6 +972,34 @@ mod tests {
         assert!(resolution.missing.is_empty());
         let plan = drizzle_migrations::diff_with(&prev, &cur, &resolution.options).unwrap();
         assert!(!plan.statements.iter().any(|s| s.contains("RENAME")));
+    }
+
+    #[test]
+    fn a_hint_renames_a_table_whose_old_name_is_used_again() {
+        let prev = sqlite(&[("people", &["id", "name"])]);
+        let cur = sqlite(&[("persons", &["id", "full_name"]), ("people", &["id"])]);
+        let hints = parse_hints(&serde_json::json!([
+            {"type": "rename", "kind": "column", "from": ["public", "persons", "name"], "to": ["public", "persons", "full_name"]},
+            {"type": "rename", "kind": "table", "from": ["public", "people"], "to": ["public", "persons"]},
+        ]))
+        .unwrap();
+        let resolution =
+            resolve_renames(&prev, &cur, DiffOptions::new(), &hints, Mode::Hints).unwrap();
+        assert!(resolution.missing.is_empty());
+        let plan = drizzle_migrations::diff_with(&prev, &cur, &resolution.options).unwrap();
+        assert_eq!(
+            plan.statements[..2],
+            [
+                "ALTER TABLE `people` RENAME TO `persons`;",
+                "ALTER TABLE `persons` RENAME COLUMN `name` TO `full_name`;",
+            ]
+        );
+        assert!(!plan.statements.iter().any(|s| s.contains("DROP")));
+
+        // Once it is done, the hint is left over.
+        let resolution =
+            resolve_renames(&cur, &cur, DiffOptions::new(), &hints, Mode::Hints).unwrap();
+        assert_eq!(resolution.options, DiffOptions::new());
     }
 
     #[test]

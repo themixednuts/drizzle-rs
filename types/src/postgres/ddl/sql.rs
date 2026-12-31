@@ -823,7 +823,8 @@ impl View {
         }
 
         sql.push_str(" AS ");
-        sql.push_str(def);
+        // PostgreSQL ends the definition that it reports with one.
+        sql.push_str(def.trim().trim_end_matches(';'));
 
         if let Some(check_option) = check_option_clause {
             let _ = write!(sql, " WITH {check_option} CHECK OPTION");

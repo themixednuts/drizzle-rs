@@ -1326,6 +1326,37 @@ pub fn is_postgres_concurrent_index_statement(sql: &str) -> bool {
         .any(|statement| starts_concurrent_index(statement))
 }
 
+/// Splits a PostgreSQL plan into the parts that can each run in a transaction.
+///
+/// `CREATE INDEX CONCURRENTLY` and `DROP INDEX CONCURRENTLY` are alone in
+/// their part, which has to run outside one. A part ends after `ALTER TYPE ...
+/// ADD VALUE`: PostgreSQL uses a new enum value only when it is committed.
+///
+/// ```
+/// # use drizzle_migrations::postgres_transactions;
+/// let plan = [
+///     "ALTER TYPE \"mood\" ADD VALUE 'happy';",
+///     "ALTER TABLE \"users\" ALTER COLUMN \"mood\" SET DEFAULT 'happy';",
+///     "DROP INDEX \"users_name\";",
+/// ]
+/// .map(String::from);
+/// let parts = postgres_transactions(&plan);
+/// assert_eq!(parts, [&plan[..1], &plan[1..]]);
+/// ```
+#[must_use]
+pub fn postgres_transactions(statements: &[String]) -> Vec<&[String]> {
+    let adds_value = |statement: &str| {
+        let sql = skip_leading_comments(statement).to_ascii_uppercase();
+        sql.starts_with("ALTER TYPE ") && sql.contains(" ADD VALUE ")
+    };
+    statements
+        .chunk_by(|left, right| {
+            let is_alone = is_postgres_concurrent_index_statement;
+            !is_alone(left) && !is_alone(right) && (!adds_value(left) || adds_value(right))
+        })
+        .collect()
+}
+
 /// Whether one statement starts, after its leading comments, with
 /// `CREATE [UNIQUE] INDEX CONCURRENTLY` or `DROP INDEX CONCURRENTLY`.
 fn starts_concurrent_index(statement: &str) -> bool {

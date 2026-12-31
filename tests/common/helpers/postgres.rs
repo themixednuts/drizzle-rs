@@ -12,9 +12,9 @@ pub struct TestSchema {
     claimed: Option<Claim>,
 }
 
-/// A schema with a fixed name, and the lock on all such schemas.
+/// Schemas with fixed names, and the lock on all of them.
 struct Claim {
-    name: &'static str,
+    names: Vec<&'static str>,
     _lock: MutexGuard<'static, ()>,
 }
 
@@ -29,12 +29,11 @@ impl TestSchema {
     /// Drops the schema `name`, which the tables of this test name, now and
     /// after the test. Other tests that claim one wait until then.
     pub fn claim(&mut self, name: &'static str) {
-        assert!(self.claimed.is_none(), "a test has the lock already");
-        let lock = FIXED_SCHEMAS.lock();
-        self.claimed = Some(Claim {
-            name,
-            _lock: lock.unwrap_or_else(PoisonError::into_inner),
+        let claim = self.claimed.get_or_insert_with(|| Claim {
+            names: Vec::new(),
+            _lock: FIXED_SCHEMAS.lock().unwrap_or_else(PoisonError::into_inner),
         });
+        claim.names.push(name);
         (self.drop)(drop_sql(name));
     }
 
@@ -62,7 +61,10 @@ impl TestSchema {
 
 impl Drop for TestSchema {
     fn drop(&mut self) {
-        let claimed = self.claimed.iter().map(|claim| claim.name);
+        let claimed = self
+            .claimed
+            .iter()
+            .flat_map(|claim| claim.names.iter().copied());
         let names = claimed.chain([self.name.as_str()]);
         (self.drop)(names.map(drop_sql).collect());
     }

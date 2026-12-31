@@ -830,6 +830,9 @@ impl<Schema> Drizzle<Schema> {
     /// fails rather than guess, and the error gives the hint for each answer;
     /// pass the answers to [`push_with`](Self::push_with).
     ///
+    /// Tables, views, enums, sequences and roles that `schema` does not have
+    /// stay as they are, also in the schemas it uses.
+    ///
     /// A push that would drop a table or column holding rows fails and
     /// applies nothing, the way drizzle-kit's push stops to ask; dropping an
     /// empty one goes ahead.
@@ -837,8 +840,9 @@ impl<Schema> Drizzle<Schema> {
     /// # Errors
     ///
     /// Returns an error when introspection or diffing fails, or when a
-    /// statement fails. The statements do not run in a transaction, so the
-    /// ones before a failure stay applied.
+    /// statement fails. A failure leaves the database as it was, unless the push
+    /// adds a value to an enum: that has to be committed before it is used, so
+    /// it stays.
     pub fn push<S: drizzle_migrations::Schema>(
         &self,
         schema: &S,
@@ -847,6 +851,9 @@ impl<Schema> Drizzle<Schema> {
     }
 
     /// [`push`](Self::push), with answers to its rename-or-create questions.
+    ///
+    /// The answer stays right on a later push: a rename whose new name exists
+    /// is skipped.
     ///
     /// # Errors
     ///
@@ -857,33 +864,9 @@ impl<Schema> Drizzle<Schema> {
         renames: &drizzle_migrations::RenameHints,
     ) -> drizzle_core::error::Result<()> {
         let desired = schema.to_snapshot();
-        // Read only the schemas this push is about: some catalog functions fail when
-        // another session drops the object they read.
-        let target_schemas: Vec<String> = match &desired {
-            drizzle_migrations::schema::Snapshot::Postgres(pg) => pg.schema_names(),
-            drizzle_migrations::schema::Snapshot::Sqlite(_)
-            | drizzle_migrations::schema::Snapshot::MySQL(_) => Vec::new(),
-        };
-        let live = self.introspect_impl(if target_schemas.is_empty() {
-            None
-        } else {
-            Some(&target_schemas)
-        })?;
-        let live = match (live, &desired) {
-            (
-                drizzle_migrations::schema::Snapshot::Postgres(live_pg),
-                drizzle_migrations::schema::Snapshot::Postgres(desired_pg),
-            ) => {
-                drizzle_migrations::schema::Snapshot::Postgres(live_pg.prepare_for_push(desired_pg))
-            }
-            (other, _) => other,
-        };
-        let generated = drizzle_migrations::diff_with(
-            &live,
-            &desired,
-            &drizzle_migrations::DiffOptions::new().with_renames(renames.clone()),
-        )
-        .map_err(|e| DrizzleError::Other(e.to_string().into()))?;
+        let schemas = migration::push_schemas(&desired, renames);
+        let live = self.introspect_impl(schemas.as_deref())?;
+        let generated = migration::plan_push(live, &desired, renames)?;
         let mut lost = Vec::with_capacity(generated.data_loss.len());
         for drop in &generated.data_loss {
             let sql = drop.count_sql(drizzle_types::Dialect::PostgreSQL);
@@ -895,10 +878,9 @@ impl<Schema> Drizzle<Schema> {
         // whose result columns changed; drop the connection's statements.
         self.statement_cache().clear_client(self.client_id());
         let mut client = self.client.borrow_mut();
-        for stmt in generated.statements {
-            if !stmt.trim().is_empty() {
-                client.execute(&*stmt, &[])?;
-            }
+        // PostgreSQL runs the statements of one call as a transaction.
+        for statements in drizzle_migrations::postgres_transactions(&generated.statements) {
+            client.batch_execute(&statements.join("\n"))?;
         }
         Ok(())
     }

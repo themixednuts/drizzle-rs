@@ -1,13 +1,19 @@
 //! PostgreSQL migration statements and their SQL rendering.
 
-use super::collection::{DiffType, EntityDiff, PostgresDDL, normalize_expression};
-use super::ddl::{
-    CheckConstraint, Column, Enum, ForeignKey, Index, Policy, PostgresEntity, PrimaryKey, Role,
-    Schema, Sequence, Table, TableSql, UniqueConstraint, View,
+use super::collection::{
+    DiffType, EntityDiff, PostgresDDL, normalize_expression, same_type_and_collation,
 };
+use super::ddl::{
+    CheckConstraint, Column, Enum, ForeignKey, GeneratedType, Index, Policy, PostgresEntity,
+    PrimaryKey, Role, Schema, Sequence, Table, TableSql, UniqueConstraint, View,
+};
+use super::dependents::{Changes, order_views};
 use super::footprint::{ConstraintKind, Footprint, KitStatement, check_columns};
+use super::grammar::PgTypeCategory;
+use crate::RenameHints;
 use crate::traits::EntityKind;
 use serde::Serialize;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
@@ -23,8 +29,8 @@ struct CreateTableOrder {
 /// One PostgreSQL migration operation, serialized with a snake_case `type`
 /// tag (drizzle-kit's statement format).
 ///
-/// A `Recreate*` variant drops the old object and creates the new one.
-/// [`Generator`] renders these to SQL.
+/// [`Generator`] renders these to SQL. For a `Recreate*` variant that is the
+/// creation only: what was there before is dropped earlier in the migration.
 #[derive(Serialize, Debug, Clone)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum JsonStatement {
@@ -147,11 +153,6 @@ pub enum JsonStatement {
     DropView {
         view: View,
     },
-    /// `DROP VIEW` and `CREATE VIEW`: `ALTER VIEW` cannot change a definition.
-    AlterView {
-        old_view: Box<View>,
-        new_view: Box<View>,
-    },
     CreateRole {
         role: Role,
     },
@@ -176,28 +177,18 @@ pub enum JsonStatement {
         old_unique: UniqueConstraint,
         new_unique: UniqueConstraint,
     },
-    /// `DROP COLUMN` and `ADD COLUMN`, for a generated column. Values in it are
-    /// lost.
-    RecreateColumn {
-        old_column: Box<Column>,
-        new_column: Box<Column>,
-    },
-    /// `DROP INDEX` and `CREATE INDEX`.
     RecreateIndex {
         old_index: Box<Index>,
         new_index: Box<Index>,
     },
-    /// `DROP CONSTRAINT` and `ADD CONSTRAINT` of a primary key.
     RecreatePk {
         old_pk: PrimaryKey,
         new_pk: PrimaryKey,
     },
-    /// `DROP CONSTRAINT` and `ADD CONSTRAINT` of a check.
     RecreateCheck {
         old_check: CheckConstraint,
         new_check: CheckConstraint,
     },
-    /// `DROP POLICY` and `CREATE POLICY`.
     RecreatePolicy {
         old_policy: Box<Policy>,
         new_policy: Box<Policy>,
@@ -282,6 +273,7 @@ struct CreatedTableEntities<'a> {
 
 struct DiffIndex<'a> {
     table_diffs: HashMap<&'a str, &'a EntityDiff>,
+    types: HashMap<(EntityKind, &'a str), DiffType>,
     created_by_table: HashMap<String, CreatedTableEntities<'a>>,
 }
 
@@ -321,6 +313,10 @@ impl<'a> DiffIndex<'a> {
 
         Self {
             table_diffs,
+            types: diffs
+                .iter()
+                .map(|d| ((d.kind, d.name.as_str()), d.diff_type))
+                .collect(),
             created_by_table,
         }
     }
@@ -343,28 +339,34 @@ fn rich_table_to_table(table: &RichTable) -> Table {
     }
 }
 
-/// Constraints and indexes that disappear with a column that is dropped and
-/// re-added (a column becoming generated, or changing its expression), and
-/// must be put back afterwards (drizzle-kit `recreate_column` parity).
+/// A column that is dropped and added again: one that becomes generated or
+/// gets another expression, and a generated one that reads a retyped column.
+#[derive(Clone, Copy)]
+struct Regenerated<'a> {
+    old: &'a Column,
+    /// `None` where the migration drops the column.
+    new: Option<&'a Column>,
+}
+
+/// The keys, foreign keys, indexes and checks that go before anything else
+/// changes, as they could keep it from changing. Those that the schema still
+/// has come back last.
 #[derive(Default)]
-struct RecreateExtras {
-    /// FKs that reference a recreated column: dropped before the column.
-    drop_fks: Vec<ForeignKey>,
-    create_indexes: Vec<Index>,
-    add_uniques: Vec<UniqueConstraint>,
-    add_pks: Vec<PrimaryKey>,
-    create_fks: Vec<ForeignKey>,
-    /// Keys (`schema.name`) of indexes/constraints the recreation removes
-    /// that also have an alter diff: their recreate renders the create half
-    /// only.
-    implicitly_dropped: HashSet<(EntityKind, String)>,
+struct Replaced {
+    /// The statements, and whether they have a footprint: that of an altered
+    /// entity is with its creation.
+    drops: Vec<(EntityKind, JsonStatement, bool)>,
+    /// The entities that do not change themselves.
+    creates: Vec<(EntityKind, JsonStatement)>,
 }
 
 /// The SQL of a migration and the footprint of each of its statements.
 #[derive(Default)]
-struct Emitted {
-    sqls: Vec<String>,
-    footprints: Vec<Footprint>,
+pub(crate) struct Emitted {
+    pub(crate) sqls: Vec<String>,
+    pub(crate) footprints: Vec<Footprint>,
+    /// What the statements lose that no snapshot has.
+    pub(crate) warnings: Vec<String>,
 }
 
 impl Emitted {
@@ -386,14 +388,21 @@ impl Emitted {
 struct GenContext<'a> {
     diff: &'a [EntityDiff],
     index: DiffIndex<'a>,
+    changes: Changes<'a>,
+    regenerated: Vec<Regenerated<'a>>,
+    /// The [`column_key`]s of `regenerated`.
+    regenerated_keys: HashSet<String>,
     prev: Option<&'a PostgresDDL>,
     cur: Option<&'a PostgresDDL>,
     created_tables: Vec<String>,
     dropped_tables: Vec<String>,
-    recreate: RecreateExtras,
+    replaced: Replaced,
     /// Columns (`schema.table.name`) an enum recreation converts back to
     /// the enum and gives their default; their own alter skips the default.
     enum_restored_columns: HashSet<String>,
+    /// Tables that gain or change columns, keys or indexes after the table
+    /// creates, if there are any: an FK of a created table to one has to wait.
+    incomplete_tables: HashSet<String>,
 }
 
 fn column_key(column: &Column) -> String {
@@ -405,6 +414,7 @@ impl<'a> GenContext<'a> {
         diff: &'a [EntityDiff],
         prev: Option<&'a PostgresDDL>,
         cur: Option<&'a PostgresDDL>,
+        renames: &'a RenameHints,
     ) -> Self {
         let created_tables = diff
             .iter()
@@ -419,31 +429,45 @@ impl<'a> GenContext<'a> {
         let mut ctx = Self {
             diff,
             index: DiffIndex::new(diff),
+            changes: prev.zip(cur).map_or_else(Changes::default, |(prev, cur)| {
+                Changes::between(prev, cur, renames, cur)
+            }),
+            regenerated: Vec::new(),
+            regenerated_keys: HashSet::new(),
             prev,
             cur,
             created_tables,
             dropped_tables,
-            recreate: RecreateExtras::default(),
+            replaced: Replaced::default(),
             enum_restored_columns: HashSet::new(),
+            incomplete_tables: HashSet::new(),
         };
-        ctx.recreate = ctx.collect_recreate_extras();
+        ctx.regenerated = ctx.collect_regenerated();
+        let keys = ctx.regenerated.iter().map(|column| column_key(column.old));
+        ctx.regenerated_keys = keys.collect();
+        ctx.replaced = ctx.collect_replaced();
+        ctx.incomplete_tables = ctx.collect_incomplete_tables();
         ctx.enum_restored_columns = ctx.collect_enum_restored_columns();
         ctx
     }
 
+    /// What the diff does with the entity `key` of `kind`.
     fn diff_for(&self, kind: EntityKind, key: &str) -> Option<DiffType> {
-        self.diff
-            .iter()
-            .find(|d| d.kind == kind && d.name == key)
-            .map(|d| d.diff_type)
+        self.index.types.get(&(kind, key)).copied()
+    }
+
+    fn is_table(&self, key: &str, diff_type: DiffType) -> bool {
+        self.index
+            .table_diff(key)
+            .is_some_and(|d| d.diff_type == diff_type)
     }
 
     fn on_dropped_table(&self, d: &EntityDiff) -> bool {
-        Generator::get_parent_table_key(d).is_some_and(|key| self.dropped_tables.contains(&key))
+        Generator::get_parent_table_key(d).is_some_and(|key| self.is_table(&key, DiffType::Drop))
     }
 
     fn on_created_table(&self, d: &EntityDiff) -> bool {
-        Generator::get_parent_table_key(d).is_some_and(|key| self.created_tables.contains(&key))
+        Generator::get_parent_table_key(d).is_some_and(|key| self.is_table(&key, DiffType::Create))
     }
 
     /// drizzle-kit keeps an FK drop unless its table is dropped while the
@@ -451,13 +475,12 @@ impl<'a> GenContext<'a> {
     /// between two dropped tables are dropped first, which makes the order
     /// of the table drops irrelevant.
     fn keep_fk_drop(&self, fk: &ForeignKey) -> bool {
-        let from_dropped = self
-            .dropped_tables
-            .contains(&Generator::table_key(&fk.schema, &fk.table));
+        let is_dropped = |schema: &str, table: &str| {
+            self.is_table(&Generator::table_key(schema, table), DiffType::Drop)
+        };
+        let from_dropped = is_dropped(&fk.schema, &fk.table);
         let to_dropped = (fk.schema != fk.schema_to || fk.table != fk.table_to)
-            && self
-                .dropped_tables
-                .contains(&Generator::table_key(&fk.schema_to, &fk.table_to));
+            && is_dropped(&fk.schema_to, &fk.table_to);
         !(from_dropped && !to_dropped)
     }
 
@@ -474,22 +497,69 @@ impl<'a> GenContext<'a> {
         )
     }
 
-    fn is_column_recreate(&self, d: &EntityDiff) -> bool {
-        matches!(
-            (&d.left, &d.right),
+    /// Whether `d` is of a column in [`regenerated`](Self::regenerated).
+    fn is_regenerated(&self, d: &EntityDiff) -> bool {
+        matches!(&d.left, Some(PostgresEntity::Column(old))
+            if self.regenerated_keys.contains(&column_key(old)))
+    }
+
+    /// The generated columns that become ordinary ones, before and after. They
+    /// keep their values.
+    fn ungenerated(&self) -> impl Iterator<Item = (&'a EntityDiff, &'a Column, &'a Column)> {
+        self.diff.iter().filter_map(|d| match (&d.left, &d.right) {
             (Some(PostgresEntity::Column(old)), Some(PostgresEntity::Column(new)))
-                if Generator::column_needs_recreate(old, new)
-        )
+                if old.generated.is_some() && new.generated.is_none() =>
+            {
+                Some((d, old, new))
+            }
+            _ => None,
+        })
+    }
+
+    /// Fills [`regenerated`](Self::regenerated).
+    fn collect_regenerated(&self) -> Vec<Regenerated<'a>> {
+        let mut seen = HashSet::new();
+        let mut columns: Vec<_> = self
+            .diff
+            .iter()
+            .filter_map(|d| match (&d.left, &d.right) {
+                (Some(PostgresEntity::Column(old)), Some(PostgresEntity::Column(new)))
+                    if Generator::column_needs_recreate(old, new) =>
+                {
+                    seen.insert(column_key(old));
+                    let new = Some(new);
+                    Some(Regenerated { old, new })
+                }
+                _ => None,
+            })
+            .collect();
+        let (Some(prev), Some(cur)) = (self.prev, self.cur) else {
+            return columns;
+        };
+        for old in prev.columns.list() {
+            let Some(generated) = &old.generated else {
+                continue;
+            };
+            let table = (&*old.schema, &*old.table);
+            let key = Generator::table_key(table.0, table.1);
+            if self.is_table(&key, DiffType::Drop)
+                || !self.changes.are_read_in(table, &generated.expression)
+            {
+                continue;
+            }
+            let new = cur.columns.one(&old.schema, &old.table, &old.name);
+            if new.is_none_or(|new| new.generated.is_some()) && seen.insert(column_key(old)) {
+                columns.push(Regenerated { old, new });
+            }
+        }
+        // A generated column goes before the ones that it reads.
+        columns.sort_by_key(|column| column.old.generated.is_none());
+        columns
     }
 
     fn is_enum_type(ddl: &PostgresDDL, column: &Column) -> bool {
         let schema = column.type_schema.as_deref().unwrap_or("public");
         ddl.enums.one(schema, &column.sql_type).is_some()
-    }
-
-    fn column_is_enum(column: &Column, enum_: &Enum) -> bool {
-        column.sql_type.as_ref() == enum_.name.as_ref()
-            && column.type_schema.as_deref().unwrap_or("public") == enum_.schema.as_ref()
     }
 
     /// Columns the recreation of an enum converts back to it: those still
@@ -524,12 +594,19 @@ impl<'a> GenContext<'a> {
                     restore,
                 }
             }
-            JsonStatement::AlterColumn {
-                from, to, mut diff, ..
-            } => {
-                let was_enum = self.prev.map_or(from.type_schema.is_some(), |prev| {
-                    Self::is_enum_type(prev, &from)
-                });
+            JsonStatement::AlterColumn { from, to, .. } => {
+                let from = Box::new(Generator::ungenerate(*from, &to));
+                let mut diff = Generator::build_column_diff(&from, &to);
+                // A push leaves an enum that the schema does not declare out of
+                // `prev`. The schema of the type still tells it from a built-in.
+                let is_named = from
+                    .type_schema
+                    .as_deref()
+                    .is_some_and(|schema| schema != "pg_catalog");
+                let was_enum = is_named
+                    || self
+                        .prev
+                        .is_some_and(|prev| Self::is_enum_type(prev, &from));
                 let is_enum = self
                     .cur
                     .map_or(to.type_schema.is_some(), |cur| Self::is_enum_type(cur, &to));
@@ -547,51 +624,6 @@ impl<'a> GenContext<'a> {
                     is_enum,
                     diff,
                 }
-            }
-            JsonStatement::RecreateIndex { new_index, .. }
-                if self.implicitly_dropped(
-                    EntityKind::Index,
-                    &new_index.schema,
-                    &new_index.name,
-                ) =>
-            {
-                JsonStatement::CreateIndex { index: *new_index }
-            }
-            JsonStatement::RecreateUnique { new_unique, .. }
-                if self.implicitly_dropped(
-                    EntityKind::UniqueConstraint,
-                    &new_unique.schema,
-                    &new_unique.name,
-                ) =>
-            {
-                JsonStatement::AddUnique { unique: new_unique }
-            }
-            JsonStatement::RecreatePk { new_pk, .. }
-                if self.implicitly_dropped(
-                    EntityKind::PrimaryKey,
-                    &new_pk.schema,
-                    &new_pk.name,
-                ) =>
-            {
-                JsonStatement::AddPk { pk: new_pk }
-            }
-            JsonStatement::RecreateFk { new_fk, .. }
-                if self.implicitly_dropped(
-                    EntityKind::ForeignKey,
-                    &new_fk.schema,
-                    &new_fk.name,
-                ) =>
-            {
-                JsonStatement::CreateFk { fk: new_fk }
-            }
-            JsonStatement::RecreateCheck { new_check, .. }
-                if self.implicitly_dropped(
-                    EntityKind::CheckConstraint,
-                    &new_check.schema,
-                    &new_check.name,
-                ) =>
-            {
-                JsonStatement::AddCheck { check: new_check }
             }
             other => other,
         })
@@ -628,9 +660,6 @@ impl<'a> GenContext<'a> {
             JsonStatement::AddColumn { column, .. } => KitStatement::AddColumn(column),
             JsonStatement::DropColumn { column } => KitStatement::DropColumn(column),
             JsonStatement::AlterColumn { from, to, .. } => KitStatement::AlterColumn { from, to },
-            JsonStatement::RecreateColumn { new_column, .. } => {
-                KitStatement::RecreateColumn(new_column)
-            }
             JsonStatement::RenameColumn { from, to } => KitStatement::RenameColumn {
                 schema: &from.schema,
                 table: &from.table,
@@ -652,10 +681,20 @@ impl<'a> GenContext<'a> {
                 } else if let Some(unique) = cur.uniques.one(schema, to) {
                     let columns = unique.columns.iter().map(ToString::to_string).collect();
                     (ConstraintKind::Unique, columns)
-                } else if let Some(fk) = cur.fks.one(schema, to) {
+                } else if let Some(fk) = cur
+                    .fks
+                    .for_table(schema, table)
+                    .into_iter()
+                    .find(|fk| fk.name == *to)
+                {
                     let columns = fk.columns.iter().map(ToString::to_string).collect();
                     (ConstraintKind::ForeignKey, columns)
-                } else if let Some(check) = cur.checks.one(schema, to) {
+                } else if let Some(check) = cur
+                    .checks
+                    .for_table(schema, table)
+                    .into_iter()
+                    .find(|check| check.name == *to)
+                {
                     (
                         ConstraintKind::Check,
                         Self::check_columns_in(self.cur, check),
@@ -762,7 +801,6 @@ impl<'a> GenContext<'a> {
             }
             JsonStatement::CreateView { view } => KitStatement::CreateView(view),
             JsonStatement::DropView { view } => KitStatement::DropView(view),
-            JsonStatement::AlterView { new_view, .. } => KitStatement::AlterView(new_view),
             JsonStatement::CreateRole { role } => KitStatement::CreateRole(&role.name),
             JsonStatement::DropRole { role } => KitStatement::DropRole(&role.name),
             JsonStatement::AlterRole { new_role, .. } => KitStatement::AlterRole(&new_role.name),
@@ -786,15 +824,10 @@ impl<'a> GenContext<'a> {
         vec![kit]
     }
 
-    fn implicitly_dropped(&self, kind: EntityKind, schema: &str, name: &str) -> bool {
-        self.recreate
-            .implicitly_dropped
-            .contains(&(kind, format!("{schema}.{name}")))
-    }
-
     /// The columns an enum recreation converts to text (every column typed
     /// with the enum before the migration, including ones dropped later in
     /// it) and the ones it converts back (still typed with the enum after).
+    /// Dropped tables and regenerated columns are not there at that time.
     fn enum_recreate_columns(
         &self,
         old_enum: &Enum,
@@ -804,7 +837,12 @@ impl<'a> GenContext<'a> {
             ddl.columns
                 .list()
                 .iter()
-                .filter(|column| Self::column_is_enum(column, enum_))
+                .filter(|column| Generator::column_is_enum(column, enum_))
+                .filter(|column| !self.regenerated_keys.contains(&column_key(column)))
+                .filter(|column| {
+                    let table = Generator::table_key(&column.schema, &column.table);
+                    !self.is_table(&table, DiffType::Drop)
+                })
                 .cloned()
                 .collect()
         };
@@ -816,7 +854,7 @@ impl<'a> GenContext<'a> {
             return (columns.clone(), columns);
         };
         // Every column using the type now, including ones a later step
-        // drops (with their table or alone): DROP TYPE needs them gone.
+        // drops: DROP TYPE needs them gone.
         let columns = typed_in(prev, old_enum);
         let converted: HashSet<String> = columns.iter().map(column_key).collect();
         let restore = typed_in(cur, new_enum)
@@ -826,14 +864,78 @@ impl<'a> GenContext<'a> {
         (columns, restore)
     }
 
+    /// The defaults that name a recreated enum, on columns of another type:
+    /// each column, and the default that it has again afterwards.
+    fn enum_defaults(&self) -> Vec<(&'a Column, Option<&'a str>)> {
+        let Some(prev) = self.prev else {
+            return Vec::new();
+        };
+        let columns = prev.columns.list().iter().filter(|column| {
+            let default = column.default.as_deref();
+            let table = Generator::table_key(&column.schema, &column.table);
+            default.is_some_and(|sql| self.changes.has_enum_in(sql))
+                && !self.is_table(&table, DiffType::Drop)
+                && !self.diff.iter().any(|d| {
+                    matches!((&d.left, &d.right),
+                        (Some(PostgresEntity::Enum(old)), Some(_)) if self.is_enum_recreate(d)
+                            && Generator::column_is_enum(column, old))
+                })
+        });
+        columns
+            .map(|old| {
+                let cur = self.cur.map(|cur| &cur.columns);
+                let new = cur.and_then(|c| c.one(&old.schema, &old.table, &old.name));
+                // The alter of the column sets another one.
+                let new = new
+                    .filter(|new| !Generator::build_column_diff(old, new).contains_key("default"));
+                let default = new.and_then(|new| new.default.as_deref());
+                (old, default)
+            })
+            .collect()
+    }
+
+    /// Fills [`incomplete_tables`](Self::incomplete_tables).
+    fn collect_incomplete_tables(&self) -> HashSet<String> {
+        let created: HashSet<&String> = self.created_tables.iter().collect();
+        if created.is_empty() {
+            return HashSet::new();
+        }
+        self.diff
+            .iter()
+            .filter(|d| d.diff_type != DiffType::Drop)
+            .filter_map(|d| {
+                let is_part = matches!(
+                    d.right.as_ref()?,
+                    PostgresEntity::Column(_)
+                        | PostgresEntity::PrimaryKey(_)
+                        | PostgresEntity::UniqueConstraint(_)
+                        | PostgresEntity::Index(_)
+                );
+                is_part
+                    .then(|| Generator::get_parent_table_key(d))
+                    .flatten()
+            })
+            .filter(|key| !created.contains(key))
+            // What these tables get back.
+            .chain(self.replaced.creates.iter().filter_map(|(_, statement)| {
+                let (schema, table) = match statement {
+                    JsonStatement::AddPk { pk } => (&pk.schema, &pk.table),
+                    JsonStatement::AddUnique { unique } => (&unique.schema, &unique.table),
+                    JsonStatement::CreateIndex { index } => (&index.schema, &index.table),
+                    _ => return None,
+                };
+                Some(Generator::table_key(schema, table))
+            }))
+            .collect()
+    }
+
     /// Created tables in dependency order, each with its inlined columns and
-    /// constraints. Returns the foreign keys left out of `CREATE TABLE`: FKs
-    /// inside a reference cycle, and FKs to a surviving table whose columns
-    /// or keys change later in this migration (the referenced unique key may
-    /// not exist yet).
-    fn push_created_tables(&self, out: &mut Emitted) -> Vec<ForeignKey> {
+    /// constraints. Returns what is left out for later: FKs inside a reference
+    /// cycle, FKs to a table whose columns or keys only change or appear later
+    /// in this migration, and policies, which can read any table and view.
+    fn push_created_tables(&self, out: &mut Emitted) -> Deferred {
         let sorted = topological_sort_tables_for_create(&self.created_tables, self.diff);
-        let mut deferred_fks = Vec::new();
+        let mut deferred = Deferred::default();
         let mut rich_tables = Vec::new();
         for table_key in &sorted.ordered {
             let Some(table_diff) = self.index.table_diff(table_key) else {
@@ -843,12 +945,21 @@ impl<'a> GenContext<'a> {
                 continue;
             };
             let mut rich_table = Generator::build_rich_table(table, &self.index);
+            // Policies only take effect with row-level security on; drizzle-kit
+            // enables it for every table that has one.
+            if !rich_table.policies.is_empty() {
+                rich_table.is_rls_enabled = Some(true);
+            }
             let (inline_fks, later_fks): (Vec<_>, Vec<_>) =
                 rich_table.foreign_keys.into_iter().partition(|fk| {
-                    !Generator::is_cycle_fk(fk, &sorted.cycle_tables) && !self.target_changes(fk)
+                    !Generator::is_cycle_fk(fk, &sorted.cycle_tables)
+                        && !self
+                            .incomplete_tables
+                            .contains(&Generator::table_key(&fk.schema_to, &fk.table_to))
                 });
             rich_table.foreign_keys = inline_fks;
-            deferred_fks.extend(later_fks);
+            deferred.fks.extend(later_fks);
+            deferred.policies.append(&mut rich_table.policies);
             out.push_one(
                 Generator::create_table_sql(&rich_table),
                 &KitStatement::CreateTable {
@@ -873,27 +984,7 @@ impl<'a> GenContext<'a> {
         for rich_table in &rich_tables {
             Generator::push_created_table_extras(out, rich_table);
         }
-        deferred_fks
-    }
-
-    /// Whether an FK's referenced table survives the migration but gains or
-    /// changes columns, keys or indexes in it.
-    fn target_changes(&self, fk: &ForeignKey) -> bool {
-        let target = Generator::table_key(&fk.schema_to, &fk.table_to);
-        if self.created_tables.contains(&target) {
-            return false;
-        }
-        self.diff.iter().any(|d| {
-            d.diff_type != DiffType::Drop
-                && matches!(
-                    d.kind,
-                    EntityKind::Column
-                        | EntityKind::PrimaryKey
-                        | EntityKind::UniqueConstraint
-                        | EntityKind::Index
-                )
-                && Generator::get_parent_table_key(d).as_deref() == Some(target.as_str())
-        })
+        deferred
     }
 
     /// Row-level security toggles for tables that exist before and after.
@@ -943,240 +1034,377 @@ impl<'a> GenContext<'a> {
         out
     }
 
-    /// Indexes, keys and FKs that dropping and re-adding a column removes,
-    /// to be created again afterwards.
-    fn collect_recreate_extras(&self) -> RecreateExtras {
-        let mut extras = RecreateExtras::default();
-        self.collect_dropped_column_extras(&mut extras);
+    /// Fills [`replaced`](Self::replaced).
+    fn collect_replaced(&self) -> Replaced {
+        let mut replaced = Replaced::default();
+        // The columns of the keys and unique indexes that go, by table: a
+        // foreign key to them has to go first.
+        let mut keys: Vec<(&str, &str, Vec<&str>)> = Vec::new();
+        for d in self.diff.iter().filter(|d| d.diff_type != DiffType::Create) {
+            let Some(old) = d.left.as_ref().filter(|old| table_part(old).is_some()) else {
+                continue;
+            };
+            let goes_with_table = match old {
+                PostgresEntity::ForeignKey(fk) => !self.keep_fk_drop(fk),
+                _ => self.on_dropped_table(d),
+            };
+            if goes_with_table && d.diff_type == DiffType::Drop {
+                continue;
+            }
+            keys.extend(unique_columns(old));
+            if let Some(drop) = Generator::drop_diff_to_statement(old) {
+                let has_footprint = d.diff_type == DiffType::Drop;
+                replaced.drops.push((d.kind, drop, has_footprint));
+            }
+        }
+
+        // What does not change itself is the same in `prev` and `cur`.
         let Some(cur) = self.cur else {
-            return extras;
+            return replaced;
         };
-        let recreated: Vec<&Column> = self
-            .diff
-            .iter()
-            .filter(|d| self.is_column_recreate(d))
-            .filter_map(|d| match &d.right {
-                Some(PostgresEntity::Column(column)) => Some(column),
-                _ => None,
-            })
-            .collect();
-
-        let mut seen: HashSet<(EntityKind, String)> = HashSet::new();
-        for column in recreated {
-            let (schema, table, name) = (&column.schema, &column.table, &column.name);
-            let has_column =
-                |columns: &[std::borrow::Cow<'static, str>]| columns.iter().any(|c| c == name);
-
-            for index in cur.indexes.for_table(schema, table) {
-                if !index
-                    .columns
-                    .iter()
-                    .any(|c| !c.is_expression && c.value == *name)
-                {
-                    continue;
-                }
-                let key = format!("{}.{}", index.schema, index.name);
-                if !seen.insert((EntityKind::Index, key.clone())) {
-                    continue;
-                }
-                match self.diff_for(EntityKind::Index, &key) {
-                    Some(DiffType::Create) => {}
-                    Some(DiffType::Alter) => {
-                        extras.implicitly_dropped.insert((EntityKind::Index, key));
-                    }
-                    _ => extras.create_indexes.push(index.clone()),
-                }
+        let has_replaced = |schema: &str, table: &str, columns: &[Cow<'static, str>]| {
+            columns
+                .iter()
+                .any(|c| self.is_column_dropped(schema, table, c))
+        };
+        let mut kept = Vec::new();
+        for pk in cur.pks.list() {
+            if has_replaced(&pk.schema, &pk.table, &pk.columns) {
+                kept.push(PostgresEntity::PrimaryKey(pk.clone()));
             }
-            for unique in cur.uniques.for_table(schema, table) {
-                if !has_column(&unique.columns) {
-                    continue;
-                }
-                let key = format!("{}.{}", unique.schema, unique.name);
-                if !seen.insert((EntityKind::UniqueConstraint, key.clone())) {
-                    continue;
-                }
-                match self.diff_for(EntityKind::UniqueConstraint, &key) {
-                    Some(DiffType::Create) => {}
-                    Some(DiffType::Alter) => {
-                        extras
-                            .implicitly_dropped
-                            .insert((EntityKind::UniqueConstraint, key));
-                    }
-                    _ => extras.add_uniques.push(unique.clone()),
-                }
+        }
+        for unique in cur.uniques.list() {
+            if has_replaced(&unique.schema, &unique.table, &unique.columns) {
+                kept.push(PostgresEntity::UniqueConstraint(unique.clone()));
             }
-            if let Some(pk) = cur.pks.for_table(schema, table)
-                && has_column(&pk.columns)
+        }
+        for index in cur.indexes.list() {
+            let mut keys = index.columns.iter().filter(|key| !key.is_expression);
+            // One of a view that becomes a table is not in the diff.
+            let table = Generator::table_key(&index.schema, &index.table);
+            if self.changes.invalidate_index(index)
+                || self.is_table(&table, DiffType::Create)
+                || keys.any(|key| self.is_column_dropped(&index.schema, &index.table, &key.value))
             {
-                let key = format!("{}.{}", pk.schema, pk.name);
-                if seen.insert((EntityKind::PrimaryKey, key.clone())) {
-                    match self.diff_for(EntityKind::PrimaryKey, &key) {
-                        Some(DiffType::Create) => {}
-                        Some(DiffType::Alter) => {
-                            extras
-                                .implicitly_dropped
-                                .insert((EntityKind::PrimaryKey, key));
-                        }
-                        _ => extras.add_pks.push(pk.clone()),
-                    }
-                }
+                kept.push(PostgresEntity::Index(index.clone()));
             }
-            for fk in cur.fks.list() {
-                let from = fk.schema == *schema && fk.table == *table && has_column(&fk.columns);
-                let to =
-                    fk.schema_to == *schema && fk.table_to == *table && has_column(&fk.columns_to);
-                if !from && !to {
-                    continue;
-                }
-                let key = format!("{}.{}", fk.schema, fk.name);
-                if !seen.insert((EntityKind::ForeignKey, key.clone())) {
-                    continue;
-                }
-                match self.diff_for(EntityKind::ForeignKey, &key) {
-                    Some(DiffType::Create) => {}
-                    Some(DiffType::Alter) => {
-                        if to && !from {
-                            extras.drop_fks.push(fk.clone());
-                        }
-                        extras
-                            .implicitly_dropped
-                            .insert((EntityKind::ForeignKey, key));
-                    }
-                    _ => {
-                        if to && !from {
-                            // Referencing FKs block the column drop.
-                            extras.drop_fks.push(fk.clone());
-                        }
-                        extras.create_fks.push(fk.clone());
-                    }
+        }
+        for check in cur.checks.list() {
+            if self
+                .changes
+                .invalidate((&check.schema, &check.table), &check.value)
+            {
+                kept.push(PostgresEntity::CheckConstraint(check.clone()));
+            }
+        }
+        kept.retain(|entity| self.is_unchanged(entity));
+        keys.extend(kept.iter().filter_map(unique_columns));
+
+        let has_retyped = |schema: &str, table: &str, columns: &[Cow<'static, str>]| {
+            has_replaced(schema, table, columns)
+                || columns.iter().any(|c| {
+                    self.changes.replace_column((schema, table), c)
+                        && !self.stays_integer(schema, table, c)
+                })
+        };
+        let mut kept_fks = Vec::new();
+        for fk in cur.fks.list() {
+            let is_key = |(schema, table, columns): &(&str, &str, Vec<&str>)| {
+                fk.schema_to == *schema
+                    && fk.table_to == *table
+                    && fk.columns_to.len() == columns.len()
+                    && fk
+                        .columns_to
+                        .iter()
+                        .all(|column| columns.contains(&&**column))
+            };
+            if has_retyped(&fk.schema, &fk.table, &fk.columns)
+                || has_retyped(&fk.schema_to, &fk.table_to, &fk.columns_to)
+                || keys.iter().any(is_key)
+            {
+                let fk = PostgresEntity::ForeignKey(fk.clone());
+                if self.is_unchanged(&fk) {
+                    kept_fks.push(fk);
                 }
             }
         }
-        extras
+
+        for entity in kept.iter().chain(&kept_fks) {
+            if let (Some(kind), Some(drop), Some(create)) = (
+                table_part(entity),
+                Generator::drop_diff_to_statement(entity),
+                Generator::create_diff_to_statement(entity, &self.index),
+            ) {
+                replaced.drops.push((kind, drop, true));
+                replaced.creates.push((kind, create));
+            }
+        }
+        replaced
     }
 
-    /// `DROP COLUMN` also drops every index and constraint on the column.
-    /// One that is altered in the same diff (same name, new definition, as
-    /// when a key moves to another column) is already gone when its
-    /// recreate would drop it, so it is only created.
-    fn collect_dropped_column_extras(&self, extras: &mut RecreateExtras) {
-        let dropped: HashSet<(&str, &str, &str)> = self
+    /// Whether `entity` is not in the diff and there before the migration.
+    fn is_unchanged(&self, entity: &PostgresEntity) -> bool {
+        let (kind, schema, table, name) = match entity {
+            PostgresEntity::PrimaryKey(e) => (EntityKind::PrimaryKey, &e.schema, &e.table, &e.name),
+            PostgresEntity::UniqueConstraint(e) => {
+                (EntityKind::UniqueConstraint, &e.schema, &e.table, &e.name)
+            }
+            PostgresEntity::ForeignKey(e) => (EntityKind::ForeignKey, &e.schema, &e.table, &e.name),
+            PostgresEntity::CheckConstraint(e) => {
+                (EntityKind::CheckConstraint, &e.schema, &e.table, &e.name)
+            }
+            PostgresEntity::Index(e) => (EntityKind::Index, &e.schema, &e.table, &e.name),
+            _ => return false,
+        };
+        self.diff_for(kind, &format!("{schema}.{table}.{name}"))
+            .is_none()
+    }
+
+    /// Whether a surviving column is dropped and added again.
+    fn is_column_dropped(&self, schema: &str, table: &str, name: &str) -> bool {
+        let key = format!("{schema}.{table}.{name}");
+        self.regenerated_keys.contains(&key)
+            || self
+                .ungenerated()
+                .any(|(d, old, _)| d.name == key && Generator::is_virtual(old))
+    }
+
+    /// Whether a column has an integer type before and after. PostgreSQL then
+    /// keeps a foreign key of it, with what a snapshot does not tell of one, such
+    /// as `MATCH FULL`.
+    fn stays_integer(&self, schema: &str, table: &str, name: &str) -> bool {
+        let is_integer = |ddl: Option<&PostgresDDL>| {
+            let column = ddl.and_then(|ddl| ddl.columns.one(schema, table, name));
+            column.is_some_and(|column| {
+                column.dimensions.unwrap_or(0) == 0
+                    && matches!(
+                        PgTypeCategory::from_sql_type(&column.sql_type),
+                        PgTypeCategory::SmallInt
+                            | PgTypeCategory::Integer
+                            | PgTypeCategory::BigInt
+                            | PgTypeCategory::SmallSerial
+                            | PgTypeCategory::Serial
+                            | PgTypeCategory::BigSerial
+                    )
+            })
+        };
+        is_integer(self.prev) && is_integer(self.cur)
+    }
+
+    /// Drops the changed, replaced and unwanted entities of `kind`. An index of
+    /// one of the dropped `views` is gone with it.
+    fn push_drops(&self, out: &mut Emitted, kind: EntityKind, views: &[&View]) {
+        for (of, drop, has_footprint) in &self.replaced.drops {
+            if *of == kind && !is_on_view(drop, views) {
+                let sqls = Generator::statement_to_sqls(drop.clone());
+                let kit = has_footprint.then(|| self.kit_statements(drop));
+                out.push(sqls, &kit.unwrap_or_default());
+            }
+        }
+    }
+
+    /// Creates the new, changed and replaced entities of `kind`. An index of a
+    /// view waits for that.
+    fn push_creates(&self, out: &mut Emitted, kind: EntityKind, views: &[&View]) {
+        let changed = self
             .diff
             .iter()
-            .filter(|d| {
-                d.kind == EntityKind::Column
-                    && d.diff_type == DiffType::Drop
-                    && !self.on_dropped_table(d)
-            })
-            .filter_map(|d| match &d.left {
-                Some(PostgresEntity::Column(c)) => Some((&*c.schema, &*c.table, &*c.name)),
-                _ => None,
-            })
-            .collect();
-        if dropped.is_empty() {
-            return;
-        }
-        let uses_dropped = |schema: &str, table: &str, columns: Vec<&str>| {
-            columns
-                .into_iter()
-                .any(|column| dropped.contains(&(schema, table, column)))
-        };
-
-        for d in self.diff.iter().filter(|d| d.diff_type == DiffType::Alter) {
-            let (kind, schema, name, removed) = match &d.left {
-                Some(PostgresEntity::Index(index)) => (
-                    EntityKind::Index,
-                    &index.schema,
-                    &index.name,
-                    uses_dropped(
-                        &index.schema,
-                        &index.table,
-                        index
-                            .columns
-                            .iter()
-                            .filter(|c| !c.is_expression)
-                            .map(|c| &*c.value)
-                            .collect(),
-                    ),
-                ),
-                Some(PostgresEntity::UniqueConstraint(unique)) => (
-                    EntityKind::UniqueConstraint,
-                    &unique.schema,
-                    &unique.name,
-                    uses_dropped(
-                        &unique.schema,
-                        &unique.table,
-                        unique.columns.iter().map(|c| &**c).collect(),
-                    ),
-                ),
-                Some(PostgresEntity::PrimaryKey(pk)) => (
-                    EntityKind::PrimaryKey,
-                    &pk.schema,
-                    &pk.name,
-                    uses_dropped(
-                        &pk.schema,
-                        &pk.table,
-                        pk.columns.iter().map(|c| &**c).collect(),
-                    ),
-                ),
-                Some(PostgresEntity::ForeignKey(fk)) => (
-                    EntityKind::ForeignKey,
-                    &fk.schema,
-                    &fk.name,
-                    uses_dropped(
-                        &fk.schema,
-                        &fk.table,
-                        fk.columns.iter().map(|c| &**c).collect(),
-                    ),
-                ),
-                Some(PostgresEntity::CheckConstraint(check)) => (
-                    EntityKind::CheckConstraint,
-                    &check.schema,
-                    &check.name,
-                    uses_dropped(&check.schema, &check.table, sql_identifiers(&check.value)),
-                ),
-                _ => continue,
-            };
-            if removed {
-                extras
-                    .implicitly_dropped
-                    .insert((kind, format!("{schema}.{name}")));
+            .filter(|d| d.kind == kind && d.diff_type != DiffType::Drop)
+            .filter(|d| !self.on_created_table(d))
+            .filter_map(|d| self.statement_for(d));
+        let kept = self.replaced.creates.iter();
+        let kept = kept
+            .filter(|(of, _)| *of == kind)
+            .map(|(_, create)| create.clone());
+        for statement in changed.chain(kept) {
+            if !is_on_view(&statement, views) {
+                let sqls = Generator::statement_to_sqls(statement.clone());
+                out.push(sqls, &self.kit_statements(&statement));
             }
+        }
+    }
+
+    /// The views to drop and create, and the policies to recreate: the changed
+    /// ones, and those that keep a changed column or view from changing.
+    fn dependents(&self) -> Dependents<'a> {
+        let mut dropped = Vec::new();
+        let mut created = Vec::new();
+        for d in self.diff {
+            match (&d.left, &d.right) {
+                (Some(PostgresEntity::View(old)), Some(PostgresEntity::View(new)))
+                    if Generator::view_needs_recreate(old, new) =>
+                {
+                    dropped.push(old);
+                    created.push(new);
+                }
+                (Some(PostgresEntity::View(old)), None) if !old.is_existing => dropped.push(old),
+                (None, Some(PostgresEntity::View(new))) if !new.is_existing => created.push(new),
+                _ => {}
+            }
+        }
+
+        let mut changes = self.changes.clone();
+        for view in dropped.iter().copied() {
+            changes.add_view(view);
+        }
+        let mut readers = Vec::new();
+        if let (Some(prev), Some(cur)) = (self.prev, self.cur)
+            && !changes.is_empty()
+        {
+            let is_dropped: HashSet<_> = dropped.iter().map(|v| (&v.schema, &v.name)).collect();
+            // A view that the schema does not manage any more could not be
+            // created again: PostgreSQL then says that it is in the way.
+            let managed: HashMap<_, _> = cur
+                .views
+                .list()
+                .iter()
+                .filter(|view| !view.is_existing)
+                .map(|view| ((&view.schema, &view.name), view))
+                .collect();
+            let others = prev.views.list().iter().filter(|view| {
+                let name = (&view.schema, &view.name);
+                !view.is_existing && !is_dropped.contains(&name) && managed.contains_key(&name)
+            });
+            for view in changes.add_readers(others) {
+                dropped.push(view);
+                created.push(managed[&(&view.schema, &view.name)]);
+            }
+
+            let policies = prev.policies.list().iter();
+            readers = policies
+                .filter(|old| changes.are_read_by(old))
+                .filter_map(|old| {
+                    let new = cur.policies.one(&old.schema, &old.table, &old.name)?;
+                    let key = format!("{}.{}.{}", old.schema, old.table, old.name);
+                    let is_unchanged = self.diff_for(EntityKind::Policy, &key).is_none();
+                    is_unchanged.then_some((old, new))
+                })
+                .collect();
+        }
+
+        let mut dropped_policies = Vec::new();
+        let mut altered_policies = Vec::new();
+        for d in self.diff {
+            match (&d.left, &d.right) {
+                (Some(PostgresEntity::Policy(old)), Some(PostgresEntity::Policy(new))) => {
+                    altered_policies.push((old, new));
+                }
+                // One on a dropped table goes with it, unless it is in the way
+                // of something before that.
+                (Some(PostgresEntity::Policy(old)), None)
+                    if !self.on_dropped_table(d) || changes.are_read_by(old) =>
+                {
+                    dropped_policies.push(old);
+                }
+                _ => {}
+            }
+        }
+
+        Dependents {
+            dropped_views: changes.order_dropped_views(&dropped),
+            created_views: order_views(&created, |view| &view.name),
+            dropped_policies,
+            altered_policies,
+            recreated_policies: readers,
         }
     }
 }
 
-/// The identifiers in a SQL expression, quoted (`"a b"`) or bare (`a_b`),
-/// the way drizzle-kit finds the columns a check references: matched against
-/// the table's columns, so keywords and function names never count.
-fn sql_identifiers(expression: &str) -> Vec<&str> {
-    let bytes = expression.as_bytes();
-    let mut identifiers = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'"' {
-            let start = i + 1;
-            match expression[start..].find('"') {
-                Some(len) if len > 0 => {
-                    identifiers.push(&expression[start..start + len]);
-                    i = start + len + 1;
-                }
-                _ => i = start,
-            }
-        } else if b.is_ascii_alphabetic() || b == b'_' {
-            let start = i;
-            while i < bytes.len()
-                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$')
-            {
-                i += 1;
-            }
-            identifiers.push(&expression[start..i]);
-        } else {
-            i += 1;
-        }
+/// Whether `statement` is for an index of one of the `views`.
+fn is_on_view(statement: &JsonStatement, views: &[&View]) -> bool {
+    let index = match statement {
+        JsonStatement::CreateIndex { index } | JsonStatement::DropIndex { index } => index,
+        JsonStatement::RecreateIndex { new_index, .. } => new_index,
+        _ => return false,
+    };
+    let mut views = views.iter();
+    views.any(|view| view.schema == index.schema && view.name == index.table)
+}
+
+/// The kind of a key, foreign key, index or check.
+fn table_part(entity: &PostgresEntity) -> Option<EntityKind> {
+    Some(match entity {
+        PostgresEntity::PrimaryKey(_) => EntityKind::PrimaryKey,
+        PostgresEntity::UniqueConstraint(_) => EntityKind::UniqueConstraint,
+        PostgresEntity::Index(_) => EntityKind::Index,
+        PostgresEntity::ForeignKey(_) => EntityKind::ForeignKey,
+        PostgresEntity::CheckConstraint(_) => EntityKind::CheckConstraint,
+        _ => return None,
+    })
+}
+
+/// The schema, table and columns of a key or index that a foreign key can
+/// refer to.
+fn unique_columns(entity: &PostgresEntity) -> Option<(&str, &str, Vec<&str>)> {
+    fn names<'c>(columns: &'c [Cow<'static, str>]) -> Vec<&'c str> {
+        columns.iter().map(|column| &**column).collect()
     }
-    identifiers
+    Some(match entity {
+        PostgresEntity::PrimaryKey(pk) => (&pk.schema, &pk.table, names(&pk.columns)),
+        PostgresEntity::UniqueConstraint(u) => (&u.schema, &u.table, names(&u.columns)),
+        PostgresEntity::Index(index) if index.is_unique && index.where_clause.is_none() => {
+            let columns = index
+                .columns
+                .iter()
+                .map(|c| (!c.is_expression).then_some(&*c.value));
+            (&index.schema, &index.table, columns.collect::<Option<_>>()?)
+        }
+        _ => return None,
+    })
+}
+
+/// What a created table gets after its `CREATE TABLE`.
+#[derive(Default)]
+struct Deferred {
+    fks: Vec<ForeignKey>,
+    policies: Vec<Policy>,
+}
+
+/// The views and policies that a migration drops, creates, or both.
+struct Dependents<'a> {
+    /// A view precedes the ones it reads.
+    dropped_views: Vec<&'a View>,
+    /// A view follows the ones it reads.
+    created_views: Vec<&'a View>,
+    dropped_policies: Vec<&'a Policy>,
+    /// Policies that change, before and after.
+    altered_policies: Vec<(&'a Policy, &'a Policy)>,
+    /// Policies that read something that changes, before and after.
+    recreated_policies: Vec<(&'a Policy, &'a Policy)>,
+}
+
+impl Dependents<'_> {
+    /// A schema has no grants or comments of a view, so they do not come back
+    /// with it. An index of a materialized view does if `cur` lists it.
+    fn warnings(&self, cur: Option<&PostgresDDL>) -> Vec<String> {
+        let created: HashSet<_> = self
+            .created_views
+            .iter()
+            .map(|view| (&view.schema, &view.name))
+            .collect();
+        self.dropped_views
+            .iter()
+            .filter(|view| created.contains(&(&view.schema, &view.name)))
+            .map(|view| {
+                let kind = if view.materialized {
+                    "Materialized view"
+                } else {
+                    "View"
+                };
+                let has_indexes =
+                    cur.is_some_and(|cur| !cur.indexes.for_table(&view.schema, &view.name).is_empty());
+                let lost = if view.materialized && !has_indexes {
+                    "indexes, grants and comments"
+                } else {
+                    "grants and comments"
+                };
+                format!(
+                    "{kind} {} is dropped and created again, without the {lost} that it has in the database.",
+                    Generator::qualified_name(&view.schema, &view.name)
+                )
+            })
+            .collect()
+    }
 }
 
 /// Renders PostgreSQL entity diffs as SQL statements in dependency order.
@@ -1212,7 +1440,8 @@ impl Generator {
         prev_ddl: Option<&PostgresDDL>,
         cur_ddl: Option<&PostgresDDL>,
     ) -> (Vec<String>, Vec<Footprint>) {
-        let ctx = GenContext::new(&[], prev_ddl, cur_ddl);
+        let renames = RenameHints::default();
+        let ctx = GenContext::new(&[], prev_ddl, cur_ddl, &renames);
         let mut out = Emitted::default();
         for statement in statements {
             let sqls = Self::statement_to_sqls(statement.clone());
@@ -1232,23 +1461,25 @@ impl Generator {
     /// full *current* DDL for cross-entity lookups (e.g. finding the columns
     /// that depend on an enum being recreated).
     ///
-    /// Statement ordering follows drizzle-kit:
+    /// Statement ordering:
     ///
-    /// 1. creates of schemas, enums (and `ADD VALUE`), sequences, roles,
-    /// 2. view drops (including views whose definition changes),
-    /// 3. recreation of enums whose values were removed or reordered,
-    /// 4. table creates (with inlined columns and constraints; foreign keys
-    ///    whose target is only completed later in the migration are
-    ///    deferred to step 10),
-    /// 5. policy and foreign-key drops,
-    /// 6. table drops,
-    /// 7. table alters (row-level security, logging, tablespace, comment),
-    /// 8. unique/check/index/primary-key drops on surviving tables,
-    /// 9. column adds, primary-key adds, generated-column recreation, column
-    ///    drops, column alters,
-    /// 10. unique, index, foreign-key and check creates on surviving tables,
-    /// 11. view creates, policy creates,
-    /// 12. enum, sequence, role and schema drops.
+    /// 1. creates of schemas, and `ADD VALUE` of enums,
+    /// 2. drops of everything that is replaced, or keeps something from
+    ///    changing: policies, views, foreign keys, tables, checks, indexes,
+    ///    keys, and generated columns or their expression; what the schema
+    ///    still has comes back in steps 8 to 10,
+    /// 3. creates of enums, sequences and roles,
+    /// 4. recreation of enums whose values were removed or reordered,
+    /// 5. table creates (with inlined columns and constraints; foreign keys
+    ///    whose target is only completed later in the migration wait for step
+    ///    9, policies for step 10),
+    /// 6. table alters (row-level security, logging, tablespace, comment),
+    /// 7. column adds, drops and alters,
+    /// 8. generated-column adds,
+    /// 9. primary-key, unique, index, foreign-key and check creates on
+    ///    surviving tables,
+    /// 10. view creates, policy creates,
+    /// 11. enum, sequence, role and schema drops.
     #[must_use]
     pub fn generate_with_ddl(
         &self,
@@ -1269,20 +1500,27 @@ impl Generator {
         prev_ddl: Option<&PostgresDDL>,
         cur_ddl: Option<&PostgresDDL>,
     ) -> Vec<String> {
-        self.generate_with_footprints(diff, prev_ddl, cur_ddl).0
+        self.generate_with_footprints(diff, prev_ddl, cur_ddl, &RenameHints::default())
+            .sqls
     }
 
     /// [`generate_with_context`](Self::generate_with_context) with the
-    /// footprint of each statement, for a format 10 snapshot.
+    /// footprint of each statement, for a format 10 snapshot. `prev_ddl` has
+    /// the names after `renames`, but its SQL expressions those before.
     #[allow(clippy::too_many_lines)]
     pub(crate) fn generate_with_footprints(
         &self,
         diff: &[EntityDiff],
         prev_ddl: Option<&PostgresDDL>,
         cur_ddl: Option<&PostgresDDL>,
-    ) -> (Vec<String>, Vec<Footprint>) {
-        let ctx = GenContext::new(diff, prev_ddl, cur_ddl);
-        let mut sqls = Emitted::default();
+        renames: &RenameHints,
+    ) -> Emitted {
+        let ctx = GenContext::new(diff, prev_ddl, cur_ddl, renames);
+        let dependents = ctx.dependents();
+        let mut sqls = Emitted {
+            warnings: dependents.warnings(cur_ddl),
+            ..Emitted::default()
+        };
 
         let push_diff = |out: &mut Emitted, d: &EntityDiff| {
             if let Some(stmt) = ctx.statement_for(d) {
@@ -1295,18 +1533,73 @@ impl Generator {
                 .filter(move |d| d.kind == kind && d.diff_type == diff_type)
         };
 
-        // 1. Top-level creates. Enum `ADD VALUE` alters come right after the
-        //    enum creates (recreated enums are handled with the columns).
+        // 1. New schemas and enum values. A recreated enum comes in step 4.
         for d in of(EntityKind::Schema, DiffType::Create) {
-            push_diff(&mut sqls, d);
-        }
-        for d in of(EntityKind::Enum, DiffType::Create) {
             push_diff(&mut sqls, d);
         }
         for d in of(EntityKind::Enum, DiffType::Alter) {
             if !ctx.is_enum_recreate(d) {
                 push_diff(&mut sqls, d);
             }
+        }
+
+        // 2. Drops, each before what it depends on.
+        for policy in &dependents.dropped_policies {
+            sqls.push_one(
+                Self::drop_policy_sql(policy),
+                &KitStatement::DropPolicy(policy),
+            );
+        }
+        for (old, _) in &dependents.altered_policies {
+            // The create in step 10 has the footprint.
+            sqls.push(vec![Self::drop_policy_sql(old)], &[]);
+        }
+        for (old, _) in &dependents.recreated_policies {
+            sqls.push_one(Self::drop_policy_sql(old), &KitStatement::DropPolicy(old));
+        }
+        for view in &dependents.dropped_views {
+            sqls.push_one(Self::drop_view_sql(view), &KitStatement::DropView(view));
+        }
+        // Without those between two dropped tables, the order of the tables does
+        // not matter.
+        let dropped_views = &dependents.dropped_views;
+        ctx.push_drops(&mut sqls, EntityKind::ForeignKey, dropped_views);
+        for table_key in &ctx.sorted_drops() {
+            if let Some(table_diff) = ctx.index.table_diff(table_key)
+                && table_diff.diff_type == DiffType::Drop
+            {
+                push_diff(&mut sqls, table_diff);
+            }
+        }
+        for kind in [
+            EntityKind::CheckConstraint,
+            EntityKind::Index,
+            EntityKind::UniqueConstraint,
+            EntityKind::PrimaryKey,
+        ] {
+            ctx.push_drops(&mut sqls, kind, dropped_views);
+        }
+        for (d, old, new) in ctx.ungenerated() {
+            // What else changes comes in step 7.
+            let is_last = ctx.statement_for(d).is_none();
+            let kit = KitStatement::AlterColumn { from: old, to: new };
+            let kit: &[_] = if is_last { &[kit] } else { &[] };
+            sqls.push(Self::ungenerate_column_sqls(old), kit);
+        }
+        for Regenerated { old, new } in &ctx.regenerated {
+            let sql = Self::drop_column_sql(old);
+            if new.is_some() {
+                // The add in step 8 has the footprint.
+                sqls.push(vec![sql], &[]);
+            } else {
+                sqls.push_one(sql, &KitStatement::DropColumn(old));
+            }
+        }
+
+        // 3. Enums, sequences and roles. One can have the name of something
+        //    that step 2 dropped.
+        for d in of(EntityKind::Enum, DiffType::Create) {
+            push_diff(&mut sqls, d);
         }
         for kind in [EntityKind::Sequence, EntityKind::Role] {
             for d in of(kind, DiffType::Create) {
@@ -1317,67 +1610,35 @@ impl Generator {
             }
         }
 
-        // 2. View drops: dropped views and views whose definition changes
-        //    (recreated in step 11). Views depend on columns that later
-        //    steps drop or retype.
-        for d in of(EntityKind::View, DiffType::Drop) {
-            push_diff(&mut sqls, d);
-        }
-        for d in of(EntityKind::View, DiffType::Alter) {
-            if let (Some(PostgresEntity::View(old)), Some(PostgresEntity::View(new))) =
-                (&d.left, &d.right)
-                && Self::view_needs_recreate(old, new)
-            {
-                sqls.push_one(Self::drop_view_sql(old), &KitStatement::DropView(old));
-            }
-        }
-
-        // 3. Enums whose values were removed or reordered are recreated
+        // 4. Enums whose values were removed or reordered are recreated
         //    before any new table or column can use them (DROP TYPE fails
         //    while a column of the old type exists).
+        let enum_defaults = ctx.enum_defaults();
+        for (column, _) in &enum_defaults {
+            sqls.push(vec![Self::set_default_sql(column, None)], &[]);
+        }
         for d in of(EntityKind::Enum, DiffType::Alter) {
             if ctx.is_enum_recreate(d) {
                 push_diff(&mut sqls, d);
             }
         }
-
-        // 4. Table creates in dependency order.
-        let deferred_fks = ctx.push_created_tables(&mut sqls);
-
-        // 5. Policy drops, then foreign-key drops: FKs on surviving tables,
-        //    FKs between two dropped tables (so the drop order of the tables
-        //    no longer matters), and FKs that reference a column about to
-        //    be recreated.
-        for d in of(EntityKind::Policy, DiffType::Drop) {
-            if !ctx.on_dropped_table(d) {
-                push_diff(&mut sqls, d);
-            }
-        }
-        for d in of(EntityKind::ForeignKey, DiffType::Drop) {
-            if let Some(PostgresEntity::ForeignKey(fk)) = &d.left
-                && ctx.keep_fk_drop(fk)
-            {
-                push_diff(&mut sqls, d);
-            }
-        }
-        for fk in &ctx.recreate.drop_fks {
-            sqls.push_one(
-                Self::drop_constraint_sql(&fk.schema, &fk.table, &fk.name),
-                &KitStatement::DropFk(fk),
-            );
-        }
-
-        // 6. Table drops.
-        for table_key in &ctx.sorted_drops() {
-            if let Some(table_diff) = ctx.index.table_diff(table_key)
-                && table_diff.diff_type == DiffType::Drop
-            {
-                push_diff(&mut sqls, table_diff);
+        for (column, default) in &enum_defaults {
+            if default.is_some() {
+                sqls.push(vec![Self::set_default_sql(column, *default)], &[]);
             }
         }
 
-        // 7. Table alters: row-level security toggles, then the rest.
+        // 5. Table creates in dependency order.
+        let deferred = ctx.push_created_tables(&mut sqls);
+
+        // 6. Table alters: row-level security toggles, then the rest.
         for (schema, name, enable) in ctx.rls_toggles() {
+            if !enable {
+                sqls.warnings.push(format!(
+                    "Row-level security of {} is turned off: everyone with access to the table sees every row.",
+                    Self::qualified_name(&schema, &name)
+                ));
+            }
             sqls.push_one(
                 Self::alter_rls_sql(&schema, &name, enable),
                 &KitStatement::AlterRls {
@@ -1391,113 +1652,62 @@ impl Generator {
             push_diff(&mut sqls, d);
         }
 
-        // 8. Constraint and index drops on surviving tables (dropped tables
-        //    took theirs with them).
-        for kind in [
-            EntityKind::UniqueConstraint,
-            EntityKind::CheckConstraint,
-            EntityKind::Index,
-            EntityKind::PrimaryKey,
-        ] {
-            for d in of(kind, DiffType::Drop) {
-                if !ctx.on_dropped_table(d) {
-                    push_diff(&mut sqls, d);
-                }
-            }
-        }
-
-        // 9. Columns.
-        for kind in [EntityKind::Column, EntityKind::PrimaryKey] {
-            for d in of(kind, DiffType::Create) {
-                if !ctx.on_created_table(d) {
-                    push_diff(&mut sqls, d);
-                }
-            }
-        }
-        for d in of(EntityKind::Column, DiffType::Alter) {
-            if ctx.is_column_recreate(d) {
+        // 7. Columns.
+        let is_generated = |d: &EntityDiff| matches!(&d.right, Some(PostgresEntity::Column(new)) if new.generated.is_some());
+        for d in of(EntityKind::Column, DiffType::Create) {
+            if !ctx.on_created_table(d) && !is_generated(d) {
                 push_diff(&mut sqls, d);
             }
         }
         for d in of(EntityKind::Column, DiffType::Drop) {
-            if !ctx.on_dropped_table(d) {
+            if !ctx.on_dropped_table(d) && !ctx.is_regenerated(d) {
                 push_diff(&mut sqls, d);
             }
-        }
-        for d in of(EntityKind::PrimaryKey, DiffType::Alter) {
-            push_diff(&mut sqls, d);
-        }
-        for pk in &ctx.recreate.add_pks {
-            sqls.push_one(Self::add_pk_sql(pk), &KitStatement::AddPk(pk));
         }
         for d in of(EntityKind::Column, DiffType::Alter) {
-            if !ctx.is_column_recreate(d) {
+            if !ctx.is_regenerated(d) {
                 push_diff(&mut sqls, d);
             }
         }
 
-        // 10. Constraint and index creates on surviving tables, after every
-        //    column they reference has its final type. Uniques and indexes
-        //    precede foreign keys so an FK can target a new unique key.
-        for d in of(EntityKind::Index, DiffType::Alter) {
-            push_diff(&mut sqls, d);
-        }
-        for d in of(EntityKind::UniqueConstraint, DiffType::Create) {
-            if !ctx.on_created_table(d) {
+        // 8. Generated columns, now that those they read have their type.
+        for d in of(EntityKind::Column, DiffType::Create) {
+            if !ctx.on_created_table(d) && is_generated(d) {
                 push_diff(&mut sqls, d);
             }
         }
-        for unique in &ctx.recreate.add_uniques {
-            sqls.push_one(
-                Self::add_unique_sql(unique),
-                &KitStatement::AddUnique(unique),
-            );
+        for new in ctx.regenerated.iter().filter_map(|column| column.new) {
+            let sqls_of = Self::split_joined_commands(Self::add_column_sql(new, false));
+            sqls.push(sqls_of, &[KitStatement::RecreateColumn(new)]);
         }
-        for d in of(EntityKind::UniqueConstraint, DiffType::Alter) {
-            push_diff(&mut sqls, d);
+
+        // 9. Keys, indexes and checks on surviving tables. A foreign key can
+        //    refer to a new key or unique index.
+        let created_views = &dependents.created_views;
+        for kind in [
+            EntityKind::PrimaryKey,
+            EntityKind::UniqueConstraint,
+            EntityKind::Index,
+        ] {
+            ctx.push_creates(&mut sqls, kind, created_views);
         }
-        for d in of(EntityKind::Index, DiffType::Create) {
-            if !ctx.on_created_table(d) {
-                push_diff(&mut sqls, d);
-            }
-        }
-        for index in &ctx.recreate.create_indexes {
-            sqls.push_one(
-                Self::create_index_sql(index),
-                &KitStatement::CreateIndex(index),
-            );
-        }
-        for d in of(EntityKind::ForeignKey, DiffType::Create) {
-            if !ctx.on_created_table(d) {
-                push_diff(&mut sqls, d);
-            }
-        }
-        for fk in deferred_fks.iter().chain(&ctx.recreate.create_fks) {
+        for fk in &deferred.fks {
             sqls.push_one(Self::add_fk_sql(fk), &KitStatement::CreateFk(fk));
         }
-        for d in of(EntityKind::ForeignKey, DiffType::Alter) {
-            push_diff(&mut sqls, d);
-        }
-        for d in of(EntityKind::CheckConstraint, DiffType::Create) {
-            if !ctx.on_created_table(d) {
-                push_diff(&mut sqls, d);
-            }
-        }
-        for d in of(EntityKind::CheckConstraint, DiffType::Alter) {
-            push_diff(&mut sqls, d);
+        for kind in [EntityKind::ForeignKey, EntityKind::CheckConstraint] {
+            ctx.push_creates(&mut sqls, kind, created_views);
         }
 
-        // 11. View creates (after every table/column they may select from),
-        //     then policies.
-        for d in of(EntityKind::View, DiffType::Create) {
-            push_diff(&mut sqls, d);
-        }
-        for d in of(EntityKind::View, DiffType::Alter) {
-            if let (Some(PostgresEntity::View(old)), Some(PostgresEntity::View(new))) =
-                (&d.left, &d.right)
-                && Self::view_needs_recreate(old, new)
-            {
-                sqls.push_one(Self::create_view_sql(new), &KitStatement::CreateView(new));
+        // 10. View creates (after every table/column they may select from),
+        //    then policies.
+        for view in &dependents.created_views {
+            sqls.push_one(Self::create_view_sql(view), &KitStatement::CreateView(view));
+            let indexes = cur_ddl.map_or(&[][..], |cur| cur.indexes.list()).iter();
+            for index in indexes.filter(|i| i.schema == view.schema && i.table == view.name) {
+                sqls.push_one(
+                    Self::create_index_sql(index),
+                    &KitStatement::CreateIndex(index),
+                );
             }
         }
         for d in of(EntityKind::Policy, DiffType::Create) {
@@ -1505,11 +1715,30 @@ impl Generator {
                 push_diff(&mut sqls, d);
             }
         }
-        for d in of(EntityKind::Policy, DiffType::Alter) {
-            push_diff(&mut sqls, d);
+        for policy in &deferred.policies {
+            sqls.push_one(
+                Self::create_policy_sql(policy),
+                &KitStatement::CreatePolicy(policy),
+            );
+        }
+        for (old, new) in &dependents.altered_policies {
+            let statement = JsonStatement::RecreatePolicy {
+                old_policy: Box::new((*old).clone()),
+                new_policy: Box::new((*new).clone()),
+            };
+            sqls.push(
+                vec![Self::create_policy_sql(new)],
+                &ctx.kit_statements(&statement),
+            );
+        }
+        for (_, new) in &dependents.recreated_policies {
+            sqls.push_one(
+                Self::create_policy_sql(new),
+                &KitStatement::CreatePolicy(new),
+            );
         }
 
-        // 12. Drops of top-level entities, after the column alters that
+        // 11. Drops of top-level entities, after the column alters that
         //     move columns off a dropped enum or sequence, the policies that
         //     referenced a dropped role, and everything inside a dropped
         //     schema.
@@ -1524,12 +1753,12 @@ impl Generator {
             }
         }
 
-        (sqls.sqls, sqls.footprints)
+        sqls
     }
 
     /// A view whose definition (or another property `PostgreSQL` cannot
     /// alter in place) changed is dropped and created again.
-    fn view_needs_recreate(old: &View, new: &View) -> bool {
+    pub(crate) fn view_needs_recreate(old: &View, new: &View) -> bool {
         !(old.is_existing || new.is_existing)
     }
 
@@ -1542,37 +1771,17 @@ impl Generator {
     }
 
     fn get_parent_table_key(d: &EntityDiff) -> Option<String> {
-        match d.kind {
-            EntityKind::Column | EntityKind::Policy => {
-                // key: schema.table.name
-                let parts: Vec<&str> = d.name.split('.').collect();
-                if parts.len() >= 3 {
-                    Some(format!("{}.{}", parts[0], parts[1]))
-                } else {
-                    None
-                }
-            }
-            EntityKind::Index
-            | EntityKind::ForeignKey
-            | EntityKind::PrimaryKey
-            | EntityKind::UniqueConstraint
-            | EntityKind::CheckConstraint => {
-                // key: schema.name (constraint/index name).
-                // Need the entity itself to know the table.
-                let entity = d.right.as_ref().or(d.left.as_ref())?;
-                match entity {
-                    PostgresEntity::Index(i) => Some(format!("{}.{}", i.schema, i.table)),
-                    PostgresEntity::ForeignKey(f) => Some(format!("{}.{}", f.schema, f.table)),
-                    PostgresEntity::PrimaryKey(p) => Some(format!("{}.{}", p.schema, p.table)),
-                    PostgresEntity::UniqueConstraint(u) => {
-                        Some(format!("{}.{}", u.schema, u.table))
-                    }
-                    PostgresEntity::CheckConstraint(c) => Some(format!("{}.{}", c.schema, c.table)),
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
+        let (schema, table) = match d.right.as_ref().or(d.left.as_ref())? {
+            PostgresEntity::Column(e) => (&e.schema, &e.table),
+            PostgresEntity::Policy(e) => (&e.schema, &e.table),
+            PostgresEntity::Index(e) => (&e.schema, &e.table),
+            PostgresEntity::ForeignKey(e) => (&e.schema, &e.table),
+            PostgresEntity::PrimaryKey(e) => (&e.schema, &e.table),
+            PostgresEntity::UniqueConstraint(e) => (&e.schema, &e.table),
+            PostgresEntity::CheckConstraint(e) => (&e.schema, &e.table),
+            _ => return None,
+        };
+        Some(Self::table_key(schema, table))
     }
 
     fn table_key(schema: &str, table: &str) -> String {
@@ -1594,24 +1803,15 @@ impl Generator {
             );
         }
 
-        // Policies only take effect with row-level security on; drizzle-kit
-        // enables it for every table that has one.
         // drizzle-kit's `CREATE TABLE` enables it, with no statement of its
         // own.
-        if table.is_rls_enabled.unwrap_or(false) || !table.policies.is_empty() {
+        if table.is_rls_enabled.unwrap_or(false) {
             out.push(
                 vec![format!(
                     "ALTER TABLE {} ENABLE ROW LEVEL SECURITY;",
                     Self::qualified_name(&table.schema, &table.name)
                 )],
                 &[],
-            );
-        }
-
-        for policy in &table.policies {
-            out.push_one(
-                Self::create_policy_sql(policy),
-                &KitStatement::CreatePolicy(policy),
             );
         }
     }
@@ -1792,26 +1992,13 @@ impl Generator {
     /// Whether `old` is a subsequence of `new`: every old value
     /// still exists and their relative order is preserved, so the change is
     /// expressible with `ALTER TYPE ... ADD VALUE`.
-    fn enum_values_are_pure_additions(
+    pub(crate) fn enum_values_are_pure_additions(
         old: &[std::borrow::Cow<'static, str>],
         new: &[std::borrow::Cow<'static, str>],
     ) -> bool {
         let mut new_iter = new.iter();
         old.iter()
             .all(|old_value| new_iter.any(|new_value| new_value == old_value))
-    }
-
-    /// The columns whose type is the given enum.
-    fn enum_dependent_columns(ddl: &PostgresDDL, enum_: &Enum) -> Vec<Column> {
-        ddl.columns
-            .list()
-            .iter()
-            .filter(|column| {
-                column.sql_type.as_ref() == enum_.name.as_ref()
-                    && column.type_schema.as_deref().unwrap_or("public") == enum_.schema.as_ref()
-            })
-            .map(|column| (*column).clone())
-            .collect()
     }
 
     fn alter_diff_to_statement(
@@ -1828,9 +2015,12 @@ impl Generator {
                     // Removed or reordered values: PostgreSQL cannot express
                     // this with ALTER TYPE, so recreate the type
                     // (drizzle-kit parity).
-                    let columns = cur_ddl
-                        .map(|ddl| Self::enum_dependent_columns(ddl, new))
-                        .unwrap_or_default();
+                    let columns: Vec<_> = cur_ddl
+                        .map_or(&[][..], |ddl| ddl.columns.list())
+                        .iter()
+                        .filter(|column| Self::column_is_enum(column, new))
+                        .cloned()
+                        .collect();
                     return Some(JsonStatement::RecreateEnum {
                         old_enum: old.clone(),
                         new_enum: new.clone(),
@@ -1868,10 +2058,7 @@ impl Generator {
             }
             (Some(PostgresEntity::Column(old)), Some(PostgresEntity::Column(new))) => {
                 if Self::column_needs_recreate(old, new) {
-                    Some(JsonStatement::RecreateColumn {
-                        old_column: Box::new(old.clone()),
-                        new_column: Box::new(new.clone()),
-                    })
+                    None
                 } else {
                     let diff = Self::build_column_diff(old, new);
                     if diff.is_empty() {
@@ -1915,16 +2102,6 @@ impl Generator {
                 old_unique: old.clone(),
                 new_unique: new.clone(),
             }),
-            (Some(PostgresEntity::View(old)), Some(PostgresEntity::View(new))) => {
-                if old.is_existing || new.is_existing {
-                    None
-                } else {
-                    Some(JsonStatement::AlterView {
-                        old_view: Box::new(old.clone()),
-                        new_view: Box::new(new.clone()),
-                    })
-                }
-            }
             (Some(PostgresEntity::Index(old)), Some(PostgresEntity::Index(new))) => {
                 Some(JsonStatement::RecreateIndex {
                     old_index: Box::new(old.clone()),
@@ -2000,6 +2177,108 @@ impl Generator {
         }
 
         (false, false)
+    }
+
+    /// Whether `column` has the type `enum_`.
+    pub(crate) fn column_is_enum(column: &Column, enum_: &Enum) -> bool {
+        column.sql_type.as_ref() == enum_.name.as_ref()
+            && column.type_schema.as_deref().unwrap_or("public") == enum_.schema.as_ref()
+    }
+
+    /// Whether the change of a column needs what reads it to be gone.
+    pub(crate) fn column_is_replaced(old: &Column, new: &Column) -> bool {
+        Self::column_is_dropped(old, new) || !same_type_and_collation(old, new)
+    }
+
+    /// Whether the change of a column drops it and adds it again.
+    pub(crate) fn column_is_dropped(old: &Column, new: &Column) -> bool {
+        Self::column_needs_recreate(old, new) || Self::is_virtual(old) && new.generated.is_none()
+    }
+
+    fn is_virtual(column: &Column) -> bool {
+        let generated = column.generated.as_ref();
+        generated.is_some_and(|generated| generated.gen_type == GeneratedType::Virtual)
+    }
+
+    fn drop_column_sql(column: &Column) -> String {
+        format!(
+            "ALTER TABLE {} DROP COLUMN {};",
+            Self::qualified_name(&column.schema, &column.table),
+            Self::quote_ident(&column.name)
+        )
+    }
+
+    /// Makes a generated column an ordinary one with the values that it has.
+    /// PostgreSQL has `DROP EXPRESSION` only for a stored one. A virtual one
+    /// gives its values to another column, which takes its place.
+    fn ungenerate_column_sqls(column: &Column) -> Vec<String> {
+        const VALUES: &str = "__drizzle_values";
+
+        let table = Self::qualified_name(&column.schema, &column.table);
+        let name = Self::quote_ident(&column.name);
+        if !Self::is_virtual(column) {
+            return vec![format!(
+                "ALTER TABLE {table} ALTER COLUMN {name} DROP EXPRESSION;"
+            )];
+        }
+        let values = Column {
+            name: VALUES.into(),
+            ..Self::without_expression(column.clone())
+        };
+        let values_name = Self::quote_ident(VALUES);
+        let type_sql = Self::column_type_sql(column);
+        let collate = column
+            .collate
+            .as_deref()
+            .map_or_else(String::new, |collate| {
+                format!(" COLLATE {}", Self::quote_ident(collate))
+            });
+        vec![
+            Self::add_column_sql(&values, false),
+            format!(
+                "ALTER TABLE {table} ALTER COLUMN {values_name} SET DATA TYPE {type_sql}{collate} USING {name};"
+            ),
+            Self::drop_column_sql(column),
+            format!("ALTER TABLE {table} RENAME COLUMN {values_name} TO {name};"),
+        ]
+    }
+
+    /// `column` as it is after [`ungenerate_column_sqls`](Self::ungenerate_column_sqls).
+    fn without_expression(column: Column) -> Column {
+        if Self::is_virtual(&column) {
+            Column {
+                generated: None,
+                not_null: false,
+                comment: None,
+                ..column
+            }
+        } else {
+            Column {
+                generated: None,
+                ..column
+            }
+        }
+    }
+
+    /// What `old` is when the change to `new` begins.
+    fn ungenerate(old: Column, new: &Column) -> Column {
+        if new.generated.is_none() {
+            Self::without_expression(old)
+        } else {
+            old
+        }
+    }
+
+    fn set_default_sql(column: &Column, default: Option<&str>) -> String {
+        let clause = default.map_or_else(
+            || "DROP DEFAULT".to_string(),
+            |default| format!("SET DEFAULT {default}"),
+        );
+        format!(
+            "ALTER TABLE {} ALTER COLUMN {} {clause};",
+            Self::qualified_name(&column.schema, &column.table),
+            Self::quote_ident(&column.name)
+        )
     }
 
     /// Whether a column change needs `DROP COLUMN` + `ADD COLUMN`:
@@ -2338,33 +2617,6 @@ impl Generator {
         unique.add_unique_sql()
     }
 
-    fn recreate_column_sql(old_column: &Column, new_column: &Column) -> String {
-        let table_key = Self::qualified_name(&new_column.schema, &new_column.table);
-        let drop_sql = format!(
-            "ALTER TABLE {} DROP COLUMN {};",
-            table_key,
-            Self::quote_ident(&old_column.name)
-        );
-        let add_sql = format!(
-            "ALTER TABLE {} ADD COLUMN {};",
-            table_key,
-            new_column.to_column_sql()
-        );
-        if new_column.comment.is_some() {
-            format!(
-                "{drop_sql}\n{add_sql}\n{}",
-                Self::comment_on_column_sql(
-                    &new_column.schema,
-                    &new_column.table,
-                    &new_column.name,
-                    new_column.comment.as_deref(),
-                )
-            )
-        } else {
-            format!("{drop_sql}\n{add_sql}")
-        }
-    }
-
     fn add_column_sql(column: &Column, is_pk: bool) -> String {
         let pk_clause = if is_pk { " PRIMARY KEY" } else { "" };
         let add_sql = format!(
@@ -2398,23 +2650,6 @@ impl Generator {
             Self::quote_ident(&policy.name),
             Self::qualified_name(&policy.schema, &policy.table)
         )
-    }
-
-    fn alter_view_sql(old_view: &View, new_view: &View) -> String {
-        let drop_sql = Self::drop_view_sql(old_view);
-        let create_sql = Self::create_view_sql(new_view);
-        format!("{drop_sql}\n{create_sql}")
-    }
-
-    /// DROP INDEX + CREATE INDEX from the new definition. Like drizzle-kit,
-    /// the drop never uses CONCURRENTLY (it cannot run inside a migration's
-    /// transaction); the new definition's flag drives the create.
-    fn recreate_index_sql(old_index: &Index, new_index: &Index) -> String {
-        let drop_sql = format!(
-            "DROP INDEX {};",
-            Self::qualified_name(&old_index.schema, &old_index.name)
-        );
-        format!("{drop_sql}\n{}", Self::create_index_sql(new_index))
     }
 
     /// ALTER SEQUENCE with only the changed options. Returns `None` when no
@@ -2710,10 +2945,6 @@ impl Generator {
                 is_enum,
                 diff,
             } => Self::alter_column_sql(&from, &to, was_enum, is_enum, &diff).join("\n"),
-            JsonStatement::RecreateColumn {
-                old_column,
-                new_column,
-            } => Self::recreate_column_sql(&old_column, &new_column),
             JsonStatement::CreateIndex { index } => Self::create_index_sql(&index),
             JsonStatement::DropIndex { index } => format!(
                 "DROP INDEX {};",
@@ -2725,9 +2956,6 @@ impl Generator {
             }
             JsonStatement::CreateView { view } => Self::create_view_sql(&view),
             JsonStatement::DropView { view } => Self::drop_view_sql(&view),
-            JsonStatement::AlterView { old_view, new_view } => {
-                Self::alter_view_sql(&old_view, &new_view)
-            }
             JsonStatement::AddPk { pk } => Self::add_pk_sql(&pk),
             JsonStatement::DropPk { pk } => {
                 Self::drop_constraint_sql(&pk.schema, &pk.table, &pk.name)
@@ -2751,44 +2979,14 @@ impl Generator {
                 new_table,
             } => Self::alter_table_sql(&old_table, &new_table)
                 .expect("alter table statement was prechecked"),
-            JsonStatement::RecreateFk { old_fk, new_fk } => format!(
-                "{}\n{}",
-                Self::drop_constraint_sql(&old_fk.schema, &old_fk.table, &old_fk.name),
-                Self::add_fk_sql(&new_fk)
-            ),
-            JsonStatement::RecreateUnique {
-                old_unique,
-                new_unique,
-            } => format!(
-                "{}\n{}",
-                Self::drop_constraint_sql(&old_unique.schema, &old_unique.table, &old_unique.name),
-                Self::add_unique_sql(&new_unique)
-            ),
-            JsonStatement::RecreateIndex {
-                old_index,
-                new_index,
-            } => Self::recreate_index_sql(&old_index, &new_index),
-            JsonStatement::RecreatePk { old_pk, new_pk } => format!(
-                "{}\n{}",
-                Self::drop_constraint_sql(&old_pk.schema, &old_pk.table, &old_pk.name),
-                Self::add_pk_sql(&new_pk)
-            ),
-            JsonStatement::RecreateCheck {
-                old_check,
-                new_check,
-            } => format!(
-                "{}\n{}",
-                Self::drop_constraint_sql(&old_check.schema, &old_check.table, &old_check.name),
-                Self::add_check_sql(&new_check)
-            ),
-            JsonStatement::RecreatePolicy {
-                old_policy,
-                new_policy,
-            } => format!(
-                "{}\n{}",
-                Self::drop_policy_sql(&old_policy),
+            JsonStatement::RecreateFk { new_fk, .. } => Self::add_fk_sql(&new_fk),
+            JsonStatement::RecreateUnique { new_unique, .. } => Self::add_unique_sql(&new_unique),
+            JsonStatement::RecreateIndex { new_index, .. } => Self::create_index_sql(&new_index),
+            JsonStatement::RecreatePk { new_pk, .. } => Self::add_pk_sql(&new_pk),
+            JsonStatement::RecreateCheck { new_check, .. } => Self::add_check_sql(&new_check),
+            JsonStatement::RecreatePolicy { new_policy, .. } => {
                 Self::create_policy_sql(&new_policy)
-            ),
+            }
             JsonStatement::AlterSequence {
                 old_sequence,
                 new_sequence,
@@ -2848,6 +3046,45 @@ impl Generator {
         )
     }
 
+    /// `command` and `options` around the name of the sequence of `column`,
+    /// which stays the same when its table or column is renamed.
+    fn serial_sequence_sql(command: &str, column: &Column, options: &str) -> String {
+        let sequence = format!(
+            "pg_get_serial_sequence({}, {})",
+            Self::quote_literal(&Self::qualified_name(&column.schema, &column.table)),
+            Self::quote_literal(&column.name)
+        );
+        let options = if options.is_empty() {
+            String::new()
+        } else {
+            format!(" || ' {options}'")
+        };
+        format!("DO $$ BEGIN EXECUTE '{command} ' || {sequence}{options}; END $$;")
+    }
+
+    /// Whether PostgreSQL can give the default of `from` the type of `to`: it
+    /// has to have an assignment cast.
+    fn default_follows(from: &Column, to: &Column) -> bool {
+        use super::grammar::PgTypeCategory as Category;
+        let is_number = |category| {
+            matches!(
+                category,
+                Category::SmallInt
+                    | Category::Integer
+                    | Category::BigInt
+                    | Category::Numeric
+                    | Category::Real
+                    | Category::DoublePrecision
+            )
+        };
+        let from_type = Category::from_sql_type(&from.sql_type);
+        let to_type = Category::from_sql_type(&to.sql_type);
+        from.dimensions == to.dimensions
+            && (matches!(to_type, Category::Text | Category::Varchar | Category::Char)
+                || is_number(from_type) && is_number(to_type)
+                || from_type == to_type && from_type != Category::Custom)
+    }
+
     /// `ALTER TABLE ... ALTER COLUMN` statements for one changed column
     /// (drizzle-kit `alter_column`): type (enum-to-enum through text, serial
     /// pseudo-types expanded into their sequence, default dropped and put
@@ -2871,15 +3108,18 @@ impl Generator {
             && !super::grammar::PgTypeCategory::from_sql_type(&to.sql_type).is_serial();
         // An identity column rejects a new default and most type changes, so
         // dropping the identity comes before everything else.
-        if identity_changed && to.identity.is_none() {
+        let loses_identity = from.identity.is_some() && to.identity.is_none();
+        if loses_identity && diff.contains_key("identity") {
             stmts.push(alter("DROP IDENTITY"));
         }
 
         let type_changed = diff.contains_key("type");
         let collate_changed = diff.contains_key("collate");
-        // PostgreSQL cannot cast a default across enum types: drop it,
-        // convert, then set the new one.
-        let recreate_default = type_changed && (is_enum || was_enum) && from.default.is_some();
+        // PostgreSQL casts a default only where it would cast an assigned value:
+        // drop it, convert, then set the new one.
+        let recreate_default = type_changed
+            && from.default.is_some()
+            && (is_enum || was_enum || !Self::default_follows(from, to));
         if recreate_default {
             stmts.push(alter("DROP DEFAULT"));
         }
@@ -2908,10 +3148,7 @@ impl Generator {
                     if !recreate_default {
                         stmts.push(alter("DROP DEFAULT"));
                     }
-                    stmts.push(format!(
-                        "DROP SEQUENCE {};",
-                        Self::serial_sequence_name(from)
-                    ));
+                    stmts.push(Self::serial_sequence_sql("DROP SEQUENCE", to, ""));
                 }
                 // plain integer -> serial: create and attach the sequence.
                 (None, Some(base)) => {
@@ -2929,14 +3166,12 @@ impl Generator {
             }
 
             if base_changed || collate_changed {
-                let collate = if collate_changed {
-                    format!(
-                        " COLLATE {}",
-                        Self::quote_ident(to.collate.as_deref().unwrap_or("default"))
-                    )
-                } else {
-                    String::new()
-                };
+                // Without `COLLATE` the new type has its default collation.
+                let collate = to.collate.as_deref();
+                let collate = collate.or_else(|| collate_changed.then_some("default"));
+                let collate = collate.map_or_else(String::new, |collate| {
+                    format!(" COLLATE {}", Self::quote_ident(collate))
+                });
                 // A generated column's values come from its expression;
                 // PostgreSQL rejects USING for it.
                 let using = if !base_changed || to.generated.is_some() {
@@ -2954,9 +3189,10 @@ impl Generator {
             if let (Some(old_base), Some(new_base)) = (from_serial, to_serial)
                 && old_base != new_base
             {
-                stmts.push(format!(
-                    "ALTER SEQUENCE {} AS {new_base};",
-                    Self::serial_sequence_name(to)
+                stmts.push(Self::serial_sequence_sql(
+                    "ALTER SEQUENCE",
+                    to,
+                    &format!("AS {new_base}"),
                 ));
             }
 
@@ -2976,14 +3212,15 @@ impl Generator {
         if diff.contains_key("default") && !recreate_default {
             if let Some(default) = &to.default {
                 stmts.push(alter(&format!("SET DEFAULT {default}")));
-            } else if !(type_changed && Self::serial_base_type(&from.sql_type).is_some()) {
-                // (A serial column's default went with its sequence above.)
+            } else if !type_changed
+                || [from, to]
+                    .iter()
+                    .all(|c| Self::serial_base_type(&c.sql_type).is_none())
+            {
+                // (The type change above dropped a serial column's default, or
+                // set the one of a column that becomes serial.)
                 stmts.push(alter("DROP DEFAULT"));
             }
-        }
-
-        if diff.contains_key("generated") && to.generated.is_none() {
-            stmts.push(alter("DROP EXPRESSION"));
         }
 
         if identity_changed {

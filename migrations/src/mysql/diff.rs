@@ -25,6 +25,7 @@ use super::statements::{
     RenderError, SortOrder, TableDefinition, UniqueDefinition, ViewDefinition, render_column_type,
     render_statements,
 };
+use crate::sql_text::{self, Word};
 
 /// Explicit table rename within the selected database.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1065,7 +1066,15 @@ fn defaults_equivalent(sql_type: &str, left: &str, right: &str) -> bool {
 /// dropped by name, generated-column and view definitions are not
 /// compared, and defaults, index expressions and access methods are
 /// compared by meaning.
-fn reconcile_catalog_representations(current: &mut MySQLDDL, desired: &MySQLDDL) {
+///
+/// MySQL does not follow a rename in the views of a table: such a view breaks,
+/// so one with an old name in `renamed` is compared by its text, which leads to
+/// a new one.
+fn reconcile_catalog_representations(
+    current: &mut MySQLDDL,
+    desired: &MySQLDDL,
+    renamed: &[String],
+) {
     for column in current.columns.list_mut() {
         let Some(desired_column) = desired.columns.one(
             column.database.as_deref(),
@@ -1143,12 +1152,22 @@ fn reconcile_catalog_representations(current: &mut MySQLDDL, desired: &MySQLDDL)
             .list()
             .iter()
             .find(|wanted| wanted.name == view.name)
-            && view.definition.is_some()
+            && let Some(live) = &view.definition
             && wanted.definition.is_some()
+            && !uses_old_name(live, renamed)
         {
             view.definition = wanted.definition.clone();
         }
     }
+}
+
+/// Whether the view definition `live` has one of the names `renamed`.
+fn uses_old_name(live: &str, renamed: &[String]) -> bool {
+    if renamed.is_empty() {
+        return false;
+    }
+    let live = identifier_tokens(live);
+    renamed.iter().any(|name| live.contains(name))
 }
 
 fn validate_foreign_key_targets(ddl: &MySQLDDL) -> Result<(), DiffError> {
@@ -2519,13 +2538,20 @@ fn generated_dependents_of_renames(
     }
 }
 
-fn flush_identifier(tokens: &mut BTreeSet<String>, token: &mut String) {
+fn flush_identifier(words: &mut Vec<Word<'_>>, token: &mut String) {
     if !token.is_empty() {
-        tokens.insert(std::mem::take(token));
+        words.push(Word::Name(std::mem::take(token).into()));
     }
 }
 
+/// The identifiers in `sql`, and `*` if something stands for columns there.
 fn identifier_tokens(sql: &str) -> BTreeSet<String> {
+    let names = sql_text::names(words(sql));
+    names.into_iter().map(Cow::into_owned).collect()
+}
+
+/// The words of `sql`, without its strings and comments.
+fn words(sql: &str) -> Vec<Word<'static>> {
     #[derive(Clone, Copy)]
     enum State {
         Sql,
@@ -2536,7 +2562,7 @@ fn identifier_tokens(sql: &str) -> BTreeSet<String> {
         BlockComment,
     }
 
-    let mut tokens = BTreeSet::new();
+    let mut words = Vec::new();
     let mut token = String::new();
     let characters: Vec<_> = sql.chars().collect();
     let mut state = State::Sql;
@@ -2547,19 +2573,19 @@ fn identifier_tokens(sql: &str) -> BTreeSet<String> {
         match state {
             State::Sql => match character {
                 '`' => {
-                    flush_identifier(&mut tokens, &mut token);
+                    flush_identifier(&mut words, &mut token);
                     state = State::QuotedIdentifier;
                 }
                 '\'' => {
-                    flush_identifier(&mut tokens, &mut token);
+                    flush_identifier(&mut words, &mut token);
                     state = State::SingleQuotedString;
                 }
                 '"' => {
-                    flush_identifier(&mut tokens, &mut token);
+                    flush_identifier(&mut words, &mut token);
                     state = State::DoubleQuotedString;
                 }
                 '#' => {
-                    flush_identifier(&mut tokens, &mut token);
+                    flush_identifier(&mut words, &mut token);
                     state = State::LineComment;
                 }
                 '-' if characters.get(index + 1) == Some(&'-')
@@ -2567,19 +2593,24 @@ fn identifier_tokens(sql: &str) -> BTreeSet<String> {
                         .get(index + 2)
                         .is_none_or(|next| next.is_whitespace() || next.is_control()) =>
                 {
-                    flush_identifier(&mut tokens, &mut token);
+                    flush_identifier(&mut words, &mut token);
                     state = State::LineComment;
                     index += 1;
                 }
                 '/' if characters.get(index + 1) == Some(&'*') => {
-                    flush_identifier(&mut tokens, &mut token);
+                    flush_identifier(&mut words, &mut token);
                     state = State::BlockComment;
                     index += 1;
                 }
                 character if character.is_alphanumeric() || matches!(character, '_' | '$') => {
                     token.push(character);
                 }
-                _ => flush_identifier(&mut tokens, &mut token),
+                _ => {
+                    flush_identifier(&mut words, &mut token);
+                    if !character.is_whitespace() {
+                        words.push(Word::Other(character));
+                    }
+                }
             },
             State::QuotedIdentifier => {
                 if character == '`' {
@@ -2587,7 +2618,7 @@ fn identifier_tokens(sql: &str) -> BTreeSet<String> {
                         token.push('`');
                         index += 1;
                     } else {
-                        flush_identifier(&mut tokens, &mut token);
+                        words.push(Word::Quoted(std::mem::take(&mut token).into()));
                         state = State::Sql;
                     }
                 } else {
@@ -2624,55 +2655,33 @@ fn identifier_tokens(sql: &str) -> BTreeSet<String> {
         }
         index += 1;
     }
-    flush_identifier(&mut tokens, &mut token);
-    tokens
+    flush_identifier(&mut words, &mut token);
+    words
 }
 
-fn order_views(views: Vec<&model::View>) -> Result<Vec<&model::View>, DiffError> {
-    let pending_names: BTreeSet<_> = views.iter().map(|view| view.name.to_string()).collect();
-    let mut dependencies: BTreeMap<String, BTreeSet<String>> = views
+/// Puts each view after the ones it reads, and otherwise orders them by name.
+fn order_views(mut views: Vec<&model::View>) -> Result<Vec<&model::View>, DiffError> {
+    views.sort_by(|a, b| a.name.cmp(&b.name));
+    let reads: Vec<BTreeSet<usize>> = views
         .iter()
         .map(|view| {
-            let tokens = view
-                .definition
-                .as_deref()
-                .map(identifier_tokens)
-                .unwrap_or_default();
-            let deps = pending_names
-                .iter()
-                .filter(|name| name.as_str() != view.name.as_ref() && tokens.contains(*name))
-                .cloned()
-                .collect();
-            (view.name.to_string(), deps)
+            let relations = sql_text::relations(words(view.definition.as_deref().unwrap_or("")));
+            let others = views.iter().enumerate();
+            others
+                .filter(|(_, other)| other.name != view.name && relations.contains(&*other.name))
+                .map(|(index, _)| index)
+                .collect()
         })
         .collect();
-    let by_name: BTreeMap<_, _> = views
-        .into_iter()
-        .map(|view| (view.name.to_string(), view))
-        .collect();
-    let mut ordered = Vec::new();
-    while !dependencies.is_empty() {
-        let ready: Vec<_> = dependencies
-            .iter()
-            .filter(|(_, dependencies)| dependencies.is_empty())
-            .map(|(name, _)| name.clone())
-            .collect();
-        if ready.is_empty() {
-            return Err(DiffError::ViewDependencyCycle {
-                views: dependencies.into_keys().collect(),
-            });
-        }
-        for name in ready {
-            dependencies.remove(&name);
-            for remaining in dependencies.values_mut() {
-                remaining.remove(&name);
-            }
-            if let Some(view) = by_name.get(&name) {
-                ordered.push(*view);
-            }
-        }
+    let (ordered, circle) = sql_text::order_by_reads(&reads);
+    if circle.is_empty() {
+        Ok(ordered.into_iter().map(|index| views[index]).collect())
+    } else {
+        let circle = circle.into_iter();
+        Err(DiffError::ViewDependencyCycle {
+            views: circle.map(|index| views[index].name.to_string()).collect(),
+        })
     }
-    Ok(ordered)
 }
 
 /// Computes a MySQL migration with default [`DiffOptions`] (no rename hints).
@@ -2725,18 +2734,6 @@ pub fn compute_migration_with(
 
     let (rename_statements, renames) =
         apply_rename_hints(&mut prev, &cur, selected.as_deref(), options)?;
-    reconcile_unique_index_representations(&mut prev, &cur);
-    reconcile_primary_key_nullability(&mut prev, &cur);
-    reconcile_column_type_spellings(&mut prev, &cur);
-    reconcile_default_spellings(&mut prev, &cur);
-    reconcile_check_spellings(&mut prev, &cur);
-    reconcile_foreign_key_actions(&mut prev, &cur, options.catalog_defaults.is_some());
-    if options.catalog_defaults.is_some() {
-        reconcile_catalog_representations(&mut prev, &cur);
-    }
-    if let Some(defaults) = &options.catalog_defaults {
-        reconcile_catalog_defaults(&mut prev, &cur, defaults);
-    }
     let renamed_columns: Vec<_> = rename_statements
         .iter()
         .filter_map(|statement| match statement {
@@ -2746,6 +2743,28 @@ pub fn compute_migration_with(
             _ => None,
         })
         .collect();
+    // Before a live expression, which has the old name, takes the text of `cur`.
+    let rename_generated_dependents = generated_dependents_of_renames(&prev, &renamed_columns);
+    reconcile_unique_index_representations(&mut prev, &cur);
+    reconcile_primary_key_nullability(&mut prev, &cur);
+    reconcile_column_type_spellings(&mut prev, &cur);
+    reconcile_default_spellings(&mut prev, &cur);
+    reconcile_check_spellings(&mut prev, &cur);
+    reconcile_foreign_key_actions(&mut prev, &cur, options.catalog_defaults.is_some());
+    if options.catalog_defaults.is_some() {
+        let renamed = rename_statements
+            .iter()
+            .filter_map(|statement| match statement {
+                MySQLStatement::RenameTable { from, .. }
+                | MySQLStatement::RenameColumn { from, .. }
+                | MySQLStatement::RenameView { from, .. } => Some(from.clone()),
+                _ => None,
+            });
+        reconcile_catalog_representations(&mut prev, &cur, &renamed.collect::<Vec<_>>());
+    }
+    if let Some(defaults) = &options.catalog_defaults {
+        reconcile_catalog_defaults(&mut prev, &cur, defaults);
+    }
     let (column_rename_statements, rename_statements): (Vec<_>, Vec<_>) = rename_statements
         .into_iter()
         .partition(|statement| matches!(statement, MySQLStatement::RenameColumn { .. }));
@@ -2793,7 +2812,6 @@ pub fn compute_migration_with(
                 .map(|new| (key.clone(), *old, *new))
         })
         .collect();
-    let rename_generated_dependents = generated_dependents_of_renames(&prev, &renamed_columns);
     let mut recreated_columns: BTreeSet<_> = altered_columns
         .iter()
         .filter(|(_, old, new)| {
@@ -2970,6 +2988,16 @@ pub fn compute_migration_with(
         .chain(recreated_columns.iter().map(|(table, _)| table.clone()))
         .chain(drop_view_names.iter().cloned())
         .collect();
+    // MySQL keeps the columns that `*` stood for when it made a view.
+    let added_columns = cur_columns
+        .keys()
+        .filter(|key| !prev_columns.contains_key(*key));
+    let changed_stars: BTreeSet<_> = renamed_columns
+        .iter()
+        .map(|(table, _, _)| table)
+        .chain(added_columns.map(|(table, _)| table))
+        .cloned()
+        .collect();
     loop {
         let newly_dependent: Vec<_> = prev_views
             .iter()
@@ -2980,7 +3008,9 @@ pub fn compute_migration_with(
                         .get(*name)
                         .is_none_or(|current| !current.is_existing)
                     && view.definition.as_deref().is_some_and(|definition| {
-                        !identifier_tokens(definition).is_disjoint(&changed_identifiers)
+                        let tokens = identifier_tokens(definition);
+                        !tokens.is_disjoint(&changed_identifiers)
+                            || tokens.contains("*") && !tokens.is_disjoint(&changed_stars)
                     })
             })
             .map(|(name, _)| name.clone())
@@ -3682,6 +3712,33 @@ mod tests {
     }
 
     #[test]
+    fn a_column_with_the_name_of_a_view_is_no_dependency() {
+        let stats = model::View::new("stats", "select count(*) as active from users");
+        let active = model::View::new("active", "select active from stats");
+        let ordered = order_views(vec![&active, &stats]).unwrap();
+        assert_eq!(
+            ordered.iter().map(|view| &*view.name).collect::<Vec<_>>(),
+            ["stats", "active"]
+        );
+    }
+
+    /// An alias, a joined column, a `WITH` query and the database can have the
+    /// name of a view.
+    #[test]
+    fn views_that_look_like_a_circle_have_an_order() {
+        let x = model::View::new(
+            "x",
+            "with `active` as (select `y`.`id` from (`app`.`a` `y` join `app`.`b` on \
+             ((`y`.`total` = `app`.`b`.`total`)))) select `active`.`id` from `active`",
+        );
+        let others = ["active", "app", "total", "y"];
+        let others = others.map(|name| model::View::new(name, "select `id` from `app`.`x`"));
+        let views = others.iter().chain([&x]).collect();
+        let ordered = order_views(views).unwrap();
+        assert_eq!(ordered[0].name, "x");
+    }
+
+    #[test]
     fn view_dependency_cycles_are_rejected() {
         let a = model::View::new("a", "select * from b");
         let b = model::View::new("b", "select * from a");
@@ -3789,6 +3846,73 @@ mod tests {
             compute_migration(&MySQLDDL::new(), &cur),
             Err(DiffError::ViewDependencyCycle { .. })
         ));
+    }
+
+    /// A hint that has done its work stays in a hints file.
+    #[test]
+    fn a_left_over_rename_hint_keeps_the_views() {
+        let ddl = |definition: &'static str| {
+            let mut ddl = table_with_columns("users", &["id", "full_name"]);
+            let pets = table_with_columns("pets", &["name"]);
+            ddl.tables.push(pets.tables.list()[0].clone());
+            ddl.columns.push(pets.columns.list()[0].clone());
+            ddl.views.push(model::View::new("pet_names", definition));
+            ddl
+        };
+        let options = DiffOptions {
+            renames: RenameHints::new().column("users", "name", "full_name"),
+            catalog_defaults: Some(MySQLCatalogDefaults::new()),
+            ..DiffOptions::default()
+        };
+        let migration = compute_migration_with(
+            &ddl("select `pets`.`name` AS `name` from `pets`"),
+            &ddl("SELECT * FROM pets"),
+            &options,
+        )
+        .unwrap();
+        assert!(
+            migration.sql_statements.is_empty(),
+            "{:?}",
+            migration.sql_statements
+        );
+    }
+
+    /// MySQL does not follow a rename in a view, and keeps what `*` stood for.
+    #[test]
+    fn a_view_is_made_again_with_the_columns_it_reads() {
+        let ddl = |users: &[&'static str], definition: &'static str| {
+            let mut ddl = table_with_columns("users", users);
+            ddl.views.push(model::View::new("everything", definition));
+            ddl
+        };
+        let views = |prev: &MySQLDDL, cur: &MySQLDDL, is_push: bool| {
+            let options = DiffOptions {
+                renames: RenameHints::new().column("users", "name", "full_name"),
+                catalog_defaults: is_push.then(MySQLCatalogDefaults::new),
+                ..DiffOptions::default()
+            };
+            let migration = compute_migration_with(prev, cur, &options).unwrap();
+            let statements = migration.sql_statements.into_iter();
+            statements.filter(|sql| sql.contains("VIEW")).count()
+        };
+        let star = "select * from users";
+        let before = ddl(&["id", "name"], star);
+        assert_eq!(views(&before, &ddl(&["id", "full_name"], star), false), 2);
+        assert_eq!(views(&before, &ddl(&["id", "name", "age"], star), false), 2);
+        let count = "select count(*) from users";
+        let before = ddl(&["id", "name"], count);
+        assert_eq!(
+            views(&before, &ddl(&["id", "name", "age"], count), false),
+            0
+        );
+
+        // The new definition has the old name for something else.
+        let before = ddl(
+            &["id", "name"],
+            "select `users`.`name` AS `name` from `users`",
+        );
+        let after = ddl(&["id", "full_name"], "select full_name as name from users");
+        assert_eq!(views(&before, &after, true), 2);
     }
 
     #[test]

@@ -3,9 +3,9 @@
 //! Each driver runs the queries; the text, row decoding and errors live here
 //! or in `drizzle_migrations::postgres::catalog`.
 
-use drizzle_core::error::{DrizzleError, Result};
+use drizzle_core::error::{DrizzleError, Result, postgres_message};
 use drizzle_migrations::{
-    AppliedMigrationMetadata, Migration, Migrations, MigratorError,
+    AppliedMigrationMetadata, DiffOptions, Migration, Migrations, MigratorError, Plan, RenameHints,
     postgres::{
         PostgresSnapshot,
         catalog::{CatalogQuery, Error, Row},
@@ -148,11 +148,31 @@ pub(super) fn statement_error(
 
 /// `context`, then the server's message.
 pub(super) fn server_error(context: &str, error: &Error) -> DrizzleError {
-    // The driver error's Display is just "db error"; the server's actual
-    // message lives in the DbError source. Its DETAIL line is left out: for
-    // a constraint violation it holds the row's values.
-    DrizzleError::Other(match error.as_db_error() {
-        Some(db) => format!("{context}: {} ({})", db.message(), db.code().code()).into(),
-        None => format!("{context}: {error}").into(),
-    })
+    DrizzleError::Other(format!("{context}: {}", postgres_message(error)).into())
+}
+
+/// The schemas whose objects a push compares, or `None` for all of them.
+///
+/// Reading only these matters: some catalog functions fail when another
+/// session drops the object they read.
+pub(super) fn push_schemas(desired: &Snapshot, renames: &RenameHints) -> Option<Vec<String>> {
+    let Snapshot::Postgres(desired) = desired else {
+        return None;
+    };
+    let mut schemas = desired.schema_names();
+    schemas.extend(renames.schema_renames.iter().map(|hint| hint.from.clone()));
+    (!schemas.is_empty()).then_some(schemas)
+}
+
+/// Plans the change from the introspected `live` to `desired`.
+pub(super) fn plan_push(live: Snapshot, desired: &Snapshot, renames: &RenameHints) -> Result<Plan> {
+    let live = match (live, desired) {
+        (Snapshot::Postgres(live), Snapshot::Postgres(desired)) => {
+            Snapshot::Postgres(live.prepare_for_push(desired, renames))
+        }
+        (live, _) => live,
+    };
+    let options = DiffOptions::new().with_renames(renames.clone());
+    drizzle_migrations::diff_with(&live, desired, &options)
+        .map_err(|error| DrizzleError::Other(error.to_string().into()))
 }

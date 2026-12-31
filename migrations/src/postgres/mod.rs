@@ -6,6 +6,7 @@
 pub mod catalog;
 pub mod codegen;
 pub mod collection;
+mod dependents;
 pub mod diff;
 pub(crate) mod footprint;
 pub mod grammar;

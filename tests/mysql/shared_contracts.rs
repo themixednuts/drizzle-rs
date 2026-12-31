@@ -37,6 +37,7 @@ crate::common::enums::shared_enum_suite!(
     { Low, High, Top }, {}
 );
 crate::common::writes::shared_write_suite!(mysql, MySQLTable, MySQLSchema);
+crate::common::column_order::shared_column_order_suite!(mysql, MySQLTable, MySQLSchema);
 crate::common::columns::shared_column_suite!(mysql, MySQLTable, MySQLSchema, MySQLUpdateValue, {VARCHAR(32),});
 crate::common::comment::shared_comment_suite!(mysql, MySQLTable, MySQLSchema);
 crate::common::wrappers::shared_wrapper_type_suite!(mysql, MySQLTable, MySQLSchema);

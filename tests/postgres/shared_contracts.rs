@@ -78,6 +78,7 @@ crate::common::writes::shared_upsert_suite!(
     PostgresFromRow
 );
 crate::common::foreign_keys::shared_set_default_suite!(postgres, PostgresTable, PostgresSchema);
+crate::common::column_order::shared_column_order_suite!(postgres, PostgresTable, PostgresSchema, returning: {});
 crate::common::columns::shared_column_suite!(
     postgres,
     PostgresTable,

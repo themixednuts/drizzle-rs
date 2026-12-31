@@ -371,14 +371,14 @@ fn serial_transitions_manage_the_sequence() {
         serial_case("serial", "integer"),
         [
             "ALTER TABLE \"s\" ALTER COLUMN \"n\" DROP DEFAULT;",
-            "DROP SEQUENCE \"s_n_seq\";",
+            "DO $$ BEGIN EXECUTE 'DROP SEQUENCE ' || pg_get_serial_sequence('\"s\"', 'n'); END $$;",
         ]
     );
     assert_eq!(
         serial_case("serial", "bigserial"),
         [
             "ALTER TABLE \"s\" ALTER COLUMN \"n\" SET DATA TYPE bigint USING \"n\"::bigint;",
-            "ALTER SEQUENCE \"s_n_seq\" AS bigint;",
+            "DO $$ BEGIN EXECUTE 'ALTER SEQUENCE ' || pg_get_serial_sequence('\"s\"', 'n') || ' AS bigint'; END $$;",
         ]
     );
     assert!(
@@ -465,6 +465,8 @@ fn making_a_column_generated_recreates_its_indexes_and_constraints() {
         sql(&prev, &cur),
         [
             "ALTER TABLE \"refs\" DROP CONSTRAINT \"refs_b_fkey\";",
+            "DROP INDEX \"g_b_idx\";",
+            "ALTER TABLE \"g\" DROP CONSTRAINT \"g_b_key\";",
             "ALTER TABLE \"g\" DROP COLUMN \"b\";",
             "ALTER TABLE \"g\" ADD COLUMN \"b\" integer GENERATED ALWAYS AS (a + 1) STORED;",
             "ALTER TABLE \"g\" ADD CONSTRAINT \"g_b_key\" UNIQUE (\"b\");",
@@ -801,4 +803,168 @@ fn hinted_rename_keeps_default_named_constraints_under_their_old_names() {
     // The next migration starts from that snapshot and plans nothing.
     let next = diff_with(&plan.snapshot, &snapshot(&cur), &DiffOptions::new()).expect("diff");
     assert!(next.statements.is_empty(), "{:?}", next.statements);
+}
+
+fn view(name: &str, definition: &str) -> View {
+    let mut view = View::new("public", name.to_string());
+    view.definition = Some(Cow::Owned(definition.to_string()));
+    view
+}
+
+/// PostgreSQL refuses to retype a column that a view or policy reads.
+#[test]
+fn what_reads_a_column_of_a_recreated_enum_is_created_again() {
+    let ddl = |values: &[&str]| {
+        let mut ddl = PostgresDDL::new();
+        users(&mut ddl);
+        enum_type(&mut ddl, "status", values);
+        enum_column(&mut ddl, "users", "state", "status");
+        table(&mut ddl, "audits");
+        column(&mut ddl, "audits", "id", "integer");
+        ddl.views.push(view("top", "SELECT id FROM everyone"));
+        ddl.views.push(view("everyone", "SELECT * FROM users"));
+        ddl.views.push(view("ids", "SELECT id FROM users"));
+        let mut policy = Policy::new("public", "audits", "active");
+        policy.using = Some("EXISTS (SELECT 1 FROM Users u WHERE u.State = 'on')".into());
+        ddl.policies.push(policy);
+        ddl
+    };
+    let (prev, cur) = (ddl(&["on", "off", "gone"]), ddl(&["on", "off"]));
+    let statements = sql(&prev, &cur);
+    let position = |needle| position(&statements, needle);
+    let retype = position("ALTER COLUMN \"state\" SET DATA TYPE");
+    assert!(position("DROP VIEW \"top\"") < position("DROP VIEW \"everyone\""));
+    assert!(position("DROP VIEW \"everyone\"") < retype);
+    assert!(position("DROP POLICY \"active\"") < retype);
+    let retyped = statements.iter().rposition(|s| s.contains("\"state\""));
+    assert!(retyped.is_some_and(|at| at < position("CREATE VIEW \"everyone\"")));
+    assert!(position("CREATE VIEW \"everyone\"") < position("CREATE VIEW \"top\""));
+    assert!(retyped.is_some_and(|at| at < position("CREATE POLICY \"active\"")));
+    assert!(
+        !statements.iter().any(|s| s.contains("\"ids\"")),
+        "{statements:#?}"
+    );
+}
+
+#[test]
+fn a_view_that_is_not_managed_any_more_stays() {
+    let ddl = |sql_type: &str, is_existing: bool| {
+        let mut ddl = PostgresDDL::new();
+        users(&mut ddl);
+        column(&mut ddl, "users", "age", sql_type);
+        let mut view = view("ages", "SELECT age FROM users");
+        view.is_existing = is_existing;
+        ddl.views.push(view);
+        ddl
+    };
+    let statements = sql(&ddl("integer", false), &ddl("bigint", true));
+    assert!(
+        !statements.iter().any(|s| s.contains("VIEW")),
+        "{statements:#?}"
+    );
+}
+
+#[test]
+fn a_materialized_view_that_is_created_again_loses_its_indexes() {
+    let ddl = |sql_type: &str| {
+        let mut ddl = PostgresDDL::new();
+        users(&mut ddl);
+        column(&mut ddl, "users", "age", sql_type);
+        let mut view = view("ages", "SELECT age FROM users");
+        view.materialized = true;
+        ddl.views.push(view);
+        ddl
+    };
+    let plan = compute_migration(&ddl("integer"), &ddl("bigint"));
+    assert_eq!(plan.warnings.len(), 1, "{:?}", plan.warnings);
+    assert!(
+        plan.warnings[0].starts_with("Materialized view \"ages\" is dropped and created again"),
+        "{:?}",
+        plan.warnings
+    );
+    assert!(
+        compute_migration(&ddl("bigint"), &ddl("bigint"))
+            .warnings
+            .is_empty()
+    );
+}
+
+/// The name of a key goes to another table, which renames the key by itself. A
+/// hint that says so too is not wrong.
+#[test]
+fn strict_renames_take_a_hint_for_a_name_that_moves() {
+    use crate::{ConstraintKind, DiffOptions, Snapshot, diff_with};
+
+    let snapshot = |tables: &[&str]| {
+        let mut ddl = PostgresDDL::new();
+        for name in tables {
+            table(&mut ddl, name);
+            column(&mut ddl, name, "id", "integer");
+            col(&mut ddl, name, "id").not_null = true;
+            pk(&mut ddl, name, &["id"]);
+        }
+        let mut snapshot = super::PostgresSnapshot::new();
+        for entity in ddl.to_entities() {
+            snapshot.add_entity(entity);
+        }
+        Snapshot::Postgres(snapshot)
+    };
+    let (prev, cur) = (snapshot(&["people"]), snapshot(&["persons", "people"]));
+    let options = DiffOptions::new()
+        .rename_table("people", "persons")
+        .strict_renames(true);
+    let derived = diff_with(&prev, &cur, &options).expect("diff");
+    assert_eq!(
+        derived.statements[..2],
+        [
+            "ALTER TABLE \"people\" RENAME TO \"persons\";",
+            "ALTER TABLE \"persons\" RENAME CONSTRAINT \"people_pkey\" TO \"persons_pkey\";",
+        ]
+    );
+    let options = options.rename_constraint(
+        ConstraintKind::PrimaryKey,
+        "persons",
+        "people_pkey",
+        "persons_pkey",
+    );
+    let hinted = diff_with(&prev, &cur, &options).expect("a hint that applies");
+    assert_eq!(hinted.statements, derived.statements);
+}
+
+/// PostgreSQL keeps the columns that `*` stood for when it made a view, with
+/// their names.
+#[test]
+fn a_view_with_a_star_is_made_again_with_the_columns_it_reads() {
+    use crate::{DiffOptions, RenameHints, Snapshot, diff_with};
+
+    let snapshot = |columns: &[&str], definition: &'static str| {
+        let mut ddl = PostgresDDL::new();
+        table(&mut ddl, "users");
+        for name in columns {
+            column(&mut ddl, "users", name, "text");
+        }
+        ddl.views.push(view("everything", definition));
+        let mut snapshot = super::PostgresSnapshot::new();
+        for entity in ddl.to_entities() {
+            snapshot.add_entity(entity);
+        }
+        Snapshot::Postgres(snapshot)
+    };
+    let views = |before: &[&str], after: &[&str], definition| {
+        let renames = RenameHints::new().rename_column("users", "name", "full_name");
+        let options = DiffOptions::new().with_renames(renames);
+        let (prev, cur) = (snapshot(before, definition), snapshot(after, definition));
+        let plan = diff_with(&prev, &cur, &options).expect("diff");
+        plan.statements
+            .iter()
+            .filter(|sql| sql.contains("VIEW"))
+            .count()
+    };
+    let star = "SELECT * FROM users";
+    assert_eq!(views(&["name"], &["full_name"], star), 2);
+    assert_eq!(views(&["id"], &["id", "age"], star), 2);
+    assert_eq!(
+        views(&["id"], &["id", "age"], "SELECT count(*) FROM users"),
+        0
+    );
 }

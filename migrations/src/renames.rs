@@ -43,6 +43,7 @@
 //! # Ok::<(), drizzle_migrations::MigrationError>(())
 //! ```
 
+use std::collections::HashSet;
 use std::fmt;
 
 use crate::generate::{
@@ -433,11 +434,11 @@ pub fn rename_questions(
             };
             asker.ask(RenameKind::Table, &names(&prev), &names(&cur))?;
 
-            let columns = |ddl: &SQLiteDDL, tables: &[Entry]| -> Vec<Entry> {
+            let columns = |ddl: &SQLiteDDL, tables: &HashSet<Entry>| -> Vec<Entry> {
                 ddl.columns
                     .list()
                     .iter()
-                    .filter(|c| tables.iter().any(|t| t.name == c.table.as_ref()))
+                    .filter(|c| tables.contains(&Entry::new(None, None, &c.table)))
                     .map(|c| Entry::new(None, Some(&c.table), &c.name))
                     .collect()
             };
@@ -482,11 +483,8 @@ pub fn rename_questions(
             asker.ask(RenameKind::Table, &tables(&prev), &tables(&cur))?;
 
             let shared = shared(&tables(&prev), &tables(&cur));
-            let in_shared = |schema: &str, table: &str| {
-                shared
-                    .iter()
-                    .any(|t| t.schema.as_deref() == Some(schema) && t.name == table)
-            };
+            let in_shared =
+                |schema: &str, table: &str| shared.contains(&Entry::new(Some(schema), None, table));
             let columns = |ddl: &PostgresDDL| -> Vec<Entry> {
                 ddl.columns
                     .list()
@@ -610,7 +608,7 @@ pub fn rename_questions(
                 ddl.columns
                     .list()
                     .iter()
-                    .filter(|c| shared.iter().any(|t| t.name == c.table.as_ref()))
+                    .filter(|c| shared.contains(&Entry::new(None, None, &c.table)))
                     .map(|c| Entry::new(None, Some(&c.table), &c.name))
                     .collect()
             };
@@ -631,7 +629,7 @@ pub fn rename_questions(
 }
 
 /// An entity's scope and name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Entry {
     schema: Option<String>,
     table: Option<String>,
@@ -653,11 +651,10 @@ impl Entry {
 }
 
 /// Entries present on both sides.
-fn shared(prev: &[Entry], cur: &[Entry]) -> Vec<Entry> {
-    cur.iter()
-        .filter(|entry| prev.contains(entry))
-        .cloned()
-        .collect()
+fn shared(prev: &[Entry], cur: &[Entry]) -> HashSet<Entry> {
+    let prev: HashSet<&Entry> = prev.iter().collect();
+    let cur = cur.iter().filter(|entry| prev.contains(entry));
+    cur.cloned().collect()
 }
 
 struct Asker<'a> {
@@ -674,9 +671,12 @@ impl Asker<'_> {
         prev: &[Entry],
         cur: &[Entry],
     ) -> Result<(), MigrationError> {
-        let deleted: Vec<Entry> = prev.iter().filter(|e| !cur.contains(e)).cloned().collect();
-        let created: Vec<Entry> = cur.iter().filter(|e| !prev.contains(e)).cloned().collect();
-        self.ask_changed(kind, &deleted, &created)
+        let missing_in = |other: &[Entry], entries: &[Entry]| -> Vec<Entry> {
+            let other: HashSet<&Entry> = other.iter().collect();
+            let missing = entries.iter().filter(|entry| !other.contains(entry));
+            missing.cloned().collect()
+        };
+        self.ask_changed(kind, &missing_in(cur, prev), &missing_in(prev, cur))
     }
 
     /// Asks about each `created` entry that has `deleted` entries in its
@@ -1025,7 +1025,7 @@ mod tests {
                 },
                 DataLoss {
                     schema: None,
-                    table: "accounts".into(),
+                    table: "users".into(),
                     column: Some("nickname".into()),
                 },
             ]
@@ -1033,7 +1033,7 @@ mod tests {
         assert_eq!(plan.data_loss[0].to_string(), "table `logs`");
         assert_eq!(
             plan.data_loss[1].count_sql(drizzle_types::Dialect::SQLite),
-            r#"SELECT COUNT(*) FROM "accounts" WHERE "nickname" IS NOT NULL"#
+            r#"SELECT COUNT(*) FROM "users" WHERE "nickname" IS NOT NULL"#
         );
 
         // Renamed, not dropped: nothing is lost.
