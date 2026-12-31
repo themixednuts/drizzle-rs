@@ -82,14 +82,14 @@ pub fn run(config: Option<&Config>, options: &NewOptions) -> Result<(), CliError
     };
 
     let code = match def.dialect {
-        Dialect::Sqlite | Dialect::Turso => generate_sqlite(
+        Dialect::SQLite | Dialect::Turso => generate_sqlite(
             &def.tables,
             &def.indexes,
             &def.foreign_keys,
             &def.schema_name,
             def.casing,
         ),
-        Dialect::Postgresql => generate_postgres(
+        Dialect::PostgreSQL => generate_postgres(
             &def.tables,
             &def.indexes,
             &def.foreign_keys,
@@ -98,7 +98,7 @@ pub fn run(config: Option<&Config>, options: &NewOptions) -> Result<(), CliError
             def.casing,
             def.datetime,
         ),
-        Dialect::Mysql => generate_mysql(
+        Dialect::MySQL => generate_mysql(
             &def.tables,
             &def.indexes,
             &def.foreign_keys,
@@ -395,7 +395,7 @@ fn validate_schema(def: &SchemaDefinition) -> Result<(), CliError> {
             "Schema must have at least one table".into(),
         ));
     }
-    if def.dialect != Dialect::Postgresql && def.datetime != DateTimeCrate::Chrono {
+    if def.dialect != Dialect::PostgreSQL && def.datetime != DateTimeCrate::Chrono {
         return Err(CliError::Other(
             "'datetime' is only supported for PostgreSQL".into(),
         ));
@@ -466,7 +466,7 @@ fn validate_table(table: &TableDef, dialect: Dialect) -> Result<(), CliError> {
     }
 
     match dialect {
-        Dialect::Sqlite | Dialect::Turso => {
+        Dialect::SQLite | Dialect::Turso => {
             for col in &table.columns {
                 if col.is_identity() {
                     return Err(CliError::Other(format!(
@@ -482,7 +482,7 @@ fn validate_table(table: &TableDef, dialect: Dialect) -> Result<(), CliError> {
                 }
             }
         }
-        Dialect::Postgresql => {
+        Dialect::PostgreSQL => {
             if table.strict {
                 return Err(CliError::Other(format!(
                     "Table '{}': 'strict' is only supported for SQLite",
@@ -504,7 +504,7 @@ fn validate_table(table: &TableDef, dialect: Dialect) -> Result<(), CliError> {
                 }
             }
         }
-        Dialect::Mysql => {
+        Dialect::MySQL => {
             if table.strict || table.without_rowid {
                 return Err(CliError::Other(format!(
                     "Table '{}': SQLite table options are not supported for MySQL",
@@ -527,7 +527,7 @@ fn validate_table(table: &TableDef, dialect: Dialect) -> Result<(), CliError> {
 
 /// Checks the enum definitions and returns the set of declared enum names.
 fn validate_enums(def: &SchemaDefinition) -> Result<HashSet<&str>, CliError> {
-    if matches!(def.dialect, Dialect::Sqlite | Dialect::Turso) && !def.enums.is_empty() {
+    if matches!(def.dialect, Dialect::SQLite | Dialect::Turso) && !def.enums.is_empty() {
         return Err(CliError::Other(
             "Enums are only supported for PostgreSQL and MySQL".into(),
         ));
@@ -627,7 +627,7 @@ fn validate_foreign_keys(def: &SchemaDefinition) -> Result<(), CliError> {
                 VALID_FK_ACTIONS.join(", ")
             )));
         }
-        if def.dialect == Dialect::Mysql
+        if def.dialect == Dialect::MySQL
             && (fk.on_delete == "Set Default" || fk.on_update == "Set Default")
         {
             return Err(CliError::Other(format!(
@@ -651,7 +651,7 @@ fn collect_interactively(
 ) -> Result<SchemaDefinition, CliError> {
     let dialect = resolve_dialect(config, options.dialect)?;
     let casing = prompt_casing()?;
-    let datetime = if dialect == Dialect::Postgresql {
+    let datetime = if dialect == Dialect::PostgreSQL {
         prompt_datetime()?
     } else {
         DateTimeCrate::Chrono
@@ -659,7 +659,7 @@ fn collect_interactively(
     let output_path = resolve_output_path(config, options.schema.clone())?;
     let schema_name = prompt_schema_name()?;
 
-    let enums: Vec<EnumDef> = if matches!(dialect, Dialect::Postgresql | Dialect::Mysql) {
+    let enums: Vec<EnumDef> = if matches!(dialect, Dialect::PostgreSQL | Dialect::MySQL) {
         prompt_enums()?
     } else {
         Vec::new()
@@ -715,9 +715,9 @@ fn resolve_dialect(
         .prompt()
         .map_err(|e| CliError::Other(format!("Prompt cancelled: {e}")))?;
     match answer {
-        "SQLite" => Ok(Dialect::Sqlite),
-        "PostgreSQL" => Ok(Dialect::Postgresql),
-        "MySQL" => Ok(Dialect::Mysql),
+        "SQLite" => Ok(Dialect::SQLite),
+        "PostgreSQL" => Ok(Dialect::PostgreSQL),
+        "MySQL" => Ok(Dialect::MySQL),
         _ => unreachable!(),
     }
 }
@@ -838,7 +838,7 @@ fn prompt_table(
     let mut pg_schema = "public".to_string();
 
     match dialect {
-        Dialect::Sqlite | Dialect::Turso => {
+        Dialect::SQLite | Dialect::Turso => {
             let table_opts = vec!["strict", "without_rowid"];
             let selected = MultiSelect::new("Table options (space to toggle):", table_opts)
                 .prompt()
@@ -846,13 +846,13 @@ fn prompt_table(
             strict = selected.contains(&"strict");
             without_rowid = selected.contains(&"without_rowid");
         }
-        Dialect::Postgresql => {
+        Dialect::PostgreSQL => {
             pg_schema = Text::new("PostgreSQL schema:")
                 .with_default("public")
                 .prompt()
                 .map_err(|e| CliError::Other(format!("Prompt cancelled: {e}")))?;
         }
-        Dialect::Mysql => {}
+        Dialect::MySQL => {}
     }
 
     let mut columns = Vec::new();
@@ -898,10 +898,10 @@ fn prompt_column(
     let nullable = confirm("  Nullable (Option<T>)?", false)?;
 
     let constraint_opts = match dialect {
-        Dialect::Sqlite | Dialect::Turso => {
+        Dialect::SQLite | Dialect::Turso => {
             vec!["Primary Key", "Autoincrement", "Unique", "Default value"]
         }
-        Dialect::Postgresql => {
+        Dialect::PostgreSQL => {
             vec![
                 "Primary Key",
                 "Identity (auto-increment)",
@@ -909,7 +909,7 @@ fn prompt_column(
                 "Default value",
             ]
         }
-        Dialect::Mysql => {
+        Dialect::MySQL => {
             vec!["Primary Key", "Autoincrement", "Unique", "Default value"]
         }
     };
@@ -975,7 +975,7 @@ fn prompt_type(
     datetime: DateTimeCrate,
 ) -> Result<(String, Option<String>), CliError> {
     let mut options: Vec<String> = match dialect {
-        Dialect::Sqlite | Dialect::Turso => {
+        Dialect::SQLite | Dialect::Turso => {
             vec![
                 "i32".into(),
                 "i64".into(),
@@ -985,7 +985,7 @@ fn prompt_type(
                 "Vec<u8>".into(),
             ]
         }
-        Dialect::Postgresql => vec![
+        Dialect::PostgreSQL => vec![
             "i16".into(),
             "i32".into(),
             "i64".into(),
@@ -1004,7 +1004,7 @@ fn prompt_type(
         )
         .chain(["serde_json::Value".into()])
         .collect(),
-        Dialect::Mysql => {
+        Dialect::MySQL => {
             vec![
                 "i8".into(),
                 "i16".into(),
@@ -1040,14 +1040,14 @@ fn prompt_type(
     }
 
     let sql_type = match dialect {
-        Dialect::Sqlite | Dialect::Turso => match chosen {
+        Dialect::SQLite | Dialect::Turso => match chosen {
             "i32" | "i64" => "integer",
             "f64" => "real",
             "bool" => "boolean",
             "Vec<u8>" => "blob",
             _ => "text",
         },
-        Dialect::Postgresql => match chosen {
+        Dialect::PostgreSQL => match chosen {
             "i16" => "int2",
             "i32" => "int4",
             "i64" => "int8",
@@ -1062,7 +1062,7 @@ fn prompt_type(
                 .find(|(rust, _)| *rust == chosen)
                 .map_or("text", |(_, sql)| sql),
         },
-        Dialect::Mysql => match chosen {
+        Dialect::MySQL => match chosen {
             "i8" => "tinyint",
             "u8" => "tinyint unsigned",
             "i16" => "smallint",
@@ -1188,7 +1188,7 @@ fn prompt_foreign_keys(
         let fk_name = format!("{}_{}_fk", src_table_name, src_cols.join("_"));
 
         let pg_schema_to = match dialect {
-            Dialect::Postgresql => tgt_table.pg_schema.clone(),
+            Dialect::PostgreSQL => tgt_table.pg_schema.clone(),
             _ => String::new(),
         };
 
@@ -1634,7 +1634,7 @@ mod tests {
 
     fn minimal_sqlite_def() -> SchemaDefinition {
         SchemaDefinition {
-            dialect: Dialect::Sqlite,
+            dialect: Dialect::SQLite,
             casing: FieldCasing::Snake,
             datetime: DateTimeCrate::Chrono,
             schema_name: "TestSchema".into(),
@@ -1663,7 +1663,7 @@ mod tests {
 
     fn minimal_mysql_def() -> SchemaDefinition {
         let mut definition = minimal_sqlite_def();
-        definition.dialect = Dialect::Mysql;
+        definition.dialect = Dialect::MySQL;
         definition.enums = vec![EnumDef {
             name: "status".into(),
             variants: vec!["active".into(), "disabled".into()],
@@ -1791,7 +1791,7 @@ mod tests {
     #[test]
     fn validate_rejects_autoincrement_on_postgres() {
         let mut def = minimal_sqlite_def();
-        def.dialect = Dialect::Postgresql;
+        def.dialect = Dialect::PostgreSQL;
         def.tables[0].columns[0].auto_gen = Some(AutoGenKind::Autoincrement);
         let err = validate_schema(&def).unwrap_err();
         assert!(err.to_string().contains("autoincrement"));
@@ -1801,7 +1801,7 @@ mod tests {
     #[test]
     fn validate_rejects_strict_on_postgres() {
         let mut def = minimal_sqlite_def();
-        def.dialect = Dialect::Postgresql;
+        def.dialect = Dialect::PostgreSQL;
         def.tables[0].strict = true;
         let err = validate_schema(&def).unwrap_err();
         assert!(err.to_string().contains("strict"));
@@ -1811,7 +1811,7 @@ mod tests {
     #[test]
     fn postgres_generation_uses_the_chosen_date_time_types() {
         let mut def = minimal_sqlite_def();
-        def.dialect = Dialect::Postgresql;
+        def.dialect = Dialect::PostgreSQL;
         def.datetime = DateTimeCrate::Jiff;
         def.tables[0].columns.push(ColumnDef {
             name: "created_at".into(),
@@ -1835,7 +1835,7 @@ mod tests {
         );
         assert!(code.contains("pub created_at: jiff::Timestamp,"), "{code}");
 
-        def.dialect = Dialect::Sqlite;
+        def.dialect = Dialect::SQLite;
         let err = validate_schema(&def).unwrap_err();
         assert!(err.to_string().contains("'datetime'"), "{err}");
     }
@@ -1855,7 +1855,7 @@ mod tests {
     #[test]
     fn validate_rejects_unknown_enum_reference() {
         let mut def = minimal_sqlite_def();
-        def.dialect = Dialect::Postgresql;
+        def.dialect = Dialect::PostgreSQL;
         def.tables[0].columns[0].enum_name = Some("nonexistent".into());
         let err = validate_schema(&def).unwrap_err();
         assert!(err.to_string().contains("unknown enum"));

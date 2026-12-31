@@ -25,7 +25,7 @@ pub fn table_name_scope(struct_ident: &impl ToTokens) -> TokenStream {
 /// other items of that `kind` have other names.
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 pub fn name_scope_in_table(kind: &str, table: &impl ToTokens, name: &str) -> TokenStream {
-    let mut scope = super::const_sql::ConstSql::from(format!("{kind} on "));
+    let mut scope = super::const_sql::ConstSQL::from(format!("{kind} on "));
     scope.push_const(quote!(<#table as drizzle::core::DrizzleTable>::QUALIFIED_NAME));
     quote!(::core::option::Option::Some((#scope, #name)))
 }

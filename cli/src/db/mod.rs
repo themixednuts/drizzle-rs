@@ -196,9 +196,9 @@ impl<'a> Backend<'a> {
         };
         match (&connection.credentials, connection.driver) {
             #[cfg(feature = "rusqlite")]
-            (Credentials::Sqlite { path }, Driver::Rusqlite) => Ok(Self::Rusqlite(path)),
+            (Credentials::SQLite { path }, Driver::Rusqlite) => Ok(Self::Rusqlite(path)),
             #[cfg(not(feature = "rusqlite"))]
-            (Credentials::Sqlite { .. }, Driver::Rusqlite) => missing("SQLite"),
+            (Credentials::SQLite { .. }, Driver::Rusqlite) => missing("SQLite"),
 
             #[cfg(feature = "libsql")]
             (Credentials::Turso { url, .. }, Driver::Libsql) => {
@@ -630,16 +630,16 @@ fn migration_tracking(
     migrations_schema: &str,
 ) -> drizzle_types::MigrationTracking {
     let mut tracking = match dialect {
-        Dialect::Postgresql => drizzle_types::MigrationTracking::POSTGRES,
-        Dialect::Mysql => drizzle_types::MigrationTracking::MYSQL,
-        Dialect::Sqlite | Dialect::Turso => drizzle_types::MigrationTracking::SQLITE,
+        Dialect::PostgreSQL => drizzle_types::MigrationTracking::POSTGRES,
+        Dialect::MySQL => drizzle_types::MigrationTracking::MYSQL,
+        Dialect::SQLite | Dialect::Turso => drizzle_types::MigrationTracking::SQLITE,
     };
 
     if !migrations_table.trim().is_empty() {
         tracking = tracking.table(migrations_table.to_owned());
     }
 
-    if dialect == Dialect::Postgresql && !migrations_schema.trim().is_empty() {
+    if dialect == Dialect::PostgreSQL && !migrations_schema.trim().is_empty() {
         tracking = tracking.schema(migrations_schema.to_owned());
     }
 
@@ -816,7 +816,7 @@ fn dirty_migrations_to_repair<'a>(
     feature = "d1-http",
 ))]
 fn sqlite_execution_cli_error(
-    error: drizzle_migrations::SqliteMigrationExecutionError,
+    error: drizzle_migrations::SQLiteMigrationExecutionError,
 ) -> CliError {
     CliError::MigrationError(error.to_string())
 }
@@ -1490,7 +1490,7 @@ fn push_requires_confirmation(
         // A MySQL `MODIFY COLUMN` can truncate or recode stored values without a
         // DROP in it. The typed MySQL diff only warns about such changes, so each
         // warning asks for confirmation.
-        || (dialect == Dialect::Mysql && !warnings.is_empty())
+        || (dialect == Dialect::MySQL && !warnings.is_empty())
 }
 
 /// Counts what each dropped table (rows) and column (non-NULL values) holds
@@ -1653,7 +1653,7 @@ fn query_sqlite_counts(path: &str, queries: &[String]) -> Result<Vec<i64>, CliEr
 #[cfg(feature = "rusqlite")]
 fn run_statements_sqlite(
     conn: &rusqlite::Connection,
-    execution: drizzle_migrations::SqliteMigrationExecution<'_>,
+    execution: drizzle_migrations::SQLiteMigrationExecution<'_>,
     failed: impl Fn(&rusqlite::Error, &str) -> CliError,
 ) -> Result<(), CliError> {
     let guard = execution.trigger_guard();
@@ -2302,7 +2302,7 @@ async fn execute_libsql_statements(
 #[cfg(any(feature = "libsql", feature = "turso"))]
 async fn run_statements_libsql(
     conn: &libsql::Connection,
-    execution: drizzle_migrations::SqliteMigrationExecution<'_>,
+    execution: drizzle_migrations::SQLiteMigrationExecution<'_>,
     failed: impl Fn(&libsql::Error, &str) -> CliError,
 ) -> Result<(), CliError> {
     let guard = execution.trigger_guard();
@@ -2999,7 +2999,7 @@ fn introspect_database(connection: &ResolvedConnection) -> Result<IntrospectResu
 }
 
 #[cfg(any(feature = "rusqlite", feature = "libsql", feature = "turso"))]
-struct SqliteRawData {
+struct SQLiteRawData {
     tables: Vec<(String, Option<String>)>,
     raw_columns: Vec<drizzle_migrations::sqlite::introspect::RawColumnInfo>,
     all_indexes: Vec<drizzle_migrations::sqlite::introspect::RawIndexInfo>,
@@ -3010,7 +3010,7 @@ struct SqliteRawData {
 }
 
 #[cfg(feature = "rusqlite")]
-impl SqliteRawData {
+impl SQLiteRawData {
     const fn empty() -> Self {
         Self {
             tables: Vec::new(),
@@ -3027,7 +3027,7 @@ impl SqliteRawData {
 #[cfg(feature = "rusqlite")]
 fn query_rusqlite_tables_and_columns(
     conn: &rusqlite::Connection,
-    raw: &mut SqliteRawData,
+    raw: &mut SQLiteRawData,
 ) -> Result<(), CliError> {
     use drizzle_migrations::sqlite::introspect::{RawColumnInfo, queries};
 
@@ -3069,7 +3069,7 @@ fn query_rusqlite_tables_and_columns(
 #[cfg(feature = "rusqlite")]
 fn query_rusqlite_indexes_and_foreign_keys(
     conn: &rusqlite::Connection,
-    raw: &mut SqliteRawData,
+    raw: &mut SQLiteRawData,
 ) -> Result<(), CliError> {
     use drizzle_migrations::sqlite::introspect::{
         RawForeignKey, RawIndexColumn, RawIndexInfo, queries,
@@ -3138,7 +3138,7 @@ fn query_rusqlite_indexes_and_foreign_keys(
 #[cfg(feature = "rusqlite")]
 fn query_rusqlite_views_and_view_columns(
     conn: &rusqlite::Connection,
-    raw: &mut SqliteRawData,
+    raw: &mut SQLiteRawData,
 ) -> Result<(), CliError> {
     use drizzle_migrations::sqlite::introspect::{RawColumnInfo, RawViewInfo, queries};
 
@@ -3186,10 +3186,10 @@ fn query_rusqlite_views_and_view_columns(
 }
 
 #[cfg(feature = "rusqlite")]
-fn query_rusqlite_raw(conn: &rusqlite::Connection) -> Result<SqliteRawData, CliError> {
+fn query_rusqlite_raw(conn: &rusqlite::Connection) -> Result<SQLiteRawData, CliError> {
     use drizzle_migrations::sqlite::introspect::queries;
 
-    let mut raw = SqliteRawData::empty();
+    let mut raw = SQLiteRawData::empty();
     query_rusqlite_tables_and_columns(conn, &mut raw)?;
     query_rusqlite_indexes_and_foreign_keys(conn, &mut raw)?;
     query_rusqlite_views_and_view_columns(conn, &mut raw)?;
@@ -3207,7 +3207,7 @@ fn query_rusqlite_raw(conn: &rusqlite::Connection) -> Result<SqliteRawData, CliE
 }
 
 #[cfg(any(feature = "rusqlite", feature = "libsql", feature = "turso"))]
-fn build_sqlite_ddl(raw: SqliteRawData) -> drizzle_migrations::sqlite::SQLiteDDL {
+fn build_sqlite_ddl(raw: SQLiteRawData) -> drizzle_migrations::sqlite::SQLiteDDL {
     drizzle_migrations::sqlite::introspect::assemble_ddl(
         drizzle_migrations::sqlite::introspect::RawIntrospection {
             tables: raw.tables,
@@ -3223,7 +3223,7 @@ fn build_sqlite_ddl(raw: SqliteRawData) -> drizzle_migrations::sqlite::SQLiteDDL
 
 #[cfg(any(feature = "rusqlite", feature = "libsql", feature = "turso"))]
 fn finalize_sqlite_introspection(
-    raw: SqliteRawData,
+    raw: SQLiteRawData,
     source: impl std::fmt::Display,
 ) -> IntrospectResult {
     use drizzle_migrations::sqlite::codegen::{CodegenOptions, FieldCasing, generate_rust_schema};
@@ -3244,7 +3244,7 @@ fn finalize_sqlite_introspection(
     for entity in ddl.to_entities() {
         sqlite_snapshot.add_entity(entity);
     }
-    let snapshot = Snapshot::Sqlite(sqlite_snapshot);
+    let snapshot = Snapshot::SQLite(sqlite_snapshot);
 
     IntrospectResult {
         schema_code: generated.code,
@@ -3469,7 +3469,7 @@ async fn query_libsql_views_and_view_columns(
 }
 
 #[cfg(any(feature = "libsql", feature = "turso"))]
-async fn query_libsql_raw(conn: &libsql::Connection) -> Result<SqliteRawData, CliError> {
+async fn query_libsql_raw(conn: &libsql::Connection) -> Result<SQLiteRawData, CliError> {
     use drizzle_migrations::sqlite::introspect::queries;
 
     let (tables, mut raw_columns) = query_libsql_tables_and_columns(conn).await?;
@@ -3492,7 +3492,7 @@ async fn query_libsql_raw(conn: &libsql::Connection) -> Result<SqliteRawData, Cl
         index_sql.push((name, sql));
     }
 
-    Ok(SqliteRawData {
+    Ok(SQLiteRawData {
         tables,
         raw_columns,
         all_indexes,
@@ -3641,20 +3641,20 @@ mod tests {
     fn push_confirms_only_drops_that_lose_data() {
         let drop_table = vec!["DROP TABLE \"scratch\";".to_string()];
         assert!(!push_requires_confirmation(
-            Dialect::Postgresql,
+            Dialect::PostgreSQL,
             &drop_table,
             &[],
             &[(dropped("scratch", None), Some(0))],
         ));
         assert!(push_requires_confirmation(
-            Dialect::Postgresql,
+            Dialect::PostgreSQL,
             &drop_table,
             &[],
             &[(dropped("scratch", None), Some(3))],
         ));
         // Not counted (AWS Data API): assume it holds data.
         assert!(push_requires_confirmation(
-            Dialect::Postgresql,
+            Dialect::PostgreSQL,
             &drop_table,
             &[],
             &[(dropped("scratch", None), None)],
@@ -3663,13 +3663,13 @@ mod tests {
         let drop_column = vec!["ALTER TABLE \"users\" DROP COLUMN \"nickname\";".to_string()];
         let nickname = dropped("users", Some("nickname"));
         assert!(!push_requires_confirmation(
-            Dialect::Postgresql,
+            Dialect::PostgreSQL,
             &drop_column,
             &[],
             &[(nickname.clone(), Some(0))],
         ));
         assert!(push_requires_confirmation(
-            Dialect::Postgresql,
+            Dialect::PostgreSQL,
             &drop_column,
             &[],
             &[(nickname, Some(1))],
@@ -3682,13 +3682,13 @@ mod tests {
         ]
         .map(str::to_string);
         assert!(!push_requires_confirmation(
-            Dialect::Postgresql,
+            Dialect::PostgreSQL,
             &no_rows_lost,
             &[],
             &[],
         ));
         assert!(push_requires_confirmation(
-            Dialect::Postgresql,
+            Dialect::PostgreSQL,
             &["TRUNCATE \"users\";".to_string()],
             &[],
             &[],
@@ -3705,7 +3705,7 @@ mod tests {
         ]
         .map(str::to_string);
         assert!(push_requires_confirmation(
-            Dialect::Postgresql,
+            Dialect::PostgreSQL,
             &statements,
             &[],
             &[],
@@ -3721,13 +3721,13 @@ mod tests {
         ];
 
         assert!(push_requires_confirmation(
-            Dialect::Mysql,
+            Dialect::MySQL,
             &statements,
             &warnings,
             &[],
         ));
         assert!(!push_requires_confirmation(
-            Dialect::Mysql,
+            Dialect::MySQL,
             &statements,
             &[],
             &[],
@@ -4009,9 +4009,9 @@ mod tests {
             .expect("seed table");
 
         let connection = ResolvedConnection {
-            dialect: Dialect::Sqlite,
+            dialect: Dialect::SQLite,
             driver: Driver::Rusqlite,
-            credentials: Credentials::Sqlite {
+            credentials: Credentials::SQLite {
                 path: db_path.to_string_lossy().into_owned().into_boxed_str(),
             },
         };
@@ -4045,11 +4045,11 @@ mod tests {
         let migrations_dir = dir.path().join("migrations");
         std::fs::create_dir_all(&migrations_dir).expect("create migrations dir");
 
-        let creds = crate::config::Credentials::Sqlite {
+        let creds = crate::config::Credentials::SQLite {
             path: db_path.to_string_lossy().to_string().into_boxed_str(),
         };
         let connection = ResolvedConnection {
-            dialect: crate::config::Dialect::Sqlite,
+            dialect: crate::config::Dialect::SQLite,
             driver: Driver::Rusqlite,
             credentials: creds,
         };
@@ -4503,7 +4503,7 @@ pub struct Users {
             roles: None,
         };
 
-        apply_snapshot_filters(&mut snapshot, crate::config::Dialect::Postgresql, &filters)
+        apply_snapshot_filters(&mut snapshot, crate::config::Dialect::PostgreSQL, &filters)
             .expect("apply filters");
 
         let remaining_tables = match snapshot {
@@ -4553,7 +4553,7 @@ pub struct UsersPublic {
             roles: None,
         };
 
-        apply_snapshot_filters(&mut snapshot, crate::config::Dialect::Postgresql, &filters)
+        apply_snapshot_filters(&mut snapshot, crate::config::Dialect::PostgreSQL, &filters)
             .expect("apply filters");
 
         let remaining_tables = match snapshot {
@@ -4612,7 +4612,7 @@ pub struct Users {
             roles: None,
         };
 
-        apply_snapshot_filters(&mut snapshot, crate::config::Dialect::Postgresql, &filters)
+        apply_snapshot_filters(&mut snapshot, crate::config::Dialect::PostgreSQL, &filters)
             .expect("apply filters");
 
         let remaining_tables = match snapshot {
@@ -4689,7 +4689,7 @@ pub struct AuditLogs {
         };
         regenerate_schema_from_snapshot(
             &mut camel,
-            crate::config::Dialect::Sqlite,
+            crate::config::Dialect::SQLite,
             Some(IntrospectCasing::Camel),
             DateTimeCrate::Chrono,
         );
@@ -4729,7 +4729,7 @@ pub struct Schema {
         };
         regenerate_schema_from_snapshot(
             &mut preserve,
-            crate::config::Dialect::Sqlite,
+            crate::config::Dialect::SQLite,
             Some(IntrospectCasing::Preserve),
             DateTimeCrate::Chrono,
         );
@@ -4788,7 +4788,7 @@ pub struct AuditLogs {
         };
         regenerate_schema_from_snapshot(
             &mut camel,
-            crate::config::Dialect::Postgresql,
+            crate::config::Dialect::PostgreSQL,
             Some(IntrospectCasing::Camel),
             DateTimeCrate::Chrono,
         );
@@ -4828,7 +4828,7 @@ pub struct Schema {
         };
         regenerate_schema_from_snapshot(
             &mut preserve,
-            crate::config::Dialect::Postgresql,
+            crate::config::Dialect::PostgreSQL,
             Some(IntrospectCasing::Preserve),
             DateTimeCrate::Chrono,
         );
@@ -4885,7 +4885,7 @@ pub struct Events {
         };
         regenerate_schema_from_snapshot(
             &mut result,
-            crate::config::Dialect::Postgresql,
+            crate::config::Dialect::PostgreSQL,
             None,
             DateTimeCrate::Jiff,
         );

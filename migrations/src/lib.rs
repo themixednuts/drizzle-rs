@@ -146,7 +146,7 @@ pub use dir::MigrationDir;
 pub use journal::{Journal, JournalEntry};
 pub use migrator::{
     AppliedMigrationMetadata, MatchedMigrationMetadata, MigrateOutcome, Migration, Migrations,
-    MigratorError, SqliteMigrationExecution, SqliteMigrationExecutionError,
+    MigratorError, SQLiteMigrationExecution, SQLiteMigrationExecutionError,
     is_postgres_concurrent_index_statement, match_applied_migration_metadata,
     postgres_transactions,
 };

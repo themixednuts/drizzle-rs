@@ -5,7 +5,7 @@ use super::collection::{
 };
 use super::ddl::{
     CheckConstraint, Column, Enum, ForeignKey, GeneratedType, Index, Policy, PostgresEntity,
-    PrimaryKey, Role, Schema, Sequence, Table, TableSql, UniqueConstraint, View,
+    PrimaryKey, Role, Schema, Sequence, Table, TableSQL, UniqueConstraint, View,
 };
 use super::dependents::{Changes, order_views};
 use super::footprint::{ConstraintKind, Footprint, KitStatement, check_columns};
@@ -2469,7 +2469,7 @@ impl Generator {
 
     fn created_table_comments_sql(table: &RichTable) -> Vec<String> {
         let ddl_table = rich_table_to_table(table);
-        TableSql::new(&ddl_table)
+        TableSQL::new(&ddl_table)
             .columns(&table.columns)
             .create_comments_sql()
     }
@@ -2581,7 +2581,7 @@ impl Generator {
 
     fn create_table_sql(table: &RichTable) -> String {
         let ddl_table = rich_table_to_table(table);
-        TableSql::new(&ddl_table)
+        TableSQL::new(&ddl_table)
             .columns(&table.columns)
             .primary_key(table.pk.as_ref())
             .foreign_keys(&table.foreign_keys)

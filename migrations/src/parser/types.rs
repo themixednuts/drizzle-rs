@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use drizzle_types::Dialect;
 use drizzle_types::mysql::ddl::{
     IndexAlgorithm, IndexLock, IndexMethod, InlineType, ViewAlgorithm, ViewCheckOption,
-    ViewSqlSecurity,
+    ViewSQLSecurity,
 };
 
 use super::names::{path_text, split};
@@ -337,7 +337,7 @@ pub struct ParsedView {
     /// `ALGORITHM = "..."` (`MySQL` only).
     pub mysql_algorithm: Option<ViewAlgorithm>,
     /// `SQL_SECURITY = "..."` (`MySQL` only).
-    pub mysql_sql_security: Option<ViewSqlSecurity>,
+    pub mysql_sql_security: Option<ViewSQLSecurity>,
     /// `CHECK_OPTION`, `CHECK_OPTION = "..."`, or `WITH_CHECK_OPTION = "..."`
     /// (`MySQL` only).
     pub mysql_check_option: Option<ViewCheckOption>,

@@ -263,12 +263,12 @@ impl std::fmt::Display for Extension {
 pub enum Dialect {
     /// `sqlite` (the default).
     #[default]
-    Sqlite,
+    SQLite,
     /// `postgresql` (or `postgres`).
     #[serde(alias = "postgres")]
-    Postgresql,
+    PostgreSQL,
     /// `mysql`.
-    Mysql,
+    MySQL,
     /// `turso`: SQLite via libSQL or Turso.
     Turso,
 }
@@ -282,9 +282,9 @@ impl Dialect {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Sqlite => "sqlite",
-            Self::Postgresql => "postgresql",
-            Self::Mysql => "mysql",
+            Self::SQLite => "sqlite",
+            Self::PostgreSQL => "postgresql",
+            Self::MySQL => "mysql",
             Self::Turso => "turso",
         }
     }
@@ -294,9 +294,9 @@ impl Dialect {
     #[must_use]
     pub const fn to_base(self) -> drizzle_types::Dialect {
         match self {
-            Self::Sqlite | Self::Turso => drizzle_types::Dialect::SQLite,
-            Self::Postgresql => drizzle_types::Dialect::PostgreSQL,
-            Self::Mysql => drizzle_types::Dialect::MySQL,
+            Self::SQLite | Self::Turso => drizzle_types::Dialect::SQLite,
+            Self::PostgreSQL => drizzle_types::Dialect::PostgreSQL,
+            Self::MySQL => drizzle_types::Dialect::MySQL,
         }
     }
 }
@@ -312,9 +312,9 @@ impl std::str::FromStr for Dialect {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
-            "sqlite" => Ok(Self::Sqlite),
-            "postgresql" | "postgres" => Ok(Self::Postgresql),
-            "mysql" => Ok(Self::Mysql),
+            "sqlite" => Ok(Self::SQLite),
+            "postgresql" | "postgres" => Ok(Self::PostgreSQL),
+            "mysql" => Ok(Self::MySQL),
             "turso" => Ok(Self::Turso),
             _ => Err(format!(
                 "invalid dialect '{}', expected one of: {}",
@@ -347,9 +347,11 @@ pub enum Driver {
     /// `tokio-postgres`: PostgreSQL, async.
     TokioPostgres,
     /// `mysql-sync`: MySQL, blocking.
-    MysqlSync,
+    #[serde(rename = "mysql-sync")]
+    MySQLSync,
     /// `mysql-async`: MySQL, async.
-    MysqlAsync,
+    #[serde(rename = "mysql-async")]
+    MySQLAsync,
     /// `d1-http`: Cloudflare D1 over its HTTP API.
     ///
     /// Needs `accountId`, `databaseId` and `token` in `dbCredentials`. A Worker
@@ -360,7 +362,8 @@ pub enum Driver {
     /// The CLI cannot reach a Durable Object, so only `generate` and the other
     /// commands without a database work. `generate` also writes `migrations.js`,
     /// for Workers that migrate from JavaScript.
-    DurableSqlite,
+    #[serde(rename = "durable-sqlite")]
+    DurableSQLite,
     /// `aws-data-api`: PostgreSQL on Aurora Serverless, over the RDS Data API.
     ///
     /// Needs `database`, `secretArn` and `resourceArn` in `dbCredentials`; the
@@ -396,10 +399,10 @@ impl Driver {
             Self::Turso => "turso",
             Self::PostgresSync => "postgres-sync",
             Self::TokioPostgres => "tokio-postgres",
-            Self::MysqlSync => "mysql-sync",
-            Self::MysqlAsync => "mysql-async",
+            Self::MySQLSync => "mysql-sync",
+            Self::MySQLAsync => "mysql-async",
             Self::D1Http => "d1-http",
-            Self::DurableSqlite => "durable-sqlite",
+            Self::DurableSQLite => "durable-sqlite",
             Self::AwsDataApi => "aws-data-api",
         }
     }
@@ -408,10 +411,10 @@ impl Driver {
     #[must_use]
     pub const fn valid_for(dialect: Dialect) -> &'static [Self] {
         match dialect {
-            Dialect::Sqlite => &[Self::Rusqlite, Self::D1Http, Self::DurableSqlite],
+            Dialect::SQLite => &[Self::Rusqlite, Self::D1Http, Self::DurableSQLite],
             Dialect::Turso => &[Self::Libsql, Self::Turso],
-            Dialect::Postgresql => &[Self::PostgresSync, Self::TokioPostgres, Self::AwsDataApi],
-            Dialect::Mysql => &[Self::MysqlSync, Self::MysqlAsync],
+            Dialect::PostgreSQL => &[Self::PostgresSync, Self::TokioPostgres, Self::AwsDataApi],
+            Dialect::MySQL => &[Self::MySQLSync, Self::MySQLAsync],
         }
     }
 
@@ -422,14 +425,14 @@ impl Driver {
         matches!(
             (self, dialect),
             (
-                Self::Rusqlite | Self::D1Http | Self::DurableSqlite,
-                Dialect::Sqlite
+                Self::Rusqlite | Self::D1Http | Self::DurableSQLite,
+                Dialect::SQLite
             ) | (Self::Libsql | Self::Turso, Dialect::Turso)
                 | (
                     Self::PostgresSync | Self::TokioPostgres | Self::AwsDataApi,
-                    Dialect::Postgresql
+                    Dialect::PostgreSQL
                 )
-                | (Self::MysqlSync | Self::MysqlAsync, Dialect::Mysql)
+                | (Self::MySQLSync | Self::MySQLAsync, Dialect::MySQL)
         )
     }
 
@@ -439,7 +442,7 @@ impl Driver {
     #[inline]
     #[must_use]
     pub const fn is_codegen_only(self) -> bool {
-        matches!(self, Self::DurableSqlite)
+        matches!(self, Self::DurableSQLite)
     }
 }
 
@@ -459,10 +462,10 @@ impl std::str::FromStr for Driver {
             "turso" => Ok(Self::Turso),
             "postgres-sync" => Ok(Self::PostgresSync),
             "tokio-postgres" => Ok(Self::TokioPostgres),
-            "mysql-sync" => Ok(Self::MysqlSync),
-            "mysql-async" => Ok(Self::MysqlAsync),
+            "mysql-sync" => Ok(Self::MySQLSync),
+            "mysql-async" => Ok(Self::MySQLAsync),
             "d1-http" => Ok(Self::D1Http),
-            "durable-sqlite" => Ok(Self::DurableSqlite),
+            "durable-sqlite" => Ok(Self::DurableSQLite),
             "aws-data-api" => Ok(Self::AwsDataApi),
             _ => Err(format!(
                 "invalid driver '{}', expected one of: {}",
@@ -492,7 +495,7 @@ impl std::str::FromStr for Extension {
 #[derive(Clone)]
 pub enum Credentials {
     /// A local SQLite file.
-    Sqlite { path: Box<str> },
+    SQLite { path: Box<str> },
 
     /// A libSQL file or a Turso database.
     Turso {
@@ -561,7 +564,7 @@ pub enum MySQLCreds {
 impl std::fmt::Debug for Credentials {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Sqlite { path } => f.debug_struct("Sqlite").field("path", path).finish(),
+            Self::SQLite { path } => f.debug_struct("SQLite").field("path", path).finish(),
             Self::Turso { url, auth_token } => f
                 .debug_struct("Turso")
                 .field("url", url)
@@ -1032,7 +1035,7 @@ impl DatabaseConfig {
             self.validate_creds(raw, name)?;
         }
 
-        if self.dialect != Dialect::Postgresql {
+        if self.dialect != Dialect::PostgreSQL {
             if self.schema_filter.is_some() {
                 return Err(Error::InvalidConfig(
                     "schemaFilter is only supported for dialect = \"postgresql\"".into(),
@@ -1060,7 +1063,7 @@ impl DatabaseConfig {
         // `credentials()` would return `None` and hide the mistake.
         match (self.dialect, raw) {
             (
-                Dialect::Postgresql | Dialect::Mysql,
+                Dialect::PostgreSQL | Dialect::MySQL,
                 RawCreds::Host { .. } | RawCreds::Url { .. },
             ) => {}
             (_, RawCreds::Host { .. }) => {
@@ -1073,7 +1076,7 @@ impl DatabaseConfig {
 
         // The D1 shape and the `d1-http` driver go together.
         if let RawCreds::D1 { .. } = raw {
-            if self.dialect != Dialect::Sqlite {
+            if self.dialect != Dialect::SQLite {
                 return Err(err(
                     "D1 dbCredentials (accountId/databaseId/token) require dialect = \"sqlite\"",
                 ));
@@ -1093,7 +1096,7 @@ impl DatabaseConfig {
 
         // The AWS shape and the `aws-data-api` driver go together too.
         if let RawCreds::AwsDataApi { .. } = raw {
-            if self.dialect != Dialect::Postgresql {
+            if self.dialect != Dialect::PostgreSQL {
                 return Err(err(
                     "AWS Data API dbCredentials (database/secretArn/resourceArn) require dialect = \"postgresql\"",
                 ));
@@ -1114,7 +1117,7 @@ impl DatabaseConfig {
         // Dialect-specific checks (only for direct values, not env var references)
         match (self.dialect, raw) {
             (
-                Dialect::Sqlite,
+                Dialect::SQLite,
                 RawCreds::Url {
                     auth_token: Some(_),
                     ..
@@ -1123,14 +1126,14 @@ impl DatabaseConfig {
                 "SQLite doesn't support authToken (use dialect = \"turso\")",
             )),
             (
-                Dialect::Mysql,
+                Dialect::MySQL,
                 RawCreds::Url {
                     auth_token: Some(_),
                     ..
                 },
             ) => Err(err("MySQL doesn't support authToken")),
             (
-                Dialect::Sqlite,
+                Dialect::SQLite,
                 RawCreds::Url {
                     url: ConfigValue::Inline(url),
                     ..
@@ -1139,7 +1142,7 @@ impl DatabaseConfig {
                 "libsql:// URLs require dialect = \"turso\" (for local SQLite files, use ./path.db)",
             )),
             (
-                Dialect::Sqlite,
+                Dialect::SQLite,
                 RawCreds::Url {
                     url: ConfigValue::Inline(url),
                     ..
@@ -1163,7 +1166,7 @@ impl DatabaseConfig {
                 Err(err("Turso URL must start with libsql:// or http(s)://"))
             }
             (
-                Dialect::Postgresql,
+                Dialect::PostgreSQL,
                 RawCreds::Url {
                     url: ConfigValue::Inline(url),
                     ..
@@ -1171,12 +1174,12 @@ impl DatabaseConfig {
             ) if !url.starts_with("postgres") => {
                 Err(err("PostgreSQL URL must start with postgres://"))
             }
-            (Dialect::Mysql, RawCreds::Host { ssl: Some(ssl), .. }) => ssl
+            (Dialect::MySQL, RawCreds::Host { ssl: Some(ssl), .. }) => ssl
                 .mysql_mode()
                 .map(|_| ())
                 .map_err(Error::InvalidCredentials),
             (
-                Dialect::Mysql,
+                Dialect::MySQL,
                 RawCreds::Url {
                     url: ConfigValue::Inline(url),
                     ..
@@ -1211,7 +1214,7 @@ impl DatabaseConfig {
         let creds = match (self.dialect, raw) {
             // `validate_creds` has checked that the dialect and the driver fit.
             (
-                Dialect::Sqlite,
+                Dialect::SQLite,
                 RawCreds::D1 {
                     account_id,
                     database_id,
@@ -1223,7 +1226,7 @@ impl DatabaseConfig {
                 token: token.resolve()?.into_boxed_str(),
             },
             (
-                Dialect::Postgresql,
+                Dialect::PostgreSQL,
                 RawCreds::AwsDataApi {
                     database,
                     secret_arn,
@@ -1234,25 +1237,25 @@ impl DatabaseConfig {
                 secret_arn: secret_arn.resolve()?.into_boxed_str(),
                 resource_arn: resource_arn.resolve()?.into_boxed_str(),
             },
-            (Dialect::Sqlite, RawCreds::Url { url, .. }) => Credentials::Sqlite {
+            (Dialect::SQLite, RawCreds::Url { url, .. }) => Credentials::SQLite {
                 path: url.resolve()?.into_boxed_str(),
             },
             (Dialect::Turso, RawCreds::Url { url, auth_token }) => Credentials::Turso {
                 url: url.resolve()?.into_boxed_str(),
                 auth_token: resolve_opt(auth_token)?,
             },
-            (Dialect::Postgresql, RawCreds::Url { url, .. }) => {
+            (Dialect::PostgreSQL, RawCreds::Url { url, .. }) => {
                 Credentials::Postgres(PostgresCreds::Url(url.resolve()?.into_boxed_str()))
             }
             (
-                Dialect::Mysql,
+                Dialect::MySQL,
                 RawCreds::Url {
                     url,
                     auth_token: None,
                 },
             ) => Credentials::MySQL(MySQLCreds::Url(url.resolve()?.into_boxed_str())),
             (
-                Dialect::Postgresql,
+                Dialect::PostgreSQL,
                 RawCreds::Host {
                     host,
                     port,
@@ -1273,7 +1276,7 @@ impl DatabaseConfig {
                     .map_err(Error::InvalidCredentials)?,
             }),
             (
-                Dialect::Mysql,
+                Dialect::MySQL,
                 RawCreds::Host {
                     host,
                     port,
@@ -1427,7 +1430,7 @@ impl DatabaseConfig {
         if let Some(explicit) = self.migrations.as_ref().and_then(|m| m.bundle) {
             return explicit;
         }
-        matches!(self.driver, Some(Driver::DurableSqlite))
+        matches!(self.driver, Some(Driver::DurableSQLite))
     }
 }
 
@@ -1506,7 +1509,7 @@ impl Config {
     ///
     /// let config = Config::load_from(&path)?;
     /// assert!(config.is_single_database());
-    /// assert_eq!(config.dialect(), Dialect::Sqlite);
+    /// assert_eq!(config.dialect(), Dialect::SQLite);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     ///
@@ -1853,7 +1856,7 @@ mod tests {
         assert!(cfg.is_single_database());
         assert!(matches!(
             cfg.credentials().unwrap(),
-            Some(Credentials::Sqlite { .. })
+            Some(Credentials::SQLite { .. })
         ));
     }
 
@@ -1887,8 +1890,8 @@ mod tests {
         )
         .unwrap();
         let db = cfg.default_database().unwrap();
-        assert_eq!(db.dialect, Dialect::Mysql);
-        assert_eq!(db.driver, Some(Driver::MysqlAsync));
+        assert_eq!(db.dialect, Dialect::MySQL);
+        assert_eq!(db.driver, Some(Driver::MySQLAsync));
         assert!(matches!(
             db.credentials().unwrap(),
             Some(Credentials::MySQL(MySQLCreds::Url(_)))
@@ -2021,10 +2024,10 @@ mod tests {
         assert!(names.contains(&"prod"));
 
         let dev = cfg.database(Some("dev")).unwrap();
-        assert_eq!(dev.dialect, Dialect::Sqlite);
+        assert_eq!(dev.dialect, Dialect::SQLite);
 
         let prod = cfg.database(Some("prod")).unwrap();
-        assert_eq!(prod.dialect, Dialect::Postgresql);
+        assert_eq!(prod.dialect, Dialect::PostgreSQL);
     }
 
     #[test]
@@ -2438,7 +2441,7 @@ mod tests {
         .unwrap();
 
         let db = cfg.default_database().unwrap();
-        assert_eq!(db.driver, Some(Driver::DurableSqlite));
+        assert_eq!(db.driver, Some(Driver::DurableSQLite));
         assert!(db.credentials().unwrap().is_none());
         // Bundle should auto-enable so migrations.js gets emitted for the Worker.
         assert!(
@@ -2483,20 +2486,20 @@ mod tests {
 
     #[test]
     fn driver_valid_for_sqlite_includes_cloudflare() {
-        let drivers = Driver::valid_for(Dialect::Sqlite);
+        let drivers = Driver::valid_for(Dialect::SQLite);
         assert!(drivers.contains(&Driver::Rusqlite));
         assert!(drivers.contains(&Driver::D1Http));
-        assert!(drivers.contains(&Driver::DurableSqlite));
+        assert!(drivers.contains(&Driver::DurableSQLite));
         // D1/DO must not leak into other dialects.
-        for drv in [Driver::D1Http, Driver::DurableSqlite] {
-            assert!(!drv.is_valid_for(Dialect::Postgresql));
+        for drv in [Driver::D1Http, Driver::DurableSQLite] {
+            assert!(!drv.is_valid_for(Dialect::PostgreSQL));
             assert!(!drv.is_valid_for(Dialect::Turso));
         }
     }
 
     #[test]
     fn driver_is_codegen_only_flag() {
-        assert!(Driver::DurableSqlite.is_codegen_only());
+        assert!(Driver::DurableSQLite.is_codegen_only());
         assert!(!Driver::D1Http.is_codegen_only());
         assert!(!Driver::Rusqlite.is_codegen_only());
         assert!(!Driver::AwsDataApi.is_codegen_only());
@@ -2645,12 +2648,12 @@ mod tests {
 
     #[test]
     fn driver_valid_for_postgres_includes_aws_data_api() {
-        let drivers = Driver::valid_for(Dialect::Postgresql);
+        let drivers = Driver::valid_for(Dialect::PostgreSQL);
         assert!(drivers.contains(&Driver::PostgresSync));
         assert!(drivers.contains(&Driver::TokioPostgres));
         assert!(drivers.contains(&Driver::AwsDataApi));
         // Must not leak into other dialects.
-        assert!(!Driver::AwsDataApi.is_valid_for(Dialect::Sqlite));
+        assert!(!Driver::AwsDataApi.is_valid_for(Dialect::SQLite));
         assert!(!Driver::AwsDataApi.is_valid_for(Dialect::Turso));
     }
 

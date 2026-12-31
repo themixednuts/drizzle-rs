@@ -73,7 +73,7 @@ pub fn run(
     let effective_out = opts.out.as_deref().unwrap_or_else(|| db.migrations_dir());
     let effective_breakpoints = opts.breakpoints.unwrap_or(db.breakpoints);
 
-    if effective_dialect != Dialect::Postgresql {
+    if effective_dialect != Dialect::PostgreSQL {
         if opts
             .filters
             .schema_filters

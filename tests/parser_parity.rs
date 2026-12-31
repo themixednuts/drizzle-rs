@@ -275,7 +275,7 @@ mod sqlite_parity {
     }
 
     #[derive(SQLiteSchema)]
-    pub struct SqliteParitySchema {
+    pub struct SQLiteParitySchema {
         pub every_column: EveryColumn,
         pub numbered: Numbered,
         pub every_column_rating: EveryColumnRating,
@@ -298,8 +298,8 @@ mod sqlite_parity {
         use drizzle::migrations::schema::{Schema as _, Snapshot};
         use drizzle_types::Dialect;
 
-        let macro_snapshot = match SqliteParitySchema::new().to_snapshot() {
-            Snapshot::Sqlite(s) => s,
+        let macro_snapshot = match SQLiteParitySchema::new().to_snapshot() {
+            Snapshot::SQLite(s) => s,
             Snapshot::Postgres(_) | Snapshot::MySQL(_) => panic!("expected a SQLite snapshot"),
         };
 
@@ -311,7 +311,7 @@ mod sqlite_parity {
         );
         let parser_snapshot =
             match drizzle::migrations::Snapshot::from_parse_result(&parsed, Dialect::SQLite) {
-                Snapshot::Sqlite(s) => s,
+                Snapshot::SQLite(s) => s,
                 Snapshot::Postgres(_) | Snapshot::MySQL(_) => panic!("expected a SQLite snapshot"),
             };
 
@@ -333,13 +333,13 @@ mod sqlite_parity {
         // from "both sides dropped X". Lock the partial-index predicate and
         // renamed-FK-target shapes on the macro side (parity extends them to
         // the parser side).
-        use drizzle::migrations::sqlite::SqliteEntity;
+        use drizzle::migrations::sqlite::SQLiteEntity;
         let ticket_column = |name: &str| {
             macro_snapshot
                 .ddl
                 .iter()
                 .find_map(|entity| match entity {
-                    SqliteEntity::Column(c) if c.table.as_ref() == "tickets" && c.name == name => {
+                    SQLiteEntity::Column(c) if c.table.as_ref() == "tickets" && c.name == name => {
                         Some((c.sql_type.as_ref(), c.default.as_deref()))
                     }
                     _ => None,
@@ -353,7 +353,7 @@ mod sqlite_parity {
         assert_eq!(ticket_column("plain_mood"), ("TEXT", None));
 
         let email_index = macro_snapshot.ddl.iter().find_map(|entity| match entity {
-            SqliteEntity::Index(index) if index.name.as_ref() == "users_email_idx" => Some(index),
+            SQLiteEntity::Index(index) if index.name.as_ref() == "users_email_idx" => Some(index),
             _ => None,
         });
         assert_eq!(
@@ -366,7 +366,7 @@ mod sqlite_parity {
             .ddl
             .iter()
             .filter_map(|e| match e {
-                SqliteEntity::ForeignKey(fk) if fk.table.as_ref() == "registry_entries" => Some(fk),
+                SQLiteEntity::ForeignKey(fk) if fk.table.as_ref() == "registry_entries" => Some(fk),
                 _ => None,
             })
             .collect();
@@ -772,7 +772,7 @@ mod postgres_parity {
 
         let macro_snapshot = match PostgresParitySchema::new().to_snapshot() {
             Snapshot::Postgres(s) => s,
-            Snapshot::Sqlite(_) | Snapshot::MySQL(_) => panic!("expected a Postgres snapshot"),
+            Snapshot::SQLite(_) | Snapshot::MySQL(_) => panic!("expected a Postgres snapshot"),
         };
 
         let parsed = SchemaParser::parse(include_str!("parser_parity.rs"));
@@ -784,7 +784,7 @@ mod postgres_parity {
         let parser_snapshot =
             match drizzle::migrations::Snapshot::from_parse_result(&parsed, Dialect::PostgreSQL) {
                 Snapshot::Postgres(s) => s,
-                Snapshot::Sqlite(_) | Snapshot::MySQL(_) => panic!("expected a Postgres snapshot"),
+                Snapshot::SQLite(_) | Snapshot::MySQL(_) => panic!("expected a Postgres snapshot"),
             };
 
         super::parity_util::assert_entity_parity(
@@ -1248,7 +1248,7 @@ mod mysql_parity {
     }
 
     #[derive(MySQLSchema)]
-    pub struct MySqlParitySchema {
+    pub struct MySQLParitySchema {
         pub every_type: EveryType,
         pub every_key: EveryKey,
         pub every_key_parts: EveryKeyParts,
@@ -1274,9 +1274,9 @@ mod mysql_parity {
         use drizzle::migrations::schema::{Schema as _, Snapshot};
         use drizzle_types::Dialect;
 
-        let macro_snapshot = match MySqlParitySchema::new().to_snapshot() {
+        let macro_snapshot = match MySQLParitySchema::new().to_snapshot() {
             Snapshot::MySQL(snapshot) => snapshot,
-            Snapshot::Sqlite(_) | Snapshot::Postgres(_) => panic!("expected a MySQL snapshot"),
+            Snapshot::SQLite(_) | Snapshot::Postgres(_) => panic!("expected a MySQL snapshot"),
         };
 
         let parsed = SchemaParser::parse(include_str!("parser_parity.rs"));
@@ -1288,7 +1288,7 @@ mod mysql_parity {
         let parser_snapshot =
             match drizzle::migrations::Snapshot::from_parse_result(&parsed, Dialect::MySQL) {
                 Snapshot::MySQL(snapshot) => snapshot,
-                Snapshot::Sqlite(_) | Snapshot::Postgres(_) => panic!("expected a MySQL snapshot"),
+                Snapshot::SQLite(_) | Snapshot::Postgres(_) => panic!("expected a MySQL snapshot"),
             };
 
         super::parity_util::assert_entity_parity(
@@ -1433,7 +1433,7 @@ mod mysql_parity {
                         == Some("SELECT id, label FROM mysql_parity_accounts WHERE login_count > 0")
                     && view.algorithm == Some(drizzle::migrations::mysql::ViewAlgorithm::Merge)
                     && view.sql_security
-                        == Some(drizzle::migrations::mysql::ViewSqlSecurity::Invoker)
+                        == Some(drizzle::migrations::mysql::ViewSQLSecurity::Invoker)
                     && view.check_option
                         == Some(drizzle::migrations::mysql::ViewCheckOption::Cascaded)
                     && view.definer.is_none()

@@ -102,14 +102,14 @@ pub mod driver_types {
     }
 
     #[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
-    pub use field_decode::{FieldDecode, ViaColumn, ViaFromSql, is_null, read_nullable};
+    pub use field_decode::{FieldDecode, ViaColumn, ViaFromSQL, is_null, read_nullable};
 
     /// Decodes a `#[derive(PostgresFromRow)]` field whose type the derive
     /// cannot inspect. Generated code calls
     /// `(&&FieldDecode::<T>::new()).decode_field(row, idx)`: method resolution
     /// tries `ViaColumn` (custom `DrizzlePostgresColumn` types and
     /// `PostgresEnum`s, decoded through their own codec) before
-    /// `ViaFromSql` (anything the driver decodes). Both return a decode error
+    /// `ViaFromSQL` (anything the driver decodes). Both return a decode error
     /// instead of panicking.
     #[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
     mod field_decode {
@@ -176,7 +176,7 @@ pub mod driver_types {
             }
         }
 
-        pub trait ViaFromSql<T> {
+        pub trait ViaFromSQL<T> {
             /// Decodes the cell at `idx` through the driver's `FromSql`.
             ///
             /// # Errors
@@ -186,7 +186,7 @@ pub mod driver_types {
             fn decode_field(&self, row: &crate::Row, idx: usize) -> Result<T, DrizzleError>;
         }
 
-        impl<T: for<'a> super::FromSql<'a>> ViaFromSql<T> for FieldDecode<T> {
+        impl<T: for<'a> super::FromSql<'a>> ViaFromSQL<T> for FieldDecode<T> {
             fn decode_field(&self, row: &crate::Row, idx: usize) -> Result<T, DrizzleError> {
                 row.try_get::<_, T>(idx)
                     .map_err(|error| column_error(&error))

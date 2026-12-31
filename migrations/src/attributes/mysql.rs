@@ -3,7 +3,7 @@
 use drizzle_types::Dialect;
 use drizzle_types::mysql::MySQLType;
 use drizzle_types::mysql::ddl::{
-    IndexAlgorithm, IndexLock, IndexMethod, ViewAlgorithm, ViewCheckOption, ViewSqlSecurity,
+    IndexAlgorithm, IndexLock, IndexMethod, ViewAlgorithm, ViewCheckOption, ViewSQLSecurity,
 };
 use drizzle_types::mysql::default::current_timestamp_precision;
 use syn::parse::{Parse, ParseStream};
@@ -51,20 +51,20 @@ impl Storage {
     /// Why an index cannot cover the whole column, if it cannot.
     #[must_use]
     pub fn index_error(&self) -> Option<&'static str> {
-        use MySQLType as Sql;
+        use MySQLType as SQL;
         match self.sql_type.as_ref()? {
-            Sql::Json => Some(
+            SQL::Json => Some(
                 "MySQL cannot index a JSON column; index a generated column with one of its \
                  values instead",
             ),
-            Sql::Tinytext
-            | Sql::Text
-            | Sql::Mediumtext
-            | Sql::Longtext
-            | Sql::Tinyblob
-            | Sql::Blob
-            | Sql::Mediumblob
-            | Sql::Longblob => Some(
+            SQL::Tinytext
+            | SQL::Text
+            | SQL::Mediumtext
+            | SQL::Longtext
+            | SQL::Tinyblob
+            | SQL::Blob
+            | SQL::Mediumblob
+            | SQL::Longblob => Some(
                 "a MySQL key needs a column of limited length; use `varchar(n)` or \
                  `varbinary(n)`",
             ),
@@ -377,7 +377,7 @@ impl TableDeclaration<'_, Column> {
 impl ColumnDeclaration<'_, Column> {
     /// Checks the values that the keys give the column.
     fn check_values(&self) -> Result<()> {
-        use MySQLType as Sql;
+        use MySQLType as SQL;
         let keys = &self.attrs.dialect;
         if let (Some(charset), Some(collation)) = (&keys.charset, &self.attrs.collate)
             && !has_charset(collation, charset)
@@ -390,14 +390,14 @@ impl ColumnDeclaration<'_, Column> {
         {
             return Err(self.error("a primary key's generated column must be `stored`"));
         }
-        if matches!(keys.sql_type, Some(Sql::Enum(_))) {
+        if matches!(keys.sql_type, Some(SQL::Enum(_))) {
             return self.check_enum_default();
         }
         let Some(sql_type) = &self.storage.sql_type else {
             return Ok(());
         };
         let args = &self.storage.args;
-        if matches!(sql_type, Sql::Datetime | Sql::Timestamp) {
+        if matches!(sql_type, SQL::Datetime | SQL::Timestamp) {
             let default = self.attrs.default.as_ref();
             let precision = args.first().copied().unwrap_or(0);
             let values = [
@@ -437,7 +437,7 @@ impl ColumnDeclaration<'_, Column> {
                     // TRUE and FALSE are 1 and 0.
                     Literal::Bool(_) => true,
                     Literal::Bytes(bytes) => !bytes.is_empty() && has_number(bytes),
-                    Literal::Text(text) if *sql_type == Sql::Bit => has_number(text.as_bytes()),
+                    Literal::Text(text) if *sql_type == SQL::Bit => has_number(text.as_bytes()),
                     Literal::Text(text) => {
                         number(text.trim()).is_some_and(|value| numbers.contains(&value))
                     }
@@ -450,18 +450,18 @@ impl ColumnDeclaration<'_, Column> {
             }
             let length = usize::from(args.first().copied().unwrap_or(1));
             match (sql_type, literal) {
-                (Sql::Char | Sql::Varchar, Literal::Text(text)) => {
+                (SQL::Char | SQL::Varchar, Literal::Text(text)) => {
                     text.trim_end_matches(' ').chars().count() <= length
                 }
-                (Sql::Char | Sql::Varchar, Literal::Bytes(bytes)) => {
+                (SQL::Char | SQL::Varchar, Literal::Bytes(bytes)) => {
                     // The bytes are of a character set that is not known here.
                     bytes.trim_ascii_end().len() <= length.saturating_mul(4)
                 }
-                (Sql::Binary | Sql::Varbinary, Literal::Text(text)) => text.len() <= length,
-                (Sql::Binary | Sql::Varbinary, Literal::Bytes(bytes)) => bytes.len() <= length,
-                (Sql::Char | Sql::Varchar | Sql::Binary | Sql::Varbinary, _) => written <= length,
-                (Sql::Set(_), Literal::Bytes(_)) => true,
-                (Sql::Set(values), literal) => {
+                (SQL::Binary | SQL::Varbinary, Literal::Text(text)) => text.len() <= length,
+                (SQL::Binary | SQL::Varbinary, Literal::Bytes(bytes)) => bytes.len() <= length,
+                (SQL::Char | SQL::Varchar | SQL::Binary | SQL::Varbinary, _) => written <= length,
+                (SQL::Set(_), Literal::Bytes(_)) => true,
+                (SQL::Set(values), literal) => {
                     // A number stands for its text, not for the values' bits,
                     // and a negative one for nothing.
                     let text = match literal {
@@ -489,18 +489,18 @@ impl ColumnDeclaration<'_, Column> {
 /// The numbers that a column of the type holds; `None` if it holds others
 /// values.
 fn numbers(sql_type: &MySQLType, args: &[u16]) -> Option<NumberRange> {
-    use MySQLType as Sql;
+    use MySQLType as SQL;
     let bits = match sql_type {
-        Sql::Tinyint | Sql::TinyintUnsigned | Sql::Boolean => 8,
-        Sql::Smallint | Sql::SmallintUnsigned => 16,
-        Sql::Mediumint | Sql::MediumintUnsigned => 24,
-        Sql::Int | Sql::IntUnsigned => 32,
-        Sql::Bigint | Sql::BigintUnsigned => 64,
-        Sql::Bit => args.first().copied().unwrap_or(1),
+        SQL::Tinyint | SQL::TinyintUnsigned | SQL::Boolean => 8,
+        SQL::Smallint | SQL::SmallintUnsigned => 16,
+        SQL::Mediumint | SQL::MediumintUnsigned => 24,
+        SQL::Int | SQL::IntUnsigned => 32,
+        SQL::Bigint | SQL::BigintUnsigned => 64,
+        SQL::Bit => args.first().copied().unwrap_or(1),
         _ => 0,
     };
     if bits > 0 {
-        let is_unsigned = sql_type.is_unsigned() || *sql_type == Sql::Bit;
+        let is_unsigned = sql_type.is_unsigned() || *sql_type == SQL::Bit;
         return Some(NumberRange::Integers(if is_unsigned {
             0..=(1 << bits) - 1
         } else {
@@ -510,14 +510,14 @@ fn numbers(sql_type: &MySQLType, args: &[u16]) -> Option<NumberRange> {
     let max = match (sql_type, args) {
         // The digits before the point, and what rounds to them.
         (_, [digits, scale]) => digits_max((*digits).into(), (*scale).into()),
-        (Sql::Decimal | Sql::DecimalUnsigned, _) => {
+        (SQL::Decimal | SQL::DecimalUnsigned, _) => {
             digits_max(args.first().map_or(10, |digits| (*digits).into()), 0)
         }
-        (Sql::Float | Sql::FloatUnsigned, _) => f64::from(f32::MAX),
+        (SQL::Float | SQL::FloatUnsigned, _) => f64::from(f32::MAX),
         _ => f64::MAX,
     };
     match sql_type {
-        Sql::Decimal | Sql::Float | Sql::Double | Sql::Real => {
+        SQL::Decimal | SQL::Float | SQL::Double | SQL::Real => {
             Some(NumberRange::Fractions(-max..=max))
         }
         _ if sql_type.is_unsigned() => Some(NumberRange::Fractions(0.0..=max)),
@@ -692,7 +692,7 @@ fn option_word(key: &Key, input: ParseStream<'_>) -> Result<String> {
 pub struct View {
     pub database: Option<String>,
     pub algorithm: Option<ViewAlgorithm>,
-    pub sql_security: Option<ViewSqlSecurity>,
+    pub sql_security: Option<ViewSQLSecurity>,
     pub check_option: Option<ViewCheckOption>,
 }
 
@@ -712,9 +712,9 @@ impl ViewKeys for View {
             ("merge", ViewAlgorithm::Merge),
             ("temptable", ViewAlgorithm::Temptable),
         ];
-        const SECURITY: [(&str, ViewSqlSecurity); 2] = [
-            ("definer", ViewSqlSecurity::Definer),
-            ("invoker", ViewSqlSecurity::Invoker),
+        const SECURITY: [(&str, ViewSQLSecurity); 2] = [
+            ("definer", ViewSQLSecurity::Definer),
+            ("invoker", ViewSQLSecurity::Invoker),
         ];
         const CHECK_OPTIONS: [(&str, ViewCheckOption); 2] = [
             ("cascaded", ViewCheckOption::Cascaded),
@@ -915,7 +915,7 @@ mod tests {
             definition = "SELECT 1", algorithm = "MERGE", security = "invoker", with_check_option
         };
         assert_eq!(attrs.dialect.algorithm, Some(ViewAlgorithm::Merge));
-        assert_eq!(attrs.dialect.sql_security, Some(ViewSqlSecurity::Invoker));
+        assert_eq!(attrs.dialect.sql_security, Some(ViewSQLSecurity::Invoker));
         assert_eq!(attrs.dialect.check_option, Some(ViewCheckOption::Cascaded));
     }
 }

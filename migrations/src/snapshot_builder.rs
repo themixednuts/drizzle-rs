@@ -29,7 +29,7 @@ impl Snapshot {
     pub fn from_parse_result(result: &ParseResult, dialect: Dialect) -> Self {
         let schema = Schema::new(result, dialect);
         match dialect {
-            Dialect::SQLite => Self::Sqlite(sqlite_snapshot(&schema)),
+            Dialect::SQLite => Self::SQLite(sqlite_snapshot(&schema)),
             Dialect::PostgreSQL => Self::Postgres(postgres_snapshot(&schema)),
             Dialect::MySQL => Self::MySQL(mysql_snapshot(&schema)),
         }
@@ -477,7 +477,7 @@ fn public() -> String {
 fn sqlite_snapshot(schema: &Schema<'_>) -> SQLiteSnapshot {
     use crate::sqlite::{
         CheckConstraint, Column, ForeignKey, Generated, GeneratedType, Index, IndexOrigin,
-        PrimaryKey, SqliteEntity, Table, UniqueConstraint, View,
+        PrimaryKey, SQLiteEntity, Table, UniqueConstraint, View,
     };
 
     let mut snapshot = SQLiteSnapshot::new();
@@ -487,7 +487,7 @@ fn sqlite_snapshot(schema: &Schema<'_>) -> SQLiteSnapshot {
         let mut entity = Table::new(name());
         entity.strict = spec.strict;
         entity.without_rowid = spec.without_rowid;
-        snapshot.add_entity(SqliteEntity::Table(entity));
+        snapshot.add_entity(SQLiteEntity::Table(entity));
 
         for field in &table.fields {
             let spec = &field.spec;
@@ -509,7 +509,7 @@ fn sqlite_snapshot(schema: &Schema<'_>) -> SQLiteSnapshot {
                 },
             });
             column.collate = owned(&spec.collate);
-            snapshot.add_entity(SqliteEntity::Column(column));
+            snapshot.add_entity(SQLiteEntity::Column(column));
         }
 
         let primary_key = schema.primary_key(table);
@@ -519,17 +519,17 @@ fn sqlite_snapshot(schema: &Schema<'_>) -> SQLiteSnapshot {
             let key_name = key_name.unwrap_or_else(|| format!("{}_pk", spec.name));
             let mut key = PrimaryKey::from_strings(name(), key_name, primary_key);
             key.name_explicit = is_named;
-            snapshot.add_entity(SqliteEntity::PrimaryKey(key));
+            snapshot.add_entity(SQLiteEntity::PrimaryKey(key));
         }
         for unique in schema.uniques(table) {
             let is_named = unique.is_named();
             let mut entity = UniqueConstraint::from_strings(name(), unique.name, unique.columns);
             entity.name_explicit = is_named;
-            snapshot.add_entity(SqliteEntity::UniqueConstraint(entity));
+            snapshot.add_entity(SQLiteEntity::UniqueConstraint(entity));
         }
         for (check, expr) in schema.checks(table) {
             let check = CheckConstraint::new(name(), check, expr);
-            snapshot.add_entity(SqliteEntity::CheckConstraint(check));
+            snapshot.add_entity(SQLiteEntity::CheckConstraint(check));
         }
         for key in schema.foreign_keys(table) {
             let mut entity = ForeignKey::from_strings(
@@ -543,7 +543,7 @@ fn sqlite_snapshot(schema: &Schema<'_>) -> SQLiteSnapshot {
             entity.on_delete = key.spec.on_delete.map(Cow::Borrowed);
             entity.on_update = key.spec.on_update.map(Cow::Borrowed);
             entity.initially_deferred = key.spec.initially_deferred;
-            snapshot.add_entity(SqliteEntity::ForeignKey(entity));
+            snapshot.add_entity(SQLiteEntity::ForeignKey(entity));
         }
     }
 
@@ -553,7 +553,7 @@ fn sqlite_snapshot(schema: &Schema<'_>) -> SQLiteSnapshot {
         let names = schema.column_names(&spec.table, names);
         let columns = spec.columns.iter().zip(names);
         let columns = columns.map(|(column, name)| column.sqlite.key_part(name));
-        snapshot.add_entity(SqliteEntity::Index(Index {
+        snapshot.add_entity(SQLiteEntity::Index(Index {
             table: schema.table_name(&spec.table).into(),
             name: spec.name.clone().into(),
             columns: columns.collect(),
@@ -567,7 +567,7 @@ fn sqlite_snapshot(schema: &Schema<'_>) -> SQLiteSnapshot {
         let mut entity = View::new(view.sql_name.clone());
         entity.definition = owned(&view.definition);
         entity.is_existing = view.existing || view.has_opaque_definition;
-        snapshot.add_entity(SqliteEntity::View(entity));
+        snapshot.add_entity(SQLiteEntity::View(entity));
     }
     snapshot
 }
@@ -926,7 +926,7 @@ mod tests {
             result.errors
         );
         match Snapshot::from_parse_result(&result, Dialect::SQLite) {
-            Snapshot::Sqlite(s) => s,
+            Snapshot::SQLite(s) => s,
             Snapshot::Postgres(_) | Snapshot::MySQL(_) => panic!("expected SQLite snapshot"),
         }
     }
@@ -940,7 +940,7 @@ mod tests {
         );
         match Snapshot::from_parse_result(&result, Dialect::PostgreSQL) {
             Snapshot::Postgres(s) => s,
-            Snapshot::Sqlite(_) | Snapshot::MySQL(_) => panic!("expected Postgres snapshot"),
+            Snapshot::SQLite(_) | Snapshot::MySQL(_) => panic!("expected Postgres snapshot"),
         }
     }
 
@@ -953,7 +953,7 @@ mod tests {
         );
         match Snapshot::from_parse_result(&result, Dialect::MySQL) {
             Snapshot::MySQL(snapshot) => snapshot,
-            Snapshot::Sqlite(_) | Snapshot::Postgres(_) => panic!("expected MySQL snapshot"),
+            Snapshot::SQLite(_) | Snapshot::Postgres(_) => panic!("expected MySQL snapshot"),
         }
     }
 
@@ -969,7 +969,7 @@ pub struct UserIds { pub id: i64 }
             .ddl
             .iter()
             .find_map(|entity| match entity {
-                crate::sqlite::SqliteEntity::View(view) => Some(view),
+                crate::sqlite::SQLiteEntity::View(view) => Some(view),
                 _ => None,
             })
             .expect("SQLite query view");
@@ -1015,7 +1015,7 @@ pub struct UserIds { pub id: i64 }
     fn test_mysql_snapshot_preserves_structured_schema_metadata() {
         use crate::mysql::{
             GeneratedType, IndexAlgorithm, IndexLock, IndexMethod, InlineType, MySQLEntity,
-            ReferentialAction, ViewAlgorithm, ViewCheckOption, ViewSqlSecurity,
+            ReferentialAction, ViewAlgorithm, ViewCheckOption, ViewSQLSecurity,
         };
 
         let snapshot = mysql_snapshot(
@@ -1188,7 +1188,7 @@ pub struct ActiveAccounts {
         );
         assert_eq!(view.algorithm, Some(ViewAlgorithm::Merge));
         assert_eq!(view.definer, None);
-        assert_eq!(view.sql_security, Some(ViewSqlSecurity::Invoker));
+        assert_eq!(view.sql_security, Some(ViewSQLSecurity::Invoker));
         assert_eq!(view.check_option, Some(ViewCheckOption::Cascaded));
         assert_eq!(view.charset, None);
         assert_eq!(view.collation, None);
@@ -1292,7 +1292,7 @@ pub struct PgMarkers {
 
     #[test]
     fn test_sqlite_uuid_snapshot_storage_respects_column_type() {
-        use crate::sqlite::SqliteEntity;
+        use crate::sqlite::SQLiteEntity;
 
         let code = r#"
 #[SQLiteTable]
@@ -1310,7 +1310,7 @@ pub struct UuidStorage {
             snap.ddl
                 .iter()
                 .find_map(|entity| {
-                    if let SqliteEntity::Column(column) = entity
+                    if let SQLiteEntity::Column(column) = entity
                         && column.name.as_ref() == name
                     {
                         Some(column.sql_type.as_ref())
@@ -1327,7 +1327,7 @@ pub struct UuidStorage {
 
     #[test]
     fn test_sqlite_snapshot_preserves_partial_index_predicate() {
-        use crate::sqlite::SqliteEntity;
+        use crate::sqlite::SQLiteEntity;
 
         let snap = sqlite_snapshot(
             r#"
@@ -1347,7 +1347,7 @@ pub struct IdxPlanJobs(Jobs::id);
             .ddl
             .iter()
             .find_map(|entity| match entity {
-                SqliteEntity::Index(index) => Some(index),
+                SQLiteEntity::Index(index) => Some(index),
                 _ => None,
             })
             .expect("expected partial index");
@@ -1360,7 +1360,7 @@ pub struct IdxPlanJobs(Jobs::id);
         // P4: string defaults become SQL-quoted with '' doubling, matching
         // the macro's rendering; SQL expressions pass through with the
         // macro's normalization.
-        use crate::sqlite::SqliteEntity;
+        use crate::sqlite::SQLiteEntity;
 
         let code = r#"
 #[SQLiteTable]
@@ -1383,7 +1383,7 @@ pub struct Defaults {
             snap.ddl
                 .iter()
                 .find_map(|entity| {
-                    if let SqliteEntity::Column(column) = entity
+                    if let SQLiteEntity::Column(column) = entity
                         && column.name.as_ref() == name
                     {
                         Some(column.default.as_deref().map(str::to_string))
@@ -1411,7 +1411,7 @@ pub struct Defaults {
     fn test_sqlite_fk_actions_are_normalized_and_names_canonical() {
         // P3: SET_NULL renders as `SET NULL`; P14: canonical `fk_..._fk` /
         // `{table}_pk` names.
-        use crate::sqlite::SqliteEntity;
+        use crate::sqlite::SQLiteEntity;
 
         let code = r#"
 #[SQLiteTable]
@@ -1434,7 +1434,7 @@ pub struct Posts {
             .ddl
             .iter()
             .find_map(|e| {
-                if let SqliteEntity::ForeignKey(fk) = e {
+                if let SQLiteEntity::ForeignKey(fk) = e {
                     Some(fk)
                 } else {
                     None
@@ -1449,7 +1449,7 @@ pub struct Posts {
             .ddl
             .iter()
             .filter_map(|e| {
-                if let SqliteEntity::PrimaryKey(pk) = e {
+                if let SQLiteEntity::PrimaryKey(pk) = e {
                     Some(pk.name.as_ref())
                 } else {
                     None
@@ -1464,7 +1464,7 @@ pub struct Posts {
     fn test_sqlite_generated_collate_check_table_constraints() {
         // P10 + P8: generated/collate/check plus table-level
         // FOREIGN_KEY/UNIQUE/CHECK all survive into the snapshot.
-        use crate::sqlite::SqliteEntity;
+        use crate::sqlite::SQLiteEntity;
 
         let code = r#"
 #[SQLiteTable]
@@ -1504,7 +1504,7 @@ pub struct People {
             .ddl
             .iter()
             .find_map(|e| match e {
-                SqliteEntity::PrimaryKey(pk) if pk.table.as_ref() == "parent" => Some(pk),
+                SQLiteEntity::PrimaryKey(pk) if pk.table.as_ref() == "parent" => Some(pk),
                 _ => None,
             })
             .expect("parent pk");
@@ -1522,7 +1522,7 @@ pub struct People {
             .ddl
             .iter()
             .find_map(|e| match e {
-                SqliteEntity::ForeignKey(fk) => Some(fk),
+                SQLiteEntity::ForeignKey(fk) => Some(fk),
                 _ => None,
             })
             .expect("composite fk");
@@ -1533,7 +1533,7 @@ pub struct People {
             .ddl
             .iter()
             .find_map(|e| match e {
-                SqliteEntity::UniqueConstraint(u) => Some(u),
+                SQLiteEntity::UniqueConstraint(u) => Some(u),
                 _ => None,
             })
             .expect("table unique");
@@ -1544,7 +1544,7 @@ pub struct People {
             .ddl
             .iter()
             .filter_map(|e| match e {
-                SqliteEntity::CheckConstraint(c) => Some(c),
+                SQLiteEntity::CheckConstraint(c) => Some(c),
                 _ => None,
             })
             .collect();
@@ -1559,7 +1559,7 @@ pub struct People {
             snap.ddl
                 .iter()
                 .find_map(|e| match e {
-                    SqliteEntity::Column(c) if c.name.as_ref() == name => Some(c),
+                    SQLiteEntity::Column(c) if c.name.as_ref() == name => Some(c),
                     _ => None,
                 })
                 .expect("column")
@@ -2091,7 +2091,7 @@ pub struct OrdersPolicy(Orders);
 
     #[test]
     fn test_sqlite_view_entity() {
-        use crate::sqlite::SqliteEntity;
+        use crate::sqlite::SQLiteEntity;
 
         let code = r#"
 #[SQLiteTable]
@@ -2111,7 +2111,7 @@ pub struct AllUsers {
             .ddl
             .iter()
             .find_map(|e| match e {
-                SqliteEntity::View(v) => Some(v),
+                SQLiteEntity::View(v) => Some(v),
                 _ => None,
             })
             .expect("view entity");
@@ -2122,7 +2122,7 @@ pub struct AllUsers {
 
     #[test]
     fn names_are_snake_case_like_the_macros() {
-        use crate::sqlite::SqliteEntity;
+        use crate::sqlite::SQLiteEntity;
 
         let code = r#"
 #[SQLiteTable]
@@ -2136,19 +2136,19 @@ pub struct UserAccounts {
         let result = SchemaParser::parse(code);
         let snapshot = Snapshot::from_parse_result(&result, Dialect::SQLite);
         let snap = match snapshot {
-            Snapshot::Sqlite(s) => s,
+            Snapshot::SQLite(s) => s,
             Snapshot::Postgres(_) | Snapshot::MySQL(_) => panic!("expected SQLite snapshot"),
         };
 
         assert!(
             snap.ddl
                 .iter()
-                .any(|e| matches!(e, SqliteEntity::Table(t) if t.name.as_ref() == "user_accounts"))
+                .any(|e| matches!(e, SQLiteEntity::Table(t) if t.name.as_ref() == "user_accounts"))
         );
         assert!(
             snap.ddl
                 .iter()
-                .any(|e| matches!(e, SqliteEntity::Column(c) if c.name.as_ref() == "display_name"))
+                .any(|e| matches!(e, SQLiteEntity::Column(c) if c.name.as_ref() == "display_name"))
         );
     }
 
@@ -2156,7 +2156,7 @@ pub struct UserAccounts {
     fn test_schema_struct_scopes_tables() {
         // Membership scoping matches runtime semantics: with a schema struct
         // present, only member tables (and their indexes) are emitted.
-        use crate::sqlite::SqliteEntity;
+        use crate::sqlite::SQLiteEntity;
 
         let code = r#"
 #[SQLiteTable]
@@ -2182,7 +2182,7 @@ pub struct Schema {
             .ddl
             .iter()
             .filter_map(|e| match e {
-                SqliteEntity::Table(t) => Some(t.name.as_ref()),
+                SQLiteEntity::Table(t) => Some(t.name.as_ref()),
                 _ => None,
             })
             .collect();
@@ -2191,7 +2191,7 @@ pub struct Schema {
 
     #[test]
     fn test_no_schema_struct_keeps_all_tables() {
-        use crate::sqlite::SqliteEntity;
+        use crate::sqlite::SQLiteEntity;
 
         let code = r#"
 #[SQLiteTable]
@@ -2211,14 +2211,14 @@ pub struct Posts {
         let table_count = snap
             .ddl
             .iter()
-            .filter(|e| matches!(e, SqliteEntity::Table(_)))
+            .filter(|e| matches!(e, SQLiteEntity::Table(_)))
             .count();
         assert_eq!(table_count, 2);
     }
 
     #[test]
     fn test_sqlite_table_options_and_pk_name_are_preserved() {
-        use crate::sqlite::SqliteEntity;
+        use crate::sqlite::SQLiteEntity;
 
         let code = r#"
 #[SQLiteTable(strict, without_rowid)]
@@ -2230,7 +2230,7 @@ pub struct Accounts {
 
         let snap = sqlite_snapshot(code);
         let table = snap.ddl.iter().find_map(|e| {
-            if let SqliteEntity::Table(t) = e {
+            if let SQLiteEntity::Table(t) = e {
                 Some(t)
             } else {
                 None
@@ -2241,7 +2241,7 @@ pub struct Accounts {
         assert!(table.without_rowid, "without_rowid should be preserved");
 
         let pk = snap.ddl.iter().find_map(|e| {
-            if let SqliteEntity::PrimaryKey(pk) = e {
+            if let SQLiteEntity::PrimaryKey(pk) = e {
                 Some(pk)
             } else {
                 None
@@ -2254,7 +2254,7 @@ pub struct Accounts {
 
     #[test]
     fn test_sqlite_casing_preserves_explicit_names() {
-        use crate::sqlite::SqliteEntity;
+        use crate::sqlite::SQLiteEntity;
 
         let code = r#"
 #[SQLiteTable(name = "users_tbl")]
@@ -2271,12 +2271,12 @@ pub struct UsersEmailIdx(UsersTable::emailAddress);
         let result = SchemaParser::parse(code);
         let snapshot = Snapshot::from_parse_result(&result, Dialect::SQLite);
         let snap = match snapshot {
-            Snapshot::Sqlite(s) => s,
+            Snapshot::SQLite(s) => s,
             Snapshot::Postgres(_) | Snapshot::MySQL(_) => panic!("Expected SQLite snapshot"),
         };
 
         let table = snap.ddl.iter().find_map(|e| {
-            if let SqliteEntity::Table(t) = e {
+            if let SQLiteEntity::Table(t) = e {
                 Some(t)
             } else {
                 None
@@ -2286,7 +2286,7 @@ pub struct UsersEmailIdx(UsersTable::emailAddress);
         assert_eq!(table.name.as_ref(), "users_tbl");
 
         let user_id = snap.ddl.iter().find_map(|e| {
-            if let SqliteEntity::Column(c) = e
+            if let SQLiteEntity::Column(c) = e
                 && c.name.as_ref() == "user_id"
             {
                 Some(c)
@@ -2297,7 +2297,7 @@ pub struct UsersEmailIdx(UsersTable::emailAddress);
         assert!(user_id.is_some(), "expected explicit column name user_id");
 
         let email_col = snap.ddl.iter().find_map(|e| {
-            if let SqliteEntity::Column(c) = e
+            if let SQLiteEntity::Column(c) = e
                 && c.name.as_ref() == "email_address"
             {
                 Some(c)
@@ -2311,7 +2311,7 @@ pub struct UsersEmailIdx(UsersTable::emailAddress);
         );
 
         let index = snap.ddl.iter().find_map(|e| {
-            if let SqliteEntity::Index(i) = e {
+            if let SQLiteEntity::Index(i) = e {
                 Some(i)
             } else {
                 None
@@ -2342,7 +2342,7 @@ pub struct UsersCreatedIdx(UsersTable::createdAt);
         let snapshot = Snapshot::from_parse_result(&result, Dialect::PostgreSQL);
         let snap = match snapshot {
             Snapshot::Postgres(s) => s,
-            Snapshot::Sqlite(_) | Snapshot::MySQL(_) => panic!("Expected Postgres snapshot"),
+            Snapshot::SQLite(_) | Snapshot::MySQL(_) => panic!("Expected Postgres snapshot"),
         };
 
         let table = snap.ddl.iter().find_map(|e| {

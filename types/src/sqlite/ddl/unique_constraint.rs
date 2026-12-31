@@ -5,7 +5,7 @@ use crate::alloc_prelude::*;
 
 /// A unique constraint that can be built in a `const`.
 ///
-/// [`TableSql`](super::TableSql) writes a single-column constraint without an
+/// [`TableSQL`](super::TableSQL) writes a single-column constraint without an
 /// explicit name as `UNIQUE` on the column, and any other as a table
 /// constraint.
 ///

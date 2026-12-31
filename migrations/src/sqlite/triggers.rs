@@ -7,12 +7,12 @@
 //! Neither the schema nor its snapshot knows about triggers, so only the
 //! executor, which has the live database, can put them back.
 //!
-//! [`SqliteMigrationExecution::trigger_guard`] says whether a migration needs
+//! [`SQLiteMigrationExecution::trigger_guard`] says whether a migration needs
 //! this and at which statement; [`TriggerGuard::save`] turns the triggers
 //! read at that point ([`TRIGGERS_QUERY`]) into the statements that drop them
 //! first and create them again last.
 //!
-//! [`SqliteMigrationExecution::trigger_guard`]: crate::SqliteMigrationExecution::trigger_guard
+//! [`SQLiteMigrationExecution::trigger_guard`]: crate::SQLiteMigrationExecution::trigger_guard
 
 use super::diff::view_mentions_table;
 use super::statements::quote_ident;
@@ -37,7 +37,7 @@ pub struct LiveTrigger {
 
 /// Where a migration rebuilds tables or views, and which.
 ///
-/// See [`SqliteMigrationExecution::trigger_guard`](crate::SqliteMigrationExecution::trigger_guard).
+/// See [`SQLiteMigrationExecution::trigger_guard`](crate::SQLiteMigrationExecution::trigger_guard).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TriggerGuard {
     index: usize,
@@ -164,7 +164,7 @@ impl TriggerGuard {
     }
 
     /// Position, in
-    /// [`SqliteMigrationExecution::statements`](crate::SqliteMigrationExecution::statements),
+    /// [`SQLiteMigrationExecution::statements`](crate::SQLiteMigrationExecution::statements),
     /// of the first statement that drops something the migration puts back.
     /// Read the live triggers right before it: earlier statements may rename
     /// the tables and columns they mention.

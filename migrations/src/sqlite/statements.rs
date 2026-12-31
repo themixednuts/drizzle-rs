@@ -4,7 +4,7 @@
 //! operation, and the convertor functions render each one to SQL.
 
 use crate::sqlite::ddl::{
-    CheckConstraint, Column, ForeignKey, Index, PrimaryKey, Table, TableSql, UniqueConstraint, View,
+    CheckConstraint, Column, ForeignKey, Index, PrimaryKey, Table, TableSQL, UniqueConstraint, View,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -69,7 +69,7 @@ fn table_full_to_table(table: &TableFull) -> Table {
 
 fn create_table_sql(table: &TableFull) -> String {
     let ddl_table = table_full_to_table(table);
-    TableSql::new(&ddl_table)
+    TableSQL::new(&ddl_table)
         .columns(&table.columns)
         .primary_key(table.pk.as_ref())
         .foreign_keys(&table.fks)
@@ -684,7 +684,7 @@ fn topological_sort_tables_for_create<'a>(
 
     for fk_diff in diff.by_kind(EntityKind::ForeignKey) {
         if fk_diff.diff_type == DiffType::Create
-            && let Some(crate::sqlite::ddl::SqliteEntity::ForeignKey(fk)) = fk_diff.right.as_ref()
+            && let Some(crate::sqlite::ddl::SQLiteEntity::ForeignKey(fk)) = fk_diff.right.as_ref()
         {
             let from_table = fk.table.to_string();
             let to_table = fk.table_to.to_string();
@@ -785,7 +785,7 @@ fn build_table_full(diff: &SchemaDiff, table: &crate::sqlite::ddl::Table) -> Tab
         .filter(|d| d.diff_type == DiffType::Create)
         .filter_map(|d| d.right.as_ref())
         .filter_map(|e| match e {
-            crate::sqlite::ddl::SqliteEntity::Column(c) if c.table == table.name => Some(c.clone()),
+            crate::sqlite::ddl::SQLiteEntity::Column(c) if c.table == table.name => Some(c.clone()),
             _ => None,
         })
         .collect();
@@ -796,7 +796,7 @@ fn build_table_full(diff: &SchemaDiff, table: &crate::sqlite::ddl::Table) -> Tab
         .filter(|d| d.diff_type == DiffType::Create)
         .filter_map(|d| d.right.as_ref())
         .find_map(|e| match e {
-            crate::sqlite::ddl::SqliteEntity::PrimaryKey(p) if p.table == table.name => {
+            crate::sqlite::ddl::SQLiteEntity::PrimaryKey(p) if p.table == table.name => {
                 Some(p.clone())
             }
             _ => None,
@@ -808,7 +808,7 @@ fn build_table_full(diff: &SchemaDiff, table: &crate::sqlite::ddl::Table) -> Tab
         .filter(|d| d.diff_type == DiffType::Create)
         .filter_map(|d| d.right.as_ref())
         .filter_map(|e| match e {
-            crate::sqlite::ddl::SqliteEntity::ForeignKey(fk) if fk.table == table.name => {
+            crate::sqlite::ddl::SQLiteEntity::ForeignKey(fk) if fk.table == table.name => {
                 Some(fk.clone())
             }
             _ => None,
@@ -821,7 +821,7 @@ fn build_table_full(diff: &SchemaDiff, table: &crate::sqlite::ddl::Table) -> Tab
         .filter(|d| d.diff_type == DiffType::Create)
         .filter_map(|d| d.right.as_ref())
         .filter_map(|e| match e {
-            crate::sqlite::ddl::SqliteEntity::UniqueConstraint(u) if u.table == table.name => {
+            crate::sqlite::ddl::SQLiteEntity::UniqueConstraint(u) if u.table == table.name => {
                 Some(u.clone())
             }
             _ => None,
@@ -834,7 +834,7 @@ fn build_table_full(diff: &SchemaDiff, table: &crate::sqlite::ddl::Table) -> Tab
         .filter(|d| d.diff_type == DiffType::Create)
         .filter_map(|d| d.right.as_ref())
         .filter_map(|e| match e {
-            crate::sqlite::ddl::SqliteEntity::CheckConstraint(c) if c.table == table.name => {
+            crate::sqlite::ddl::SQLiteEntity::CheckConstraint(c) if c.table == table.name => {
                 Some(c.clone())
             }
             _ => None,
@@ -863,7 +863,7 @@ fn append_create_table_stmts(statements: &mut Vec<String>, diff: &SchemaDiff) {
     }
 
     for entity_diff in &create_result.tables {
-        if let Some(crate::sqlite::ddl::SqliteEntity::Table(table)) = entity_diff.right.as_ref() {
+        if let Some(crate::sqlite::ddl::SQLiteEntity::Table(table)) = entity_diff.right.as_ref() {
             let table_full = build_table_full(diff, table);
             statements.push(convert_create_table(&CreateTableStatement {
                 table: table_full,
@@ -879,7 +879,7 @@ fn append_create_table_stmts(statements: &mut Vec<String>, diff: &SchemaDiff) {
 fn append_add_column_stmts(statements: &mut Vec<String>, diff: &SchemaDiff) {
     for entity_diff in diff.by_kind(EntityKind::Column) {
         if entity_diff.diff_type == DiffType::Create
-            && let Some(crate::sqlite::ddl::SqliteEntity::Column(col)) = entity_diff.right.as_ref()
+            && let Some(crate::sqlite::ddl::SQLiteEntity::Column(col)) = entity_diff.right.as_ref()
         {
             let table_was_created = diff.created_tables().iter().any(|t| t.name == col.table);
 
@@ -897,7 +897,7 @@ fn append_index_stmts(statements: &mut Vec<String>, diff: &SchemaDiff) {
     for entity_diff in diff.by_kind(EntityKind::Index) {
         match entity_diff.diff_type {
             DiffType::Drop => {
-                if let Some(crate::sqlite::ddl::SqliteEntity::Index(idx)) =
+                if let Some(crate::sqlite::ddl::SQLiteEntity::Index(idx)) =
                     entity_diff.left.as_ref()
                 {
                     statements.push(convert_drop_index(&DropIndexStatement {
@@ -906,7 +906,7 @@ fn append_index_stmts(statements: &mut Vec<String>, diff: &SchemaDiff) {
                 }
             }
             DiffType::Create => {
-                if let Some(crate::sqlite::ddl::SqliteEntity::Index(idx)) =
+                if let Some(crate::sqlite::ddl::SQLiteEntity::Index(idx)) =
                     entity_diff.right.as_ref()
                 {
                     statements.push(convert_create_index(&CreateIndexStatement {
@@ -916,8 +916,8 @@ fn append_index_stmts(statements: &mut Vec<String>, diff: &SchemaDiff) {
             }
             DiffType::Alter => {
                 if let (
-                    Some(crate::sqlite::ddl::SqliteEntity::Index(old)),
-                    Some(crate::sqlite::ddl::SqliteEntity::Index(new)),
+                    Some(crate::sqlite::ddl::SQLiteEntity::Index(old)),
+                    Some(crate::sqlite::ddl::SQLiteEntity::Index(new)),
                 ) = (entity_diff.left.as_ref(), entity_diff.right.as_ref())
                 {
                     statements.push(convert_drop_index(&DropIndexStatement {

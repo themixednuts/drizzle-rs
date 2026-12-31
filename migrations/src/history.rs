@@ -463,7 +463,7 @@ fn load_nodes(out_dir: &Path, dialect: Dialect) -> Result<Vec<Node>, HistoryErro
 
 fn to_json(snapshot: &Snapshot) -> Result<Value, std::io::Error> {
     match snapshot {
-        Snapshot::Sqlite(inner) => serde_json::to_value(inner),
+        Snapshot::SQLite(inner) => serde_json::to_value(inner),
         Snapshot::Postgres(inner) => serde_json::to_value(inner),
         Snapshot::MySQL(inner) => serde_json::to_value(inner),
     }
@@ -476,7 +476,7 @@ fn with_entities(template: &Snapshot, entities: Entities) -> Result<Snapshot, st
     json["ddl"] = Value::Array(entities.into_values().collect());
     let invalid = |error| std::io::Error::new(std::io::ErrorKind::InvalidData, error);
     Ok(match template {
-        Snapshot::Sqlite(_) => Snapshot::Sqlite(serde_json::from_value(json).map_err(invalid)?),
+        Snapshot::SQLite(_) => Snapshot::SQLite(serde_json::from_value(json).map_err(invalid)?),
         Snapshot::Postgres(_) => Snapshot::Postgres(serde_json::from_value(json).map_err(invalid)?),
         Snapshot::MySQL(_) => Snapshot::MySQL(serde_json::from_value(json).map_err(invalid)?),
     })
@@ -736,7 +736,7 @@ mod tests {
             .ddl
             .iter()
             .filter_map(|entity| match entity {
-                drizzle_types::sqlite::ddl::SqliteEntity::Table(table) => {
+                drizzle_types::sqlite::ddl::SQLiteEntity::Table(table) => {
                     Some(table.name.to_string())
                 }
                 _ => None,

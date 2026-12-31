@@ -11,22 +11,22 @@ use drizzle_core::{
 };
 use drizzle_types::sqlite::ddl::{
     CheckConstraint, Column, ForeignKey, Generated, GeneratedType, Index, IndexColumn, PrimaryKey,
-    SqliteEntity, Table, UniqueConstraint, View,
+    SQLiteEntity, Table, UniqueConstraint, View,
 };
 
 /// The entities the items of a schema make.
 #[must_use]
-pub fn entities(items: &[SQLiteSchemaType]) -> Vec<SqliteEntity> {
+pub fn entities(items: &[SQLiteSchemaType]) -> Vec<SQLiteEntity> {
     let mut entities = Vec::new();
     for item in items {
         match item {
             SQLiteSchemaType::Table(table) => table_entities(table, &mut entities),
-            SQLiteSchemaType::Index(index) => entities.push(SqliteEntity::Index(entity(*index))),
+            SQLiteSchemaType::Index(index) => entities.push(SQLiteEntity::Index(entity(*index))),
             SQLiteSchemaType::View(info) => {
                 let mut view = View::new(info.name());
                 view.definition = Some(info.definition_sql()).filter(|sql| !sql.is_empty());
                 view.is_existing = info.is_existing();
-                entities.push(SqliteEntity::View(view));
+                entities.push(SQLiteEntity::View(view));
             }
             SQLiteSchemaType::Trigger => {}
         }
@@ -42,7 +42,7 @@ fn entity(info: &dyn SQLiteIndexInfo) -> Index {
     index
 }
 
-fn table_entities(table: &TableRef, entities: &mut Vec<SqliteEntity>) {
+fn table_entities(table: &TableRef, entities: &mut Vec<SQLiteEntity>) {
     let mut entity = Table::new(table.name);
     if let TableDialect::SQLite {
         without_rowid,
@@ -52,12 +52,12 @@ fn table_entities(table: &TableRef, entities: &mut Vec<SqliteEntity>) {
         entity.without_rowid = without_rowid;
         entity.strict = strict;
     }
-    entities.push(SqliteEntity::Table(entity));
+    entities.push(SQLiteEntity::Table(entity));
 
     for column in table.columns {
-        entities.push(SqliteEntity::Column(column_entity(table.name, column)));
+        entities.push(SQLiteEntity::Column(column_entity(table.name, column)));
         if column.unique() {
-            entities.push(SqliteEntity::UniqueConstraint(
+            entities.push(SQLiteEntity::UniqueConstraint(
                 UniqueConstraint::from_strings(
                     table.name.to_string(),
                     format!("{}_{}_unique", table.name, column.name),
@@ -82,12 +82,12 @@ fn table_entities(table: &TableRef, entities: &mut Vec<SqliteEntity>) {
             key,
         );
         entity.name_explicit = name.is_some();
-        entities.push(SqliteEntity::PrimaryKey(entity));
+        entities.push(SQLiteEntity::PrimaryKey(entity));
     }
 
     let foreign_keys = table.foreign_keys.iter();
     entities.extend(
-        foreign_keys.map(|key| SqliteEntity::ForeignKey(foreign_key_entity(table.name, key))),
+        foreign_keys.map(|key| SQLiteEntity::ForeignKey(foreign_key_entity(table.name, key))),
     );
     for constraint in table.constraints {
         entities.extend(constraint_entity(table.name, constraint));
@@ -139,7 +139,7 @@ fn foreign_key_entity(table: &str, key: &ForeignKeyRef) -> ForeignKey {
 
 /// The entity of a constraint that has no metadata of its own, as columns and
 /// foreign keys have.
-fn constraint_entity(table: &'static str, constraint: &ConstraintRef) -> Option<SqliteEntity> {
+fn constraint_entity(table: &'static str, constraint: &ConstraintRef) -> Option<SQLiteEntity> {
     let name = constraint.name?;
     match constraint.kind {
         SQLConstraintKind::Unique => {
@@ -150,12 +150,12 @@ fn constraint_entity(table: &'static str, constraint: &ConstraintRef) -> Option<
                 columns.collect(),
             );
             entity.name_explicit = constraint.name_explicit;
-            Some(SqliteEntity::UniqueConstraint(entity))
+            Some(SQLiteEntity::UniqueConstraint(entity))
         }
         SQLConstraintKind::Check => {
             let expression = constraint.check_expression?;
             let entity = CheckConstraint::new(table, name, expression);
-            Some(SqliteEntity::CheckConstraint(entity))
+            Some(SQLiteEntity::CheckConstraint(entity))
         }
         SQLConstraintKind::PrimaryKey | SQLConstraintKind::ForeignKey => None,
     }

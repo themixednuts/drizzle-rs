@@ -9,7 +9,7 @@ use drizzle_core::{ColumnRef, PaginationArg, SQL, SQLChunk, TableRef};
 
 use crate::values::PostgresValue;
 
-type PgSql = SQL<'static, PostgresValue<'static>>;
+type PgSQL = SQL<'static, PostgresValue<'static>>;
 
 const ORDERS: &TableRef = &TableRef::sql("orders", &["id", "name"]);
 
@@ -31,8 +31,8 @@ fn details_relation() -> RenderedRelation<'static, PostgresValue<'static>> {
     }
 }
 
-fn order_by_id() -> PgSql {
-    let mut sql = PgSql::empty();
+fn order_by_id() -> PgSQL {
+    let mut sql = PgSQL::empty();
     sql.push_mut(const { &ColumnRef::sql("orders", "id") });
     sql.push_mut(SQLChunk::Raw(" ASC".into()));
     sql

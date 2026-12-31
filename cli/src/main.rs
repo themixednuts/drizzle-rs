@@ -199,7 +199,7 @@ mod tests {
         assert_eq!(cli.db.as_deref(), Some("app"));
         match cli.command {
             Command::Generate(opts) => {
-                assert_eq!(opts.dialect, Some(Dialect::Postgresql));
+                assert_eq!(opts.dialect, Some(Dialect::PostgreSQL));
                 assert_eq!(opts.driver, Some(Driver::PostgresSync));
                 assert_eq!(
                     opts.schema,
@@ -238,7 +238,7 @@ mod tests {
 
         match cli.command {
             Command::Push(opts) => {
-                assert_eq!(opts.dialect, Some(Dialect::Postgresql));
+                assert_eq!(opts.dialect, Some(Dialect::PostgreSQL));
                 assert_eq!(
                     opts.filters.tables_filter,
                     Some(vec!["users_*".to_string(), "!users_tmp".to_string()])
@@ -298,7 +298,7 @@ mod tests {
         let check_cli = Cli::parse_from(["drizzle", "check", "--dialect", "postgres"]);
         match check_cli.command {
             Command::Check(opts) => {
-                assert_eq!(opts.dialect, Some(Dialect::Postgresql));
+                assert_eq!(opts.dialect, Some(Dialect::PostgreSQL));
             }
             _ => panic!("expected check command"),
         }
@@ -306,7 +306,7 @@ mod tests {
         let up_cli = Cli::parse_from(["drizzle", "up", "--dialect", "sqlite"]);
         match up_cli.command {
             Command::Up(opts) => {
-                assert_eq!(opts.dialect, Some(Dialect::Sqlite));
+                assert_eq!(opts.dialect, Some(Dialect::SQLite));
             }
             _ => panic!("expected up command"),
         }
@@ -358,8 +358,8 @@ mod tests {
         ]);
         match cli.command {
             Command::Push(opts) => {
-                assert_eq!(opts.dialect, Some(Dialect::Mysql));
-                assert_eq!(opts.connection.driver, Some(Driver::MysqlAsync));
+                assert_eq!(opts.dialect, Some(Dialect::MySQL));
+                assert_eq!(opts.connection.driver, Some(Driver::MySQLAsync));
             }
             _ => panic!("expected push command"),
         }

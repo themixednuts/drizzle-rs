@@ -1146,7 +1146,7 @@ pub fn postgres_schema_derive(input: TokenStream) -> TokenStream {
 /// ```
 #[proc_macro]
 pub fn sql(input: TokenStream) -> TokenStream {
-    let input = parse_macro_input!(input as crate::sql::SqlInput);
+    let input = parse_macro_input!(input as crate::sql::SQLInput);
 
     match crate::sql::sql_impl(input) {
         Ok(output) => output.into(),

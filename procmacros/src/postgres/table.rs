@@ -11,7 +11,7 @@ use drizzle_types::postgres::PostgreSQLType;
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
 
-use crate::common::const_sql::ConstSql;
+use crate::common::const_sql::ConstSQL;
 use crate::common::table::{FieldInfo, Table, TableDialect, TraitConst, option};
 #[cfg(feature = "query")]
 use {
@@ -55,10 +55,10 @@ impl Info {
     }
 
     /// The value after `DEFAULT`.
-    fn default_sql(&self) -> Option<ConstSql> {
+    fn default_sql(&self) -> Option<ConstSQL> {
         if let Some(variant) = &self.sql.enum_default {
             let ty = &self.base_type;
-            let mut sql = ConstSql::default();
+            let mut sql = ConstSQL::default();
             sql.push_const(quote!(drizzle::core::enum_default_literal::<#ty>(#variant)));
             return Some(sql);
         }
@@ -191,15 +191,15 @@ impl TableDialect for Postgres {
         field.attrs.generated.is_none() && !is_always_identity
     }
 
-    fn column_definition(_table: &Table<Self>, field: &Info) -> ConstSql {
+    fn column_definition(_table: &Table<Self>, field: &Info) -> ConstSQL {
         ddl::column(field)
     }
 
-    fn create_table(table: &Table<Self>) -> ConstSql {
+    fn create_table(table: &Table<Self>) -> ConstSQL {
         ddl::create_table(table)
     }
 
-    fn foreign_key_name(table: &Table<Self>, key: &ForeignKey) -> ConstSql {
+    fn foreign_key_name(table: &Table<Self>, key: &ForeignKey) -> ConstSQL {
         ddl::foreign_key_name(table, key).into()
     }
 

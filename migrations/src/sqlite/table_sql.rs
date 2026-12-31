@@ -11,23 +11,23 @@
 
 /// What a table's `CREATE TABLE` text declares beyond the PRAGMAs.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct ParsedTableSql {
+pub(crate) struct ParsedTableSQL {
     /// One entry per column definition, in order.
-    pub columns: Vec<ParsedColumnSql>,
+    pub columns: Vec<ParsedColumnSQL>,
     /// Every CHECK constraint, column-level and table-level, in order:
     /// `(explicit name, expression)`.
     pub checks: Vec<(Option<String>, String)>,
     /// Named UNIQUE constraints: `(name, columns)`.
     pub uniques: Vec<(String, Vec<String>)>,
     /// The foreign keys, in order.
-    pub foreign_keys: Vec<ParsedForeignKeySql>,
+    pub foreign_keys: Vec<ParsedForeignKeySQL>,
     /// The PRIMARY KEY constraint's name, when it has one.
     pub primary_key: Option<String>,
 }
 
 /// One column definition.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct ParsedColumnSql {
+pub(crate) struct ParsedColumnSQL {
     pub name: String,
     pub collate: Option<String>,
     /// `(expression, stored)` of a generated column.
@@ -36,7 +36,7 @@ pub(crate) struct ParsedColumnSql {
 
 /// One foreign key, of a column or of the table.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct ParsedForeignKeySql {
+pub(crate) struct ParsedForeignKeySQL {
     pub name: Option<String>,
     pub columns: Vec<String>,
     pub initially_deferred: bool,
@@ -303,7 +303,7 @@ fn column_list(group: &str) -> Vec<String> {
 
 /// Parses `sql`, a stored `CREATE TABLE` statement. Returns `None` when it
 /// has no column list (for example `CREATE TABLE t AS SELECT ...`).
-pub(crate) fn parse_table_sql(sql: &str) -> Option<ParsedTableSql> {
+pub(crate) fn parse_table_sql(sql: &str) -> Option<ParsedTableSQL> {
     let (open, close) = first_group(sql)?;
     // `CREATE TABLE t AS SELECT ...` has no column list.
     if tokenize(&sql[..open])
@@ -312,7 +312,7 @@ pub(crate) fn parse_table_sql(sql: &str) -> Option<ParsedTableSql> {
     {
         return None;
     }
-    let mut parsed = ParsedTableSql::default();
+    let mut parsed = ParsedTableSQL::default();
 
     for element in split_top_level(&sql[open + 1..close]) {
         let tokens = tokenize(element);
@@ -330,9 +330,9 @@ pub(crate) fn parse_table_sql(sql: &str) -> Option<ParsedTableSql> {
         let Some(name) = first.identifier() else {
             continue;
         };
-        let mut column = ParsedColumnSql {
+        let mut column = ParsedColumnSQL {
             name: name.clone(),
-            ..ParsedColumnSql::default()
+            ..ParsedColumnSQL::default()
         };
         let rest = &tokens[1..];
         for (i, token) in rest.iter().enumerate() {
@@ -359,7 +359,7 @@ pub(crate) fn parse_table_sql(sql: &str) -> Option<ParsedTableSql> {
 /// Collects CHECK constraints, foreign keys and the names of PRIMARY KEY and
 /// UNIQUE constraints from `tokens`. `column` is set for a column definition,
 /// whose constraints apply to that column.
-fn parse_constraints(tokens: &[Token<'_>], column: Option<&str>, parsed: &mut ParsedTableSql) {
+fn parse_constraints(tokens: &[Token<'_>], column: Option<&str>, parsed: &mut ParsedTableSQL) {
     // `CONSTRAINT name` names only the constraint keyword right after it.
     let mut named: Option<(usize, String)> = None;
     let mut i = 0;
@@ -403,7 +403,7 @@ fn parse_constraints(tokens: &[Token<'_>], column: Option<&str>, parsed: &mut Pa
                 _ => None,
             };
             if let Some(columns) = columns {
-                parsed.foreign_keys.push(ParsedForeignKeySql {
+                parsed.foreign_keys.push(ParsedForeignKeySQL {
                     name,
                     columns,
                     initially_deferred: false,
@@ -470,12 +470,12 @@ mod tests {
         assert_eq!(
             parsed.foreign_keys,
             [
-                ParsedForeignKeySql {
+                ParsedForeignKeySQL {
                     name: Some("t_pid_fk".to_string()),
                     columns: vec!["pid".to_string()],
                     initially_deferred: true,
                 },
-                ParsedForeignKeySql {
+                ParsedForeignKeySQL {
                     name: Some("my_fk".to_string()),
                     columns: vec!["b".to_string()],
                     initially_deferred: false,

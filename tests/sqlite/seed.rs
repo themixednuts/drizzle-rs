@@ -363,9 +363,9 @@ mod executed {
     fn snapshot_schema_matches_the_macro_schema() {
         use drizzle::migrations::Schema as _;
         use drizzle_seed::schema::Schema;
-        use drizzle_seed::{Sqlite, generators};
+        use drizzle_seed::{SQLite, generators};
 
-        fn configure<S: drizzle::core::SQLSchemaImpl>(schema: &S) -> SeedConfig<'_, Sqlite, S> {
+        fn configure<S: drizzle::core::SQLSchemaImpl>(schema: &S) -> SeedConfig<'_, SQLite, S> {
             SeedConfig::sqlite(schema)
                 .seed(21)
                 .count_by_name("seed_typed", 25)

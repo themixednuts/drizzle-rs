@@ -1,6 +1,6 @@
 //! `CREATE TABLE` as a constant.
 //!
-//! It is the statement `drizzle_types::sqlite::ddl::TableSql` writes for the
+//! It is the statement `drizzle_types::sqlite::ddl::TableSQL` writes for the
 //! same table, so a table created from its struct and one created by a
 //! migration are equal.
 
@@ -9,7 +9,7 @@ use drizzle_types::sqlite::SQLiteType;
 use drizzle_types::sqlite::ddl::collation_sql;
 
 use super::{Info, SQLite, generated_expression};
-use crate::common::const_sql::ConstSql;
+use crate::common::const_sql::ConstSQL;
 use crate::common::ddl::{self, constraint, quoted, quoted_list};
 use crate::common::table::columns::name_const;
 use crate::common::table::{Table, TableDialect};
@@ -20,9 +20,9 @@ fn is_inline_primary_key(table: &Table<SQLite>, field: &Info) -> bool {
     field.is_sole_primary_key && table.attrs.primary_key_name.is_none()
 }
 
-pub fn column(table: &Table<SQLite>, field: &Info) -> ConstSql {
+pub fn column(table: &Table<SQLite>, field: &Info) -> ConstSQL {
     let is_primary_key = is_inline_primary_key(table, field);
-    let mut sql = ConstSql::from(format!("{} ", quoted::<SQLite>(&field.column_name)));
+    let mut sql = ConstSQL::from(format!("{} ", quoted::<SQLite>(&field.column_name)));
     sql.push_const(SQLite::sql_type(field));
     if is_primary_key {
         sql.push(" PRIMARY KEY");
@@ -52,7 +52,7 @@ pub fn column(table: &Table<SQLite>, field: &Info) -> ConstSql {
     sql
 }
 
-pub fn create_table(table: &Table<SQLite>) -> ConstSql {
+pub fn create_table(table: &Table<SQLite>) -> ConstSQL {
     let columns = table.fields.iter().map(|field| column(table, field));
 
     let key = table.primary_key_names();
@@ -74,11 +74,11 @@ pub fn create_table(table: &Table<SQLite>) -> ConstSql {
         .iter()
         .map(|check| constraint::<SQLite>(&check.name, &format!("CHECK({})", check.expr)));
 
-    let mut sql = ConstSql::from(format!(
+    let mut sql = ConstSQL::from(format!(
         "CREATE TABLE {} (\n\t",
         quoted::<SQLite>(&table.name)
     ));
-    sql.append(ConstSql::join(
+    sql.append(ConstSQL::join(
         columns
             .chain(primary_key)
             .chain(foreign_keys)
@@ -96,7 +96,7 @@ pub fn create_table(table: &Table<SQLite>) -> ConstSql {
     sql
 }
 
-fn foreign_key(table: &Table<SQLite>, key: &ForeignKey) -> ConstSql {
+fn foreign_key(table: &Table<SQLite>, key: &ForeignKey) -> ConstSQL {
     let mut sql = ddl::foreign_key(table, key);
     sql.push(&ddl::action("ON UPDATE", key.options.on_update))
         .push(&ddl::action("ON DELETE", key.options.on_delete));
@@ -106,12 +106,12 @@ fn foreign_key(table: &Table<SQLite>, key: &ForeignKey) -> ConstSql {
     sql
 }
 
-pub fn foreign_key_name(table: &Table<SQLite>, key: &ForeignKey) -> ConstSql {
+pub fn foreign_key_name(table: &Table<SQLite>, key: &ForeignKey) -> ConstSQL {
     if let Some(name) = &key.options.name {
         return name.as_str().into();
     }
     let columns = table.column_names(&key.columns).join("_");
-    let mut name = ConstSql::from(format!("fk_{}_{columns}_", table.name));
+    let mut name = ConstSQL::from(format!("fk_{}_{columns}_", table.name));
     name.push_const(table_name(&key.target));
     for column in &key.target_columns {
         name.push("_")

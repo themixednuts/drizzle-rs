@@ -5,7 +5,7 @@
 //! keyed by name; columns by `(table, name)`.
 
 use super::ddl::{
-    CheckConstraint, Column, ForeignKey, Index, PrimaryKey, SqliteEntity, Table, UniqueConstraint,
+    CheckConstraint, Column, ForeignKey, Index, PrimaryKey, SQLiteEntity, Table, UniqueConstraint,
     View,
 };
 use crate::collection::EntityCollection;
@@ -162,7 +162,7 @@ impl SQLiteDDL {
 
     /// Sorts `entities` into their collections.
     #[must_use]
-    pub fn from_entities(entities: Vec<SqliteEntity>) -> Self {
+    pub fn from_entities(entities: Vec<SQLiteEntity>) -> Self {
         let mut ddl = Self::new();
         for entity in entities {
             ddl.push_entity(entity);
@@ -171,48 +171,48 @@ impl SQLiteDDL {
     }
 
     /// Adds `entity` to the matching collection.
-    pub fn push_entity(&mut self, entity: SqliteEntity) {
+    pub fn push_entity(&mut self, entity: SQLiteEntity) {
         match entity {
-            SqliteEntity::Table(t) => self.tables.push(t),
-            SqliteEntity::Column(c) => self.columns.push(c),
-            SqliteEntity::Index(i) => self.indexes.push(i),
-            SqliteEntity::ForeignKey(f) => self.fks.push(f),
-            SqliteEntity::PrimaryKey(p) => self.pks.push(p),
-            SqliteEntity::UniqueConstraint(u) => self.uniques.push(u),
-            SqliteEntity::CheckConstraint(c) => self.checks.push(c),
-            SqliteEntity::View(v) => self.views.push(v),
+            SQLiteEntity::Table(t) => self.tables.push(t),
+            SQLiteEntity::Column(c) => self.columns.push(c),
+            SQLiteEntity::Index(i) => self.indexes.push(i),
+            SQLiteEntity::ForeignKey(f) => self.fks.push(f),
+            SQLiteEntity::PrimaryKey(p) => self.pks.push(p),
+            SQLiteEntity::UniqueConstraint(u) => self.uniques.push(u),
+            SQLiteEntity::CheckConstraint(c) => self.checks.push(c),
+            SQLiteEntity::View(v) => self.views.push(v),
         };
     }
 
     /// Returns every entity in the order snapshots store them: tables,
     /// columns, indexes, foreign keys, primary keys, uniques, checks, views.
     #[must_use]
-    pub fn to_entities(&self) -> Vec<SqliteEntity> {
+    pub fn to_entities(&self) -> Vec<SQLiteEntity> {
         let mut entities = Vec::new();
 
         for t in self.tables.list() {
-            entities.push(SqliteEntity::Table(t.clone()));
+            entities.push(SQLiteEntity::Table(t.clone()));
         }
         for c in self.columns.list() {
-            entities.push(SqliteEntity::Column(c.clone()));
+            entities.push(SQLiteEntity::Column(c.clone()));
         }
         for i in self.indexes.list() {
-            entities.push(SqliteEntity::Index(i.clone()));
+            entities.push(SQLiteEntity::Index(i.clone()));
         }
         for f in self.fks.list() {
-            entities.push(SqliteEntity::ForeignKey(f.clone()));
+            entities.push(SQLiteEntity::ForeignKey(f.clone()));
         }
         for p in self.pks.list() {
-            entities.push(SqliteEntity::PrimaryKey(p.clone()));
+            entities.push(SQLiteEntity::PrimaryKey(p.clone()));
         }
         for u in self.uniques.list() {
-            entities.push(SqliteEntity::UniqueConstraint(u.clone()));
+            entities.push(SQLiteEntity::UniqueConstraint(u.clone()));
         }
         for c in self.checks.list() {
-            entities.push(SqliteEntity::CheckConstraint(c.clone()));
+            entities.push(SQLiteEntity::CheckConstraint(c.clone()));
         }
         for v in self.views.list() {
-            entities.push(SqliteEntity::View(v.clone()));
+            entities.push(SQLiteEntity::View(v.clone()));
         }
 
         entities
@@ -272,9 +272,9 @@ pub struct EntityDiff {
     /// [`right`](Self::right) to see what changed.
     pub changes: HashMap<String, (String, String)>,
     /// The old entity; `None` for a create.
-    pub left: Option<SqliteEntity>,
+    pub left: Option<SQLiteEntity>,
     /// The new entity; `None` for a drop.
-    pub right: Option<SqliteEntity>,
+    pub right: Option<SQLiteEntity>,
 }
 
 /// Returns the entities that `right` adds, drops or changes from `left`.
@@ -286,7 +286,7 @@ pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
         left.tables.list(),
         right.tables.list(),
         |t| t.name.to_string(),
-        |t| SqliteEntity::Table(t.clone()),
+        |t| SQLiteEntity::Table(t.clone()),
         None,
         EntityKind::Table,
         &mut diffs,
@@ -303,7 +303,7 @@ pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
         left.columns.list(),
         right.columns.list(),
         |c| format!("{}:{}", c.table, c.name),
-        |c| SqliteEntity::Column(c.clone()),
+        |c| SQLiteEntity::Column(c.clone()),
         Some(&|c: &Column| c.table.to_string()),
         EntityKind::Column,
         |l, r| columns_equivalent(l, r, &integer_pks),
@@ -314,7 +314,7 @@ pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
         left.indexes.list(),
         right.indexes.list(),
         |i| i.name.to_string(),
-        |i| SqliteEntity::Index(i.clone()),
+        |i| SQLiteEntity::Index(i.clone()),
         Some(&|i: &Index| i.table.to_string()),
         EntityKind::Index,
         indexes_equivalent,
@@ -327,7 +327,7 @@ pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
         left.fks.list(),
         right.fks.list(),
         fk_structural_key,
-        |f| SqliteEntity::ForeignKey(f.clone()),
+        |f| SQLiteEntity::ForeignKey(f.clone()),
         Some(&|f: &ForeignKey| f.table.to_string()),
         EntityKind::ForeignKey,
         foreign_keys_equivalent,
@@ -339,7 +339,7 @@ pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
         left.pks.list(),
         right.pks.list(),
         |p| p.table.to_string(),
-        |p| SqliteEntity::PrimaryKey(p.clone()),
+        |p| SQLiteEntity::PrimaryKey(p.clone()),
         Some(&|p: &PrimaryKey| p.table.to_string()),
         EntityKind::PrimaryKey,
         primary_keys_equivalent,
@@ -350,7 +350,7 @@ pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
         left.uniques.list(),
         right.uniques.list(),
         |u| u.name.to_string(),
-        |u| SqliteEntity::UniqueConstraint(u.clone()),
+        |u| SQLiteEntity::UniqueConstraint(u.clone()),
         Some(&|u: &UniqueConstraint| u.table.to_string()),
         EntityKind::UniqueConstraint,
         &mut diffs,
@@ -360,7 +360,7 @@ pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
         left.checks.list(),
         right.checks.list(),
         |c| c.name.to_string(),
-        |c| SqliteEntity::CheckConstraint(c.clone()),
+        |c| SQLiteEntity::CheckConstraint(c.clone()),
         Some(&|c: &CheckConstraint| c.table.to_string()),
         EntityKind::CheckConstraint,
         &mut diffs,
@@ -370,7 +370,7 @@ pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
         left.views.list(),
         right.views.list(),
         |v| v.name.to_string(),
-        |v| SqliteEntity::View(v.clone()),
+        |v| SQLiteEntity::View(v.clone()),
         None,
         EntityKind::View,
         &mut diffs,
@@ -383,7 +383,7 @@ fn diff_entity_type<T: Clone + PartialEq>(
     left: &[T],
     right: &[T],
     key_fn: impl Fn(&T) -> String,
-    to_entity: impl Fn(&T) -> SqliteEntity,
+    to_entity: impl Fn(&T) -> SQLiteEntity,
     table_fn: Option<&dyn Fn(&T) -> String>,
     kind: EntityKind,
     diffs: &mut Vec<EntityDiff>,
@@ -405,7 +405,7 @@ fn diff_entity_type_with<T: Clone>(
     left: &[T],
     right: &[T],
     key_fn: impl Fn(&T) -> String,
-    to_entity: impl Fn(&T) -> SqliteEntity,
+    to_entity: impl Fn(&T) -> SQLiteEntity,
     table_fn: Option<&dyn Fn(&T) -> String>,
     kind: EntityKind,
     equivalent: impl Fn(&T, &T) -> bool,

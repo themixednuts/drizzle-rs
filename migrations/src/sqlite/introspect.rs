@@ -3,7 +3,7 @@
 //! Mirrors drizzle-kit's `introspect.ts`.
 
 use super::ddl::{
-    Column, ForeignKey, Index, IndexColumn, IndexOrigin, KeyColumn, PrimaryKey, SqliteEntity,
+    Column, ForeignKey, Index, IndexColumn, IndexOrigin, KeyColumn, PrimaryKey, SQLiteEntity,
     Table, UniqueConstraint, View,
 };
 use super::ddl::{GeneratedType, ParsedGenerated};
@@ -130,7 +130,7 @@ pub fn assemble_ddl(raw: RawIntrospection) -> super::SQLiteDDL {
     // Each table's CREATE TABLE text, parsed once, for what the PRAGMAs do
     // not report: generated expressions, collations, CHECK constraints and
     // constraint names.
-    let mut parsed_sql: HashMap<String, super::table_sql::ParsedTableSql> = table_sql_map
+    let mut parsed_sql: HashMap<String, super::table_sql::ParsedTableSQL> = table_sql_map
         .iter()
         .filter_map(|(table, sql)| {
             super::table_sql::parse_table_sql(sql).map(|parsed| (table.clone(), parsed))
@@ -268,7 +268,7 @@ fn same_columns<A: AsRef<str>, B: AsRef<str>>(left: &[A], right: &[B]) -> bool {
 
 fn generated_from_parsed(
     table: &str,
-    parsed: &super::table_sql::ParsedTableSql,
+    parsed: &super::table_sql::ParsedTableSQL,
 ) -> impl Iterator<Item = (String, ParsedGenerated)> {
     parsed
         .columns
@@ -325,25 +325,25 @@ impl IntrospectionResult {
         let mut snapshot = SQLiteSnapshot::new();
 
         for table in &self.tables {
-            snapshot.add_entity(SqliteEntity::Table(table.clone()));
+            snapshot.add_entity(SQLiteEntity::Table(table.clone()));
         }
         for column in &self.columns {
-            snapshot.add_entity(SqliteEntity::Column(column.clone()));
+            snapshot.add_entity(SQLiteEntity::Column(column.clone()));
         }
         for index in &self.indexes {
-            snapshot.add_entity(SqliteEntity::Index(index.clone()));
+            snapshot.add_entity(SQLiteEntity::Index(index.clone()));
         }
         for fk in &self.foreign_keys {
-            snapshot.add_entity(SqliteEntity::ForeignKey(fk.clone()));
+            snapshot.add_entity(SQLiteEntity::ForeignKey(fk.clone()));
         }
         for pk in &self.primary_keys {
-            snapshot.add_entity(SqliteEntity::PrimaryKey(pk.clone()));
+            snapshot.add_entity(SQLiteEntity::PrimaryKey(pk.clone()));
         }
         for unique in &self.unique_constraints {
-            snapshot.add_entity(SqliteEntity::UniqueConstraint(unique.clone()));
+            snapshot.add_entity(SQLiteEntity::UniqueConstraint(unique.clone()));
         }
         for view in &self.views {
-            snapshot.add_entity(SqliteEntity::View(view.clone()));
+            snapshot.add_entity(SQLiteEntity::View(view.clone()));
         }
 
         snapshot
@@ -511,7 +511,7 @@ fn parse_autoincrement_columns_from_table_sql(sql: &str) -> HashSet<String> {
 
 /// What a `CREATE INDEX` statement says that the PRAGMAs do not.
 #[derive(Debug, Clone, Default)]
-pub struct ParsedIndexSql {
+pub struct ParsedIndexSQL {
     /// Columns and expressions, in order.
     pub columns: Vec<IndexColumn>,
     /// The predicate as written, without `WHERE`.
@@ -530,8 +530,8 @@ fn parse_index_item(item: &str) -> IndexColumn {
 /// column list (including expression columns) and any partial-index WHERE
 /// clause. This is a tolerant parser, not a full SQL parser.
 #[must_use]
-pub fn parse_index_sql(sql: &str) -> ParsedIndexSql {
-    let mut parsed = ParsedIndexSql::default();
+pub fn parse_index_sql(sql: &str) -> ParsedIndexSQL {
+    let mut parsed = ParsedIndexSQL::default();
     // Comments can hold parentheses, commas or `WHERE`.
     let sql = blank_comments(sql);
     let sql = sql.as_str();

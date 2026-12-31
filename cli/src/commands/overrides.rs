@@ -177,7 +177,7 @@ pub fn resolve_credentials(
     }
 
     let creds = match dialect {
-        Dialect::Sqlite => {
+        Dialect::SQLite => {
             if overrides.host.is_some()
                 || overrides.port.is_some()
                 || overrides.user.is_some()
@@ -196,7 +196,7 @@ pub fn resolve_credentials(
                 .clone()
                 .ok_or_else(|| CliError::Other("sqlite requires --url".into()))?;
 
-            Credentials::Sqlite {
+            Credentials::SQLite {
                 path: path.into_boxed_str(),
             }
         }
@@ -223,7 +223,7 @@ pub fn resolve_credentials(
                 auth_token: overrides.auth_token.clone().map(String::into_boxed_str),
             }
         }
-        Dialect::Postgresql => {
+        Dialect::PostgreSQL => {
             if overrides.auth_token.is_some() {
                 return Err(CliError::Other(
                     "postgresql does not support --authToken (use --password or --url)".into(),
@@ -264,7 +264,7 @@ pub fn resolve_credentials(
                 })
             }
         }
-        Dialect::Mysql => {
+        Dialect::MySQL => {
             if overrides.auth_token.is_some() {
                 return Err(CliError::Other(
                     "mysql does not support --authToken (use --password or --url)".into(),
@@ -359,14 +359,14 @@ pub fn resolve_connection(
 fn driver_accepts_credentials(driver: Driver, credentials: &Credentials) -> bool {
     matches!(
         (driver, credentials),
-        (Driver::Rusqlite, Credentials::Sqlite { .. })
+        (Driver::Rusqlite, Credentials::SQLite { .. })
             | (Driver::Libsql | Driver::Turso, Credentials::Turso { .. })
             | (
                 Driver::PostgresSync | Driver::TokioPostgres,
                 Credentials::Postgres(_)
             )
             | (
-                Driver::MysqlSync | Driver::MysqlAsync,
+                Driver::MySQLSync | Driver::MySQLAsync,
                 Credentials::MySQL(_)
             )
             | (Driver::D1Http, Credentials::D1 { .. })
@@ -376,9 +376,9 @@ fn driver_accepts_credentials(driver: Driver, credentials: &Credentials) -> bool
 
 fn default_driver(dialect: Dialect, credentials: &Credentials) -> Driver {
     match (dialect, credentials) {
-        (Dialect::Sqlite, Credentials::D1 { .. }) => Driver::D1Http,
-        (Dialect::Postgresql, Credentials::AwsDataApi { .. }) => Driver::AwsDataApi,
-        (Dialect::Sqlite, _) => Driver::Rusqlite,
+        (Dialect::SQLite, Credentials::D1 { .. }) => Driver::D1Http,
+        (Dialect::PostgreSQL, Credentials::AwsDataApi { .. }) => Driver::AwsDataApi,
+        (Dialect::SQLite, _) => Driver::Rusqlite,
         (Dialect::Turso, Credentials::Turso { url, .. }) => {
             if crate::db::is_local_libsql(url) {
                 Driver::Libsql
@@ -386,8 +386,8 @@ fn default_driver(dialect: Dialect, credentials: &Credentials) -> Driver {
                 Driver::Turso
             }
         }
-        (Dialect::Postgresql, _) => Driver::PostgresSync,
-        (Dialect::Mysql, _) => Driver::MysqlSync,
+        (Dialect::PostgreSQL, _) => Driver::PostgresSync,
+        (Dialect::MySQL, _) => Driver::MySQLSync,
         // Loading a config rejects these mismatches.
         (Dialect::Turso, _) => Driver::Turso,
     }
@@ -440,7 +440,7 @@ pub fn resolve_schema_filters(
     cli: Option<&[String]>,
     config: Option<&Filter>,
 ) -> Option<Vec<String>> {
-    if dialect != Dialect::Postgresql {
+    if dialect != Dialect::PostgreSQL {
         return None;
     }
     let resolved = resolve_filter_list(cli, config);
@@ -448,7 +448,7 @@ pub fn resolve_schema_filters(
         return resolved;
     }
 
-    if matches!(dialect, Dialect::Postgresql) {
+    if matches!(dialect, Dialect::PostgreSQL) {
         Some(vec!["public".to_string()])
     } else {
         None
@@ -463,7 +463,7 @@ pub fn resolve_extensions_filter(
     cli: Option<&[Extension]>,
     config: Option<&[Extension]>,
 ) -> Option<Vec<Extension>> {
-    if dialect != Dialect::Postgresql {
+    if dialect != Dialect::PostgreSQL {
         return None;
     }
     if let Some(values) = cli {
@@ -559,13 +559,13 @@ mod tests {
 
     #[test]
     fn resolve_schema_filters_defaults_to_public_for_postgres() {
-        let resolved = resolve_schema_filters(Dialect::Postgresql, None, None);
+        let resolved = resolve_schema_filters(Dialect::PostgreSQL, None, None);
         assert_eq!(resolved, Some(vec!["public".to_string()]));
     }
 
     #[test]
     fn resolve_schema_filters_does_not_default_for_sqlite() {
-        let resolved = resolve_schema_filters(Dialect::Sqlite, None, None);
+        let resolved = resolve_schema_filters(Dialect::SQLite, None, None);
         assert_eq!(resolved, None);
     }
 
@@ -573,7 +573,7 @@ mod tests {
     fn non_postgres_filters_are_ignored_after_cli_warning() {
         let schemas = vec!["public".to_string()];
         let extensions = vec![Extension::Postgis];
-        for dialect in [Dialect::Sqlite, Dialect::Turso, Dialect::Mysql] {
+        for dialect in [Dialect::SQLite, Dialect::Turso, Dialect::MySQL] {
             assert_eq!(resolve_schema_filters(dialect, Some(&schemas), None), None);
             assert_eq!(
                 resolve_extensions_filter(dialect, Some(&extensions), None),
@@ -587,7 +587,7 @@ mod tests {
         let cli = vec![Extension::Postgis];
         let config = vec![];
 
-        let resolved = resolve_extensions_filter(Dialect::Postgresql, Some(&cli), Some(&config));
+        let resolved = resolve_extensions_filter(Dialect::PostgreSQL, Some(&cli), Some(&config));
         assert_eq!(resolved, Some(vec![Extension::Postgis]));
     }
 
@@ -600,7 +600,7 @@ schema = "src/schema.rs"
 "#,
         );
 
-        let err = resolve_driver(&db, Dialect::Sqlite, Some(Driver::TokioPostgres))
+        let err = resolve_driver(&db, Dialect::SQLite, Some(Driver::TokioPostgres))
             .expect_err("driver should be rejected");
         assert_eq!(
             err.to_string(),
@@ -618,7 +618,7 @@ url = "./dev.db"
 "#,
         );
 
-        let err = resolve_credentials(&db, Dialect::Postgresql, &ConnectionOverrides::default())
+        let err = resolve_credentials(&db, Dialect::PostgreSQL, &ConnectionOverrides::default())
             .expect_err("dialect switch should require explicit credentials");
         assert_eq!(
             err.to_string(),
@@ -639,7 +639,7 @@ dialect = "sqlite"
             ..Default::default()
         };
 
-        let err = resolve_credentials(&db, Dialect::Sqlite, &overrides)
+        let err = resolve_credentials(&db, Dialect::SQLite, &overrides)
             .expect_err("sqlite should reject host-style credentials");
         assert_eq!(
             err.to_string(),
@@ -662,7 +662,7 @@ dialect = "postgresql"
             ..Default::default()
         };
 
-        let err = resolve_credentials(&db, Dialect::Postgresql, &overrides)
+        let err = resolve_credentials(&db, Dialect::PostgreSQL, &overrides)
             .expect_err("postgres should reject mixed credentials");
         assert_eq!(
             err.to_string(),
@@ -683,7 +683,7 @@ dialect = "postgresql"
             ..Default::default()
         };
 
-        let err = resolve_credentials(&db, Dialect::Postgresql, &overrides)
+        let err = resolve_credentials(&db, Dialect::PostgreSQL, &overrides)
             .expect_err("postgres host credentials require database");
         assert_eq!(
             err.to_string(),
@@ -732,7 +732,7 @@ dialect = "postgresql"
             ssl: Some("require".to_string()),
             ..Default::default()
         };
-        let creds = resolve_credentials(&db, Dialect::Postgresql, &require_ssl)
+        let creds = resolve_credentials(&db, Dialect::PostgreSQL, &require_ssl)
             .expect("resolve")
             .expect("creds");
         match creds {
@@ -748,7 +748,7 @@ dialect = "postgresql"
             ssl: Some("disable".to_string()),
             ..Default::default()
         };
-        let creds = resolve_credentials(&db, Dialect::Postgresql, &disable_ssl)
+        let creds = resolve_credentials(&db, Dialect::PostgreSQL, &disable_ssl)
             .expect("resolve")
             .expect("creds");
         match creds {
@@ -774,7 +774,7 @@ dialect = "postgresql"
             ..Default::default()
         };
 
-        let err = resolve_credentials(&db, Dialect::Postgresql, &overrides)
+        let err = resolve_credentials(&db, Dialect::PostgreSQL, &overrides)
             .expect_err("invalid ssl should fail");
         assert_eq!(
             err.to_string(),
@@ -791,17 +791,17 @@ driver = "mysql-sync"
 "#,
         );
         let overrides = ConnectionOverrides {
-            driver: Some(Driver::MysqlAsync),
+            driver: Some(Driver::MySQLAsync),
             host: Some("localhost".to_string()),
             database: Some("app".to_string()),
             ssl: Some("verify-ca".to_string()),
             ..Default::default()
         };
-        let target = resolve_connection(&db, Dialect::Mysql, &overrides)
+        let target = resolve_connection(&db, Dialect::MySQL, &overrides)
             .expect("resolve")
             .expect("target");
-        assert_eq!(target.driver, Driver::MysqlAsync);
-        assert_eq!(target.dialect, Dialect::Mysql);
+        assert_eq!(target.driver, Driver::MySQLAsync);
+        assert_eq!(target.dialect, Dialect::MySQL);
         match target.credentials {
             Credentials::MySQL(MySQLCreds::Host { port, ssl, .. }) => {
                 assert_eq!(port, 3306);
@@ -820,10 +820,10 @@ dialect = "mysql"
 url = "mysql://localhost/app"
 "#,
         );
-        let target = resolve_connection(&db, Dialect::Mysql, &ConnectionOverrides::default())
+        let target = resolve_connection(&db, Dialect::MySQL, &ConnectionOverrides::default())
             .expect("resolve")
             .expect("target");
-        assert_eq!(target.driver, Driver::MysqlSync);
+        assert_eq!(target.driver, Driver::MySQLSync);
     }
 
     #[test]
@@ -840,7 +840,7 @@ url = "postgres://localhost/app"
             ..Default::default()
         };
 
-        let error = resolve_connection(&db, Dialect::Postgresql, &overrides)
+        let error = resolve_connection(&db, Dialect::PostgreSQL, &overrides)
             .expect_err("AWS adapter cannot consume TCP credentials");
         assert!(error.to_string().contains("incompatible"));
     }
@@ -857,10 +857,10 @@ driver = "rusqlite"
             url: Some("mysql://localhost/app".to_string()),
             ..Default::default()
         };
-        let target = resolve_connection(&db, Dialect::Mysql, &overrides)
+        let target = resolve_connection(&db, Dialect::MySQL, &overrides)
             .expect("resolve switch")
             .expect("target");
-        assert_eq!(target.driver, Driver::MysqlSync);
+        assert_eq!(target.driver, Driver::MySQLSync);
     }
 
     #[test]
@@ -871,7 +871,7 @@ driver = "rusqlite"
             ..Default::default()
         };
         assert!(
-            resolve_credentials(&db, Dialect::Mysql, &bad_url)
+            resolve_credentials(&db, Dialect::MySQL, &bad_url)
                 .expect_err("wrong scheme")
                 .to_string()
                 .contains("mysql://")
@@ -884,7 +884,7 @@ driver = "rusqlite"
             ..Default::default()
         };
         assert!(
-            resolve_credentials(&db, Dialect::Mysql, &auth_token)
+            resolve_credentials(&db, Dialect::MySQL, &auth_token)
                 .expect_err("auth token")
                 .to_string()
                 .contains("does not support --authToken")
@@ -916,7 +916,7 @@ url = "./dev.db"
         let config = Config::load_from(&path).expect("load config");
         let db = config.database(Some("pg")).expect("pg db");
 
-        let resolved = resolve_schema_filters(Dialect::Postgresql, None, db.schema_filter.as_ref());
+        let resolved = resolve_schema_filters(Dialect::PostgreSQL, None, db.schema_filter.as_ref());
         assert_eq!(resolved, Some(vec!["public".to_string()]));
     }
 

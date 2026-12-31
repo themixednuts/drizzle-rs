@@ -61,7 +61,7 @@ pub struct Config {
     watched_env_vars: Vec<String>,
     /// Optional last-mile rewrite of the generated statements.
     transform: Option<StatementTransform>,
-    sqlite_rebuild_data: Option<SqliteRebuildDataSource>,
+    sqlite_rebuild_data: Option<SQLiteRebuildDataSource>,
     renames: crate::RenameHints,
 }
 
@@ -73,8 +73,8 @@ pub struct Config {
 struct StatementTransform(std::sync::Arc<dyn Fn(Vec<String>) -> Vec<String> + Send + Sync>);
 
 #[derive(Clone, Debug)]
-enum SqliteRebuildDataSource {
-    Inline(crate::sqlite::SqliteRebuildDataPlanRegistry),
+enum SQLiteRebuildDataSource {
+    Inline(crate::sqlite::SQLiteRebuildDataPlanRegistry),
     File(PathBuf),
 }
 
@@ -181,7 +181,7 @@ impl Config {
             }
             if let Some(plan) = m.sqlite_rebuild_data_plan {
                 let base = path.parent().unwrap_or_else(|| Path::new("."));
-                cfg.sqlite_rebuild_data = Some(SqliteRebuildDataSource::File(base.join(plan)));
+                cfg.sqlite_rebuild_data = Some(SQLiteRebuildDataSource::File(base.join(plan)));
             }
         }
 
@@ -250,7 +250,7 @@ impl Config {
     /// starts from.
     ///
     /// Cannot be combined with a SQLite rebuild-data plan; [`run`] returns
-    /// [`BuildError::SqliteRebuildDataTransformConflict`] if both are set.
+    /// [`BuildError::SQLiteRebuildDataTransformConflict`] if both are set.
     ///
     /// To rewrite the result of [`diff`](crate::diff), edit
     /// [`Plan::statements`](crate::Plan::statements) directly.
@@ -289,11 +289,11 @@ impl Config {
     ///
     /// The plan is used only when the newest snapshot in the output folder is
     /// its
-    /// [`predecessor_snapshot_id`](crate::sqlite::SqliteRebuildDataPlan::predecessor_snapshot_id).
+    /// [`predecessor_snapshot_id`](crate::sqlite::SQLiteRebuildDataPlan::predecessor_snapshot_id).
     #[must_use]
-    pub fn sqlite_rebuild_data_plan(mut self, plan: crate::sqlite::SqliteRebuildDataPlan) -> Self {
-        self.sqlite_rebuild_data = Some(SqliteRebuildDataSource::Inline(
-            crate::sqlite::SqliteRebuildDataPlanRegistry::single(plan),
+    pub fn sqlite_rebuild_data_plan(mut self, plan: crate::sqlite::SQLiteRebuildDataPlan) -> Self {
+        self.sqlite_rebuild_data = Some(SQLiteRebuildDataSource::Inline(
+            crate::sqlite::SQLiteRebuildDataPlanRegistry::single(plan),
         ));
         self
     }
@@ -302,9 +302,9 @@ impl Config {
     #[must_use]
     pub fn sqlite_rebuild_data_plan_registry(
         mut self,
-        registry: crate::sqlite::SqliteRebuildDataPlanRegistry,
+        registry: crate::sqlite::SQLiteRebuildDataPlanRegistry,
     ) -> Self {
-        self.sqlite_rebuild_data = Some(SqliteRebuildDataSource::Inline(registry));
+        self.sqlite_rebuild_data = Some(SQLiteRebuildDataSource::Inline(registry));
         self
     }
 
@@ -312,7 +312,7 @@ impl Config {
     /// `path` when [`run`] is called.
     #[must_use]
     pub fn sqlite_rebuild_data_plan_file(mut self, path: impl Into<PathBuf>) -> Self {
-        self.sqlite_rebuild_data = Some(SqliteRebuildDataSource::File(path.into()));
+        self.sqlite_rebuild_data = Some(SQLiteRebuildDataSource::File(path.into()));
         self
     }
 
@@ -360,7 +360,7 @@ impl Config {
             targets.push(cfg_path.clone());
         }
         targets.push(self.out_dir.clone());
-        if let Some(SqliteRebuildDataSource::File(path)) = &self.sqlite_rebuild_data {
+        if let Some(SQLiteRebuildDataSource::File(path)) = &self.sqlite_rebuild_data {
             targets.push(path.clone());
         }
         targets
@@ -511,7 +511,7 @@ pub enum BuildError {
     #[error(
         "SQLite rebuild-data plans cannot be combined with statement transforms; typed plan validation must remain the final migration authority"
     )]
-    SqliteRebuildDataTransformConflict,
+    SQLiteRebuildDataTransformConflict,
 
     /// A schema file could not be read.
     #[error("failed to read schema file `{path:?}`: {source}")]
@@ -552,7 +552,7 @@ pub enum BuildError {
 
     /// The SQLite rebuild-data plan file could not be read.
     #[error("failed to read SQLite rebuild-data plan `{}`: {source}", path.display())]
-    ReadSqliteRebuildDataPlan {
+    ReadSQLiteRebuildDataPlan {
         path: PathBuf,
         #[source]
         source: std::io::Error,
@@ -560,7 +560,7 @@ pub enum BuildError {
 
     /// The SQLite rebuild-data plan file is not valid JSON for the plan.
     #[error("failed to parse SQLite rebuild-data plan `{}`: {source}", path.display())]
-    ParseSqliteRebuildDataPlan {
+    ParseSQLiteRebuildDataPlan {
         path: PathBuf,
         #[source]
         source: serde_json::Error,
@@ -580,18 +580,18 @@ pub enum BuildError {
 }
 
 fn load_sqlite_rebuild_data_plan(
-    source: &SqliteRebuildDataSource,
-) -> Result<crate::sqlite::SqliteRebuildDataPlanRegistry, BuildError> {
+    source: &SQLiteRebuildDataSource,
+) -> Result<crate::sqlite::SQLiteRebuildDataPlanRegistry, BuildError> {
     match source {
-        SqliteRebuildDataSource::Inline(plan) => Ok(plan.clone()),
-        SqliteRebuildDataSource::File(path) => {
+        SQLiteRebuildDataSource::Inline(plan) => Ok(plan.clone()),
+        SQLiteRebuildDataSource::File(path) => {
             let bytes =
-                std::fs::read(path).map_err(|source| BuildError::ReadSqliteRebuildDataPlan {
+                std::fs::read(path).map_err(|source| BuildError::ReadSQLiteRebuildDataPlan {
                     path: path.clone(),
                     source,
                 })?;
             serde_json::from_slice(&bytes).map_err(|source| {
-                BuildError::ParseSqliteRebuildDataPlan {
+                BuildError::ParseSQLiteRebuildDataPlan {
                     path: path.clone(),
                     source,
                 }
@@ -642,7 +642,7 @@ pub fn run(config: &Config) -> Result<Output, BuildError> {
     }
 
     if config.sqlite_rebuild_data.is_some() && config.transform.is_some() {
-        return Err(BuildError::SqliteRebuildDataTransformConflict);
+        return Err(BuildError::SQLiteRebuildDataTransformConflict);
     }
 
     let parse_result = parse_files(&config.files)?;
@@ -789,9 +789,9 @@ fn collect_v3_migration_dirs(out_dir: &Path) -> Result<Vec<(String, PathBuf)>, B
 mod tests {
     use super::*;
     use crate::sqlite::{
-        SQLITE_REBUILD_DATA_PLAN_VERSION, SqliteColumnCopy, SqliteCopyExpression,
-        SqliteDataValidation, SqliteIntegerMapping, SqliteRebuildDataPlan,
-        SqliteRebuildDataPlanRegistry, SqliteTableRebuildPlan,
+        SQLITE_REBUILD_DATA_PLAN_VERSION, SQLiteColumnCopy, SQLiteCopyExpression,
+        SQLiteDataValidation, SQLiteIntegerMapping, SQLiteRebuildDataPlan,
+        SQLiteRebuildDataPlanRegistry, SQLiteTableRebuildPlan,
     };
 
     #[test]
@@ -1070,37 +1070,37 @@ pub struct Assets {
                 && message.contains("assets.digest"),
             "{message}"
         );
-        let plan = SqliteRebuildDataPlan {
+        let plan = SQLiteRebuildDataPlan {
             predecessor_snapshot_id: uuid::Uuid::parse_str(predecessor.id())
                 .expect("generated predecessor ID is a UUID"),
-            tables: vec![SqliteTableRebuildPlan {
+            tables: vec![SQLiteTableRebuildPlan {
                 table: "assets".to_string(),
                 columns: vec![
-                    SqliteColumnCopy {
+                    SQLiteColumnCopy {
                         target: "digest".to_string(),
-                        expression: SqliteCopyExpression::HexTextToBlob {
+                        expression: SQLiteCopyExpression::HexTextToBlob {
                             source: "digest".to_string(),
                             bytes: 32,
                         },
                     },
-                    SqliteColumnCopy {
+                    SQLiteColumnCopy {
                         target: "relation".to_string(),
-                        expression: SqliteCopyExpression::IntegerMap {
+                        expression: SQLiteCopyExpression::IntegerMap {
                             source: "relation".to_string(),
                             cases: vec![
-                                SqliteIntegerMapping { from: 1, to: 0 },
-                                SqliteIntegerMapping { from: 2, to: 1 },
-                                SqliteIntegerMapping { from: 4, to: 2 },
+                                SQLiteIntegerMapping { from: 1, to: 0 },
+                                SQLiteIntegerMapping { from: 2, to: 1 },
+                                SQLiteIntegerMapping { from: 4, to: 2 },
                             ],
                         },
                     },
                 ],
-                validations: vec![SqliteDataValidation::JsonValid {
+                validations: vec![SQLiteDataValidation::JsonValid {
                     column: "metadata".to_string(),
                 }],
             }],
         };
-        let registry = SqliteRebuildDataPlanRegistry {
+        let registry = SQLiteRebuildDataPlanRegistry {
             version: SQLITE_REBUILD_DATA_PLAN_VERSION,
             plans: vec![plan],
         };
@@ -1470,7 +1470,7 @@ pub struct Schema {
 
     #[test]
     fn typed_rebuild_plan_rejects_statement_transform() {
-        let plan = SqliteRebuildDataPlan {
+        let plan = SQLiteRebuildDataPlan {
             predecessor_snapshot_id: uuid::Uuid::new_v4(),
             tables: Vec::new(),
         };
@@ -1481,7 +1481,7 @@ pub struct Schema {
 
         assert!(matches!(
             run(&cfg),
-            Err(BuildError::SqliteRebuildDataTransformConflict)
+            Err(BuildError::SQLiteRebuildDataTransformConflict)
         ));
     }
 

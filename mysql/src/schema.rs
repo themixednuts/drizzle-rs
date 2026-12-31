@@ -80,7 +80,7 @@ fn flush_identifier(tokens: &mut Vec<String>, token: &mut String) {
 fn identifier_tokens(sql: &str) -> Vec<String> {
     #[derive(Clone, Copy)]
     enum State {
-        Sql,
+        Unquoted,
         QuotedIdentifier,
         SingleQuotedString,
         DoubleQuotedString,
@@ -91,13 +91,13 @@ fn identifier_tokens(sql: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut token = String::new();
     let characters: Vec<_> = sql.chars().collect();
-    let mut state = State::Sql;
+    let mut state = State::Unquoted;
     let mut index = 0;
 
     while index < characters.len() {
         let character = characters[index];
         match state {
-            State::Sql => match character {
+            State::Unquoted => match character {
                 '`' => {
                     flush_identifier(&mut tokens, &mut token);
                     state = State::QuotedIdentifier;
@@ -140,7 +140,7 @@ fn identifier_tokens(sql: &str) -> Vec<String> {
                         index += 1;
                     } else {
                         flush_identifier(&mut tokens, &mut token);
-                        state = State::Sql;
+                        state = State::Unquoted;
                     }
                 } else {
                     token.push(character);
@@ -158,18 +158,18 @@ fn identifier_tokens(sql: &str) -> Vec<String> {
                     if characters.get(index + 1) == Some(&quote) {
                         index += 1;
                     } else {
-                        state = State::Sql;
+                        state = State::Unquoted;
                     }
                 }
             }
             State::LineComment => {
                 if matches!(character, '\n' | '\r') {
-                    state = State::Sql;
+                    state = State::Unquoted;
                 }
             }
             State::BlockComment => {
                 if character == '*' && characters.get(index + 1) == Some(&'/') {
-                    state = State::Sql;
+                    state = State::Unquoted;
                     index += 1;
                 }
             }

@@ -55,7 +55,7 @@ pub fn schema_code(
     }
 
     match snapshot {
-        Snapshot::Sqlite(snap) => {
+        Snapshot::SQLite(snap) => {
             use drizzle_migrations::sqlite::SQLiteDDL;
             use drizzle_migrations::sqlite::codegen::{CodegenOptions, generate_rust_schema};
 

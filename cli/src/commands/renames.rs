@@ -708,7 +708,7 @@ pub fn missing_hints_report(missing: &[RenameQuestion]) -> String {
 mod tests {
     use super::*;
     use drizzle_migrations::sqlite::SQLiteSnapshot;
-    use drizzle_migrations::sqlite::ddl::{Column, SqliteEntity, Table};
+    use drizzle_migrations::sqlite::ddl::{Column, SQLiteEntity, Table};
 
     fn plain(text: &str) -> String {
         let mut out = String::new();
@@ -730,14 +730,14 @@ mod tests {
     fn sqlite(tables: &[(&'static str, &[&'static str])]) -> Snapshot {
         let mut snapshot = SQLiteSnapshot::new();
         for (table, columns) in tables {
-            snapshot.add_entity(SqliteEntity::Table(Table::new(*table)));
+            snapshot.add_entity(SQLiteEntity::Table(Table::new(*table)));
             for column in *columns {
-                snapshot.add_entity(SqliteEntity::Column(
+                snapshot.add_entity(SQLiteEntity::Column(
                     Column::new(*table, *column, "text").not_null(),
                 ));
             }
         }
-        Snapshot::Sqlite(snapshot)
+        Snapshot::SQLite(snapshot)
     }
 
     fn question(

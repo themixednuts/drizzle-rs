@@ -1,6 +1,6 @@
 //! `CREATE TABLE` as a constant.
 //!
-//! It is the statement `drizzle_types::postgres::ddl::TableSql` writes for the
+//! It is the statement `drizzle_types::postgres::ddl::TableSQL` writes for the
 //! same table, so a table created from its struct and one created by a
 //! migration are equal.
 
@@ -11,12 +11,12 @@ use proc_macro2::TokenStream;
 use quote::quote;
 
 use super::{Info, Postgres};
-use crate::common::const_sql::ConstSql;
+use crate::common::const_sql::ConstSQL;
 use crate::common::ddl::{self, constraint, qualified, quoted, quoted_list};
 use crate::common::table::{Table, TableDialect};
 
-pub fn column(field: &Info) -> ConstSql {
-    let mut sql = ConstSql::from(format!("{} ", quoted::<Postgres>(&field.column_name)));
+pub fn column(field: &Info) -> ConstSQL {
+    let mut sql = ConstSQL::from(format!("{} ", quoted::<Postgres>(&field.column_name)));
     sql.push_const(field.ddl_type());
     if field.sql.is_array {
         sql.push("[]");
@@ -101,7 +101,7 @@ pub fn identity(table: &Table<Postgres>, column: &str, identity: &Identity) -> T
     }
 }
 
-pub fn create_table(table: &Table<Postgres>) -> ConstSql {
+pub fn create_table(table: &Table<Postgres>) -> ConstSQL {
     let columns = table.fields.iter().map(column);
     let key = table.primary_key_names();
     let primary_key = (!key.is_empty()).then(|| {
@@ -144,8 +144,8 @@ pub fn create_table(table: &Table<Postgres>) -> ConstSql {
         _ => "",
     };
     let name = qualified::<Postgres>(schema.as_deref(), &table.name);
-    let mut sql = ConstSql::from(format!("CREATE {kind}TABLE {name} (\n\t"));
-    sql.append(ConstSql::join(
+    let mut sql = ConstSQL::from(format!("CREATE {kind}TABLE {name} (\n\t"));
+    sql.append(ConstSQL::join(
         columns
             .chain(primary_key)
             .chain(foreign_keys)
@@ -174,7 +174,7 @@ fn deferrable(is_deferrable: bool, initially_deferred: bool) -> &'static str {
     }
 }
 
-fn unique(table: &Table<Postgres>, unique: &UniqueConstraint) -> ConstSql {
+fn unique(table: &Table<Postgres>, unique: &UniqueConstraint) -> ConstSQL {
     let columns = quoted_list::<Postgres>(&table.column_names(&unique.columns));
     let nulls = if unique.nulls_not_distinct {
         " NULLS NOT DISTINCT"
@@ -188,7 +188,7 @@ fn unique(table: &Table<Postgres>, unique: &UniqueConstraint) -> ConstSql {
     )
 }
 
-fn foreign_key(table: &Table<Postgres>, key: &ForeignKey) -> ConstSql {
+fn foreign_key(table: &Table<Postgres>, key: &ForeignKey) -> ConstSQL {
     let mut sql = ddl::foreign_key(table, key);
     sql.push(&ddl::action("ON DELETE", key.options.on_delete))
         .push(&ddl::action("ON UPDATE", key.options.on_update))

@@ -8,13 +8,13 @@ use quote::{ToTokens, quote};
 ///
 /// Its tokens are a `&'static str` constant expression.
 #[derive(Clone, Default)]
-pub struct ConstSql {
+pub struct ConstSQL {
     parts: Vec<TokenStream>,
     /// Text after the last part.
     text: String,
 }
 
-impl ConstSql {
+impl ConstSQL {
     pub fn push(&mut self, text: &str) -> &mut Self {
         self.text.push_str(text);
         self
@@ -76,13 +76,13 @@ impl ConstSql {
     }
 }
 
-impl From<&str> for ConstSql {
+impl From<&str> for ConstSQL {
     fn from(text: &str) -> Self {
         text.to_owned().into()
     }
 }
 
-impl From<String> for ConstSql {
+impl From<String> for ConstSQL {
     fn from(text: String) -> Self {
         Self {
             parts: Vec::new(),
@@ -91,7 +91,7 @@ impl From<String> for ConstSql {
     }
 }
 
-impl ToTokens for ConstSql {
+impl ToTokens for ConstSQL {
     fn to_tokens(&self, tokens: &mut TokenStream) {
         let Self { parts, text } = self;
         if parts.is_empty() {

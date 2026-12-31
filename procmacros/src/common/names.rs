@@ -5,7 +5,7 @@ use drizzle_types::Dialect;
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
 
-use super::const_sql::ConstSql;
+use super::const_sql::ConstSQL;
 use super::table::{TableDialect, dialect};
 
 /// The name of `column` in the database, whatever its `#[column(name = ...)]`
@@ -17,12 +17,12 @@ pub fn column_name<D: TableDialect>(column: &impl ToTokens) -> TokenStream {
 
 /// The quoted name of `table` with its schema, unless that is the one a
 /// statement finds without its name.
-pub fn table_name<D: TableDialect>(table: &impl ToTokens, quote: char) -> ConstSql {
+pub fn table_name<D: TableDialect>(table: &impl ToTokens, quote: char) -> ConstSQL {
     let table = quote!(<#table as drizzle::core::DrizzleTable>);
-    let mut sql = ConstSql::default();
+    let mut sql = ConstSQL::default();
     if dialect::<D>() != Dialect::SQLite {
         let default_schema = D::DEFAULT_SCHEMA;
-        let mut prefix = ConstSql::default();
+        let mut prefix = ConstSQL::default();
         prefix.push_name(quote!(SCHEMA), quote).push(".");
         sql.push_const(quote! {{
             const SCHEMA: &str = drizzle::core::other_schema(#table::SCHEMA, #default_schema);

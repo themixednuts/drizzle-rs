@@ -459,7 +459,7 @@ async fn run_migration_transaction(
 /// triggers its table rebuilds would lose.
 async fn run_sqlite_statements(
     conn: &libsql::Connection,
-    execution: drizzle_migrations::SqliteMigrationExecution<'_>,
+    execution: drizzle_migrations::SQLiteMigrationExecution<'_>,
 ) -> drizzle_core::error::Result<()> {
     let guard = execution.trigger_guard();
     let mut restores = Vec::new();
@@ -845,7 +845,7 @@ impl<Schema> common::Drizzle<Connection, Schema> {
             snapshot.add_entity(entity);
         }
 
-        Ok(drizzle_migrations::schema::Snapshot::Sqlite(snapshot))
+        Ok(drizzle_migrations::schema::Snapshot::SQLite(snapshot))
     }
 
     /// Changes the live database to match `schema`, without migration files.

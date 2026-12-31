@@ -2,7 +2,7 @@
 //! dialects' index macros.
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
-use super::const_sql::ConstSql;
+use super::const_sql::ConstSQL;
 use super::generators::attr_markers;
 use super::table::{TableDialect, option};
 use drizzle_migrations::attributes::index_columns;
@@ -21,14 +21,14 @@ pub fn columns<D: TableDialect>(input: &DeriveInput) -> Result<(Path, Vec<(&Fiel
 
 /// The column in double quotes, or the expression that is in its place.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
-pub fn key_sql(name: &TokenStream, expression: Option<String>) -> ConstSql {
+pub fn key_sql(name: &TokenStream, expression: Option<String>) -> ConstSQL {
     expression.map_or_else(
         || {
-            let mut sql = ConstSql::default();
+            let mut sql = ConstSQL::default();
             sql.push_name(name, '"');
             sql
         },
-        ConstSql::from,
+        ConstSQL::from,
     )
 }
 
@@ -156,7 +156,7 @@ pub fn name_scope_of_table(table: &Path, name: &str) -> TokenStream {
 ///
 /// `keys` are the parts of the index without their order.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
-pub fn unique_index_conflict_target(index: &Index, keys: &ConstSql) -> TokenStream {
+pub fn unique_index_conflict_target(index: &Index, keys: &ConstSQL) -> TokenStream {
     let Index { ident, table, .. } = index;
     if !index.unique {
         return TokenStream::new();

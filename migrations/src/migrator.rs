@@ -99,12 +99,12 @@ pub struct Migration {
 /// `true`, and restore it afterward. [`statements`](Self::statements) leaves
 /// the pragmas out.
 #[derive(Debug, Clone, Copy)]
-pub struct SqliteMigrationExecution<'a> {
+pub struct SQLiteMigrationExecution<'a> {
     statements: &'a [String],
     suspends_foreign_keys: bool,
 }
 
-impl<'a> SqliteMigrationExecution<'a> {
+impl<'a> SQLiteMigrationExecution<'a> {
     /// Whether the driver must turn foreign-key enforcement off before its
     /// transaction and restore it afterward.
     #[inline]
@@ -140,7 +140,7 @@ impl<'a> SqliteMigrationExecution<'a> {
 
 /// The `PRAGMA foreign_keys` statements of a SQLite migration do not pair up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum SqliteMigrationExecutionError {
+pub enum SQLiteMigrationExecutionError {
     /// `PRAGMA foreign_keys=OFF` appears again before the matching `ON`.
     #[error("PRAGMA foreign_keys=OFF is nested without a matching ON")]
     NestedForeignKeysOff,
@@ -366,33 +366,33 @@ impl Migration {
     ///
     /// # Errors
     ///
-    /// Returns [`SqliteMigrationExecutionError`] when the `PRAGMA foreign_keys`
+    /// Returns [`SQLiteMigrationExecutionError`] when the `PRAGMA foreign_keys`
     /// statements are nested, unbalanced, or set an unsupported value.
     pub fn sqlite_execution(
         &self,
-    ) -> Result<SqliteMigrationExecution<'_>, SqliteMigrationExecutionError> {
+    ) -> Result<SQLiteMigrationExecution<'_>, SQLiteMigrationExecutionError> {
         let mut foreign_keys_disabled = false;
         let mut suspends_foreign_keys = false;
         for statement in &self.sql {
             match sqlite_foreign_keys_setting(statement)? {
                 Some(false) if foreign_keys_disabled => {
-                    return Err(SqliteMigrationExecutionError::NestedForeignKeysOff);
+                    return Err(SQLiteMigrationExecutionError::NestedForeignKeysOff);
                 }
                 Some(false) => {
                     foreign_keys_disabled = true;
                     suspends_foreign_keys = true;
                 }
                 Some(true) if !foreign_keys_disabled => {
-                    return Err(SqliteMigrationExecutionError::ForeignKeysOnWithoutOff);
+                    return Err(SQLiteMigrationExecutionError::ForeignKeysOnWithoutOff);
                 }
                 Some(true) => foreign_keys_disabled = false,
                 None => {}
             }
         }
         if foreign_keys_disabled {
-            return Err(SqliteMigrationExecutionError::ForeignKeysOffWithoutOn);
+            return Err(SQLiteMigrationExecutionError::ForeignKeysOffWithoutOn);
         }
-        Ok(SqliteMigrationExecution {
+        Ok(SQLiteMigrationExecution {
             statements: &self.sql,
             suspends_foreign_keys,
         })
@@ -417,7 +417,7 @@ impl Migration {
 
 fn sqlite_foreign_keys_setting(
     statement: &str,
-) -> Result<Option<bool>, SqliteMigrationExecutionError> {
+) -> Result<Option<bool>, SQLiteMigrationExecutionError> {
     let normalized: String = strip_sql_comments(statement)
         .trim()
         .trim_end_matches(';')
@@ -432,7 +432,7 @@ fn sqlite_foreign_keys_setting(
         Some("=on" | "=1" | "=true" | "=yes" | "(on)" | "(1)" | "(true)" | "(yes)") => {
             Ok(Some(true))
         }
-        Some(_) => Err(SqliteMigrationExecutionError::UnsupportedForeignKeysPragma),
+        Some(_) => Err(SQLiteMigrationExecutionError::UnsupportedForeignKeysPragma),
         _ => Ok(None),
     }
 }
@@ -2035,7 +2035,7 @@ macro_rules! migrations {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppliedMigrationMetadata, Migration, Migrations, SqliteMigrationExecutionError,
+        AppliedMigrationMetadata, Migration, Migrations, SQLiteMigrationExecutionError,
         compute_hash, is_postgres_concurrent_index_statement, match_applied_migration_metadata,
         parse_timestamp_from_tag, split_statements, split_statements_for,
     };
@@ -2063,13 +2063,13 @@ mod tests {
         let missing_on = Migration::new("0001", "PRAGMA foreign_keys=OFF;");
         assert_eq!(
             missing_on.sqlite_execution().unwrap_err(),
-            SqliteMigrationExecutionError::ForeignKeysOffWithoutOn
+            SQLiteMigrationExecutionError::ForeignKeysOffWithoutOn
         );
 
         let missing_off = Migration::new("0002", "PRAGMA foreign_keys=ON;");
         assert_eq!(
             missing_off.sqlite_execution().unwrap_err(),
-            SqliteMigrationExecutionError::ForeignKeysOnWithoutOff
+            SQLiteMigrationExecutionError::ForeignKeysOnWithoutOff
         );
 
         let nested = Migration::new(
@@ -2078,7 +2078,7 @@ mod tests {
         );
         assert_eq!(
             nested.sqlite_execution().unwrap_err(),
-            SqliteMigrationExecutionError::NestedForeignKeysOff
+            SQLiteMigrationExecutionError::NestedForeignKeysOff
         );
 
         let unsupported = Migration::new(
@@ -2087,7 +2087,7 @@ mod tests {
         );
         assert_eq!(
             unsupported.sqlite_execution().unwrap_err(),
-            SqliteMigrationExecutionError::UnsupportedForeignKeysPragma
+            SQLiteMigrationExecutionError::UnsupportedForeignKeysPragma
         );
     }
 

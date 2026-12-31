@@ -5,7 +5,7 @@ use crate::alloc_prelude::*;
 
 /// A table's primary key that can be built in a `const`.
 ///
-/// [`TableSql`](super::TableSql) writes a single-column key without an
+/// [`TableSQL`](super::TableSQL) writes a single-column key without an
 /// explicit name inline on the column, and any other key as a table
 /// constraint.
 ///

@@ -12,7 +12,7 @@ use syn::punctuated::Punctuated;
 use syn::token::{Bracket, Paren};
 use syn::{Error, Ident, Lit, LitInt, Path, Result, Token, bracketed, parenthesized};
 
-use super::const_sql::ConstSql;
+use super::const_sql::ConstSQL;
 use super::names::{column_name, table_name};
 use super::table::{TableDialect, dialect};
 
@@ -336,7 +336,7 @@ impl Column {
         table
     }
 
-    fn sql<D: TableDialect>(&self) -> ConstSql {
+    fn sql<D: TableDialect>(&self) -> ConstSQL {
         let mut sql = table_name::<D>(&self.table(), D::QUOTE);
         sql.push(".").push_name(column_name::<D>(&self.0), D::QUOTE);
         sql
@@ -344,13 +344,13 @@ impl Column {
 }
 
 impl Expr {
-    fn sql<D: TableDialect>(&self) -> ConstSql {
+    fn sql<D: TableDialect>(&self) -> ConstSQL {
         let (syntax, args) = match self {
             Self::Column(column) => return column.sql::<D>(),
             Self::Literal(literal) => return literal_sql(literal, dialect::<D>()).into(),
             Self::Call { syntax, args, .. } => (*syntax, args),
         };
-        let mut sql = ConstSql::default();
+        let mut sql = ConstSQL::default();
         match (syntax, args.as_slice()) {
             (Syntax::Infix(operator), [left, right]) => {
                 sql.append(left.operand::<D>())
@@ -395,7 +395,7 @@ impl Expr {
 
     /// The SQL as part of another expression, in parentheses if an operator
     /// next to it could bind more tightly than its own.
-    fn operand<D: TableDialect>(&self) -> ConstSql {
+    fn operand<D: TableDialect>(&self) -> ConstSQL {
         let sql = self.sql::<D>();
         let is_closed = !matches!(
             self,
@@ -411,7 +411,7 @@ impl Expr {
         if is_closed {
             return sql;
         }
-        let mut closed = ConstSql::from("(");
+        let mut closed = ConstSQL::from("(");
         closed.append(sql).push(")");
         closed
     }
@@ -447,8 +447,8 @@ impl Expr {
     }
 }
 
-fn join<D: TableDialect>(exprs: &[Expr], separator: &str) -> ConstSql {
-    ConstSql::join(exprs.iter().map(Expr::sql::<D>), separator)
+fn join<D: TableDialect>(exprs: &[Expr], separator: &str) -> ConstSQL {
+    ConstSQL::join(exprs.iter().map(Expr::sql::<D>), separator)
 }
 
 fn literal_sql(literal: &Lit, dialect: Dialect) -> String {
@@ -474,7 +474,7 @@ fn literal_sql(literal: &Lit, dialect: Dialect) -> String {
 
 impl ViewQuery {
     /// The `SELECT`, whose items have the names of the view's `columns`.
-    pub fn sql<D: TableDialect>(&self, columns: &[String]) -> Result<ConstSql> {
+    pub fn sql<D: TableDialect>(&self, columns: &[String]) -> Result<ConstSQL> {
         let error = |message: String| Err(Error::new(Span::call_site(), message));
         if self.select.len() != columns.len() {
             return error(format!(
@@ -496,8 +496,8 @@ impl ViewQuery {
             sql.push(" AS ").push_name(column, D::QUOTE);
             sql
         });
-        let mut sql = ConstSql::from("SELECT ");
-        sql.append(ConstSql::join(items, ", "));
+        let mut sql = ConstSQL::from("SELECT ");
+        sql.append(ConstSQL::join(items, ", "));
         if let Some(table) = &self.from {
             sql.push(" FROM ").append(table_name::<D>(table, D::QUOTE));
         }
@@ -513,7 +513,7 @@ impl ViewQuery {
         }
         if !self.group_by.is_empty() {
             let columns = self.group_by.iter().map(Column::sql::<D>);
-            sql.push(" GROUP BY ").append(ConstSql::join(columns, ", "));
+            sql.push(" GROUP BY ").append(ConstSQL::join(columns, ", "));
         }
         if let Some(having) = &self.having {
             sql.push(" HAVING ").append(having.sql::<D>());
@@ -524,7 +524,7 @@ impl ViewQuery {
                 sql.push(key.direction);
                 sql
             });
-            sql.push(" ORDER BY ").append(ConstSql::join(keys, ", "));
+            sql.push(" ORDER BY ").append(ConstSQL::join(keys, ", "));
         }
         for (keyword, count) in [("LIMIT", self.limit), ("OFFSET", self.offset)] {
             if let Some(count) = count {

@@ -2,7 +2,7 @@
 
 use super::SQLiteSnapshot;
 use super::collection::{DiffType, EntityDiff, SQLiteDDL, diff_ddl};
-use super::ddl::{SqliteEntity, View};
+use super::ddl::{SQLiteEntity, View};
 use super::statements::{
     AddColumnStatement, CreateIndexStatement, CreateTableStatement, CreateViewStatement,
     DropColumnStatement, DropIndexStatement, DropTableStatement, DropViewStatement, JsonStatement,
@@ -155,13 +155,13 @@ pub fn table_from_ddl(table_name: &str, ddl: &SQLiteDDL) -> TableFull {
     }
 }
 
-fn entity_table_name(entity: &SqliteEntity) -> Option<String> {
+fn entity_table_name(entity: &SQLiteEntity) -> Option<String> {
     match entity {
-        SqliteEntity::Column(c) => Some(c.table.to_string()),
-        SqliteEntity::ForeignKey(fk) => Some(fk.table.to_string()),
-        SqliteEntity::PrimaryKey(pk) => Some(pk.table.to_string()),
-        SqliteEntity::UniqueConstraint(uc) => Some(uc.table.to_string()),
-        SqliteEntity::CheckConstraint(cc) => Some(cc.table.to_string()),
+        SQLiteEntity::Column(c) => Some(c.table.to_string()),
+        SQLiteEntity::ForeignKey(fk) => Some(fk.table.to_string()),
+        SQLiteEntity::PrimaryKey(pk) => Some(pk.table.to_string()),
+        SQLiteEntity::UniqueConstraint(uc) => Some(uc.table.to_string()),
+        SQLiteEntity::CheckConstraint(cc) => Some(cc.table.to_string()),
         _ => None,
     }
 }
@@ -179,7 +179,7 @@ fn collect_tables_to_recreate(
     // by recreating the table.
     for table_diff in schema_diff.by_kind(EntityKind::Table) {
         if table_diff.diff_type == DiffType::Alter
-            && let Some(SqliteEntity::Table(table)) = &table_diff.right
+            && let Some(SQLiteEntity::Table(table)) = &table_diff.right
             && !created.contains(table.name.as_ref())
             && !dropped.contains(table.name.as_ref())
         {
@@ -190,7 +190,7 @@ fn collect_tables_to_recreate(
     // Column alterations trigger recreation (SQLite has no ALTER COLUMN).
     for col_diff in schema_diff.by_kind(EntityKind::Column) {
         if col_diff.diff_type == DiffType::Alter
-            && let Some(SqliteEntity::Column(col)) = &col_diff.right
+            && let Some(SQLiteEntity::Column(col)) = &col_diff.right
             && !created.contains(col.table.as_ref())
             && !dropped.contains(col.table.as_ref())
         {
@@ -204,7 +204,7 @@ fn collect_tables_to_recreate(
     // the default for existing rows.
     for col_diff in schema_diff.by_kind(EntityKind::Column) {
         if col_diff.diff_type == DiffType::Create
-            && let Some(SqliteEntity::Column(col)) = &col_diff.right
+            && let Some(SQLiteEntity::Column(col)) = &col_diff.right
             && !created.contains(col.table.as_ref())
             && !dropped.contains(col.table.as_ref())
             && (col.default.as_deref().is_some_and(is_non_constant_default)
@@ -218,7 +218,7 @@ fn collect_tables_to_recreate(
     // `ALTER TABLE ... ADD COLUMN` cannot add a STORED generated column.
     for col_diff in schema_diff.by_kind(EntityKind::Column) {
         if col_diff.diff_type == DiffType::Create
-            && let Some(SqliteEntity::Column(col)) = &col_diff.right
+            && let Some(SQLiteEntity::Column(col)) = &col_diff.right
             && col
                 .generated
                 .as_ref()
@@ -369,7 +369,7 @@ pub fn compute_migration_with_inference(
     );
     for col_diff in schema_diff.by_kind(EntityKind::Column) {
         if col_diff.diff_type == DiffType::Create
-            && let Some(SqliteEntity::Column(col)) = &col_diff.right
+            && let Some(SQLiteEntity::Column(col)) = &col_diff.right
             && !created_table_names.contains(col.table.as_ref())
             && col.not_null
             && col.default.is_none()
@@ -422,7 +422,7 @@ fn append_table_create_recreate_stmts(
 ) {
     // 1. Create tables
     for table_diff in schema_diff.created_tables() {
-        if let Some(SqliteEntity::Table(table)) = &table_diff.right {
+        if let Some(SQLiteEntity::Table(table)) = &table_diff.right {
             let table_full = table_from_ddl(&table.name, cur);
             statements.push(JsonStatement::CreateTable(CreateTableStatement {
                 table: table_full,
@@ -452,7 +452,7 @@ fn append_add_column_stmts(
     // 3. Add columns (for existing tables only, skip tables being recreated)
     for col_diff in schema_diff.by_kind(EntityKind::Column) {
         if col_diff.diff_type == DiffType::Create
-            && let Some(SqliteEntity::Column(col)) = &col_diff.right
+            && let Some(SQLiteEntity::Column(col)) = &col_diff.right
             && !created_table_names.contains(col.table.as_ref())
             && !tables_to_recreate.contains(col.table.as_ref())
         {
@@ -480,7 +480,7 @@ fn append_index_stmts(
     // 4. Drop indexes (skip tables being recreated - indexes will be recreated with table)
     for idx_diff in schema_diff.by_kind(EntityKind::Index) {
         if idx_diff.diff_type == DiffType::Drop
-            && let Some(SqliteEntity::Index(idx)) = &idx_diff.left
+            && let Some(SQLiteEntity::Index(idx)) = &idx_diff.left
             && !tables_to_recreate.contains(idx.table.as_ref())
         {
             statements.push(JsonStatement::DropIndex(DropIndexStatement {
@@ -492,7 +492,7 @@ fn append_index_stmts(
     // 5. Create indexes (including for newly created tables, skip tables being recreated)
     for idx_diff in schema_diff.by_kind(EntityKind::Index) {
         if idx_diff.diff_type == DiffType::Create
-            && let Some(SqliteEntity::Index(idx)) = &idx_diff.right
+            && let Some(SQLiteEntity::Index(idx)) = &idx_diff.right
             && !tables_to_recreate.contains(idx.table.as_ref())
         {
             statements.push(JsonStatement::CreateIndex(CreateIndexStatement {
@@ -514,14 +514,14 @@ fn append_index_stmts(
     // 6. Alter indexes (drop old, create new, skip tables being recreated)
     for idx_diff in schema_diff.by_kind(EntityKind::Index) {
         if idx_diff.diff_type == DiffType::Alter {
-            if let Some(SqliteEntity::Index(old_idx)) = &idx_diff.left
+            if let Some(SQLiteEntity::Index(old_idx)) = &idx_diff.left
                 && !tables_to_recreate.contains(old_idx.table.as_ref())
             {
                 statements.push(JsonStatement::DropIndex(DropIndexStatement {
                     index: old_idx.clone(),
                 }));
             }
-            if let Some(SqliteEntity::Index(new_idx)) = &idx_diff.right
+            if let Some(SQLiteEntity::Index(new_idx)) = &idx_diff.right
                 && !tables_to_recreate.contains(new_idx.table.as_ref())
             {
                 statements.push(JsonStatement::CreateIndex(CreateIndexStatement {
@@ -541,7 +541,7 @@ fn append_drop_column_stmts(
     // Drop columns (for non-dropped tables, skip tables being recreated)
     for col_diff in schema_diff.by_kind(EntityKind::Column) {
         if col_diff.diff_type == DiffType::Drop
-            && let Some(SqliteEntity::Column(col)) = &col_diff.left
+            && let Some(SQLiteEntity::Column(col)) = &col_diff.left
             && !dropped_table_names.contains(col.table.as_ref())
             && !tables_to_recreate.contains(col.table.as_ref())
         {
@@ -587,11 +587,11 @@ fn plan_views(
     let mut creates: Vec<View> = Vec::new();
     for view_diff in schema_diff.by_kind(EntityKind::View) {
         let left = match &view_diff.left {
-            Some(SqliteEntity::View(view)) if !view.is_existing => Some(view),
+            Some(SQLiteEntity::View(view)) if !view.is_existing => Some(view),
             _ => None,
         };
         let right = match &view_diff.right {
-            Some(SqliteEntity::View(view)) if !view.is_existing => Some(view),
+            Some(SQLiteEntity::View(view)) if !view.is_existing => Some(view),
             _ => None,
         };
         match view_diff.diff_type {
@@ -611,7 +611,7 @@ fn plan_views(
     let mut affected: BTreeSet<String> = tables_to_recreate.clone();
     for col_diff in schema_diff.by_kind(EntityKind::Column) {
         if col_diff.diff_type == DiffType::Drop
-            && let Some(SqliteEntity::Column(col)) = &col_diff.left
+            && let Some(SQLiteEntity::Column(col)) = &col_diff.left
         {
             affected.insert(col.table.to_string());
         }
@@ -727,7 +727,7 @@ fn append_drop_table_stmts(
 fn collect_stored_generated_warnings(warnings: &mut Vec<String>, schema_diff: &SchemaDiff) {
     for col_diff in schema_diff.by_kind(EntityKind::Column) {
         if col_diff.diff_type == DiffType::Alter
-            && let Some(SqliteEntity::Column(col)) = &col_diff.right
+            && let Some(SQLiteEntity::Column(col)) = &col_diff.right
             && col
                 .generated
                 .as_ref()
@@ -1074,11 +1074,11 @@ pub fn prepare_migration_renames(
 mod tests {
     use super::*;
     use crate::sqlite::ddl::{
-        CheckConstraint, Column, ForeignKey, Index, IndexColumn, SqliteEntity, Table,
+        CheckConstraint, Column, ForeignKey, Index, IndexColumn, SQLiteEntity, Table,
     };
     use std::borrow::Cow;
 
-    fn ddl(entities: Vec<SqliteEntity>) -> SQLiteDDL {
+    fn ddl(entities: Vec<SQLiteEntity>) -> SQLiteDDL {
         SQLiteDDL::from_entities(entities)
     }
 
@@ -1093,16 +1093,16 @@ mod tests {
     #[test]
     fn rebuild_after_detected_column_rename_copies_the_renamed_column() {
         let prev = ddl(vec![
-            SqliteEntity::Table(Table::new("t")),
-            SqliteEntity::Column(pk("t", "id")),
-            SqliteEntity::Column(Column::new("t", "a", "text")),
-            SqliteEntity::Column(Column::new("t", "b", "integer")),
+            SQLiteEntity::Table(Table::new("t")),
+            SQLiteEntity::Column(pk("t", "id")),
+            SQLiteEntity::Column(Column::new("t", "a", "text")),
+            SQLiteEntity::Column(Column::new("t", "b", "integer")),
         ]);
         let cur = ddl(vec![
-            SqliteEntity::Table(Table::new("t")),
-            SqliteEntity::Column(pk("t", "id")),
-            SqliteEntity::Column(Column::new("t", "a2", "text")),
-            SqliteEntity::Column(Column::new("t", "b", "integer").not_null()),
+            SQLiteEntity::Table(Table::new("t")),
+            SQLiteEntity::Column(pk("t", "id")),
+            SQLiteEntity::Column(Column::new("t", "a2", "text")),
+            SQLiteEntity::Column(Column::new("t", "b", "integer").not_null()),
         ]);
         let sql = compute_migration(&prev, &cur).sql_statements.join("\n");
         assert!(sql.contains("RENAME COLUMN `a` TO `a2`"), "{sql}");
@@ -1117,16 +1117,16 @@ mod tests {
     #[test]
     fn rebuild_after_detected_table_rename_copies_every_column() {
         let prev = ddl(vec![
-            SqliteEntity::Table(Table::new("old")),
-            SqliteEntity::Column(pk("old", "id")),
-            SqliteEntity::Column(Column::new("old", "v", "text")),
+            SQLiteEntity::Table(Table::new("old")),
+            SQLiteEntity::Column(pk("old", "id")),
+            SQLiteEntity::Column(Column::new("old", "v", "text")),
         ]);
         let mut strict = Table::new("new");
         strict.strict = true;
         let cur = ddl(vec![
-            SqliteEntity::Table(strict),
-            SqliteEntity::Column(pk("new", "id")),
-            SqliteEntity::Column(Column::new("new", "v", "text")),
+            SQLiteEntity::Table(strict),
+            SQLiteEntity::Column(pk("new", "id")),
+            SQLiteEntity::Column(Column::new("new", "v", "text")),
         ]);
         let sql = compute_migration(&prev, &cur).sql_statements.join("\n");
         assert!(sql.contains("RENAME TO `new`"), "{sql}");
@@ -1146,21 +1146,21 @@ mod tests {
             vec!["id".into()],
         );
         let prev = ddl(vec![
-            SqliteEntity::Table(Table::new("users")),
-            SqliteEntity::Column(pk("users", "id")),
-            SqliteEntity::Table(Table::new("posts")),
-            SqliteEntity::Column(pk("posts", "id")),
-            SqliteEntity::Column(Column::new("posts", "user_id", "integer")),
-            SqliteEntity::ForeignKey(fk),
+            SQLiteEntity::Table(Table::new("users")),
+            SQLiteEntity::Column(pk("users", "id")),
+            SQLiteEntity::Table(Table::new("posts")),
+            SQLiteEntity::Column(pk("posts", "id")),
+            SQLiteEntity::Column(Column::new("posts", "user_id", "integer")),
+            SQLiteEntity::ForeignKey(fk),
         ]);
         let sql = compute_migration(&prev, &ddl(Vec::new())).sql_statements;
         assert_eq!(sql, ["DROP TABLE `posts`;", "DROP TABLE `users`;"]);
     }
 
-    fn view(name: &'static str, definition: &'static str) -> SqliteEntity {
+    fn view(name: &'static str, definition: &'static str) -> SQLiteEntity {
         let mut view = View::new(name);
         view.definition = Some(definition.into());
-        SqliteEntity::View(view)
+        SQLiteEntity::View(view)
     }
 
     /// A view over a table that is rebuilt is dropped first and created
@@ -1172,9 +1172,9 @@ mod tests {
             let email = Column::new("users", "email", "text");
             let email = if not_null { email.not_null() } else { email };
             vec![
-                SqliteEntity::Table(Table::new("users")),
-                SqliteEntity::Column(pk("users", "id")),
-                SqliteEntity::Column(email),
+                SQLiteEntity::Table(Table::new("users")),
+                SQLiteEntity::Column(pk("users", "id")),
+                SQLiteEntity::Column(email),
                 view("v_users", "SELECT id, email FROM users"),
                 view("v_other", "SELECT 1 AS users_count"),
             ]
@@ -1202,9 +1202,9 @@ mod tests {
             let email = Column::new("users", "email", "text");
             let email = if not_null { email.not_null() } else { email };
             vec![
-                SqliteEntity::Table(Table::new("users")),
-                SqliteEntity::Column(pk("users", "id")),
-                SqliteEntity::Column(email),
+                SQLiteEntity::Table(Table::new("users")),
+                SQLiteEntity::Column(pk("users", "id")),
+                SQLiteEntity::Column(email),
                 view("v_top", "SELECT id FROM v_users"),
                 view("v_users", "SELECT id, email FROM users"),
             ]
@@ -1225,19 +1225,19 @@ mod tests {
     #[test]
     fn view_alters_drop_before_columns_and_existing_views_are_left_alone() {
         let prev = ddl(vec![
-            SqliteEntity::Table(Table::new("users")),
-            SqliteEntity::Column(pk("users", "id")),
-            SqliteEntity::Column(Column::new("users", "email", "text")),
+            SQLiteEntity::Table(Table::new("users")),
+            SQLiteEntity::Column(pk("users", "id")),
+            SQLiteEntity::Column(Column::new("users", "email", "text")),
             view("v", "SELECT id, email FROM users"),
             view("legacy", "SELECT id FROM users"),
         ]);
         let mut existing = View::new("legacy");
         existing.is_existing = true;
         let cur = ddl(vec![
-            SqliteEntity::Table(Table::new("users")),
-            SqliteEntity::Column(pk("users", "id")),
+            SQLiteEntity::Table(Table::new("users")),
+            SQLiteEntity::Column(pk("users", "id")),
             view("v", "SELECT id FROM users"),
-            SqliteEntity::View(existing),
+            SQLiteEntity::View(existing),
         ]);
         let sql = compute_migration(&prev, &cur).sql_statements;
         let drop_view = sql
@@ -1254,12 +1254,12 @@ mod tests {
     #[test]
     fn new_column_with_non_constant_default_rebuilds_the_table() {
         let base = vec![
-            SqliteEntity::Table(Table::new("t")),
-            SqliteEntity::Column(pk("t", "id")),
+            SQLiteEntity::Table(Table::new("t")),
+            SQLiteEntity::Column(pk("t", "id")),
         ];
         for default in ["CURRENT_TIMESTAMP", "(abs(-1))"] {
             let mut cur = base.clone();
-            cur.push(SqliteEntity::Column(
+            cur.push(SQLiteEntity::Column(
                 Column::new("t", "at", "text").default_value(default),
             ));
             let sql = compute_migration(&ddl(base.clone()), &ddl(cur))
@@ -1269,14 +1269,14 @@ mod tests {
             assert!(!sql.contains("ADD `at`"), "{sql}");
         }
         let mut constant = base.clone();
-        constant.push(SqliteEntity::Column(
+        constant.push(SQLiteEntity::Column(
             Column::new("t", "n", "integer").default_value("0"),
         ));
         let sql = compute_migration(&ddl(base.clone()), &ddl(constant)).sql_statements;
         assert_eq!(sql, ["ALTER TABLE `t` ADD `n` INTEGER DEFAULT 0;"]);
 
         let mut required = base.clone();
-        required.push(SqliteEntity::Column(
+        required.push(SQLiteEntity::Column(
             Column::new("t", "r", "text").not_null(),
         ));
         let diff = compute_migration(&ddl(base), &ddl(required));
@@ -1303,8 +1303,8 @@ mod tests {
         let prev = SQLiteSnapshot::new();
         let mut cur = SQLiteSnapshot::new();
 
-        cur.add_entity(SqliteEntity::Table(Table::new("users")));
-        cur.add_entity(SqliteEntity::Column(
+        cur.add_entity(SQLiteEntity::Table(Table::new("users")));
+        cur.add_entity(SQLiteEntity::Column(
             Column::new("users", "id", "integer").not_null(),
         ));
 
@@ -1318,7 +1318,7 @@ mod tests {
         let mut prev = SQLiteSnapshot::new();
         let cur = SQLiteSnapshot::new();
 
-        prev.add_entity(SqliteEntity::Table(Table::new("users")));
+        prev.add_entity(SQLiteEntity::Table(Table::new("users")));
 
         let diff = diff_snapshots(&prev, &cur);
         assert!(diff.has_changes());
@@ -1457,12 +1457,12 @@ mod tests {
     fn test_column_nullable_change() {
         // Test that changing Option<String> to String (nullable to not null) is detected
         let mut prev = SQLiteSnapshot::new();
-        prev.add_entity(SqliteEntity::Table(Table::new("users")));
-        prev.add_entity(SqliteEntity::Column(Column::new("users", "email", "text"))); // nullable
+        prev.add_entity(SQLiteEntity::Table(Table::new("users")));
+        prev.add_entity(SQLiteEntity::Column(Column::new("users", "email", "text"))); // nullable
 
         let mut cur = SQLiteSnapshot::new();
-        cur.add_entity(SqliteEntity::Table(Table::new("users")));
-        cur.add_entity(SqliteEntity::Column(
+        cur.add_entity(SQLiteEntity::Table(Table::new("users")));
+        cur.add_entity(SQLiteEntity::Column(
             Column::new("users", "email", "text").not_null(),
         )); // not null
 
@@ -1480,14 +1480,14 @@ mod tests {
     fn test_column_not_null_to_nullable() {
         // Test that changing String to Option<String> (not null to nullable) is detected
         let mut prev = SQLiteSnapshot::new();
-        prev.add_entity(SqliteEntity::Table(Table::new("users")));
-        prev.add_entity(SqliteEntity::Column(
+        prev.add_entity(SQLiteEntity::Table(Table::new("users")));
+        prev.add_entity(SQLiteEntity::Column(
             Column::new("users", "email", "text").not_null(),
         )); // not null
 
         let mut cur = SQLiteSnapshot::new();
-        cur.add_entity(SqliteEntity::Table(Table::new("users")));
-        cur.add_entity(SqliteEntity::Column(Column::new("users", "email", "text"))); // nullable
+        cur.add_entity(SQLiteEntity::Table(Table::new("users")));
+        cur.add_entity(SQLiteEntity::Column(Column::new("users", "email", "text"))); // nullable
 
         let diff = diff_snapshots(&prev, &cur);
         assert!(diff.has_changes(), "Should detect nullable change");

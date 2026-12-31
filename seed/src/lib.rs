@@ -248,7 +248,7 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 
 /// SQLite marker for [`SeedConfig`]; created by [`SeedConfig::sqlite`].
 #[cfg(feature = "sqlite")]
-pub struct Sqlite;
+pub struct SQLite;
 
 /// PostgreSQL marker for [`SeedConfig`]; created by [`SeedConfig::postgres`].
 #[cfg(feature = "postgres")]
@@ -256,7 +256,7 @@ pub struct Postgres;
 
 /// MySQL marker for [`SeedConfig`]; created by [`SeedConfig::mysql`].
 #[cfg(feature = "mysql")]
-pub struct MySql;
+pub struct MySQL;
 
 mod statement {
     #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
@@ -983,7 +983,7 @@ where
 }
 
 #[cfg(feature = "sqlite")]
-impl<S> Seeder<'_, Sqlite, S>
+impl<S> Seeder<'_, SQLite, S>
 where
     S: drizzle_core::SQLSchemaImpl,
 {
@@ -1045,7 +1045,7 @@ where
 }
 
 #[cfg(feature = "mysql")]
-impl<S> Seeder<'_, MySql, S>
+impl<S> Seeder<'_, MySQL, S>
 where
     S: drizzle_core::SQLSchemaImpl,
 {

@@ -1493,7 +1493,7 @@ fn enum_view(item: &syn::ItemEnum, cx: &CfgContext) -> syn::ItemEnum {
 mod tests {
     use super::*;
     use drizzle_types::mysql::ddl::{
-        IndexAlgorithm, IndexLock, IndexMethod, ViewAlgorithm, ViewCheckOption, ViewSqlSecurity,
+        IndexAlgorithm, IndexLock, IndexMethod, ViewAlgorithm, ViewCheckOption, ViewSQLSecurity,
     };
 
     #[test]
@@ -1791,7 +1791,7 @@ struct Posts {
     fn test_multi_dialect_schema() {
         let code = r#"
 #[SQLiteTable]
-struct SqliteUsers {
+struct SQLiteUsers {
     id: i64,
 }
 
@@ -1801,7 +1801,7 @@ struct PostgresUsers {
 }
 "#;
         let result = SchemaParser::parse(code);
-        assert!(result.table("SqliteUsers", Dialect::SQLite).is_some());
+        assert!(result.table("SQLiteUsers", Dialect::SQLite).is_some());
         assert!(result.table("PostgresUsers", Dialect::PostgreSQL).is_some());
     }
 
@@ -2189,7 +2189,7 @@ struct ActiveAccounts {
         assert_eq!(accounts.sql_name, "active_accounts");
         assert_eq!(accounts.database.as_deref(), Some("app"));
         assert_eq!(accounts.mysql_algorithm, Some(ViewAlgorithm::Temptable));
-        assert_eq!(accounts.mysql_sql_security, Some(ViewSqlSecurity::Invoker));
+        assert_eq!(accounts.mysql_sql_security, Some(ViewSQLSecurity::Invoker));
         assert_eq!(accounts.mysql_check_option, Some(ViewCheckOption::Local));
     }
 

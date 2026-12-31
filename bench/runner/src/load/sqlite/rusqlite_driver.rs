@@ -1,25 +1,25 @@
 //! rusqlite benchmark targets.
 
 use super::*;
-use ::rusqlite::Result as SqliteResult;
+use ::rusqlite::Result as SQLiteResult;
 use std::path::Path;
 
-type SqliteDb = drizzle::sqlite::rusqlite::Drizzle<Schema>;
+type SQLiteDb = drizzle::sqlite::rusqlite::Drizzle<Schema>;
 
-row_decoders!(::rusqlite::Row<'_>, SqliteResult);
-order_aggregate_decoder!(::rusqlite::Row<'_>, SqliteResult);
+row_decoders!(::rusqlite::Row<'_>, SQLiteResult);
+order_aggregate_decoder!(::rusqlite::Row<'_>, SQLiteResult);
 
 #[derive(Clone)]
 struct AppState {
-    db: AsyncResourcePool<SqliteDb>,
-    mode: SqliteMode,
+    db: AsyncResourcePool<SQLiteDb>,
+    mode: SQLiteMode,
     // Table ZSTs are `Copy`, so the schema handle is hoisted out of the request
     // path instead of being rebuilt per request.
     schema: Schema,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum SqliteMode {
+enum SQLiteMode {
     /// drizzle-rs typed select builder.
     DrizzleSelect,
     /// drizzle-rs relational query API (`db.query(..).with(..)`).
@@ -33,19 +33,19 @@ enum SqliteMode {
 // ---------------------------------------------------------------------------
 
 pub async fn serve_select(seed: u64) -> Result<ServerHandle, Fail> {
-    serve_with_mode(seed, SqliteMode::DrizzleSelect).await
+    serve_with_mode(seed, SQLiteMode::DrizzleSelect).await
 }
 
 pub async fn serve_query(seed: u64) -> Result<ServerHandle, Fail> {
-    serve_with_mode(seed, SqliteMode::DrizzleQuery).await
+    serve_with_mode(seed, SQLiteMode::DrizzleQuery).await
 }
 
 pub async fn serve_raw_rusqlite_prepared(seed: u64) -> Result<ServerHandle, Fail> {
-    serve_with_mode(seed, SqliteMode::RusqlitePrepared).await
+    serve_with_mode(seed, SQLiteMode::RusqlitePrepared).await
 }
 
 pub async fn serve_raw_rusqlite_unprepared(seed: u64) -> Result<ServerHandle, Fail> {
-    serve_with_mode(seed, SqliteMode::RusqliteUnprepared).await
+    serve_with_mode(seed, SQLiteMode::RusqliteUnprepared).await
 }
 
 /// Build the Northwind schema at `path` and seed it deterministically.
@@ -95,7 +95,7 @@ pub(in crate::load) fn create_and_seed(path: &Path, seed: u64) -> Result<(), Fai
     Ok(())
 }
 
-async fn serve_with_mode(seed: u64, mode: SqliteMode) -> Result<ServerHandle, Fail> {
+async fn serve_with_mode(seed: u64, mode: SQLiteMode) -> Result<ServerHandle, Fail> {
     if cfg!(feature = "libsql") {
         eprintln!(
             "warning: this build links libSQL's fork of SQLite in place of rusqlite's; \
@@ -112,7 +112,7 @@ async fn serve_with_mode(seed: u64, mode: SqliteMode) -> Result<ServerHandle, Fa
 
     let resources = tokio::task::spawn_blocking({
         let db_path = db_path.clone();
-        move || -> Result<Vec<SqliteDb>, Fail> {
+        move || -> Result<Vec<SQLiteDb>, Fail> {
             create_and_seed(&db_path, seed)?;
 
             let mut resources = Vec::with_capacity(pool_size);
@@ -153,7 +153,7 @@ async fn serve_with_mode(seed: u64, mode: SqliteMode) -> Result<ServerHandle, Fa
     Ok(handle)
 }
 
-fn open_sqlite_db(path: &Path, mode: SqliteMode) -> Result<SqliteDb, Fail> {
+fn open_sqlite_db(path: &Path, mode: SQLiteMode) -> Result<SQLiteDb, Fail> {
     let conn = ::rusqlite::Connection::open(path)
         .map_err(|err| Fail::new(Code::RunFail, format!("sqlite pool open failed: {err}")))?;
     conn.execute_batch(&format!(
@@ -164,7 +164,7 @@ fn open_sqlite_db(path: &Path, mode: SqliteMode) -> Result<SqliteDb, Fail> {
     ))
     .map_err(|err| Fail::new(Code::RunFail, format!("sqlite pool pragmas failed: {err}")))?;
     verify_read_tuning(&conn)?;
-    if mode == SqliteMode::RusqliteUnprepared {
+    if mode == SQLiteMode::RusqliteUnprepared {
         conn.set_prepared_statement_cache_capacity(0);
     }
     Ok(drizzle::sqlite::rusqlite::Drizzle::<Schema>::new(conn).0)
@@ -212,10 +212,10 @@ fn verify_read_tuning(conn: &::rusqlite::Connection) -> Result<(), Fail> {
 /// that serialises every in-flight request behind one query.
 async fn with_db<T, F>(state: &AppState, f: F) -> Result<T, StatusCode>
 where
-    F: FnOnce(&SqliteDb, &Schema) -> Result<T, StatusCode> + Send + 'static,
+    F: FnOnce(&SQLiteDb, &Schema) -> Result<T, StatusCode> + Send + 'static,
     T: Send + 'static,
 {
-    let db: PooledResource<SqliteDb> = state
+    let db: PooledResource<SQLiteDb> = state
         .db
         .acquire()
         .await
@@ -238,7 +238,7 @@ async fn customers(
 ) -> Result<Json<Vec<CustomerResponse>>, StatusCode> {
     let (limit, offset, mode) = (params.limit_or(50), params.offset(), state.mode);
     with_db(&state, move |db, schema| match mode {
-        SqliteMode::DrizzleSelect => Ok(db
+        SQLiteMode::DrizzleSelect => Ok(db
             .select(())
             .from(schema.customer)
             .order_by([asc(schema.customer.id)])
@@ -249,7 +249,7 @@ async fn customers(
             .into_iter()
             .map(CustomerResponse::from)
             .collect()),
-        SqliteMode::DrizzleQuery => Ok(db
+        SQLiteMode::DrizzleQuery => Ok(db
             .query(schema.customer)
             .order_by(asc(schema.customer.id))
             .limit(limit)
@@ -278,7 +278,7 @@ async fn customer_by_id(
 ) -> Result<Json<Vec<CustomerResponse>>, StatusCode> {
     let (id, mode) = (params.user_id(super::SEED_CUSTOMERS as i32), state.mode);
     with_db(&state, move |db, schema| match mode {
-        SqliteMode::DrizzleSelect => Ok(db
+        SQLiteMode::DrizzleSelect => Ok(db
             .select(())
             .from(schema.customer)
             .r#where(eq(schema.customer.id, id))
@@ -287,7 +287,7 @@ async fn customer_by_id(
             .into_iter()
             .map(CustomerResponse::from)
             .collect()),
-        SqliteMode::DrizzleQuery => Ok(db
+        SQLiteMode::DrizzleQuery => Ok(db
             .query(schema.customer)
             .r#where(eq(schema.customer.id, id))
             .find_many()
@@ -309,7 +309,7 @@ async fn employees(
 ) -> Result<Json<Vec<EmployeeResponse>>, StatusCode> {
     let (limit, offset, mode) = (params.limit_or(50), params.offset(), state.mode);
     with_db(&state, move |db, schema| match mode {
-        SqliteMode::DrizzleSelect => Ok(db
+        SQLiteMode::DrizzleSelect => Ok(db
             .select(())
             .from(schema.employee)
             .order_by([asc(schema.employee.id)])
@@ -320,7 +320,7 @@ async fn employees(
             .into_iter()
             .map(EmployeeResponse::from)
             .collect()),
-        SqliteMode::DrizzleQuery => Ok(db
+        SQLiteMode::DrizzleQuery => Ok(db
             .query(schema.employee)
             .order_by(asc(schema.employee.id))
             .limit(limit)
@@ -349,7 +349,7 @@ async fn suppliers(
 ) -> Result<Json<Vec<SupplierResponse>>, StatusCode> {
     let (limit, offset, mode) = (params.limit_or(50), params.offset(), state.mode);
     with_db(&state, move |db, schema| match mode {
-        SqliteMode::DrizzleSelect => Ok(db
+        SQLiteMode::DrizzleSelect => Ok(db
             .select(())
             .from(schema.supplier)
             .order_by([asc(schema.supplier.id)])
@@ -360,7 +360,7 @@ async fn suppliers(
             .into_iter()
             .map(SupplierResponse::from)
             .collect()),
-        SqliteMode::DrizzleQuery => Ok(db
+        SQLiteMode::DrizzleQuery => Ok(db
             .query(schema.supplier)
             .order_by(asc(schema.supplier.id))
             .limit(limit)
@@ -389,7 +389,7 @@ async fn supplier_by_id(
 ) -> Result<Json<Vec<SupplierResponse>>, StatusCode> {
     let (id, mode) = (params.user_id(super::SEED_SUPPLIERS as i32), state.mode);
     with_db(&state, move |db, schema| match mode {
-        SqliteMode::DrizzleSelect => Ok(db
+        SQLiteMode::DrizzleSelect => Ok(db
             .select(())
             .from(schema.supplier)
             .r#where(eq(schema.supplier.id, id))
@@ -398,7 +398,7 @@ async fn supplier_by_id(
             .into_iter()
             .map(SupplierResponse::from)
             .collect()),
-        SqliteMode::DrizzleQuery => Ok(db
+        SQLiteMode::DrizzleQuery => Ok(db
             .query(schema.supplier)
             .r#where(eq(schema.supplier.id, id))
             .find_many()
@@ -420,7 +420,7 @@ async fn products(
 ) -> Result<Json<Vec<ProductResponse>>, StatusCode> {
     let (limit, offset, mode) = (params.limit_or(50), params.offset(), state.mode);
     with_db(&state, move |db, schema| match mode {
-        SqliteMode::DrizzleSelect => Ok(db
+        SQLiteMode::DrizzleSelect => Ok(db
             .select(())
             .from(schema.product)
             .order_by([asc(schema.product.id)])
@@ -431,7 +431,7 @@ async fn products(
             .into_iter()
             .map(ProductResponse::from)
             .collect()),
-        SqliteMode::DrizzleQuery => Ok(db
+        SQLiteMode::DrizzleQuery => Ok(db
             .query(schema.product)
             .order_by(asc(schema.product.id))
             .limit(limit)
@@ -460,7 +460,7 @@ async fn employee_with_recipient(
 ) -> Result<Json<Vec<EmployeeWithRecipientResponse>>, StatusCode> {
     let (id, mode) = (params.user_id(super::SEED_EMPLOYEES as i32), state.mode);
     with_db(&state, move |db, schema| match mode {
-        SqliteMode::DrizzleSelect => {
+        SQLiteMode::DrizzleSelect => {
             let recipient = Employee::alias::<super::RecipientAlias>();
             let rows: Vec<EmployeeWithRecipientRow> = db
                 .select((
@@ -489,7 +489,7 @@ async fn employee_with_recipient(
                 .map_err(db_err)?;
             Ok(into_response(rows))
         }
-        SqliteMode::DrizzleQuery => Ok(db
+        SQLiteMode::DrizzleQuery => Ok(db
             .query(schema.employee)
             .with(schema.employee.recipient())
             .r#where(eq(schema.employee.id, id))
@@ -539,7 +539,7 @@ async fn product_with_supplier(
 ) -> Result<Json<Vec<ProductWithSupplierResponse>>, StatusCode> {
     let (id, mode) = (params.user_id(super::SEED_PRODUCTS as i32), state.mode);
     with_db(&state, move |db, schema| match mode {
-        SqliteMode::DrizzleSelect => {
+        SQLiteMode::DrizzleSelect => {
             let rows: Vec<ProductWithSupplierRow> = db
                 .select((
                     schema.product.id,
@@ -572,7 +572,7 @@ async fn product_with_supplier(
                 .map_err(db_err)?;
             Ok(into_response(rows))
         }
-        SqliteMode::DrizzleQuery => Ok(db
+        SQLiteMode::DrizzleQuery => Ok(db
             .query(schema.product)
             .with(schema.product.supplier())
             .r#where(eq(schema.product.id, id))
@@ -615,7 +615,7 @@ async fn orders_with_details(
 ) -> Result<Json<Vec<OrderWithDetailsResponse>>, StatusCode> {
     let (limit, offset, mode) = (params.limit_or(50), params.offset(), state.mode);
     with_db(&state, move |db, schema| match mode {
-        SqliteMode::DrizzleSelect => {
+        SQLiteMode::DrizzleSelect => {
             let rows: Vec<OrderAggregateRow> = db
                 .select((
                     schema.order.id,
@@ -640,7 +640,7 @@ async fn orders_with_details(
                 .map_err(db_err)?;
             Ok(into_response(rows))
         }
-        SqliteMode::DrizzleQuery => Ok(db
+        SQLiteMode::DrizzleQuery => Ok(db
             .query(schema.order)
             .with(schema.order.details())
             .order_by(asc(schema.order.id))
@@ -686,7 +686,7 @@ async fn order_with_details(
 ) -> Result<Json<Vec<SingleOrderWithDetailsResponse>>, StatusCode> {
     let (id, mode) = (params.user_id(super::SEED_ORDERS as i32), state.mode);
     with_db(&state, move |db, schema| match mode {
-        SqliteMode::DrizzleSelect => {
+        SQLiteMode::DrizzleSelect => {
             let orders: Vec<SelectOrder> = db
                 .select(())
                 .from(schema.order)
@@ -701,7 +701,7 @@ async fn order_with_details(
                 .map_err(db_err)?;
             Ok(with_details(orders, into_response(details)))
         }
-        SqliteMode::DrizzleQuery => Ok(db
+        SQLiteMode::DrizzleQuery => Ok(db
             .query(schema.order)
             .with(schema.order.details())
             .r#where(eq(schema.order.id, id))
@@ -731,7 +731,7 @@ async fn order_with_details_and_products(
 ) -> Result<Json<Vec<SingleOrderWithDetailsAndProductsResponse>>, StatusCode> {
     let (id, mode) = (params.user_id(super::SEED_ORDERS as i32), state.mode);
     with_db(&state, move |db, schema| match mode {
-        SqliteMode::DrizzleSelect => {
+        SQLiteMode::DrizzleSelect => {
             let orders: Vec<SelectOrder> = db
                 .select(())
                 .from(schema.order)
@@ -757,7 +757,7 @@ async fn order_with_details_and_products(
                 .map_err(db_err)?;
             Ok(with_details(orders, into_response(rows)))
         }
-        SqliteMode::DrizzleQuery => Ok(db
+        SQLiteMode::DrizzleQuery => Ok(db
             .query(schema.order)
             .with(schema.order.details().with(schema.detail.product()))
             .r#where(eq(schema.order.id, id))
@@ -808,7 +808,7 @@ async fn search_customer(
     let pattern = format!("%{}%", params.term.as_deref().unwrap_or(""));
     let mode = state.mode;
     with_db(&state, move |db, schema| match mode {
-        SqliteMode::DrizzleSelect => Ok(db
+        SQLiteMode::DrizzleSelect => Ok(db
             .select(())
             .from(schema.customer)
             .r#where(like(schema.customer.company_name, pattern.as_str()))
@@ -817,7 +817,7 @@ async fn search_customer(
             .into_iter()
             .map(CustomerResponse::from)
             .collect()),
-        SqliteMode::DrizzleQuery => Ok(db
+        SQLiteMode::DrizzleQuery => Ok(db
             .query(schema.customer)
             .r#where(like(schema.customer.company_name, pattern.as_str()))
             .find_many()
@@ -840,7 +840,7 @@ async fn search_product(
     let pattern = format!("%{}%", params.term.as_deref().unwrap_or(""));
     let mode = state.mode;
     with_db(&state, move |db, schema| match mode {
-        SqliteMode::DrizzleSelect => Ok(db
+        SQLiteMode::DrizzleSelect => Ok(db
             .select(())
             .from(schema.product)
             .r#where(like(schema.product.name, pattern.as_str()))
@@ -849,7 +849,7 @@ async fn search_product(
             .into_iter()
             .map(ProductResponse::from)
             .collect()),
-        SqliteMode::DrizzleQuery => Ok(db
+        SQLiteMode::DrizzleQuery => Ok(db
             .query(schema.product)
             .r#where(like(schema.product.name, pattern.as_str()))
             .find_many()
@@ -873,10 +873,10 @@ async fn search_product(
 /// baseline gets the same call path with the connection's statement cache
 /// capacity set to zero.
 fn raw_query<T>(
-    db: &SqliteDb,
+    db: &SQLiteDb,
     sql: &str,
     params: &[&dyn ::rusqlite::ToSql],
-    decode: fn(&::rusqlite::Row<'_>) -> SqliteResult<T>,
+    decode: fn(&::rusqlite::Row<'_>) -> SQLiteResult<T>,
 ) -> Result<Vec<T>, StatusCode> {
     let conn = db.conn();
     let mut stmt = conn.prepare_cached(sql).map_err(db_err)?;

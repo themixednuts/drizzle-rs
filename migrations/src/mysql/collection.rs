@@ -7,7 +7,7 @@
 
 use super::ddl::{
     CheckConstraint, Column, ForeignKey, Index, MySQLEntity, PrimaryKey, Table, UniqueConstraint,
-    View, ViewAlgorithm, ViewSqlSecurity,
+    View, ViewAlgorithm, ViewSQLSecurity,
 };
 use crate::collection::EntityCollection;
 use std::borrow::Cow;
@@ -156,7 +156,7 @@ pub enum ValidationError {
     #[error("MySQL table `{table}` must contain at least one column")]
     EmptyTable { table: String },
     #[error("MySQL {field} for `{name}` cannot be empty")]
-    EmptySql { field: &'static str, name: String },
+    EmptySQL { field: &'static str, name: String },
     #[error(
         "MySQL foreign key `{name}` has {local} local columns but {foreign} referenced columns"
     )]
@@ -242,7 +242,7 @@ impl MySQLDDL {
     fn resolve_database_scope(&mut self) -> Result<(), ValidationError> {
         for view in self.views.list_mut() {
             view.algorithm.get_or_insert(ViewAlgorithm::Undefined);
-            view.sql_security.get_or_insert(ViewSqlSecurity::Definer);
+            view.sql_security.get_or_insert(ViewSQLSecurity::Definer);
         }
         let Some(database) = self.database_scope()? else {
             return Ok(());
@@ -439,7 +439,7 @@ impl MySQLDDL {
                     .as_deref()
                     .is_none_or(|definition| definition.trim().is_empty())
             {
-                return Err(ValidationError::EmptySql {
+                return Err(ValidationError::EmptySQL {
                     field: "view definition",
                     name: view.name.to_string(),
                 });
@@ -506,7 +506,7 @@ impl MySQLDDL {
         for column in self.columns.list() {
             let name = format!("{}.{}", column.table, column.name);
             if column.sql_type.trim().is_empty() {
-                return Err(ValidationError::EmptySql {
+                return Err(ValidationError::EmptySQL {
                     field: "column type",
                     name,
                 });
@@ -516,7 +516,7 @@ impl MySQLDDL {
                 .as_ref()
                 .is_some_and(|generated| generated.expression.trim().is_empty())
             {
-                return Err(ValidationError::EmptySql {
+                return Err(ValidationError::EmptySQL {
                     field: "generated expression",
                     name,
                 });
@@ -558,7 +558,7 @@ impl MySQLDDL {
                 .iter()
                 .find(|column| column.expression.trim().is_empty())
             {
-                return Err(ValidationError::EmptySql {
+                return Err(ValidationError::EmptySQL {
                     field: if column.is_expression {
                         "index expression"
                     } else {
@@ -619,7 +619,7 @@ impl MySQLDDL {
 
         for check in self.checks.list() {
             if check.expression.trim().is_empty() {
-                return Err(ValidationError::EmptySql {
+                return Err(ValidationError::EmptySQL {
                     field: "check expression",
                     name: check.name.to_string(),
                 });
@@ -791,7 +791,7 @@ mod tests {
         .unwrap();
         let view = ddl.views.one(None, "active_users").unwrap();
         assert_eq!(view.algorithm, Some(ViewAlgorithm::Undefined));
-        assert_eq!(view.sql_security, Some(ViewSqlSecurity::Definer));
+        assert_eq!(view.sql_security, Some(ViewSQLSecurity::Definer));
     }
 
     #[test]
@@ -916,7 +916,7 @@ mod tests {
         for (entities, expected_field) in invalid_cases {
             assert!(matches!(
                 MySQLDDL::from_entities(entities).validate(),
-                Err(ValidationError::EmptySql { field, .. }) if field == expected_field
+                Err(ValidationError::EmptySQL { field, .. }) if field == expected_field
             ));
         }
     }

@@ -517,7 +517,7 @@ fn set_sqlite_foreign_keys(
 /// triggers its table rebuilds would lose.
 fn run_sqlite_statements(
     conn: &rusqlite::Connection,
-    execution: drizzle_migrations::SqliteMigrationExecution<'_>,
+    execution: drizzle_migrations::SQLiteMigrationExecution<'_>,
 ) -> drizzle_core::error::Result<()> {
     let guard = execution.trigger_guard();
     let mut restores = Vec::new();
@@ -825,7 +825,7 @@ impl<Schema> common::Drizzle<Connection, Schema> {
     ///
     /// Queries `sqlite_master` and SQLite's `PRAGMA` tables to rebuild every
     /// table, column, index, foreign key, and view, and returns them as
-    /// `Snapshot::Sqlite(..)`.
+    /// `Snapshot::SQLite(..)`.
     ///
     /// # Errors
     ///
@@ -855,7 +855,7 @@ impl<Schema> common::Drizzle<Connection, Schema> {
             snapshot.add_entity(entity);
         }
 
-        Ok(drizzle_migrations::schema::Snapshot::Sqlite(snapshot))
+        Ok(drizzle_migrations::schema::Snapshot::SQLite(snapshot))
     }
 
     /// Changes the live database to match `schema`, without migration files.

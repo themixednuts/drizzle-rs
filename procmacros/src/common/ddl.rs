@@ -3,7 +3,7 @@
 use drizzle_migrations::attributes::ForeignKey;
 use drizzle_types::Dialect;
 
-use super::const_sql::ConstSql;
+use super::const_sql::ConstSQL;
 use super::names::table_name;
 use super::table::columns::name_const;
 use super::table::{Table, TableDialect, dialect};
@@ -39,15 +39,15 @@ pub fn qualified<D: TableDialect>(schema: Option<&str>, name: &str) -> String {
     }
 }
 
-pub fn constraint<D: TableDialect>(name: &str, definition: &str) -> ConstSql {
+pub fn constraint<D: TableDialect>(name: &str, definition: &str) -> ConstSQL {
     format!("CONSTRAINT {} {definition}", quoted::<D>(name)).into()
 }
 
 /// The constraint up to its actions.
-pub fn foreign_key<D: TableDialect>(table: &Table<D>, key: &ForeignKey) -> ConstSql {
+pub fn foreign_key<D: TableDialect>(table: &Table<D>, key: &ForeignKey) -> ConstSQL {
     let columns = quoted_list::<D>(&table.column_names(&key.columns));
     let target_columns = key.target_columns.iter().map(|column| {
-        let mut name = ConstSql::default();
+        let mut name = ConstSQL::default();
         name.push_name(name_const::<D>(&key.target, column), quote::<D>());
         name
     });
@@ -56,12 +56,12 @@ pub fn foreign_key<D: TableDialect>(table: &Table<D>, key: &ForeignKey) -> Const
         Dialect::MySQL => " (",
         Dialect::SQLite | Dialect::PostgreSQL => "(",
     };
-    let mut sql = ConstSql::from("CONSTRAINT ");
+    let mut sql = ConstSQL::from("CONSTRAINT ");
     sql.append(D::foreign_key_name(table, key).quoted(quote::<D>()))
         .push(&format!(" FOREIGN KEY ({columns}) REFERENCES "))
         .append(table_name::<D>(&key.target, quote::<D>()))
         .push(open)
-        .append(ConstSql::join(target_columns, ", "))
+        .append(ConstSQL::join(target_columns, ", "))
         .push(")");
     sql
 }

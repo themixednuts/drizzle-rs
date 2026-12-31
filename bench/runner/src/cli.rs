@@ -23,7 +23,7 @@ pub enum Cmd {
     /// Seed the PostgreSQL database an external target will use.
     SeedPostgres(SeedPostgres),
     /// Seed the SQLite database file an external target will use.
-    SeedSqlite(SeedFile),
+    SeedSQLite(SeedFile),
     /// Seed the turso database file an external target will use.
     SeedTurso(SeedFile),
     /// Validate a completed run (and optionally its inputs) against the schemas.

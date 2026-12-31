@@ -6,14 +6,14 @@ use syn::{
 };
 
 /// The arguments of `sql!`.
-pub enum SqlInput {
+pub enum SQLInput {
     /// `sql!("SELECT * FROM {table}")`
     StringLiteral(LitStr),
     /// `sql!("SELECT * FROM {} WHERE {} = {}", table, column, value)`
     Printf { template: LitStr, args: Vec<Expr> },
 }
 
-impl Parse for SqlInput {
+impl Parse for SQLInput {
     fn parse(input: ParseStream) -> Result<Self> {
         let template = input.parse::<LitStr>()?;
 
@@ -42,14 +42,14 @@ impl Parse for SqlInput {
 
 /// A piece of the template.
 #[derive(Clone)]
-enum SqlSegment {
+enum SQLSegment {
     /// Text, which becomes `SQL::raw(...)`.
     Text(String),
     /// An expression in braces, or a positional argument.
     Expression(Box<Expr>),
 }
 
-impl std::fmt::Debug for SqlSegment {
+impl std::fmt::Debug for SQLSegment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Text(text) => f.debug_tuple("Text").field(text).finish(),
@@ -62,7 +62,7 @@ impl std::fmt::Debug for SqlSegment {
 fn parse_template_with_args(
     template: &str,
     positional_args: Option<&[Expr]>,
-) -> Result<Vec<SqlSegment>> {
+) -> Result<Vec<SQLSegment>> {
     let mut segments = Vec::new();
     let mut chars = template.chars().peekable();
     let mut current_text = String::new();
@@ -78,7 +78,7 @@ fn parse_template_with_args(
                 }
 
                 if !current_text.is_empty() {
-                    segments.push(SqlSegment::Text(current_text.clone()));
+                    segments.push(SQLSegment::Text(current_text.clone()));
                     current_text.clear();
                 }
 
@@ -121,7 +121,7 @@ fn parse_template_with_args(
                                 ),
                             ));
                         }
-                        segments.push(SqlSegment::Expression(Box::new(args[arg_index].clone())));
+                        segments.push(SQLSegment::Expression(Box::new(args[arg_index].clone())));
                         arg_index += 1;
                     } else {
                         return Err(syn::Error::new(
@@ -137,7 +137,7 @@ fn parse_template_with_args(
                         )
                     })?;
 
-                    segments.push(SqlSegment::Expression(Box::new(expr)));
+                    segments.push(SQLSegment::Expression(Box::new(expr)));
                 }
             }
             '}' => {
@@ -157,7 +157,7 @@ fn parse_template_with_args(
     }
 
     if !current_text.is_empty() {
-        segments.push(SqlSegment::Text(current_text));
+        segments.push(SQLSegment::Text(current_text));
     }
 
     if let Some(args) = positional_args
@@ -176,17 +176,17 @@ fn parse_template_with_args(
     Ok(segments)
 }
 
-fn parse_template(template: &str) -> Result<Vec<SqlSegment>> {
+fn parse_template(template: &str) -> Result<Vec<SQLSegment>> {
     parse_template_with_args(template, None)
 }
 
-pub fn sql_impl(input: SqlInput) -> Result<TokenStream> {
+pub fn sql_impl(input: SQLInput) -> Result<TokenStream> {
     let segments = match input {
-        SqlInput::StringLiteral(template) => {
+        SQLInput::StringLiteral(template) => {
             let template_str = template.value();
             parse_template(&template_str)?
         }
-        SqlInput::Printf { template, args } => {
+        SQLInput::Printf { template, args } => {
             let template_str = template.value();
             parse_template_with_args(&template_str, Some(&args))?
         }
@@ -202,14 +202,14 @@ pub fn sql_impl(input: SqlInput) -> Result<TokenStream> {
 
     for segment in segments {
         match segment {
-            SqlSegment::Text(text) => {
+            SQLSegment::Text(text) => {
                 if !text.is_empty() {
                     segment_tokens.push(quote! {
                         drizzle::core::SQL::raw(#text)
                     });
                 }
             }
-            SqlSegment::Expression(expr) => {
+            SQLSegment::Expression(expr) => {
                 segment_tokens.push(quote! {
                     drizzle::core::ToSQL::to_sql(&#expr)
                 });
@@ -243,12 +243,12 @@ mod tests {
         assert_eq!(segments.len(), 2);
 
         match &segments[0] {
-            SqlSegment::Text(text) => assert_eq!(text, "SELECT * FROM "),
+            SQLSegment::Text(text) => assert_eq!(text, "SELECT * FROM "),
             _ => panic!("Expected text segment"),
         }
 
         match &segments[1] {
-            SqlSegment::Expression(expr) => {
+            SQLSegment::Expression(expr) => {
                 // Check that it's a path expression with identifier "users"
                 if let Expr::Path(path) = &**expr {
                     assert_eq!(path.path.segments.len(), 1);
@@ -268,12 +268,12 @@ mod tests {
         assert_eq!(segments.len(), 6);
 
         match &segments[0] {
-            SqlSegment::Text(text) => assert_eq!(text, "SELECT "),
+            SQLSegment::Text(text) => assert_eq!(text, "SELECT "),
             _ => panic!("Expected text segment"),
         }
 
         match &segments[1] {
-            SqlSegment::Expression(expr) => {
+            SQLSegment::Expression(expr) => {
                 if let Expr::Path(path) = &**expr {
                     assert_eq!(path.path.segments[0].ident.to_string(), "column");
                 }
@@ -282,12 +282,12 @@ mod tests {
         }
 
         match &segments[2] {
-            SqlSegment::Text(text) => assert_eq!(text, " FROM "),
+            SQLSegment::Text(text) => assert_eq!(text, " FROM "),
             _ => panic!("Expected text segment"),
         }
 
         match &segments[3] {
-            SqlSegment::Expression(expr) => {
+            SQLSegment::Expression(expr) => {
                 if let Expr::Path(path) = &**expr {
                     assert_eq!(path.path.segments[0].ident.to_string(), "table");
                 }
@@ -296,12 +296,12 @@ mod tests {
         }
 
         match &segments[4] {
-            SqlSegment::Text(text) => assert_eq!(text, " WHERE "),
+            SQLSegment::Text(text) => assert_eq!(text, " WHERE "),
             _ => panic!("Expected text segment"),
         }
 
         match &segments[5] {
-            SqlSegment::Expression(expr) => {
+            SQLSegment::Expression(expr) => {
                 if let Expr::Path(path) = &**expr {
                     assert_eq!(path.path.segments[0].ident.to_string(), "condition");
                 }
@@ -316,7 +316,7 @@ mod tests {
         assert_eq!(segments.len(), 2);
 
         match &segments[0] {
-            SqlSegment::Text(text) => assert_eq!(text, "SELECT {literal} FROM "),
+            SQLSegment::Text(text) => assert_eq!(text, "SELECT {literal} FROM "),
             _ => panic!("Expected text segment"),
         }
     }
@@ -328,12 +328,12 @@ mod tests {
         assert_eq!(segments.len(), 4);
 
         match &segments[0] {
-            SqlSegment::Text(text) => assert_eq!(text, "SELECT "),
+            SQLSegment::Text(text) => assert_eq!(text, "SELECT "),
             _ => panic!("Expected text segment"),
         }
 
         match &segments[1] {
-            SqlSegment::Expression(_expr) => {
+            SQLSegment::Expression(_expr) => {
                 // This would be a function call expression - just verify it parsed
                 // The exact structure is complex for function calls
             }
@@ -341,12 +341,12 @@ mod tests {
         }
 
         match &segments[2] {
-            SqlSegment::Text(text) => assert_eq!(text, " FROM "),
+            SQLSegment::Text(text) => assert_eq!(text, " FROM "),
             _ => panic!("Expected text segment"),
         }
 
         match &segments[3] {
-            SqlSegment::Expression(expr) => {
+            SQLSegment::Expression(expr) => {
                 if let Expr::Path(path) = &**expr {
                     assert_eq!(path.path.segments[0].ident.to_string(), "table");
                 }
@@ -377,12 +377,12 @@ mod tests {
         assert_eq!(segments.len(), 6);
 
         match &segments[0] {
-            SqlSegment::Text(text) => assert_eq!(text, "SELECT * FROM "),
+            SQLSegment::Text(text) => assert_eq!(text, "SELECT * FROM "),
             _ => panic!("Expected text segment"),
         }
 
         match &segments[1] {
-            SqlSegment::Expression(expr) => {
+            SQLSegment::Expression(expr) => {
                 if let Expr::Path(path) = &**expr {
                     assert_eq!(path.path.segments[0].ident.to_string(), "table");
                 } else {
@@ -393,12 +393,12 @@ mod tests {
         }
 
         match &segments[2] {
-            SqlSegment::Text(text) => assert_eq!(text, " WHERE "),
+            SQLSegment::Text(text) => assert_eq!(text, " WHERE "),
             _ => panic!("Expected text segment"),
         }
 
         match &segments[3] {
-            SqlSegment::Expression(expr) => {
+            SQLSegment::Expression(expr) => {
                 // This should be table.id field access
                 assert!(matches!(&**expr, Expr::Field(_)));
             }
@@ -406,12 +406,12 @@ mod tests {
         }
 
         match &segments[4] {
-            SqlSegment::Text(text) => assert_eq!(text, " = "),
+            SQLSegment::Text(text) => assert_eq!(text, " = "),
             _ => panic!("Expected text segment"),
         }
 
         match &segments[5] {
-            SqlSegment::Expression(expr) => {
+            SQLSegment::Expression(expr) => {
                 if let Expr::Lit(lit) = &**expr {
                     if let syn::Lit::Int(int_lit) = &lit.lit {
                         assert_eq!(int_lit.base10_digits(), "42");
@@ -471,7 +471,7 @@ mod tests {
 
         // First {} should be replaced with "users"
         match &segments[1] {
-            SqlSegment::Expression(expr) => {
+            SQLSegment::Expression(expr) => {
                 if let Expr::Path(path) = &**expr {
                     assert_eq!(path.path.segments[0].ident.to_string(), "users");
                 }
@@ -481,7 +481,7 @@ mod tests {
 
         // {id} should be parsed as named expression
         match &segments[3] {
-            SqlSegment::Expression(expr) => {
+            SQLSegment::Expression(expr) => {
                 if let Expr::Path(path) = &**expr {
                     assert_eq!(path.path.segments[0].ident.to_string(), "id");
                 }
@@ -491,7 +491,7 @@ mod tests {
 
         // Second {} should be replaced with "42"
         match &segments[5] {
-            SqlSegment::Expression(expr) => {
+            SQLSegment::Expression(expr) => {
                 if let Expr::Lit(_) = &**expr {
                     // This is the literal 42
                 } else {

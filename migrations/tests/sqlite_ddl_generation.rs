@@ -12,7 +12,7 @@ use drizzle_migrations::sqlite::{
         ColumnDef, ForeignKeyDef, IndexColumnDef, IndexDef, PrimaryKeyDef, ReferentialAction,
         TableDef,
     },
-    statements::Generator as SqliteGenerator,
+    statements::Generator as SQLiteGenerator,
 };
 
 // =============================================================================
@@ -22,7 +22,7 @@ use drizzle_migrations::sqlite::{
 /// Generate SQL statements from a diff between two DDLs
 fn diff_to_sql(from: &SQLiteDDL, to: &SQLiteDDL) -> Vec<String> {
     let diffs = diff_ddl(from, to);
-    let generator = SqliteGenerator::new();
+    let generator = SQLiteGenerator::new();
     let diff = SchemaDiff { diffs };
     generator.generate_migration(&diff)
 }

@@ -394,10 +394,10 @@ fn snapshot_dialect(json: &Value, path: &Path) -> Result<Dialect, CliError> {
         )));
     };
     match name {
-        "sqlite" => Ok(Dialect::Sqlite),
+        "sqlite" => Ok(Dialect::SQLite),
         "turso" => Ok(Dialect::Turso),
-        "postgresql" | "postgres" | "pg" => Ok(Dialect::Postgresql),
-        "mysql" => Ok(Dialect::Mysql),
+        "postgresql" | "postgres" | "pg" => Ok(Dialect::PostgreSQL),
+        "mysql" => Ok(Dialect::MySQL),
         other => Err(CliError::Other(format!(
             "{} is a \"{other}\" snapshot; drizzle-rs supports sqlite, turso, postgresql and mysql",
             path.display()
@@ -465,7 +465,7 @@ fn load_snapshot(json: Value, dialect: Dialect, path: &Path) -> Result<Snapshot,
     };
     let snapshot = match base {
         drizzle_types::Dialect::SQLite => {
-            Snapshot::Sqlite(serde_json::from_value(upgraded).map_err(|e| invalid(&e))?)
+            Snapshot::SQLite(serde_json::from_value(upgraded).map_err(|e| invalid(&e))?)
         }
         drizzle_types::Dialect::PostgreSQL => {
             Snapshot::Postgres(serde_json::from_value(upgraded).map_err(|e| invalid(&e))?)
@@ -669,11 +669,11 @@ mod tests {
     fn dialect_spellings() {
         let path = Path::new("snapshot.json");
         for (name, dialect) in [
-            ("sqlite", Dialect::Sqlite),
+            ("sqlite", Dialect::SQLite),
             ("turso", Dialect::Turso),
-            ("postgresql", Dialect::Postgresql),
-            ("postgres", Dialect::Postgresql),
-            ("mysql", Dialect::Mysql),
+            ("postgresql", Dialect::PostgreSQL),
+            ("postgres", Dialect::PostgreSQL),
+            ("mysql", Dialect::MySQL),
         ] {
             assert_eq!(
                 snapshot_dialect(&json!({ "dialect": name }), path).unwrap(),
@@ -689,7 +689,7 @@ mod tests {
         let path = Path::new("snapshot.json");
         let old = load_snapshot(
             json!({ "version": "4", "dialect": "sqlite" }),
-            Dialect::Sqlite,
+            Dialect::SQLite,
             path,
         )
         .unwrap_err()
@@ -699,7 +699,7 @@ mod tests {
 
         let future = load_snapshot(
             json!({ "version": "99", "dialect": "postgresql" }),
-            Dialect::Postgresql,
+            Dialect::PostgreSQL,
             path,
         )
         .unwrap_err()

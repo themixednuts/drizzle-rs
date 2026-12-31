@@ -810,7 +810,7 @@ pub mod mysql {
     pub use drizzle_mysql::{
         AccessMode, IndexAlgorithm, IndexColumn, IndexLock, IndexMethod, IsolationLevel,
         MySQLDialect, MySQLMutationResult, ParamBind, TransactionConfig, ViewAlgorithm,
-        ViewCheckOption, ViewSqlSecurity, attrs, builder, common, driver, index, index_hint,
+        ViewCheckOption, ViewSQLSecurity, attrs, builder, common, driver, index, index_hint,
         traits, transaction, types, values, variable,
     };
 
@@ -871,7 +871,7 @@ pub mod mysql {
         pub use drizzle_mysql::values::{MySQLInsertValue, MySQLUpdateValue, MySQLValue};
         pub use drizzle_mysql::{AccessMode, IsolationLevel, TransactionConfig};
         pub use drizzle_mysql::{IndexAlgorithm, IndexColumn, IndexLock, IndexMethod};
-        pub use drizzle_mysql::{ViewAlgorithm, ViewCheckOption, ViewSqlSecurity};
+        pub use drizzle_mysql::{ViewAlgorithm, ViewCheckOption, ViewSQLSecurity};
     }
 }
 

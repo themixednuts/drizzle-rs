@@ -6,7 +6,7 @@ use drizzle_migrations::{
         CheckConstraint, Column, ForeignKey, Generated, Index, IndexAlgorithm, IndexColumn,
         IndexLock, IndexMethod, InlineEnum, InlineType, MySQLDDL, PrimaryKey, ReferentialAction,
         Table, TableOption, UniqueConstraint, View, ViewAlgorithm, ViewCheckOption,
-        ViewSqlSecurity,
+        ViewSQLSecurity,
         codegen::{CodegenError, CodegenOptions, FieldCasing, generate_rust_schema},
         compute_migration,
     },
@@ -177,7 +177,7 @@ fn rich_ddl() -> MySQLDDL {
     );
     view.database = Some(DATABASE.into());
     view.algorithm = Some(ViewAlgorithm::Merge);
-    view.sql_security = Some(ViewSqlSecurity::Invoker);
+    view.sql_security = Some(ViewSQLSecurity::Invoker);
     view.check_option = Some(ViewCheckOption::Cascaded);
     ddl.views.push(view);
 

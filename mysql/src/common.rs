@@ -1,5 +1,5 @@
 use drizzle_core::{SQLSchemaType, SQLViewInfo, TableRef};
-use drizzle_types::mysql::ddl::{ViewAlgorithm, ViewCheckOption, ViewSqlSecurity};
+use drizzle_types::mysql::ddl::{ViewAlgorithm, ViewCheckOption, ViewSQLSecurity};
 
 use crate::index::MySQLIndexInfo;
 
@@ -8,7 +8,7 @@ pub trait MySQLViewInfo: SQLViewInfo + core::fmt::Debug {
     /// The `ALGORITHM` option, if set.
     fn algorithm(&self) -> Option<ViewAlgorithm>;
     /// The `SQL SECURITY` option, if set.
-    fn sql_security(&self) -> Option<ViewSqlSecurity>;
+    fn sql_security(&self) -> Option<ViewSQLSecurity>;
     /// The `WITH .. CHECK OPTION` mode, if set.
     fn check_option(&self) -> Option<ViewCheckOption>;
 }

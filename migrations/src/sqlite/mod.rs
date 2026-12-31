@@ -25,5 +25,5 @@ pub use crate::traits::EntityKind;
 
 pub use ddl::{
     CheckConstraint, Column, ForeignKey, Generated, GeneratedType, Index, IndexColumn, IndexOrigin,
-    PrimaryKey, SqliteEntity, Table, UniqueConstraint, View,
+    PrimaryKey, SQLiteEntity, Table, UniqueConstraint, View,
 };

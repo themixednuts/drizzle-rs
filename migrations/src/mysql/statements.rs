@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 
 use drizzle_types::mysql::ddl::{
     IndexAlgorithm, IndexLock, IndexMethod, ReferentialAction, ViewAlgorithm, ViewCheckOption,
-    ViewSqlSecurity,
+    ViewSQLSecurity,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -50,7 +50,8 @@ fn bare_option<'a>(field: &'static str, value: &'a str) -> Result<&'a str, Rende
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ColumnType {
     /// A trusted MySQL type expression such as `varchar(255)` or `bigint unsigned`.
-    Sql { sql: String },
+    #[serde(rename = "sql")]
+    SQL { sql: String },
     /// A MySQL inline enum. Values are escaped as SQL string literals.
     InlineEnum { values: Vec<String> },
     /// A MySQL inline set. Values are escaped as SQL string literals.
@@ -212,7 +213,7 @@ pub struct ViewDefinition {
     pub definition: String,
     pub algorithm: Option<ViewAlgorithm>,
     pub definer: Option<String>,
-    pub security: Option<ViewSqlSecurity>,
+    pub security: Option<ViewSQLSecurity>,
     pub check_option: Option<ViewCheckOption>,
 }
 
@@ -343,7 +344,7 @@ pub enum RenderError {
         item: &'static str,
     },
     #[error("MySQL {field} cannot be empty")]
-    EmptySql { field: &'static str },
+    EmptySQL { field: &'static str },
     #[error("MySQL foreign key cannot reference another database")]
     CrossDatabaseForeignKey,
     #[error("invalid MySQL {field} value {value:?}")]
@@ -358,10 +359,10 @@ pub enum RenderError {
 
 pub(crate) fn render_column_type(column_type: &ColumnType) -> Result<String, RenderError> {
     match column_type {
-        ColumnType::Sql { sql } if sql.trim().is_empty() => Err(RenderError::EmptySql {
+        ColumnType::SQL { sql } if sql.trim().is_empty() => Err(RenderError::EmptySQL {
             field: "column type",
         }),
-        ColumnType::Sql { sql } => Ok(sql.trim().to_string()),
+        ColumnType::SQL { sql } => Ok(sql.trim().to_string()),
         ColumnType::InlineEnum { values } | ColumnType::InlineSet { values }
             if values.is_empty() =>
         {
@@ -424,7 +425,7 @@ fn render_column(column: &ColumnDefinition) -> Result<String, RenderError> {
     }
     if let Some(generated) = &column.generated {
         if generated.expression.trim().is_empty() {
-            return Err(RenderError::EmptySql {
+            return Err(RenderError::EmptySQL {
                 field: "generated expression",
             });
         }
@@ -492,7 +493,7 @@ fn render_index_column(column: &IndexColumnDefinition) -> Result<String, RenderE
             render_order(*order)
         )),
         IndexColumnDefinition::Expression { sql, .. } if sql.trim().is_empty() => {
-            Err(RenderError::EmptySql {
+            Err(RenderError::EmptySQL {
                 field: "index expression",
             })
         }
@@ -550,7 +551,7 @@ fn render_unique(unique: &UniqueDefinition) -> Result<String, RenderError> {
 
 fn render_check(check: &CheckDefinition) -> Result<String, RenderError> {
     if check.expression.trim().is_empty() {
-        return Err(RenderError::EmptySql {
+        return Err(RenderError::EmptySQL {
             field: "check expression",
         });
     }
@@ -717,7 +718,7 @@ fn render_foreign_key(foreign_key: &ForeignKeyDefinition) -> Result<String, Rend
 
 fn render_view(view: &ViewDefinition, replace: bool) -> Result<String, RenderError> {
     if view.definition.trim().is_empty() {
-        return Err(RenderError::EmptySql {
+        return Err(RenderError::EmptySQL {
             field: "view definition",
         });
     }
@@ -1079,7 +1080,7 @@ mod tests {
     fn column(name: &str) -> ColumnDefinition {
         ColumnDefinition {
             name: name.to_string(),
-            column_type: ColumnType::Sql {
+            column_type: ColumnType::SQL {
                 sql: "bigint unsigned".to_string(),
             },
             not_null: true,
@@ -1099,7 +1100,7 @@ mod tests {
     fn renders_expression_only_and_function_defaults_in_parentheses() {
         let render = |sql: &str, default: &str| {
             let mut definition = column("value");
-            definition.column_type = ColumnType::Sql {
+            definition.column_type = ColumnType::SQL {
                 sql: sql.to_string(),
             };
             definition.default = Some(default.to_string());
@@ -1155,7 +1156,7 @@ mod tests {
         let mut id = column("id");
         id.auto_increment = true;
         let mut slug = column("slug");
-        slug.column_type = ColumnType::Sql {
+        slug.column_type = ColumnType::SQL {
             sql: "varchar(255)".to_string(),
         };
         slug.generated = Some(GeneratedDefinition {

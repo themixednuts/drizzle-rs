@@ -420,7 +420,7 @@ pub fn rename_questions(
         questions: Vec::new(),
     };
     match (prev, current) {
-        (Snapshot::Sqlite(p), Snapshot::Sqlite(c)) => {
+        (Snapshot::SQLite(p), Snapshot::SQLite(c)) => {
             let mut prev = SQLiteDDL::from_entities(p.ddl.clone());
             let cur = SQLiteDDL::from_entities(c.ddl.clone());
             apply_sqlite_rename_hints(&mut prev, &cur, options)?;
@@ -825,20 +825,20 @@ mod tests {
         Schema as PgSchema, Table as PgTable, UniqueConstraint as PgUnique, View as PgView,
     };
     use crate::sqlite::SQLiteSnapshot;
-    use crate::sqlite::ddl::{Column, SqliteEntity, Table, View as SqliteView};
+    use crate::sqlite::ddl::{Column, SQLiteEntity, Table, View as SQLiteView};
     use std::borrow::Cow;
 
     fn sqlite(tables: &[(&'static str, &[&'static str])]) -> Snapshot {
         let mut snapshot = SQLiteSnapshot::new();
         for (table, columns) in tables {
-            snapshot.add_entity(SqliteEntity::Table(Table::new(*table)));
+            snapshot.add_entity(SQLiteEntity::Table(Table::new(*table)));
             for column in *columns {
-                snapshot.add_entity(SqliteEntity::Column(
+                snapshot.add_entity(SQLiteEntity::Column(
                     Column::new(*table, *column, "text").not_null(),
                 ));
             }
         }
-        Snapshot::Sqlite(snapshot)
+        Snapshot::SQLite(snapshot)
     }
 
     fn question(
@@ -1176,17 +1176,17 @@ mod tests {
     #[test]
     fn sqlite_never_asks_about_views() {
         let view = |name: &'static str| {
-            let mut view = SqliteView::new(name);
+            let mut view = SQLiteView::new(name);
             view.definition = Some(Cow::Borrowed("SELECT 1"));
-            SqliteEntity::View(view)
+            SQLiteEntity::View(view)
         };
         let mut prev = SQLiteSnapshot::new();
         prev.add_entity(view("old_view"));
         let mut cur = SQLiteSnapshot::new();
         cur.add_entity(view("new_view"));
         let questions = rename_questions(
-            &Snapshot::Sqlite(prev),
-            &Snapshot::Sqlite(cur),
+            &Snapshot::SQLite(prev),
+            &Snapshot::SQLite(cur),
             &DiffOptions::new(),
         )
         .unwrap();

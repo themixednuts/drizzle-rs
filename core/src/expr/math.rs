@@ -23,7 +23,7 @@ use drizzle_types::mysql::types::{
 };
 use drizzle_types::postgres::types::{Float4, Float8, Int2, Int4, Int8, Numeric as PgNumeric};
 use drizzle_types::sqlite::types::{
-    Integer as SqliteInteger, Numeric as SqliteNumeric, Real as SqliteReal,
+    Integer as SQLiteInteger, Numeric as SQLiteNumeric, Real as SQLiteReal,
 };
 
 use super::{AggregateKind, Expr, Nullability, SQLExpr, Scalar};
@@ -125,14 +125,14 @@ pub(super) fn pg_cast<'a, V: SQLParam + 'a>(
     SQL::func("CAST", expr.push(Token::AS).append(SQL::raw(type_name)))
 }
 
-impl RoundingPolicy<SQLiteDialect> for SqliteInteger {
-    type Output = SqliteReal;
+impl RoundingPolicy<SQLiteDialect> for SQLiteInteger {
+    type Output = SQLiteReal;
 }
-impl RoundingPolicy<SQLiteDialect> for SqliteReal {
+impl RoundingPolicy<SQLiteDialect> for SQLiteReal {
     type Output = Self;
 }
-impl RoundingPolicy<SQLiteDialect> for SqliteNumeric {
-    type Output = SqliteReal;
+impl RoundingPolicy<SQLiteDialect> for SQLiteNumeric {
+    type Output = SQLiteReal;
 }
 
 // Integers and NUMERIC round through NUMERIC on PostgreSQL; the result is

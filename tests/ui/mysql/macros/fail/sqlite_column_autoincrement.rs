@@ -1,7 +1,7 @@
 use drizzle::mysql::prelude::*;
 
 #[MySQLTable]
-struct InvalidSqliteColumnOption {
+struct InvalidSQLiteColumnOption {
     #[column(PRIMARY, AUTOINCREMENT)]
     id: i32,
 }

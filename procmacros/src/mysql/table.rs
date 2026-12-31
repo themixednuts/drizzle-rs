@@ -10,7 +10,7 @@ use proc_macro2::{Ident, Span, TokenStream};
 use quote::quote;
 use syn::Path;
 
-use crate::common::const_sql::ConstSql;
+use crate::common::const_sql::ConstSQL;
 use crate::common::table::{FieldInfo, Table, TableDialect, TraitConst, option};
 
 pub struct MySQL;
@@ -79,28 +79,28 @@ impl Info {
 
 /// The type in `drizzle::mysql::types` that stands for `sql_type`.
 fn marker(sql_type: &MySQLType) -> TokenStream {
-    use MySQLType as Sql;
+    use MySQLType as SQL;
     let name = match sql_type {
-        Sql::Tinyint => "TinyInt",
-        Sql::TinyintUnsigned => "TinyIntUnsigned",
-        Sql::Smallint => "SmallInt",
-        Sql::SmallintUnsigned => "SmallIntUnsigned",
-        Sql::Mediumint => "MediumInt",
-        Sql::MediumintUnsigned => "MediumIntUnsigned",
-        Sql::Bigint => "BigInt",
-        Sql::BigintUnsigned => "BigIntUnsigned",
-        Sql::DecimalUnsigned => "Decimal",
-        Sql::FloatUnsigned => "Float",
-        Sql::DoubleUnsigned | Sql::Real | Sql::RealUnsigned => "Double",
-        Sql::Tinytext => "TinyText",
-        Sql::Mediumtext => "MediumText",
-        Sql::Longtext => "LongText",
-        Sql::Tinyblob => "TinyBlob",
-        Sql::Mediumblob => "MediumBlob",
-        Sql::Longblob => "LongBlob",
-        Sql::Datetime => "DateTime",
-        Sql::Enum(_) => "Enum",
-        Sql::Set(_) => "Set",
+        SQL::Tinyint => "TinyInt",
+        SQL::TinyintUnsigned => "TinyIntUnsigned",
+        SQL::Smallint => "SmallInt",
+        SQL::SmallintUnsigned => "SmallIntUnsigned",
+        SQL::Mediumint => "MediumInt",
+        SQL::MediumintUnsigned => "MediumIntUnsigned",
+        SQL::Bigint => "BigInt",
+        SQL::BigintUnsigned => "BigIntUnsigned",
+        SQL::DecimalUnsigned => "Decimal",
+        SQL::FloatUnsigned => "Float",
+        SQL::DoubleUnsigned | SQL::Real | SQL::RealUnsigned => "Double",
+        SQL::Tinytext => "TinyText",
+        SQL::Mediumtext => "MediumText",
+        SQL::Longtext => "LongText",
+        SQL::Tinyblob => "TinyBlob",
+        SQL::Mediumblob => "MediumBlob",
+        SQL::Longblob => "LongBlob",
+        SQL::Datetime => "DateTime",
+        SQL::Enum(_) => "Enum",
+        SQL::Set(_) => "Set",
         // The others have the name of their variant.
         other => &format!("{other:?}"),
     };
@@ -183,20 +183,20 @@ impl TableDialect for MySQL {
     }
 
     fn is_numeric(field: &Info) -> bool {
-        use MySQLType as Sql;
+        use MySQLType as SQL;
         field.sql.sql_type.as_ref().is_some_and(|sql_type| {
             sql_type.supports_auto_increment()
                 || matches!(
                     sql_type,
-                    Sql::Decimal
-                        | Sql::DecimalUnsigned
-                        | Sql::Float
-                        | Sql::FloatUnsigned
-                        | Sql::Double
-                        | Sql::DoubleUnsigned
-                        | Sql::Real
-                        | Sql::RealUnsigned
-                        | Sql::Year
+                    SQL::Decimal
+                        | SQL::DecimalUnsigned
+                        | SQL::Float
+                        | SQL::FloatUnsigned
+                        | SQL::Double
+                        | SQL::DoubleUnsigned
+                        | SQL::Real
+                        | SQL::RealUnsigned
+                        | SQL::Year
                 )
         })
     }
@@ -205,15 +205,15 @@ impl TableDialect for MySQL {
         field.attrs.dialect.auto_increment
     }
 
-    fn column_definition(_table: &Table<Self>, field: &Info) -> ConstSql {
+    fn column_definition(_table: &Table<Self>, field: &Info) -> ConstSQL {
         ddl::column(field)
     }
 
-    fn create_table(table: &Table<Self>) -> ConstSql {
+    fn create_table(table: &Table<Self>) -> ConstSQL {
         ddl::create_table(table)
     }
 
-    fn foreign_key_name(table: &Table<Self>, key: &ForeignKey) -> ConstSql {
+    fn foreign_key_name(table: &Table<Self>, key: &ForeignKey) -> ConstSQL {
         ddl::foreign_key_name(table, key).into()
     }
 
@@ -395,17 +395,17 @@ enum Projection {
 
 #[cfg(feature = "query")]
 fn projection(field: &Info) -> Projection {
-    use MySQLType as Sql;
+    use MySQLType as SQL;
     match &field.sql.sql_type {
         Some(
-            Sql::Binary
-            | Sql::Varbinary
-            | Sql::Tinyblob
-            | Sql::Blob
-            | Sql::Mediumblob
-            | Sql::Longblob,
+            SQL::Binary
+            | SQL::Varbinary
+            | SQL::Tinyblob
+            | SQL::Blob
+            | SQL::Mediumblob
+            | SQL::Longblob,
         ) => Projection::TaggedHex,
-        Some(Sql::Bit)
+        Some(SQL::Bit)
             if matches!(
                 field.sql.rust_type,
                 RustType::Blob
@@ -417,14 +417,14 @@ fn projection(field: &Info) -> Projection {
         {
             Projection::TaggedHex
         }
-        Some(Sql::Bit) => Projection::Unsigned,
+        Some(SQL::Bit) => Projection::Unsigned,
         Some(
-            Sql::Decimal
-            | Sql::DecimalUnsigned
-            | Sql::Date
-            | Sql::Time
-            | Sql::Datetime
-            | Sql::Timestamp,
+            SQL::Decimal
+            | SQL::DecimalUnsigned
+            | SQL::Date
+            | SQL::Time
+            | SQL::Datetime
+            | SQL::Timestamp,
         ) => Projection::Text,
         _ => Projection::Native,
     }

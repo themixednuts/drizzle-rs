@@ -11,21 +11,21 @@ use drizzle_migrations::mysql::MySQLEntity;
 use drizzle_migrations::parser::{ParseResult, SchemaParser};
 use drizzle_migrations::postgres::ddl::PostgresEntity;
 use drizzle_migrations::schema::Snapshot;
-use drizzle_migrations::sqlite::SqliteEntity;
+use drizzle_migrations::sqlite::SQLiteEntity;
 use drizzle_types::Dialect;
 
-fn sqlite_entities(code: &str) -> Vec<SqliteEntity> {
+fn sqlite_entities(code: &str) -> Vec<SQLiteEntity> {
     entities_of(&SchemaParser::parse(code))
 }
 
-fn entities_of(result: &ParseResult) -> Vec<SqliteEntity> {
+fn entities_of(result: &ParseResult) -> Vec<SQLiteEntity> {
     assert!(
         result.errors.is_empty(),
         "parse errors: {:?}",
         result.errors
     );
     match Snapshot::from_parse_result(result, Dialect::SQLite) {
-        Snapshot::Sqlite(s) => s.ddl,
+        Snapshot::SQLite(s) => s.ddl,
         Snapshot::Postgres(_) | Snapshot::MySQL(_) => panic!("expected SQLite snapshot"),
     }
 }
@@ -39,7 +39,7 @@ fn postgres_entities(code: &str) -> Vec<PostgresEntity> {
     );
     match Snapshot::from_parse_result(&result, Dialect::PostgreSQL) {
         Snapshot::Postgres(s) => s.ddl,
-        Snapshot::Sqlite(_) | Snapshot::MySQL(_) => panic!("expected Postgres snapshot"),
+        Snapshot::SQLite(_) | Snapshot::MySQL(_) => panic!("expected Postgres snapshot"),
     }
 }
 
@@ -153,11 +153,11 @@ pub struct AppSchema {{
 
         let snapshot = Snapshot::from_parse_result(&result, dialect);
         let table_names: Vec<&str> = match &snapshot {
-            Snapshot::Sqlite(snapshot) => snapshot
+            Snapshot::SQLite(snapshot) => snapshot
                 .ddl
                 .iter()
                 .filter_map(|entity| match entity {
-                    SqliteEntity::Table(table) => Some(table.name.as_ref()),
+                    SQLiteEntity::Table(table) => Some(table.name.as_ref()),
                     _ => None,
                 })
                 .collect(),
@@ -205,18 +205,18 @@ pub struct Users {
     assert!(
         entities
             .iter()
-            .any(|e| matches!(e, SqliteEntity::PrimaryKey(pk) if pk.name.as_ref() == "users_pk"))
+            .any(|e| matches!(e, SQLiteEntity::PrimaryKey(pk) if pk.name.as_ref() == "users_pk"))
     );
     assert!(entities.iter().any(|e| matches!(
         e,
-        SqliteEntity::Column(c) if c.name.as_ref() == "id" && c.autoincrement == Some(true)
+        SQLiteEntity::Column(c) if c.name.as_ref() == "id" && c.autoincrement == Some(true)
     )));
     assert!(entities.iter().any(
-        |e| matches!(e, SqliteEntity::UniqueConstraint(u) if u.name.as_ref() == "users_email_unique")
+        |e| matches!(e, SQLiteEntity::UniqueConstraint(u) if u.name.as_ref() == "users_email_unique")
     ));
     assert!(entities.iter().any(|e| matches!(
         e,
-        SqliteEntity::ForeignKey(fk)
+        SQLiteEntity::ForeignKey(fk)
             if fk.name.as_ref() == "fk_users_invited_by_users_id_fk"
                 && fk.on_delete.as_deref() == Some("CASCADE")
     )));
@@ -240,7 +240,7 @@ pub struct Config {
     let table = entities
         .iter()
         .find_map(|e| match e {
-            SqliteEntity::Table(t) => Some(t),
+            SQLiteEntity::Table(t) => Some(t),
             _ => None,
         })
         .expect("table entity");
@@ -250,13 +250,13 @@ pub struct Config {
     assert!(
         !entities
             .iter()
-            .any(|e| matches!(e, SqliteEntity::PrimaryKey(_))),
+            .any(|e| matches!(e, SQLiteEntity::PrimaryKey(_))),
         "column name must not imply PRIMARY KEY"
     );
     assert!(
         !entities
             .iter()
-            .any(|e| matches!(e, SqliteEntity::UniqueConstraint(_))),
+            .any(|e| matches!(e, SQLiteEntity::UniqueConstraint(_))),
         "default string must not imply UNIQUE"
     );
 }
@@ -286,7 +286,7 @@ pub struct Posts {
     let fk = entities
         .iter()
         .find_map(|e| match e {
-            SqliteEntity::ForeignKey(fk) => Some(fk),
+            SQLiteEntity::ForeignKey(fk) => Some(fk),
             _ => None,
         })
         .expect("fk entity");
@@ -316,7 +316,7 @@ pub struct Defaults {
         entities
             .iter()
             .find_map(|e| match e {
-                SqliteEntity::Column(c) if c.name.as_ref() == name => {
+                SQLiteEntity::Column(c) if c.name.as_ref() == name => {
                     Some(c.default.as_deref().map(str::to_string))
                 }
                 _ => None,
@@ -353,14 +353,14 @@ pub struct Tricky {
     let columns: Vec<&str> = entities
         .iter()
         .filter_map(|e| match e {
-            SqliteEntity::Column(c) => Some(c.name.as_ref()),
+            SQLiteEntity::Column(c) => Some(c.name.as_ref()),
             _ => None,
         })
         .collect();
     assert_eq!(columns, vec!["id", "payload", "x", "trailing"]);
     assert!(entities.iter().any(|e| matches!(
         e,
-        SqliteEntity::CheckConstraint(c) if c.value.as_ref() == "instr(x, ')') = 0"
+        SQLiteEntity::CheckConstraint(c) if c.value.as_ref() == "instr(x, ')') = 0"
     )));
 }
 
@@ -379,7 +379,7 @@ pub struct Users {
     );
     let columns = entities
         .iter()
-        .filter(|e| matches!(e, SqliteEntity::Column(_)))
+        .filter(|e| matches!(e, SQLiteEntity::Column(_)))
         .count();
     assert_eq!(columns, 2);
 }
@@ -463,7 +463,7 @@ pub struct People {
         entities
             .iter()
             .find_map(|e| match e {
-                SqliteEntity::Column(c) if c.name.as_ref() == name => Some(c),
+                SQLiteEntity::Column(c) if c.name.as_ref() == name => Some(c),
                 _ => None,
             })
             .expect("column")
@@ -473,7 +473,7 @@ pub struct People {
     assert_eq!(generated.expression.as_ref(), "(id * 2)");
     assert!(entities.iter().any(|e| matches!(
         e,
-        SqliteEntity::CheckConstraint(c) if c.name.as_ref() == "people_checked_check"
+        SQLiteEntity::CheckConstraint(c) if c.name.as_ref() == "people_checked_check"
     )));
 }
 
@@ -518,7 +518,7 @@ pub struct Users {
     let email = entities
         .iter()
         .find_map(|e| match e {
-            SqliteEntity::Column(c) if c.name.as_ref() == "email" => Some(c),
+            SQLiteEntity::Column(c) if c.name.as_ref() == "email" => Some(c),
             _ => None,
         })
         .expect("email column");
@@ -585,11 +585,11 @@ pub struct Users {
     assert!(
         sqlite
             .iter()
-            .any(|e| matches!(e, SqliteEntity::PrimaryKey(pk) if pk.name.as_ref() == "users_pk"))
+            .any(|e| matches!(e, SQLiteEntity::PrimaryKey(pk) if pk.name.as_ref() == "users_pk"))
     );
     assert!(sqlite.iter().any(|e| matches!(
         e,
-        SqliteEntity::ForeignKey(fk) if fk.name.as_ref() == "fk_users_parent_users_id_fk"
+        SQLiteEntity::ForeignKey(fk) if fk.name.as_ref() == "fk_users_parent_users_id_fk"
     )));
 
     let pg = postgres_entities(
@@ -631,18 +631,18 @@ pub struct UserAccounts {
 "#;
     let result = SchemaParser::parse(code);
     let snapshot = Snapshot::from_parse_result(&result, Dialect::SQLite);
-    let Snapshot::Sqlite(snap) = snapshot else {
+    let Snapshot::SQLite(snap) = snapshot else {
         panic!("expected sqlite snapshot")
     };
     assert!(
         snap.ddl
             .iter()
-            .any(|e| matches!(e, SqliteEntity::Table(t) if t.name.as_ref() == "user_accounts"))
+            .any(|e| matches!(e, SQLiteEntity::Table(t) if t.name.as_ref() == "user_accounts"))
     );
     assert!(
         snap.ddl
             .iter()
-            .any(|e| matches!(e, SqliteEntity::Column(c) if c.name.as_ref() == "display_name"))
+            .any(|e| matches!(e, SQLiteEntity::Column(c) if c.name.as_ref() == "display_name"))
     );
 }
 
@@ -703,7 +703,7 @@ pub struct Schema {
     let tables: Vec<&str> = entities
         .iter()
         .filter_map(|e| match e {
-            SqliteEntity::Table(t) => Some(t.name.as_ref()),
+            SQLiteEntity::Table(t) => Some(t.name.as_ref()),
             _ => None,
         })
         .collect();
@@ -712,7 +712,7 @@ pub struct Schema {
     let indexes: Vec<&str> = entities
         .iter()
         .filter_map(|e| match e {
-            SqliteEntity::Index(i) => Some(i.name.as_ref()),
+            SQLiteEntity::Index(i) => Some(i.name.as_ref()),
             _ => None,
         })
         .collect();
@@ -730,7 +730,7 @@ fn foreign_keys_cross_files() {
     let fk = entities
         .iter()
         .find_map(|e| match e {
-            SqliteEntity::ForeignKey(fk) => Some(fk),
+            SQLiteEntity::ForeignKey(fk) => Some(fk),
             _ => None,
         })
         .expect("fk");
@@ -800,7 +800,7 @@ fn mysql_entities(code: &str) -> Vec<MySQLEntity> {
     );
     match Snapshot::from_parse_result(&result, Dialect::MySQL) {
         Snapshot::MySQL(s) => s.ddl,
-        Snapshot::Sqlite(_) | Snapshot::Postgres(_) => panic!("expected MySQL snapshot"),
+        Snapshot::SQLite(_) | Snapshot::Postgres(_) => panic!("expected MySQL snapshot"),
     }
 }
 
@@ -895,7 +895,7 @@ fn cfg_attr_gated_entities_are_read_per_dialect() {
         sqlite
             .iter()
             .find_map(|e| match e {
-                SqliteEntity::Column(c) if c.name == name => Some(c.clone()),
+                SQLiteEntity::Column(c) if c.name == name => Some(c.clone()),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("sqlite column {name}"))

@@ -11,7 +11,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 #[cfg(feature = "sqlite")]
-use crate::Sqlite;
+use crate::SQLite;
 #[cfg(feature = "sqlite")]
 use drizzle_sqlite::traits::SQLiteColumn;
 
@@ -21,7 +21,7 @@ use crate::Postgres;
 use drizzle_postgres::traits::PostgresColumn;
 
 #[cfg(feature = "mysql")]
-use crate::MySql;
+use crate::MySQL;
 #[cfg(feature = "mysql")]
 use drizzle_mysql::traits::MySQLColumn;
 
@@ -500,7 +500,7 @@ macro_rules! dialect_seed_config {
 dialect_seed_config!(
     feature = "sqlite",
     dialect = "SQLite",
-    marker = Sqlite,
+    marker = SQLite,
     constructor = sqlite,
     column = SQLiteColumn<'static>,
     seed_statement = crate::SQLiteSeedStatement,
@@ -526,7 +526,7 @@ dialect_seed_config!(
 dialect_seed_config!(
     feature = "mysql",
     dialect = "MySQL",
-    marker = MySql,
+    marker = MySQL,
     constructor = mysql,
     column = MySQLColumn<'static>,
     seed_statement = crate::MySQLSeedStatement,

@@ -9,7 +9,7 @@ use crate::common::schema::SchemaDialect;
 impl SchemaDialect for SQLite {
     fn snapshot(entities: &TokenStream) -> TokenStream {
         quote! {
-            drizzle::migrations::Snapshot::Sqlite(
+            drizzle::migrations::Snapshot::SQLite(
                 drizzle::migrations::sqlite::SQLiteSnapshot::from_entities(#entities),
             )
         }
