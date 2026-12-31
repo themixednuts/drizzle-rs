@@ -3,6 +3,12 @@
 use drizzle::sqlite::{TransactionConfig, prelude::*};
 
 crate::common::clauses::shared_clause_suite!(sqlite, SQLiteTable, SQLiteSchema, SQLiteInsertValue);
+crate::common::count::shared_count_suite!(
+    sqlite,
+    SQLiteTable,
+    SQLiteSchema,
+    TransactionConfig::Deferred
+);
 crate::common::crud_join::shared_crud_join_suite!(sqlite, SQLiteTable, SQLiteSchema);
 crate::common::conditions::shared_condition_suite!(
     sqlite,
@@ -19,6 +25,7 @@ crate::common::condition_list::shared_condition_list_suite!(
 );
 crate::common::alias::shared_alias_suite!(sqlite, SQLiteTable, SQLiteSchema, SQLiteFromRow);
 crate::common::names::shared_name_suite!(sqlite, SQLiteTable, SQLiteSchema, SQLiteFromRow);
+crate::common::datetime::shared_datetime_suite!(sqlite, SQLiteTable, SQLiteSchema, starts: {}, local: {}, instant: {});
 crate::common::delete::shared_delete_suite!(sqlite, SQLiteTable, SQLiteSchema);
 crate::common::delete::shared_delete_returning_suite!(sqlite, SQLiteTable, SQLiteSchema);
 crate::common::derived::shared_derived_table_suite!(sqlite, SQLiteTable, SQLiteSchema);
@@ -26,9 +33,31 @@ crate::common::subquery::shared_subquery_suite!(sqlite, SQLiteTable, SQLiteSchem
 crate::common::expressions::shared_expression_suite!(sqlite, SQLiteTable, SQLiteSchema);
 crate::common::foreign_keys::shared_foreign_key_suite!(sqlite, SQLiteTable, SQLiteSchema);
 crate::common::errors::shared_error_kind_suite!(sqlite, SQLiteTable, SQLiteSchema);
-crate::common::get_rows::shared_get_rows_suite!(sqlite, SQLiteTable, SQLiteSchema);
+crate::common::from_row::shared_from_row_suite!(sqlite, SQLiteTable, SQLiteSchema, SQLiteFromRow);
+crate::common::get_rows::shared_get_rows_suite!(sqlite, SQLiteTable, SQLiteSchema, SQLiteFromRow);
 crate::common::group_by::shared_group_by_suite!(sqlite, SQLiteTable, SQLiteSchema, SQLiteFromRow);
 crate::common::group_by::shared_sort_terms_suite!(sqlite, SQLiteTable, SQLiteSchema);
+crate::common::joins::shared_join_suite!(sqlite, SQLiteTable, SQLiteSchema, SQLiteFromRow);
+crate::common::enums::shared_enum_suite!(
+    sqlite, SQLiteTable, SQLiteSchema, SQLiteEnum, SQLiteFromRow,
+    #[repr(i64)] { Low = 0, High = 5, Top = 6 }, {}
+);
+crate::common::writes::shared_write_suite!(sqlite, SQLiteTable, SQLiteSchema);
+crate::common::writes::shared_upsert_suite!(
+    sqlite,
+    SQLiteTable,
+    SQLiteSchema,
+    SQLiteIndex,
+    SQLiteFromRow
+);
+crate::common::foreign_keys::shared_set_default_suite!(sqlite, SQLiteTable, SQLiteSchema);
+crate::common::columns::shared_column_suite!(
+    sqlite,
+    SQLiteTable,
+    SQLiteSchema,
+    SQLiteUpdateValue,
+    {}
+);
 crate::common::comment::shared_comment_suite!(sqlite, SQLiteTable, SQLiteSchema);
 crate::common::wrappers::shared_wrapper_type_suite!(sqlite, SQLiteTable, SQLiteSchema);
 #[cfg(feature = "serde")]
@@ -68,4 +97,11 @@ crate::common::transaction::shared_transaction_suite!(
     SQLiteTable,
     SQLiteSchema,
     TransactionConfig::Deferred
+);
+crate::common::views::shared_view_suite!(
+    sqlite,
+    SQLiteTable,
+    SQLiteSchema,
+    SQLiteView,
+    SQLiteFromRow
 );

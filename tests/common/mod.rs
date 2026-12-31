@@ -9,19 +9,28 @@
 pub mod alias;
 #[cfg(feature = "arrayvec")]
 pub mod arrayvec;
+#[cfg(any(feature = "libsql", feature = "turso", feature = "tokio-postgres"))]
+pub mod async_handle;
 pub mod clauses;
+pub mod columns;
 pub mod comment;
 pub mod condition_list;
 pub mod conditions;
+pub mod count;
 pub mod crud_join;
+pub mod custom_columns;
+pub mod datetime;
 pub mod delete;
 pub mod derived;
+pub mod enums;
 pub mod errors;
 pub mod expressions;
 pub mod foreign_keys;
+pub mod from_row;
 pub mod get_rows;
 pub mod group_by;
 pub mod helpers;
+pub mod joins;
 #[cfg(feature = "serde")]
 pub mod json;
 pub mod names;
@@ -35,4 +44,6 @@ pub mod schema;
 pub mod seed;
 pub mod subquery;
 pub mod transaction;
+pub mod views;
 pub mod wrappers;
+pub mod writes;

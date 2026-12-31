@@ -1,5 +1,0 @@
-error: a primary-key column cannot be `Option<T>`: primary keys are never NULL
- --> tests/ui/mysql_macros/fail/nullable_primary_key.rs:6:5
-  |
-6 |     id: Option<u64>,
-  |     ^^

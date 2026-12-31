@@ -1,0 +1,5 @@
+error: `fk_name` belongs to a foreign key; add the column it references: `references = Table::column`
+ --> tests/ui/sqlite/macros/fail/fk_name_requires_references.rs:7:14
+  |
+7 |     #[column(fk_name = "posts_author_fk")]
+  |              ^^^^^^^

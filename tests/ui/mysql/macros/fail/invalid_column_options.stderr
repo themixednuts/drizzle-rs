@@ -1,0 +1,5 @@
+error: `charset` and `collate` need a column of a character type; a type with its own codec has to name it, as in `varchar(20)`
+ --> tests/ui/mysql/macros/fail/invalid_column_options.rs:8:5
+  |
+8 |     count: u32,
+  |     ^^^^^

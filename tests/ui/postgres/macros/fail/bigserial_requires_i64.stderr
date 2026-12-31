@@ -1,0 +1,5 @@
+error: a BIGSERIAL column needs a field of type `i64`
+ --> tests/ui/postgres/macros/fail/bigserial_requires_i64.rs:6:9
+  |
+6 |     id: i32,
+  |         ^^^

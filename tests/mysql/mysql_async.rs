@@ -1,6 +1,9 @@
 //! `mysql_async`-only pool, runtime, and delayed-drop contracts.
 
-use crate::common::{helpers::mysql_async_setup, schema::mysql::*};
+use crate::common::{
+    helpers::{DatabaseGuard, mysql_async_setup},
+    schema::mysql::*,
+};
 use drizzle::{
     core::{
         SQL,
@@ -18,41 +21,17 @@ fn pool() -> Pool {
     Pool::new(options)
 }
 
-async fn setup_pool() -> (
-    Drizzle<Pool, TestSchema>,
-    TestSchema,
-    tokio::sync::MutexGuard<'static, ()>,
-) {
-    let guard = mysql_async_setup::acquire_lock_async().await;
-    let schema = TestSchema::new();
-    let pool = pool();
-    let mut connection = pool.get_conn().await.expect("checkout MySQL connection");
-    mysql_async_setup::reset_schema(&mut connection, &schema).await;
-    drop(connection);
-    let (db, schema) = Drizzle::<_, TestSchema>::new(pool);
+async fn setup_pool() -> (Drizzle<Pool, TestSchema>, TestSchema, DatabaseGuard) {
+    let guard = mysql_async_setup::empty_database().await;
+    let (db, schema) = Drizzle::<_, TestSchema>::new(pool());
     db.create().await.expect("create MySQL test schema");
     (db, schema, guard)
 }
 
-async fn cleanup(db: Drizzle<Pool, TestSchema>, schema: &TestSchema) {
-    let mut connection = db
-        .conn()
-        .get_conn()
-        .await
-        .expect("checkout connection for cleanup");
-    mysql_async_setup::reset_schema(&mut connection, schema).await;
-    drop(connection);
-    db.disconnect().await.expect("gracefully disconnect pool");
-}
-
 #[tokio::test]
 async fn direct_connection_access_reestablishes_session_invariants() -> drizzle::Result<()> {
-    let _guard = mysql_async_setup::acquire_lock_async().await;
-    let schema = TestSchema::new();
-    let mut connection = mysql_async::Conn::new(mysql_async_setup::options())
-        .await
-        .expect("connect to MySQL");
-    mysql_async_setup::reset_schema(&mut connection, &schema).await;
+    let _guard = mysql_async_setup::empty_database().await;
+    let connection = mysql_async_setup::connect().await;
     let (mut db, TestSchema { users, .. }) = Drizzle::new(connection);
     db.create().await?;
 
@@ -78,13 +57,11 @@ async fn direct_connection_access_reestablishes_session_invariants() -> drizzle:
     assert!(!mode.contains("NO_UNSIGNED_SUBTRACTION"));
     assert!(!mode.contains("REAL_AS_FLOAT"));
     assert_eq!(timezone.as_deref(), Some("+00:00"));
-    mysql_async_setup::reset_schema(db.conn_mut(), &TestSchema::new()).await;
     Ok(())
 }
 
 #[test]
 fn pool_construction_is_lazy_and_runtime_owned_by_first_checkout() {
-    let _guard = mysql_async_setup::acquire_lock();
     let pool = pool();
 
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -133,7 +110,7 @@ async fn cancelling_pooled_transaction_rolls_back_before_reuse() -> drizzle::Res
     let count: i64 = db.select(count(users.id)).from(users).get().await?;
     assert_eq!(count, 0);
 
-    cleanup(db, &TestSchema::new()).await;
+    db.disconnect().await?;
     drizzle::Result::Ok(())
 }
 
@@ -162,7 +139,7 @@ async fn prepared_queries_execute_through_one_pool_checkout() -> drizzle::Result
         .expect("a row");
     assert_eq!(alice.name, "Alice");
 
-    cleanup(db, &schema).await;
+    db.disconnect().await?;
     Ok(())
 }
 
@@ -182,21 +159,14 @@ async fn pooled_introspection_and_push_work() -> drizzle::Result<()> {
     assert!(ddl.tables.one(None, "test_posts").is_some());
     db.push(&schema).await?;
 
-    cleanup(db, &schema).await;
+    db.disconnect().await?;
     Ok(())
 }
 
 #[tokio::test]
 async fn disconnect_closes_every_pool_clone() -> drizzle::Result<()> {
-    let (db, schema, _guard) = setup_pool().await;
+    let (db, _, _guard) = setup_pool().await;
     let observer = db.conn().clone();
-    let mut connection = observer
-        .get_conn()
-        .await
-        .map_err(|error| drizzle::error::DrizzleError::driver("MySQL", error))?;
-    mysql_async_setup::reset_schema(&mut connection, &schema).await;
-    drop(connection);
-
     db.disconnect().await?;
     assert!(matches!(
         observer.get_conn().await,
@@ -209,12 +179,8 @@ async fn disconnect_closes_every_pool_clone() -> drizzle::Result<()> {
 
 #[tokio::test]
 async fn pooled_migrations_use_one_checkout() -> drizzle::Result<()> {
-    let (db, schema, _guard) = setup_pool().await;
+    let (db, _, _guard) = setup_pool().await;
     let tracking = Tracking::MYSQL.table("__drizzle_pool_migrations");
-    for table in ["mysql_pool_migration", "__drizzle_pool_migrations"] {
-        db.execute(SQL::raw(format!("DROP TABLE IF EXISTS `{table}`")))
-            .await?;
-    }
 
     let migrations = [Migration::with_hash(
         "20260827000003_mysql_pool_migration",
@@ -242,10 +208,6 @@ async fn pooled_migrations_use_one_checkout() -> drizzle::Result<()> {
             .is_up_to_date()
     );
 
-    for table in ["mysql_pool_migration", "__drizzle_pool_migrations"] {
-        db.execute(SQL::raw(format!("DROP TABLE IF EXISTS `{table}`")))
-            .await?;
-    }
-    cleanup(db, &schema).await;
+    db.disconnect().await?;
     Ok(())
 }

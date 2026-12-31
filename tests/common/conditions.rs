@@ -6,8 +6,8 @@ macro_rules! shared_condition_suite {
             use drizzle::core::{
                 asc,
                 expr::{
-                    alias, and, between, count, eq, gt, in_array, is_not_null, is_null, like, not,
-                    not_between, not_in_array, or,
+                    alias, and, between, count, eq, gt, gte, in_array, is_not_null, is_null, like,
+                    lt, lte, neq, not, not_between, not_in_array, not_like, or,
                 },
             };
 
@@ -161,6 +161,136 @@ macro_rules! shared_condition_suite {
                     .r#where(like(rows.name, "Al%"))
                     .all();
                 assert_eq!(selected.len(), 2);
+            }
+
+            #[drizzle::test($dialect)]
+            fn values_compare(db: &mut TestDb<SharedConditionSchema>) {
+                let SharedConditionSchema { rows } = schema;
+                db.insert(rows)
+                    .values([
+                        InsertSharedConditionRow::new("Apple Pie", true)
+                            .with_id(1)
+                            .with_age(20),
+                        InsertSharedConditionRow::new("Apple \"Juice\"", false)
+                            .with_id(2)
+                            .with_age(30),
+                        InsertSharedConditionRow::new("Orange Juice", true)
+                            .with_id(3)
+                            .with_age(40),
+                    ])
+                    .execute();
+
+                macro_rules! ids {
+                    ($condition:expr) => {{
+                        let ids: Vec<i32> = result!(
+                            db.select(rows.id)
+                                .from(rows)
+                                .r#where($condition)
+                                .order_by(rows.id)
+                                .all()
+                        )?;
+                        ids
+                    }};
+                }
+                assert_eq!(ids!(eq(rows.name, "Apple Pie")), [1]);
+                assert_eq!(ids!(neq(rows.name, "Apple Pie")), [2, 3]);
+                assert_eq!(ids!(neq(rows.name, "")), [1, 2, 3]);
+                assert_eq!(ids!(gt(rows.age, 30)), [3]);
+                assert_eq!(ids!(gte(rows.age, 30)), [2, 3]);
+                assert_eq!(ids!(lt(rows.age, 30)), [1]);
+                assert_eq!(ids!(lte(rows.age, 30)), [1, 2]);
+                assert_eq!(
+                    ids!(in_array(rows.name, ["Apple Pie", "Orange Juice"])),
+                    [1, 3]
+                );
+                assert_eq!(ids!(not_in_array(rows.name, ["Apple Pie"])), [2, 3]);
+                assert_eq!(ids!(like(rows.name, "%\"Juice\"")), [2]);
+                assert_eq!(ids!(like(rows.name, "%Juice%")), [2, 3]);
+                assert_eq!(ids!(not_like(rows.name, "Apple%")), [3]);
+                assert_eq!(
+                    ids!(and(
+                        or(eq(rows.name, "Apple Pie"), gt(rows.age, 25)),
+                        eq(rows.active, true)
+                    )),
+                    [1, 3]
+                );
+            }
+
+            /// `where(None)` and `and(x, None)` do not render a NULL condition.
+            #[drizzle::test($dialect)]
+            fn a_missing_condition_filters_nothing(db: &mut TestDb<SharedConditionSchema>) {
+                let SharedConditionSchema { rows } = schema;
+                db.insert(rows)
+                    .values([
+                        InsertSharedConditionRow::new("Apple", true).with_id(1),
+                        InsertSharedConditionRow::new("Banana", true).with_id(2),
+                    ])
+                    .execute();
+
+                let name: Option<&str> = None;
+                let by_name = || name.map(|name| eq(rows.name, name));
+                let query = db.select(rows.id).from(rows).r#where(by_name());
+                assert!(
+                    query.to_sql().sql().ends_with(" WHERE TRUE"),
+                    "{}",
+                    query.to_sql().sql()
+                );
+                let ids: Vec<i32> = query.all();
+                assert_eq!(ids.len(), 2);
+                let ids: Vec<i32> = db
+                    .select(rows.id)
+                    .from(rows)
+                    .r#where(and(gt(rows.id, 1), by_name()))
+                    .all();
+                assert_eq!(ids, [2]);
+                let ids: Vec<i32> = db
+                    .select(rows.id)
+                    .from(rows)
+                    .r#where(or(by_name(), eq(rows.id, 1)))
+                    .all();
+                assert_eq!(ids, [1]);
+            }
+
+            /// `NOT x IS NULL` means `NOT (x IS NULL)`, so a condition used as an
+            /// operand needs its own parentheses.
+            #[drizzle::test($dialect)]
+            fn a_condition_can_be_an_operand(db: &mut TestDb<SharedConditionSchema>) {
+                let SharedConditionSchema { rows } = schema;
+                db.insert(rows)
+                    .values([
+                        InsertSharedConditionRow::new("a", true).with_id(1),
+                        InsertSharedConditionRow::new("b", false).with_id(2),
+                    ])
+                    .execute();
+                db.insert(rows)
+                    .value(
+                        InsertSharedConditionRow::new("c", true)
+                            .with_id(3)
+                            .with_age(9),
+                    )
+                    .execute();
+
+                macro_rules! ids {
+                    ($condition:expr) => {{
+                        let ids: Vec<i32> = result!(
+                            db.select(rows.id)
+                                .from(rows)
+                                .r#where($condition)
+                                .order_by(rows.id)
+                                .all()
+                        )?;
+                        ids
+                    }};
+                }
+                assert!(ids!(is_null(not(rows.active))).is_empty());
+                assert!(ids!(is_null(not(is_null(rows.age)))).is_empty());
+                assert_eq!(ids!(eq(rows.active, is_null(rows.age))), [1]);
+                assert_eq!(ids!(eq(is_null(rows.age), eq(rows.active, false))), [2, 3]);
+                assert_eq!(ids!(in_array(not(rows.active), [true])), [2]);
+
+                db.delete(rows).r#where(is_null(not(rows.active))).execute();
+                let left: i64 = db.select(count(rows.id)).from(rows).get();
+                assert_eq!(left, 3);
             }
 
             #[drizzle::test($dialect)]

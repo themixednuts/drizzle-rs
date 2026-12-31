@@ -1,0 +1,5 @@
+error: `unlogged` is a PostgreSQL option
+ --> tests/ui/mysql/macros/fail/postgres_table_options.rs:3:14
+  |
+3 | #[MySQLTable(UNLOGGED)]
+  |              ^^^^^^^^

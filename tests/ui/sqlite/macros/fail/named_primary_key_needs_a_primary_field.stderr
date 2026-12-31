@@ -1,0 +1,5 @@
+error: `primary_key(name = "users_key")` names the primary key, but no field is `#[column(primary)]`
+ --> tests/ui/sqlite/macros/fail/named_primary_key_needs_a_primary_field.rs:4:8
+  |
+4 | struct Users {
+  |        ^^^^^

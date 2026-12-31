@@ -1,0 +1,5 @@
+error: column `payload` is ANY, which needs a STRICT table: `#[SQLiteTable(strict)]`
+ --> tests/ui/sqlite/strict_affinity/fail/non_strict_rejects_any.rs:8:5
+  |
+8 |     payload: String,
+  |     ^^^^^^^

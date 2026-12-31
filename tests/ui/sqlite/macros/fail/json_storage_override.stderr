@@ -1,0 +1,5 @@
+error: `json` is the column's type (stored as TEXT); it takes no other
+ --> tests/ui/sqlite/macros/fail/json_storage_override.rs:5:20
+  |
+5 |     #[column(BLOB, JSON)]
+  |                    ^^^^

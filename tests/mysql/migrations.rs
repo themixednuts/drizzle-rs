@@ -261,25 +261,6 @@ mod v2 {
 }
 
 #[cfg(feature = "mysql-sync")]
-fn clean(connection: &mut impl mysql::prelude::Queryable) {
-    connection
-        .query_drop("SET FOREIGN_KEY_CHECKS = 0")
-        .expect("disable foreign-key checks for migration cleanup");
-    connection
-        .query_drop("DROP VIEW IF EXISTS `migration_active_jobs`")
-        .expect("drop migration active-jobs view");
-    connection
-        .query_drop("DROP TABLE IF EXISTS `migration_jobs`")
-        .expect("drop migration jobs table");
-    connection
-        .query_drop("DROP TABLE IF EXISTS `migration_accounts`")
-        .expect("drop migration accounts table");
-    connection
-        .query_drop("SET FOREIGN_KEY_CHECKS = 1")
-        .expect("restore foreign-key checks after migration cleanup");
-}
-
-#[cfg(feature = "mysql-sync")]
 fn apply(connection: &mut impl mysql::prelude::Queryable, statements: &[String]) {
     for statement in statements {
         connection.query_drop(statement).unwrap_or_else(|error| {
@@ -291,10 +272,8 @@ fn apply(connection: &mut impl mysql::prelude::Queryable, statements: &[String])
 #[cfg(feature = "mysql-sync")]
 #[test]
 fn generated_create_and_alter_sql_runs_on_supported_mysql() {
-    let _guard = mysql_sync_setup::acquire_lock();
-    let mut connection = mysql::Conn::new(mysql_sync_setup::options())
-        .expect("connect to the MySQL integration-test database");
-    clean(&mut connection);
+    let _guard = mysql_sync_setup::empty_database();
+    let mut connection = mysql_sync_setup::connect();
 
     let previous = v1::Schema::new().to_snapshot();
     let create = diff(&Snapshot::empty(Dialect::MySQL), &previous)
@@ -337,21 +316,11 @@ fn generated_create_and_alter_sql_runs_on_supported_mysql() {
         .query_first("SHOW TABLES LIKE 'migration_jobs'")
         .expect("inspect teardown result");
     assert!(remaining.is_none());
-
-    clean(&mut connection);
 }
 
 #[drizzle::test]
 fn runtime_migrations_apply_in_order_and_only_once(db: &mut TestDb<RuntimeMigrationSchema>) {
     let tracking = Tracking::MYSQL.table("__drizzle_runtime_order");
-    for table in [
-        "mysql_runtime_second",
-        "mysql_runtime_first",
-        "__drizzle_runtime_order",
-    ] {
-        result!(db.execute(SQL::raw(format!("DROP TABLE IF EXISTS `{table}`"))))
-            .expect("clear prior migration state");
-    }
 
     let created_at = 1_787_788_800_000;
     let migrations = [
@@ -393,22 +362,11 @@ fn runtime_migrations_apply_in_order_and_only_once(db: &mut TestDb<RuntimeMigrat
     let outcome = result!(db.migrate(&migrations, tracking.clone()))
         .expect("recheck MySQL runtime migrations");
     assert!(outcome.is_up_to_date());
-
-    for table in [
-        "mysql_runtime_second",
-        "mysql_runtime_first",
-        "__drizzle_runtime_order",
-    ] {
-        result!(db.execute(SQL::raw(format!("DROP TABLE IF EXISTS `{table}`"))))
-            .expect("clean migration state");
-    }
 }
 
 #[drizzle::test]
 fn runtime_migrations_keep_the_first_failure_dirty(db: &mut TestDb<RuntimeMigrationSchema>) {
     let tracking = Tracking::MYSQL.table("__drizzle_runtime_dirty");
-    result!(db.execute(SQL::raw("DROP TABLE IF EXISTS `__drizzle_runtime_dirty`")))
-        .expect("clear prior dirty state");
 
     let migration = Migration::new(
         "20260827000001_mysql_runtime_dirty",
@@ -430,9 +388,6 @@ fn runtime_migrations_keep_the_first_failure_dirty(db: &mut TestDb<RuntimeMigrat
     let message = error.to_string();
     assert!(message.contains("20260827000001_mysql_runtime_dirty"));
     assert!(message.contains("interrupted mid-apply"), "{message}");
-
-    result!(db.execute(SQL::raw("DROP TABLE IF EXISTS `__drizzle_runtime_dirty`")))
-        .expect("clean dirty migration state");
 }
 
 /// drizzle-orm's v0 -> v1 tracking upgrade (`up-migrations/mysql.ts`)
@@ -450,7 +405,6 @@ fn runtime_migrations_accept_rows_upgraded_by_drizzle_orm(db: &mut TestDb<Runtim
         "CREATE TABLE `mysql_runtime_upstream_b` (id int)",
     );
     for sql in [
-        "DROP TABLE IF EXISTS `__drizzle_runtime_upstream`, `mysql_runtime_upstream_a`, `mysql_runtime_upstream_b`".to_string(),
         "CREATE TABLE `mysql_runtime_upstream_a` (id int)".to_string(),
         "CREATE TABLE `__drizzle_runtime_upstream` (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at bigint)".to_string(),
         format!(
@@ -470,25 +424,15 @@ fn runtime_migrations_accept_rows_upgraded_by_drizzle_orm(db: &mut TestDb<Runtim
         outcome.applied_tags(),
         ["20240102000000_mysql_upstream_next"]
     );
-
-    result!(db.execute(SQL::raw(
-        "DROP TABLE IF EXISTS `__drizzle_runtime_upstream`, `mysql_runtime_upstream_a`, `mysql_runtime_upstream_b`"
-    )))
-    .expect("clean up");
 }
 
-// A hand-written migration (no breakpoints) with a stored procedure: the
-// MySQL splitter keeps nested `BEGIN ... END` blocks, `#` comments, and
-// backslash escapes intact, and the runner executes the procedure.
-#[cfg(feature = "mysql-sync")]
-const PROGRAM_CLEANUP: [&str; 2] = [
-    "DROP TABLE IF EXISTS `__drizzle_runtime_programs`, `mysql_runtime_program_log`",
-    "DROP PROCEDURE IF EXISTS `mysql_runtime_program`",
-];
-
-#[cfg(feature = "mysql-sync")]
-fn program_migration() -> Migration {
-    Migration::new(
+/// A hand-written migration without breakpoints. The splitter keeps nested
+/// `BEGIN ... END` blocks, `#` comments, and backslash escapes in one piece, and
+/// the runner uses the text protocol: the prepared one cannot make a procedure
+/// (error 1295).
+#[drizzle::test]
+fn runtime_migrations_run_stored_programs(db: &mut TestDb<RuntimeMigrationSchema>) {
+    let migration = Migration::new(
         "20240103000000_mysql_programs",
         "# it's a hand-written migration; no breakpoints\n\
          CREATE TABLE `mysql_runtime_program_log` (note text);\n\
@@ -502,68 +446,11 @@ fn program_migration() -> Migration {
            INSERT INTO `mysql_runtime_program_log` VALUES ('from; procedure');\n\
          END;\n\
          CALL `mysql_runtime_program`();",
-    )
-}
-
-#[cfg(feature = "mysql-sync")]
-const PROGRAM_ROWS: &str = "SELECT COUNT(*) FROM `mysql_runtime_program_log` \
-                            WHERE note IN ('a'';b', 'from; procedure')";
-
-#[cfg(feature = "mysql-sync")]
-#[test]
-fn runtime_migrations_run_hand_written_mysql_programs() {
-    let _guard = mysql_sync_setup::acquire_lock();
-    let mut admin = mysql::Conn::new(mysql_sync_setup::options()).expect("connect");
-    for sql in PROGRAM_CLEANUP {
-        admin.query_drop(sql).expect("clear prior state");
-    }
-
-    // Stored-program DDL only runs over the text protocol (the prepared
-    // protocol answers error 1295).
-    let connection = mysql::Conn::new(mysql_sync_setup::options()).expect("connect");
-    let (mut db, ()) = drizzle::mysql::mysql_sync::Drizzle::new(connection);
-    let outcome = db
-        .migrate(
-            &[program_migration()],
-            Tracking::MYSQL.table("__drizzle_runtime_programs"),
-        )
-        .expect("hand-written MySQL migration applies");
+    );
+    let outcome = result!(db.migrate(&[migration], Tracking::MYSQL))?;
     assert_eq!(outcome.applied_count(), 1);
-    let rows: Option<i64> = admin.query_first(PROGRAM_ROWS).expect("count rows");
-    assert_eq!(rows, Some(2));
-
-    for sql in PROGRAM_CLEANUP {
-        admin.query_drop(sql).expect("clean up");
-    }
-}
-
-#[cfg(all(feature = "mysql-sync", feature = "mysql-async"))]
-#[tokio::test]
-async fn runtime_migrations_run_hand_written_mysql_programs_async() {
-    let _guard = crate::common::helpers::mysql_async_setup::acquire_lock_async().await;
-    let mut admin = mysql::Conn::new(mysql_sync_setup::options()).expect("connect");
-    for sql in PROGRAM_CLEANUP {
-        admin.query_drop(sql).expect("clear prior state");
-    }
-
-    let connection = mysql_async::Conn::new(crate::common::helpers::mysql_async_setup::options())
-        .await
-        .expect("connect");
-    let (mut db, ()) = drizzle::mysql::mysql_async::Drizzle::new(connection);
-    let outcome = db
-        .migrate(
-            &[program_migration()],
-            Tracking::MYSQL.table("__drizzle_runtime_programs"),
-        )
-        .await
-        .expect("hand-written MySQL migration applies");
-    assert_eq!(outcome.applied_count(), 1);
-    let rows: Option<i64> = admin.query_first(PROGRAM_ROWS).expect("count rows");
-    assert_eq!(rows, Some(2));
-
-    for sql in PROGRAM_CLEANUP {
-        admin.query_drop(sql).expect("clean up");
-    }
+    let notes: Vec<String> = db.all(SQL::raw("SELECT note FROM `mysql_runtime_program_log`"));
+    assert_eq!(notes, ["a';b", "from; procedure"]);
 }
 
 #[drizzle::test]
@@ -571,10 +458,6 @@ fn runtime_migrations_reject_disabled_autocommit_before_writing(
     db: &mut TestDb<RuntimeMigrationSchema>,
 ) {
     let tracking = Tracking::MYSQL.table("__drizzle_runtime_transaction");
-    result!(db.execute(SQL::raw(
-        "DROP TABLE IF EXISTS `__drizzle_runtime_transaction`"
-    )))
-    .expect("clear prior tracking state");
     result!(db.execute(SQL::raw("SET autocommit = 0"))).expect("disable autocommit");
 
     let migration = Migration::new("20260827000002_mysql_runtime_transaction", "SELECT 1");

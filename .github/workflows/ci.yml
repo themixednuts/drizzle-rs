@@ -12,6 +12,9 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
   RUST_TEST_THREADS: 4
+  # The errors in `tests/ui` are the words of one rustc version. Record them
+  # again when this changes: see tests/compile_fail.rs.
+  TEST_RUST_VERSION: "1.101.0"
 
 jobs:
   lint:
@@ -82,7 +85,9 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.TEST_RUST_VERSION }}
 
       - name: Install just
         uses: taiki-e/install-action@just
@@ -96,13 +101,6 @@ jobs:
       - name: Run tests
         run: just test::sqlite "${{ matrix.features }}"
 
-      - name: Run SQLite INSERT SELECT compile-time tests
-        if: matrix.features == 'rusqlite'
-        run: >-
-          cargo test -p drizzle --no-default-features
-          --features std,sqlite,serde
-          --test compile_fail insert_select_sqlite_ui
-
       - name: Run SQLite math-extension tests
         # .cargo/config.toml builds bundled rusqlite with SQLITE_ENABLE_MATH_FUNCTIONS.
         if: startsWith(matrix.features, 'rusqlite,')
@@ -110,17 +108,9 @@ jobs:
           cargo test -p drizzle --features "${{ matrix.features }},math"
           --test lib -- shared_math_extensions optional_math_functions
 
-      - name: Run SQLite strict-decode compile-time tests
+      - name: Run SQLite compile-time tests without `query`
         if: matrix.features == 'rusqlite'
-        run: >-
-          cargo test -p drizzle --features rusqlite,uuid,serde
-          --test compile_fail strict_decode_ui
-
-      - name: Run SQLite query-scope compile-time tests
-        if: matrix.features == 'rusqlite'
-        run: >-
-          cargo test -p drizzle --features rusqlite,uuid,serde
-          --test compile_fail query_scope_sqlite_ui
+        run: just test::ui-sqlite
 
       - name: Run example
         if: contains(matrix.features, 'uuid')  && startsWith(matrix.features, 'rusqlite')
@@ -185,7 +175,9 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.TEST_RUST_VERSION }}
 
       - name: Install just
         uses: taiki-e/install-action@just
@@ -199,19 +191,9 @@ jobs:
       - name: Run tests
         run: just test::pg "${{ matrix.features }}"
 
-      - name: Run PostgreSQL INSERT SELECT compile-time tests
+      - name: Run PostgreSQL compile-time tests without `query`
         if: matrix.features == 'postgres-sync'
-        run: >-
-          cargo test -p drizzle --no-default-features
-          --features std,postgres,serde
-          --test compile_fail insert_select_postgres_ui
-
-      - name: Run PostgreSQL query-scope compile-time tests
-        if: matrix.features == 'postgres-sync'
-        run: >-
-          cargo test -p drizzle --no-default-features
-          --features std,postgres-sync,serde
-          --test compile_fail query_scope_postgres_ui
+        run: just test::ui-postgres
 
   test-mysql:
     name: "Test MySQL (${{ matrix.name }})"
@@ -264,7 +246,12 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.TEST_RUST_VERSION }}
+
+      - name: Install just
+        uses: taiki-e/install-action@just
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
@@ -294,22 +281,9 @@ jobs:
             exit 1
           fi
 
-      - name: Run MySQL compile-time tests
+      - name: Run MySQL compile-time tests without `query`
         if: matrix.name == 'sync'
-        # The relational `query` feature exposes a second public
-        # `QueryBuilder` and another generated projection path. Those only
-        # change rustc diagnostics, so keep the macro and dialect-builder
-        # snapshots on their native feature graph and exercise them once.
-        run: |
-          cargo test -p drizzle --no-default-features \
-            --features mysql-sync,serde \
-            --test compile_fail mysql_macros_ui
-          cargo test -p drizzle --no-default-features \
-            --features mysql-sync,serde \
-            --test compile_fail mysql_builder_ui
-          cargo test -p drizzle --no-default-features \
-            --features mysql-sync,serde \
-            --test compile_fail query_scope_mysql_ui
+        run: just test::ui-mysql
 
       - name: Run minimal MySQL adapter tests
         # The bare adapter graph proves that optional query and value-codec

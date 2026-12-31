@@ -273,6 +273,82 @@ macro_rules! shared_crud_join_suite {
             }
 
             #[drizzle::test($dialect)]
+            fn rows_are_ordered_and_paged(db: &mut TestDb<SharedCrudJoinSchema>) {
+                let SharedCrudJoinSchema { users, .. } = schema;
+                db.insert(users)
+                    .values([
+                        InsertSharedCrudUser::new("Dan", true).with_id(1),
+                        InsertSharedCrudUser::new("Bob", false).with_id(2),
+                        InsertSharedCrudUser::new("Alice", true).with_id(3),
+                        InsertSharedCrudUser::new("Carol", false).with_id(4),
+                    ])
+                    .execute();
+
+                let names: Vec<String> = db
+                    .select(users.name)
+                    .from(users)
+                    .order_by((desc(users.active), asc(users.name)))
+                    .all();
+                assert_eq!(names, ["Alice", "Dan", "Bob", "Carol"]);
+
+                let names: Vec<String> = db
+                    .select(users.name)
+                    .from(users)
+                    .order_by([asc(users.name)])
+                    .limit(2)
+                    .offset(1)
+                    .all();
+                assert_eq!(names, ["Bob", "Carol"]);
+
+                let (limit, offset) = (
+                    users.id.placeholder("limit"),
+                    users.id.placeholder("offset"),
+                );
+                let page = db
+                    .select(users.name)
+                    .from(users)
+                    .order_by(asc(users.name))
+                    .limit(limit)
+                    .offset(offset)
+                    .prepare()
+                    .into_owned();
+                let names: Vec<String> =
+                    page.all(drizzle_client!(), [limit.bind(1), offset.bind(3)]);
+                assert_eq!(names, ["Dan"]);
+            }
+
+            /// The combined rows of a set operation have no table: ORDER BY
+            /// names their column alone.
+            #[drizzle::test($dialect)]
+            fn a_set_operation_orders_and_limits_the_combined_rows(
+                db: &mut TestDb<SharedCrudJoinSchema>,
+            ) {
+                let SharedCrudJoinSchema { users, .. } = schema;
+                db.insert(users)
+                    .values([
+                        InsertSharedCrudUser::new("Alice", true).with_id(1),
+                        InsertSharedCrudUser::new("Bob", true).with_id(2),
+                        InsertSharedCrudUser::new("Carol", true).with_id(3),
+                    ])
+                    .execute();
+                let query = db
+                    .select(users.name)
+                    .from(users)
+                    .r#where(eq(users.id, 1))
+                    .union(
+                        drizzle::$dialect::builder::QueryBuilder::new::<SharedCrudJoinSchema>()
+                            .select(users.name)
+                            .from(users),
+                    )
+                    .order_by(desc(users.name))
+                    .limit(2);
+                let shape = crate::common::helpers::sql_shape(&query.to_sql().sql());
+                assert!(shape.contains("ORDERBYnameDESCLIMIT"), "{shape}");
+                let names: Vec<String> = query.all();
+                assert_eq!(names, ["Carol", "Bob"]);
+            }
+
+            #[drizzle::test($dialect)]
             fn offset_without_limit_skips_rows(db: &mut TestDb<SharedCrudJoinSchema>) {
                 let SharedCrudJoinSchema { users, .. } = schema;
 

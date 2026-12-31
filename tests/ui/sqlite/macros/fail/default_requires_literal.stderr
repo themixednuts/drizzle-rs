@@ -1,0 +1,5 @@
+error: unsupported DEFAULT expression; use a literal, SQL keyword, function call, or SQL operator expression
+ --> tests/ui/sqlite/macros/fail/default_requires_literal.rs:6:24
+  |
+6 |     #[column(default = if true { 1 } else { 2 })]
+  |                        ^^^^^^^^^^^^^^^^^^^^^^^^

@@ -308,3 +308,202 @@ macro_rules! shared_view_query_suite {
 }
 
 pub(crate) use {shared_relational_query_suite, shared_view_query_suite};
+
+/// Relations over UUID keys, through a junction, and between tables that
+/// reference each other.
+macro_rules! shared_relation_key_suite {
+    ($dialect:ident, $table:ident, $schema:ident) => {
+        mod shared_relation_keys {
+            use super::*;
+
+            #[cfg(feature = "uuid")]
+            mod uuid_keys {
+                use super::*;
+                use uuid::Uuid;
+
+                #[$table(NAME = "query_uuid_writers")]
+                struct Writer {
+                    #[column(PRIMARY, DEFAULT_FN = Uuid::new_v4)]
+                    id: Uuid,
+                    name: String,
+                }
+
+                #[$table(NAME = "query_uuid_articles")]
+                struct Article {
+                    #[column(PRIMARY, DEFAULT_FN = Uuid::new_v4)]
+                    id: Uuid,
+                    title: String,
+                    #[column(REFERENCES = Writer::id)]
+                    writer_id: Option<Uuid>,
+                }
+
+                #[$table(NAME = "query_uuid_topics")]
+                struct Topic {
+                    #[column(PRIMARY, DEFAULT_FN = Uuid::new_v4)]
+                    id: Uuid,
+                    name: String,
+                }
+
+                #[$table(NAME = "query_uuid_article_topics")]
+                struct ArticleTopic {
+                    #[column(PRIMARY, REFERENCES = Article::id)]
+                    article_id: Uuid,
+                    #[column(PRIMARY, REFERENCES = Topic::id)]
+                    topic_id: Uuid,
+                }
+
+                #[derive($schema)]
+                struct UuidSchema {
+                    writers: Writer,
+                    articles: Article,
+                    topics: Topic,
+                    article_topics: ArticleTopic,
+                }
+
+                #[drizzle::test($dialect)]
+                fn uuid_keys_load_relations(db: &mut TestDb<UuidSchema>) {
+                    let UuidSchema {
+                        writers,
+                        articles,
+                        topics,
+                        article_topics,
+                    } = schema;
+                    let [ada, bob, first, second, tech, art] =
+                        [1, 2, 3, 4, 5, 6].map(Uuid::from_u128);
+                    db.insert(writers)
+                        .values([
+                            InsertWriter::new("Ada").with_id(ada),
+                            InsertWriter::new("Bob").with_id(bob),
+                        ])
+                        .execute();
+                    db.insert(articles)
+                        .values([
+                            InsertArticle::new("First")
+                                .with_id(first)
+                                .with_writer_id(ada),
+                            InsertArticle::new("Second")
+                                .with_id(second)
+                                .with_writer_id(ada),
+                        ])
+                        .execute();
+                    db.insert(topics)
+                        .values([
+                            InsertTopic::new("Tech").with_id(tech),
+                            InsertTopic::new("Art").with_id(art),
+                        ])
+                        .execute();
+                    db.insert(article_topics)
+                        .values([
+                            InsertArticleTopic::new(first, tech),
+                            InsertArticleTopic::new(first, art),
+                        ])
+                        .execute();
+
+                    let loaded = db
+                        .query(writers)
+                        .with(writers.articles().order_by(asc(articles.title)))
+                        .order_by(asc(writers.name))
+                        .find_many();
+                    assert_eq!(loaded.len(), 2);
+                    assert_eq!((loaded[0].id, loaded[1].id), (ada, bob));
+                    let written: Vec<_> = loaded[0]
+                        .articles
+                        .iter()
+                        .map(|article| (article.id, article.title.as_str(), article.writer_id))
+                        .collect();
+                    assert_eq!(
+                        written,
+                        [(first, "First", Some(ada)), (second, "Second", Some(ada))]
+                    );
+                    assert!(loaded[1].articles.is_empty());
+
+                    let article = db
+                        .query(articles)
+                        .with(articles.topics().order_by(asc(topics.name)))
+                        .r#where(eq(articles.id, first))
+                        .find_first()
+                        .expect("an article");
+                    let about: Vec<_> = article
+                        .topics
+                        .iter()
+                        .map(|topic| (topic.id, topic.name.as_str()))
+                        .collect();
+                    assert_eq!(about, [(art, "Art"), (tech, "Tech")]);
+                }
+            }
+
+            #[$table(NAME = "query_mutual_users")]
+            struct Member {
+                #[column(PRIMARY, DEFAULT = 0)]
+                id: i32,
+                name: String,
+                #[column(REFERENCES = Squad::id)]
+                current_squad_id: Option<i32>,
+            }
+
+            #[$table(NAME = "query_mutual_squads")]
+            struct Squad {
+                #[column(PRIMARY, DEFAULT = 0)]
+                id: i32,
+                name: String,
+                #[column(REFERENCES = Member::id)]
+                owner_id: Option<i32>,
+            }
+
+            #[derive($schema)]
+            struct MutualQuerySchema {
+                members: Member,
+                squads: Squad,
+            }
+
+            /// Members and squads have keys to each other: a member's current squad, a
+            /// squad's owner. Every relation loads, nested through the cycle too.
+            #[drizzle::test($dialect)]
+            fn relations_load_between_tables_keyed_to_each_other(
+                db: &mut TestDb<MutualQuerySchema>,
+            ) {
+                let MutualQuerySchema { members, squads } = schema;
+                db.insert(members)
+                    .values([
+                        InsertMember::new("Ada").with_id(1),
+                        InsertMember::new("Bob").with_id(2),
+                    ])
+                    .execute();
+                db.insert(squads)
+                    .value(InsertSquad::new("Core").with_id(7).with_owner_id(1))
+                    .execute();
+                db.update(members)
+                    .set(UpdateMember::default().with_current_squad_id(7))
+                    .r#where(true)
+                    .execute();
+
+                let ada = db
+                    .query(members)
+                    .with(members.current_squad().with(squads.owner()))
+                    .with(members.owner_squads())
+                    .r#where(eq(members.id, 1))
+                    .find_first()
+                    .expect("Ada");
+                let squad = ada.current_squad.as_ref().expect("Ada's squad");
+                assert_eq!(squad.name, "Core");
+                assert_eq!(squad.owner.as_ref().expect("an owner").name, "Ada");
+                assert_eq!(ada.owner_squads.len(), 1);
+
+                let core = db
+                    .query(squads)
+                    .with(squads.current_squad_members())
+                    .find_first()
+                    .expect("Core");
+                let mut names: Vec<_> = core
+                    .current_squad_members
+                    .iter()
+                    .map(|member| member.name.as_str())
+                    .collect();
+                names.sort_unstable();
+                assert_eq!(names, ["Ada", "Bob"]);
+            }
+        }
+    };
+}
+
+pub(crate) use shared_relation_key_suite;

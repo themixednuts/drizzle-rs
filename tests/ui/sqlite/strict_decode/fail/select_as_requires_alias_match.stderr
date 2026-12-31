@@ -1,0 +1,36 @@
+error[E0308]: mismatched types
+  --> tests/ui/sqlite/strict_decode/fail/select_as_requires_alias_match.rs:30:63
+   |
+30 |     let _rows: Vec<UserRow> = db.select(UserRow::Select).from(u).all().unwrap();
+   |                                                          ---- ^ expected `User`, found `UserAlias<UTag>`
+   |                                                          |
+   |                                                          arguments to this method are incorrect
+   |
+   = note: expected struct `User`
+              found struct `UserAlias<UTag>`
+help: the return type of this call is `UserAlias<UTag>` due to the type of the argument passed
+  --> tests/ui/sqlite/strict_decode/fail/select_as_requires_alias_match.rs:30:31
+   |
+30 |     let _rows: Vec<UserRow> = db.select(UserRow::Select).from(u).all().unwrap();
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^-^
+   |                                                               |
+   |                                                               this argument influences the return type of `from`
+note: method defined here
+  --> core/src/builder/select.rs
+   |
+   |           impl<$($g)*, S, M, G> $B<$($g)*, S, $crate::builder::SelectInitial, (), M, (), G> {
+...
+   |               pub fn from<T>(
+   |                      ^^^^
+   |
+  ::: src/builder/sqlite/common.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (Attached attached ['db, 'q, Runner] 'q SQLiteValue<'q>; SQLiteSchemaType)
+   | |     start;
+   | |     start_insert;
+...  |
+   | |     returning;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::builder_method` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -37,6 +37,37 @@ macro_rules! shared_clause_suite {
                 posts: ClausePost,
             }
 
+            /// Ada and Bob in team 1, Cleo in team 2; posts 1 and 2 are Ada's,
+            /// post 3 is Bob's.
+            macro_rules! seed {
+                ($db:ident, $users:ident, $posts:ident) => {
+                    result!(
+                        $db.insert($users)
+                            .values(
+                                [("Ada", 1), ("Bob", 1), ("Cleo", 2)]
+                                    .into_iter()
+                                    .zip(1..)
+                                    .map(|((name, team), id)| {
+                                        InsertClauseUser::new(name, team).with_user_id(id)
+                                    }),
+                            )
+                            .execute()
+                    )?;
+                    result!(
+                        $db.insert($posts)
+                            .values(
+                                [(1, "one"), (1, "two"), (2, "three")]
+                                    .into_iter()
+                                    .zip(1..)
+                                    .map(|((user, title), id)| {
+                                        InsertClausePost::new(user, title).with_post_id(id)
+                                    }),
+                            )
+                            .execute()
+                    )?;
+                };
+            }
+
             /// A column one row omits takes its default there, whatever the
             /// other rows set.
             #[drizzle::test($dialect)]
@@ -72,26 +103,7 @@ macro_rules! shared_clause_suite {
             #[drizzle::test($dialect)]
             fn a_cte_joins_like_a_table(db: &mut TestDb<ClauseSchema>) {
                 let ClauseSchema { users, posts } = schema;
-                db.insert(users)
-                    .values(
-                        [("Ada", 1), ("Bob", 1), ("Cleo", 2)]
-                            .into_iter()
-                            .zip(1..)
-                            .map(|((name, team), id)| {
-                                InsertClauseUser::new(name, team).with_user_id(id)
-                            }),
-                    )
-                    .execute();
-                db.insert(posts)
-                    .values(
-                        [(1, "one"), (1, "two"), (2, "three")]
-                            .into_iter()
-                            .zip(1..)
-                            .map(|((user, title), id)| {
-                                InsertClausePost::new(user, title).with_post_id(id)
-                            }),
-                    )
-                    .execute();
+                seed!(db, users, posts);
 
                 let totals = db
                     .select((posts.user_id, count(posts.post_id).named::<Total>()))
@@ -400,6 +412,38 @@ macro_rules! shared_clause_suite {
                 assert_eq!(rows, [(0, "A".to_owned(), "Ada".to_owned())]);
             }
 
+            /// The query inside of a CTE may join, sort and page.
+            #[drizzle::test($dialect)]
+            fn a_cte_wraps_any_query(db: &mut TestDb<ClauseSchema>) {
+                let ClauseSchema { users, posts } = schema;
+                seed!(db, users, posts);
+
+                let written = db
+                    .select((posts.post_id, users.name))
+                    .from(users)
+                    .join((posts, eq(posts.user_id, users.user_id)))
+                    .into_cte(Totals);
+                let (post, author) = written.fields();
+                let rows: Vec<(i64, Option<String>)> = db
+                    .with(&written)
+                    .select((count(post), max(author)))
+                    .from(&written)
+                    .r#where(gt(post, 1))
+                    .all();
+                assert_eq!(rows, [(2, Some("Bob".to_string()))]);
+
+                let page = db
+                    .select((users.user_id, users.name))
+                    .from(users)
+                    .order_by(users.user_id)
+                    .limit(1)
+                    .offset(1)
+                    .into_cte(Totals);
+                let rows: Vec<(i32, String)> =
+                    db.with(&page).select(page.fields()).from(&page).all();
+                assert_eq!(rows, [(2, "Bob".to_string())]);
+            }
+
             /// `select(())` reads every column of joined CTEs and derived
             /// tables, also when USING merges the shared column.
             #[drizzle::test($dialect)]
@@ -462,26 +506,7 @@ macro_rules! shared_clause_suite {
             #[drizzle::test($dialect)]
             fn with_leads_into_update_and_delete(db: &mut TestDb<ClauseSchema>) {
                 let ClauseSchema { users, posts } = schema;
-                db.insert(users)
-                    .values(
-                        [("Ada", 1), ("Bob", 1), ("Cleo", 2)]
-                            .into_iter()
-                            .zip(1..)
-                            .map(|((name, team), id)| {
-                                InsertClauseUser::new(name, team).with_user_id(id)
-                            }),
-                    )
-                    .execute();
-                db.insert(posts)
-                    .values(
-                        [(1, "one"), (1, "two"), (2, "three")]
-                            .into_iter()
-                            .zip(1..)
-                            .map(|((user, title), id)| {
-                                InsertClausePost::new(user, title).with_post_id(id)
-                            }),
-                    )
-                    .execute();
+                seed!(db, users, posts);
 
                 let everyone = db.select(()).from(users).into_cte(Everyone);
                 db.with(&everyone)
@@ -505,26 +530,7 @@ macro_rules! shared_clause_suite {
             #[drizzle::test($dialect)]
             fn joins_match_columns_by_name(db: &mut TestDb<ClauseSchema>) {
                 let ClauseSchema { users, posts } = schema;
-                db.insert(users)
-                    .values(
-                        [("Ada", 1), ("Bob", 1), ("Cleo", 2)]
-                            .into_iter()
-                            .zip(1..)
-                            .map(|((name, team), id)| {
-                                InsertClauseUser::new(name, team).with_user_id(id)
-                            }),
-                    )
-                    .execute();
-                db.insert(posts)
-                    .values(
-                        [(1, "one"), (1, "two"), (2, "three")]
-                            .into_iter()
-                            .zip(1..)
-                            .map(|((user, title), id)| {
-                                InsertClausePost::new(user, title).with_post_id(id)
-                            }),
-                    )
-                    .execute();
+                seed!(db, users, posts);
 
                 let expected = [
                     ("Ada".to_string(), "one".to_string()),
@@ -555,32 +561,31 @@ macro_rules! shared_clause_suite {
                     .r#where(eq(users.user_id, 3))
                     .all();
                 assert_eq!(rows, [("Cleo".to_string(), None)]);
+
+                let query = db
+                    .select(())
+                    .from(users)
+                    .left_join((posts, using(posts.user_id)))
+                    .order_by((users.user_id, posts.post_id));
+                let sql = query.to_sql().sql();
+                assert!(
+                    crate::common::helpers::sql_shape(&sql)
+                        .contains("LEFTJOINclause_postsUSING(user_id)"),
+                    "{sql}"
+                );
+                let rows: Vec<(SelectClauseUser, Option<SelectClausePost>)> = query.all();
+                let titles: Vec<Option<&str>> = rows
+                    .iter()
+                    .map(|(_, post)| post.as_ref().map(|post| post.title.as_str()))
+                    .collect();
+                assert_eq!(titles, [Some("one"), Some("two"), Some("three"), None]);
             }
 
             /// LIMIT and OFFSET may follow any clause before them.
             #[drizzle::test($dialect)]
             fn limit_and_offset_need_no_other_clause(db: &mut TestDb<ClauseSchema>) {
                 let ClauseSchema { users, posts } = schema;
-                db.insert(users)
-                    .values(
-                        [("Ada", 1), ("Bob", 1), ("Cleo", 2)]
-                            .into_iter()
-                            .zip(1..)
-                            .map(|((name, team), id)| {
-                                InsertClauseUser::new(name, team).with_user_id(id)
-                            }),
-                    )
-                    .execute();
-                db.insert(posts)
-                    .values(
-                        [(1, "one"), (1, "two"), (2, "three")]
-                            .into_iter()
-                            .zip(1..)
-                            .map(|((user, title), id)| {
-                                InsertClausePost::new(user, title).with_post_id(id)
-                            }),
-                    )
-                    .execute();
+                seed!(db, users, posts);
 
                 let joined: Vec<(String, String)> = db
                     .select((users.name, posts.title))
@@ -613,26 +618,7 @@ macro_rules! shared_clause_suite {
             #[drizzle::test($dialect)]
             fn grouped_queries_combine(db: &mut TestDb<ClauseSchema>) {
                 let ClauseSchema { users, posts } = schema;
-                db.insert(users)
-                    .values(
-                        [("Ada", 1), ("Bob", 1), ("Cleo", 2)]
-                            .into_iter()
-                            .zip(1..)
-                            .map(|((name, team), id)| {
-                                InsertClauseUser::new(name, team).with_user_id(id)
-                            }),
-                    )
-                    .execute();
-                db.insert(posts)
-                    .values(
-                        [(1, "one"), (1, "two"), (2, "three")]
-                            .into_iter()
-                            .zip(1..)
-                            .map(|((user, title), id)| {
-                                InsertClausePost::new(user, title).with_post_id(id)
-                            }),
-                    )
-                    .execute();
+                seed!(db, users, posts);
 
                 let teams = db
                     .select((users.team, count(users.user_id)))
@@ -666,26 +652,7 @@ macro_rules! shared_clause_suite {
             #[drizzle::test($dialect)]
             fn erased_terms_share_a_type(db: &mut TestDb<ClauseSchema>) {
                 let ClauseSchema { users, posts } = schema;
-                db.insert(users)
-                    .values(
-                        [("Ada", 1), ("Bob", 1), ("Cleo", 2)]
-                            .into_iter()
-                            .zip(1..)
-                            .map(|((name, team), id)| {
-                                InsertClauseUser::new(name, team).with_user_id(id)
-                            }),
-                    )
-                    .execute();
-                db.insert(posts)
-                    .values(
-                        [(1, "one"), (1, "two"), (2, "three")]
-                            .into_iter()
-                            .zip(1..)
-                            .map(|((user, title), id)| {
-                                InsertClausePost::new(user, title).with_post_id(id)
-                            }),
-                    )
-                    .execute();
+                seed!(db, users, posts);
 
                 for (by_team, first) in [(true, "Cleo"), (false, "Ada")] {
                     let mut terms = vec![asc(users.name).erased()];
@@ -702,26 +669,7 @@ macro_rules! shared_clause_suite {
             #[drizzle::test($dialect)]
             fn conditions_read_every_joined_source(db: &mut TestDb<ClauseSchema>) {
                 let ClauseSchema { users, posts } = schema;
-                db.insert(users)
-                    .values(
-                        [("Ada", 1), ("Bob", 1), ("Cleo", 2)]
-                            .into_iter()
-                            .zip(1..)
-                            .map(|((name, team), id)| {
-                                InsertClauseUser::new(name, team).with_user_id(id)
-                            }),
-                    )
-                    .execute();
-                db.insert(posts)
-                    .values(
-                        [(1, "one"), (1, "two"), (2, "three")]
-                            .into_iter()
-                            .zip(1..)
-                            .map(|((user, title), id)| {
-                                InsertClausePost::new(user, title).with_post_id(id)
-                            }),
-                    )
-                    .execute();
+                seed!(db, users, posts);
 
                 let rows: Vec<String> = db
                     .select(posts.title)

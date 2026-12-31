@@ -1,6 +1,4 @@
-//! PostgreSQL FOR UPDATE/SHARE row locking tests
-//!
-//! Tests for PostgreSQL-specific row locking clauses.
+//! Row locking clauses (`FOR UPDATE`, `FOR SHARE`, ...).
 
 #![cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
 
@@ -8,257 +6,42 @@ use crate::common::schema::postgres::*;
 use drizzle::core::expr::*;
 use drizzle::postgres::prelude::*;
 
-// Test SQL generation for FOR UPDATE clause
 #[drizzle::test]
-fn for_update_sql_generation(db: &mut TestDb<SimpleSchema>) {
+fn every_lock_strength_and_wait_policy_runs(db: &mut TestDb<SimpleSchema>) {
     let SimpleSchema { simple } = schema;
-
     db.insert(simple)
-        .values([InsertSimple::new("lock_test")])
+        .values([InsertSimple::new("a"), InsertSimple::new("b")])
         .execute();
 
-    let stmt = db
-        .select(())
-        .from(simple)
-        .r#where(eq(simple.name, "lock_test"))
-        .for_update();
-
-    let sql = stmt.to_sql().sql();
-
-    assert!(
-        sql.contains("FOR UPDATE"),
-        "Expected FOR UPDATE in SQL: {}",
-        sql
-    );
-
-    let results: Vec<SelectSimple> = stmt.all();
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].name, "lock_test");
+    macro_rules! locks {
+        ($($lock:literal => $($method:ident($($table:ident)?)).+;)+) => {$(
+            let stmt = db
+                .select(())
+                .from(simple)
+                .r#where(eq(simple.name, "a"))
+                .$($method($($table)?)).+;
+            let sql = stmt.to_sql().sql();
+            assert!(sql.ends_with(concat!("\"name\" = $1 ", $lock)), "{sql}");
+            let rows: Vec<SelectSimple> = result!(stmt.all())?;
+            assert_eq!(rows.len(), 1, "{}", $lock);
+            assert_eq!(rows[0].name, "a", "{}", $lock);
+        )+};
+    }
+    locks! {
+        "FOR UPDATE" => for_update();
+        "FOR SHARE" => for_share();
+        "FOR NO KEY UPDATE" => for_no_key_update();
+        "FOR KEY SHARE" => for_key_share();
+        "FOR UPDATE NOWAIT" => for_update().nowait();
+        "FOR UPDATE SKIP LOCKED" => for_update().skip_locked();
+        r#"FOR UPDATE OF "simple""# => for_update().of(simple);
+        r#"FOR SHARE OF "simple""# => for_share().of(simple);
+    }
 }
 
-// Test SQL generation for FOR SHARE clause
 #[drizzle::test]
-fn for_share_sql_generation(db: &mut TestDb<SimpleSchema>) {
+fn a_lock_follows_any_clause(db: &mut TestDb<SimpleSchema>) {
     let SimpleSchema { simple } = schema;
-
-    db.insert(simple)
-        .values([InsertSimple::new("share_test")])
-        .execute();
-
-    let stmt = db
-        .select(())
-        .from(simple)
-        .r#where(eq(simple.name, "share_test"))
-        .for_share();
-
-    let sql = stmt.to_sql().sql();
-
-    assert!(
-        sql.contains("FOR") && sql.contains("SHARE"),
-        "Expected FOR SHARE in SQL: {}",
-        sql
-    );
-
-    let results: Vec<SelectSimple> = stmt.all();
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].name, "share_test");
-}
-
-// Test SQL generation for FOR NO KEY UPDATE clause
-#[drizzle::test]
-fn for_no_key_update_sql_generation(db: &mut TestDb<SimpleSchema>) {
-    let SimpleSchema { simple } = schema;
-
-    db.insert(simple)
-        .values([InsertSimple::new("nku_test")])
-        .execute();
-
-    let stmt = db
-        .select(())
-        .from(simple)
-        .r#where(eq(simple.name, "nku_test"))
-        .for_no_key_update();
-
-    let sql = stmt.to_sql().sql();
-
-    assert!(
-        sql.contains("FOR NO KEY UPDATE"),
-        "Expected FOR NO KEY UPDATE in SQL: {}",
-        sql
-    );
-
-    let results: Vec<SelectSimple> = stmt.all();
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].name, "nku_test");
-}
-
-// Test SQL generation for FOR KEY SHARE clause
-#[drizzle::test]
-fn for_key_share_sql_generation(db: &mut TestDb<SimpleSchema>) {
-    let SimpleSchema { simple } = schema;
-
-    db.insert(simple)
-        .values([InsertSimple::new("ks_test")])
-        .execute();
-
-    let stmt = db
-        .select(())
-        .from(simple)
-        .r#where(eq(simple.name, "ks_test"))
-        .for_key_share();
-
-    let sql = stmt.to_sql().sql();
-
-    assert!(
-        sql.contains("FOR KEY") && sql.contains("SHARE"),
-        "Expected FOR KEY SHARE in SQL: {}",
-        sql
-    );
-
-    let results: Vec<SelectSimple> = stmt.all();
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].name, "ks_test");
-}
-
-// Test SQL generation for FOR UPDATE with NOWAIT
-#[drizzle::test]
-fn for_update_nowait_sql_generation(db: &mut TestDb<SimpleSchema>) {
-    let SimpleSchema { simple } = schema;
-
-    db.insert(simple)
-        .values([InsertSimple::new("nowait_test")])
-        .execute();
-
-    let stmt = db
-        .select(())
-        .from(simple)
-        .r#where(eq(simple.name, "nowait_test"))
-        .for_update()
-        .nowait();
-
-    let sql = stmt.to_sql().sql();
-
-    assert!(
-        sql.contains("FOR UPDATE"),
-        "Expected FOR UPDATE in SQL: {}",
-        sql
-    );
-    assert!(sql.contains("NOWAIT"), "Expected NOWAIT in SQL: {}", sql);
-
-    let results: Vec<SelectSimple> = stmt.all();
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].name, "nowait_test");
-}
-
-// Test SQL generation for FOR UPDATE with SKIP LOCKED
-#[drizzle::test]
-fn for_update_skip_locked_sql_generation(db: &mut TestDb<SimpleSchema>) {
-    let SimpleSchema { simple } = schema;
-
-    db.insert(simple)
-        .values([InsertSimple::new("skip_test")])
-        .execute();
-
-    let stmt = db
-        .select(())
-        .from(simple)
-        .r#where(eq(simple.name, "skip_test"))
-        .for_update()
-        .skip_locked();
-
-    let sql = stmt.to_sql().sql();
-
-    assert!(
-        sql.contains("FOR UPDATE"),
-        "Expected FOR UPDATE in SQL: {}",
-        sql
-    );
-    assert!(
-        sql.contains("SKIP LOCKED"),
-        "Expected SKIP LOCKED in SQL: {}",
-        sql
-    );
-
-    let results: Vec<SelectSimple> = stmt.all();
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].name, "skip_test");
-}
-
-// Test SQL generation for FOR UPDATE OF table
-#[drizzle::test]
-fn for_update_of_sql_generation(db: &mut TestDb<SimpleSchema>) {
-    let SimpleSchema { simple } = schema;
-
-    db.insert(simple)
-        .values([InsertSimple::new("of_test")])
-        .execute();
-
-    let stmt = db
-        .select(())
-        .from(simple)
-        .r#where(eq(simple.name, "of_test"))
-        .for_update()
-        .of(simple);
-
-    let sql = stmt.to_sql().sql();
-
-    assert!(
-        sql.contains("FOR UPDATE OF"),
-        "Expected FOR UPDATE OF in SQL: {}",
-        sql
-    );
-    // Verify unqualified table name is used.
-    assert!(
-        sql.contains(r#"OF "simple""#),
-        "Expected unqualified table name in SQL: {}",
-        sql
-    );
-
-    let results: Vec<SelectSimple> = stmt.all();
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].name, "of_test");
-}
-
-// Test SQL generation for FOR SHARE OF table
-#[drizzle::test]
-fn for_share_of_sql_generation(db: &mut TestDb<SimpleSchema>) {
-    let SimpleSchema { simple } = schema;
-
-    db.insert(simple)
-        .values([InsertSimple::new("share_of_test")])
-        .execute();
-
-    let stmt = db
-        .select(())
-        .from(simple)
-        .r#where(eq(simple.name, "share_of_test"))
-        .for_share()
-        .of(simple);
-
-    let sql = stmt.to_sql().sql();
-
-    assert!(
-        sql.contains("FOR") && sql.contains("SHARE OF"),
-        "Expected FOR SHARE OF in SQL: {}",
-        sql
-    );
-    // Verify unqualified table name is used.
-    assert!(
-        sql.contains(r#"OF "simple""#),
-        "Expected unqualified table name in SQL: {}",
-        sql
-    );
-
-    let results: Vec<SelectSimple> = stmt.all();
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].name, "share_of_test");
-}
-
-// Test FOR UPDATE from different states (FROM, WHERE, ORDER BY)
-#[drizzle::test]
-fn for_update_from_different_states(db: &mut TestDb<SimpleSchema>) {
-    let SimpleSchema { simple } = schema;
-
     db.insert(simple)
         .values([
             InsertSimple::new("alpha"),
@@ -267,65 +50,24 @@ fn for_update_from_different_states(db: &mut TestDb<SimpleSchema>) {
         ])
         .execute();
 
-    // From SelectFromSet
-    let stmt = db.select(()).from(simple).for_update();
-    let sql = stmt.to_sql().sql();
-    assert!(sql.contains("FOR UPDATE"));
-    let results: Vec<SelectSimple> = stmt.all();
-    assert_eq!(results.len(), 3);
+    let from = db.select(simple.name).from(simple).for_update();
+    assert!(from.to_sql().sql().ends_with(r#"FROM "simple" FOR UPDATE"#));
+    let names: Vec<String> = from.all();
+    assert_eq!(names.len(), 3);
 
-    // From SelectWhereSet
-    let stmt = db
-        .select(())
+    let ordered = db
+        .select(simple.name)
         .from(simple)
-        .r#where(eq(simple.name, "alpha"))
+        .order_by([desc(simple.name)])
         .for_update();
-    let sql = stmt.to_sql().sql();
-    assert!(sql.contains("FOR UPDATE"));
-    let results: Vec<SelectSimple> = stmt.all();
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].name, "alpha");
+    assert!(ordered.to_sql().sql().ends_with("DESC FOR UPDATE"));
+    let names: Vec<String> = ordered.all();
+    assert_eq!(names, ["gamma", "beta", "alpha"]);
 
-    // From SelectOrderSet
-    let stmt = db
-        .select(())
-        .from(simple)
-        .order_by([drizzle_core::asc(simple.name)])
-        .for_update();
-    let sql = stmt.to_sql().sql();
-    assert!(sql.contains("FOR UPDATE"));
-    let results: Vec<SelectSimple> = stmt.all();
-    assert_eq!(results.len(), 3);
-    assert_eq!(results[0].name, "alpha");
-
-    // From SelectLimitSet
-    let stmt = db.select(()).from(simple).limit(2).for_update();
-    let sql = stmt.to_sql().sql();
-    assert!(sql.contains("FOR UPDATE"));
-    let results: Vec<SelectSimple> = stmt.all();
-    assert_eq!(results.len(), 2);
-}
-
-// Test actual execution of FOR UPDATE (locks rows)
-#[drizzle::test]
-fn for_update_execution(db: &mut TestDb<SimpleSchema>) {
-    let SimpleSchema { simple } = schema;
-
-    // Insert test data
-    let stmt = db.insert(simple).values([InsertSimple::new("test_lock")]);
-    stmt.execute();
-
-    // Execute SELECT FOR UPDATE
-    let stmt = db
-        .select((simple.id, simple.name))
-        .from(simple)
-        .r#where(eq(simple.name, "test_lock"))
-        .for_update();
-
-    let results: Vec<SelectSimple> = stmt.all();
-
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].name, "test_lock");
+    let limited = db.select(simple.name).from(simple).limit(2).for_update();
+    assert!(limited.to_sql().sql().ends_with("LIMIT $1 FOR UPDATE"));
+    let names: Vec<String> = limited.all();
+    assert_eq!(names.len(), 2);
 }
 
 #[drizzle::test]

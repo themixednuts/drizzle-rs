@@ -48,9 +48,7 @@ mysql-sync *ARGS:
     docker compose exec -T mysql sh -c 'until mysql -h 127.0.0.1 -udrizzle -pdrizzle drizzle_test -e "SELECT 1" >/dev/null 2>&1; do sleep 1; done'
     echo "MySQL is ready!"
     cargo test -p drizzle --no-default-features --features mysql-sync {{ARGS}}
-    cargo test -p drizzle --no-default-features --features mysql-sync,serde --test compile_fail mysql_macros_ui
-    cargo test -p drizzle --no-default-features --features mysql-sync,serde --test compile_fail mysql_builder_ui
-    cargo test -p drizzle --no-default-features --features mysql-sync,serde --test compile_fail query_scope_mysql_ui
+    just test::ui-mysql
     cargo test -p drizzle --no-default-features --features "mysql-sync,{{_mysql-ext}}" {{ARGS}}
     cargo test -p drizzle-cli --no-default-features --features mysql-sync --test parity_integration {{ARGS}}
 
@@ -81,6 +79,22 @@ no-std target="thumbv7em-none-eabihf":
         cargo check -p drizzle-no-std-tests --features "$features" --target "{{target}}"
     done
 
+# Compile-time tests of a SQLite query builder without `query`, which the other
+# recipes enable (see tests/compile_fail.rs).
+ui-sqlite *ARGS:
+    cargo test -p drizzle --features rusqlite,uuid,serde --test compile_fail -- \
+        sqlite::builder sqlite::insert_select sqlite::math sqlite::query_scope sqlite::strict_decode {{ARGS}}
+
+# Compile-time tests of a PostgreSQL query builder without `query`.
+ui-postgres *ARGS:
+    cargo test -p drizzle --no-default-features --features std,postgres-sync,serde --test compile_fail -- \
+        postgres::builder postgres::derived_tables postgres::insert_select postgres::query_scope {{ARGS}}
+
+# Compile-time tests of a MySQL query builder without `query`.
+ui-mysql *ARGS:
+    cargo test -p drizzle --no-default-features --features std,mysql-sync,serde --test compile_fail -- \
+        mysql::builder mysql::derived_tables mysql::insert_select mysql::macros mysql::query_scope {{ARGS}}
+
 # Run bench-runner tests once outside feature-matrix unification
 bench-runner *ARGS:
     cargo test -p bench-runner {{ARGS}}
@@ -96,9 +110,7 @@ sqlite-matrix:
     echo "=== SQLite matrix ==="
     # rusqlite: bare then full
     cargo test --workspace --exclude bench-runner --features rusqlite
-    cargo test -p drizzle --no-default-features --features std,sqlite,serde --test compile_fail insert_select_sqlite_ui
-    cargo test -p drizzle --features "rusqlite,uuid,serde" --test compile_fail strict_decode_ui
-    cargo test -p drizzle --features "rusqlite,uuid,serde" --test compile_fail query_scope_sqlite_ui
+    just test::ui-sqlite
     cargo test --workspace --exclude bench-runner --features "rusqlite,{{_sqlite-ext}}"
     # libsql: bare then full
     cargo test --workspace --exclude bench-runner --features libsql
@@ -118,8 +130,7 @@ pg-matrix:
     echo "=== PostgreSQL matrix ==="
     # postgres-sync: bare then full
     cargo test --workspace --exclude bench-runner --features postgres-sync
-    cargo test -p drizzle --no-default-features --features std,postgres,serde --test compile_fail insert_select_postgres_ui
-    cargo test -p drizzle --no-default-features --features std,postgres-sync,serde --test compile_fail query_scope_postgres_ui
+    just test::ui-postgres
     cargo test --workspace --exclude bench-runner --features "postgres-sync,{{_pg-ext}}"
     # tokio-postgres: bare then full
     cargo test --workspace --exclude bench-runner --features tokio-postgres

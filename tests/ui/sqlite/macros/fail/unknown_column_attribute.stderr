@@ -1,0 +1,5 @@
+error: unknown SQLite column attribute `defualt`; did you mean `default`?
+ --> tests/ui/sqlite/macros/fail/unknown_column_attribute.rs:5:14
+  |
+5 |     #[column(defualt = 1)]
+  |              ^^^^^^^

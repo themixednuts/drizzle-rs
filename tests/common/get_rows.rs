@@ -2,10 +2,10 @@
 /// row (an aggregate without GROUP BY, ORDER BY, LIMIT or a set operation),
 /// and `Option` otherwise.
 macro_rules! shared_get_rows_suite {
-    ($dialect:ident, $table:ident, $schema:ident) => {
+    ($dialect:ident, $table:ident, $schema:ident, $from_row:ident) => {
         mod shared_get_rows {
             use super::*;
-            use drizzle::core::expr::{count, eq, max};
+            use drizzle::core::expr::{alias, coalesce, count, eq, max};
 
             #[$table(NAME = "shared_get_rows")]
             struct GetRow {
@@ -59,6 +59,42 @@ macro_rules! shared_get_rows_suite {
                     .except(qb().select(count(rows.id)).from(rows))
                     .get();
                 assert_eq!(removed, None);
+                let ordered: Option<i64> = db
+                    .select(count(rows.id))
+                    .from(rows)
+                    .except(qb().select(count(rows.id)).from(rows))
+                    .order_by(SQL::raw("1"))
+                    .get();
+                assert_eq!(ordered, None);
+            }
+
+            #[derive($from_row, Debug, PartialEq)]
+            struct Largest {
+                largest: Option<String>,
+                largest_or_none: String,
+                total: i64,
+            }
+
+            /// An expression's alias names the field it fills.
+            #[drizzle::test($dialect)]
+            fn aliased_expressions_fill_a_row_struct(db: &mut TestDb<GetRowsSchema>) {
+                let GetRowsSchema { rows } = schema;
+                let largest: Largest = db
+                    .select((
+                        alias(max(rows.name), "largest"),
+                        alias(coalesce(max(rows.name), "none"), "largest_or_none"),
+                        alias(count(()), "total"),
+                    ))
+                    .from(rows)
+                    .get();
+                assert_eq!(
+                    largest,
+                    Largest {
+                        largest: None,
+                        largest_or_none: "none".to_string(),
+                        total: 0,
+                    }
+                );
             }
 
             #[drizzle::test($dialect)]

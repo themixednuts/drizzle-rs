@@ -4,7 +4,7 @@ macro_rules! shared_group_by_suite {
         mod shared_group_by {
             use super::*;
             use drizzle::core::expr::{
-                alias, coalesce, count, eq, gt, lower, max, rank, raw_non_null, upper, window,
+                alias, coalesce, count, eq, gt, lower, max, rank, raw_non_null, sum, upper, window,
             };
 
             #[$table(NAME = "shared_group_authors")]
@@ -233,6 +233,45 @@ macro_rules! shared_group_by_suite {
                         .all()
                 )?;
                 assert_eq!((names[1].id, names[1].label.as_str()), (2, "Bob"));
+            }
+
+            #[drizzle::test($dialect)]
+            fn groups_are_filtered_sorted_and_limited(db: &mut TestDb<GroupSchema>) {
+                let GroupSchema { authors, books } = schema;
+
+                macro_rules! titles {
+                    () => {
+                        db.select((books.author_id, count(books.id)))
+                            .from(books)
+                            .group_by(books.author_id)
+                    };
+                }
+                let none: Vec<(i32, i64)> = titles!().all();
+                assert!(none.is_empty(), "an empty table has no groups");
+
+                // Author 1 has more books, author 2 the larger sum of ids: 3 and 7.
+                seed!(db, authors, books);
+                db.insert(books)
+                    .value(InsertGroupBook::new(2, "w").with_id(4))
+                    .execute();
+                db.insert(books)
+                    .value(InsertGroupBook::new(1, "v").with_id(0))
+                    .execute();
+
+                let rows: Vec<(i32, i64)> = titles!().having(gt(count(books.id), 2_i64)).all();
+                assert_eq!(rows, [(1, 3)]);
+                let rows: Vec<(i32, i64)> = titles!().having(gt(sum(books.id), 5)).all();
+                assert_eq!(rows, [(2, 2)]);
+                let rows: Vec<(i32, i64)> = titles!().having(gt(count(books.id), 9_i64)).all();
+                assert!(rows.is_empty());
+
+                let rows: Vec<(i32, i64)> = titles!().order_by(desc(sum(books.id))).all();
+                assert_eq!(rows, [(2, 2), (1, 3)]);
+                let rows: Vec<(i32, i64)> =
+                    titles!().order_by(desc(count(books.id))).limit(1).all();
+                assert_eq!(rows, [(1, 3)]);
+                let rows: Vec<(i32, i64)> = titles!().limit(1).all();
+                assert_eq!(rows.len(), 1);
             }
 
             #[drizzle::test($dialect)]

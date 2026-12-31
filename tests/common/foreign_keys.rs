@@ -1,7 +1,6 @@
 /// Foreign-key declarations, referential actions and constraint metadata.
 ///
-/// `ON DELETE SET DEFAULT` is deliberately absent: MySQL's InnoDB parses but
-/// rejects it, so SQLite and PostgreSQL keep that case in their own files.
+/// `ON DELETE SET DEFAULT` has its own suite: MySQL's InnoDB rejects it.
 macro_rules! shared_foreign_key_suite {
     ($dialect:ident, $table:ident, $schema:ident) => {
         mod shared_foreign_keys {
@@ -457,4 +456,54 @@ macro_rules! shared_foreign_key_suite {
     };
 }
 
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+macro_rules! shared_set_default_suite {
+    ($dialect:ident, $table:ident, $schema:ident) => {
+        mod shared_set_default {
+            use super::*;
+            use drizzle::core::expr::eq;
+
+            #[$table(NAME = "set_default_parents")]
+            struct Parent {
+                #[column(PRIMARY, DEFAULT = 0)]
+                id: i32,
+            }
+
+            #[$table(NAME = "set_default_children")]
+            struct Child {
+                #[column(PRIMARY, DEFAULT = 0)]
+                id: i32,
+                #[column(REFERENCES = Parent::id, ON_DELETE = SET_DEFAULT, DEFAULT = 0)]
+                parent_id: i32,
+            }
+
+            #[derive($schema)]
+            struct SetDefaultSchema {
+                parents: Parent,
+                children: Child,
+            }
+
+            #[drizzle::test($dialect)]
+            fn deleting_the_parent_restores_the_default(db: &mut TestDb<SetDefaultSchema>) {
+                let SetDefaultSchema { parents, children } = schema;
+                assert!(Child::ddl_sql().contains("ON DELETE SET DEFAULT"));
+                db.insert(parents)
+                    .values([
+                        InsertParent::new().with_id(0),
+                        InsertParent::new().with_id(1),
+                    ])
+                    .execute();
+                db.insert(children)
+                    .value(InsertChild::new().with_id(5).with_parent_id(1))
+                    .execute();
+                db.delete(parents).r#where(eq(parents.id, 1)).execute();
+                let parent_id: Vec<i32> = db.select(children.parent_id).from(children).all();
+                assert_eq!(parent_id, [0]);
+            }
+        }
+    };
+}
+
 pub(crate) use shared_foreign_key_suite;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub(crate) use shared_set_default_suite;

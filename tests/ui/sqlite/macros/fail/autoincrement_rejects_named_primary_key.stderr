@@ -1,0 +1,5 @@
+error: column `id` has `autoincrement`, so its own clause declares the primary key, which `primary_key(name = "...")` would declare for the table
+ --> tests/ui/sqlite/macros/fail/autoincrement_rejects_named_primary_key.rs:6:5
+  |
+6 |     id: i64,
+  |     ^^
