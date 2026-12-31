@@ -1,7 +1,7 @@
 //! The row types of the PostgreSQL drivers that are enabled, and how a field
 //! is read from them.
 
-use drizzle_migrations::attributes::{RustType, option_inner};
+use drizzle_migrations::attributes::{RustType, option_inner, vec_inner};
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::Type;
@@ -30,10 +30,19 @@ pub fn data_api_row() -> Option<DriverRow> {
 /// The macro cannot see whether a type of another name has a codec or is one
 /// the driver reads, so method resolution picks the way.
 pub fn read(ty: &Type, index: &TokenStream) -> TokenStream {
+    // The driver has no `FromSql` for these, or a narrower one: its `String`
+    // reads no enum, and its `IpAddr` drops the netmask.
+    let reads_itself = |ty: &Type| {
+        matches!(
+            rust_type(ty),
+            RustType::ByteArray | RustType::String | RustType::Duration | RustType::IpAddr
+        )
+    };
+    let elements = vec_inner(option_inner(ty).unwrap_or(ty));
+    if reads_itself(ty) || elements.is_some_and(reads_itself) {
+        return read_as(&quote!(#ty), index);
+    }
     match rust_type(ty) {
-        // The driver has no `FromSql` for an array, and none that reads an
-        // enum as a `String`.
-        RustType::ByteArray | RustType::String => read_as(&quote!(#ty), index),
         // These convert from text and bytes of any column type.
         RustType::ArrayString
         | RustType::ArrayVec

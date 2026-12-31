@@ -19,6 +19,16 @@ pub trait ViewKeys: Default {
     ///
     /// When the key's value is wrong, or the dialect rejects the key.
     fn parse_key(&mut self, key: &mut Key, input: ParseStream<'_>) -> Result<bool>;
+
+    /// Checks the keys together; `keys` holds the ones that were written.
+    ///
+    /// # Errors
+    ///
+    /// When a key needs another one.
+    fn check(&self, keys: &[Ident]) -> Result<()> {
+        let _ = keys;
+        Ok(())
+    }
 }
 
 /// The keys of a view attribute.
@@ -89,6 +99,7 @@ impl<D: ViewKeys> Parse for ViewAttributes<D> {
                  unless it is marked `existing`",
             ));
         }
+        attrs.dialect.check(&attrs.markers)?;
         Ok(attrs)
     }
 }

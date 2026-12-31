@@ -13,10 +13,9 @@ use drizzle_types::mysql::ddl::{
 };
 
 use super::names::{path_text, split};
-use crate::attributes::option_inner;
+use crate::attributes::{mysql, option_inner, postgres, sqlite};
 
 pub use crate::attributes::GeneratedColumn;
-pub use crate::attributes::mysql::IndexColumnAttributes;
 pub use crate::attributes::postgres::Identity;
 
 /// What a field says about its column.
@@ -177,8 +176,10 @@ pub struct IndexSpec {
 pub struct IndexColumnSpec {
     /// The field of the table.
     pub column: String,
-    /// `#[index(...)]` on the column of a MySQL index.
-    pub mysql: IndexColumnAttributes,
+    /// `#[index(...)]` on the column of an index of each dialect.
+    pub sqlite: sqlite::IndexColumnAttributes,
+    pub postgres: postgres::IndexColumnAttributes,
+    pub mysql: mysql::IndexColumnAttributes,
 }
 
 /// A table struct.
@@ -398,6 +399,19 @@ pub struct ParseResult {
     /// Source that failed to parse, and attributes the macros would reject.
     /// The result is then incomplete, so do not diff it.
     pub errors: Vec<String>,
+}
+
+impl ParseResult {
+    /// Whether the source declares nothing that a database would hold.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.tables.is_empty()
+            && self.indexes.is_empty()
+            && self.enums.is_empty()
+            && self.views.is_empty()
+            && self.policies.is_empty()
+            && self.schemas.is_empty()
+    }
 }
 
 impl ParsedTable {

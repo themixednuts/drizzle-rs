@@ -80,7 +80,7 @@ fn view_entity(info: &dyn PostgresViewInfo) -> View {
 
 fn index_entity(info: &dyn PostgresIndexInfo) -> Index {
     let table = info.table();
-    let columns = info.columns().iter().copied().map(IndexColumn::new);
+    let columns = info.key_parts().iter().copied().map(IndexColumn::from);
     let mut index = Index::new(
         table.schema.unwrap_or(DEFAULT_SCHEMA),
         table.name,

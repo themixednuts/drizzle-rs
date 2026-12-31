@@ -11,6 +11,7 @@ use quote::{quote, quote_spanned};
 use syn::Path;
 
 use super::{FieldInfo, Table, TableDialect, columns};
+use crate::common::const_sql::ConstSql;
 
 /// A `CHECK` constraint of a field or the table.
 pub struct Check<'a> {
@@ -222,10 +223,12 @@ fn conflict_targets<D: TableDialect>(table: &Table<D>) -> TokenStream {
                     }
                 }
             });
+            let keys = names.iter().map(|name| ConstSql::from(*name).quoted('"'));
+            let keys = ConstSql::join(keys, ", ");
             let tokens = quote! {
                 impl drizzle::core::ConflictTarget<#ident> for #target {
-                    fn conflict_columns(&self) -> &'static [&'static str] {
-                        &[#(#names),*]
+                    fn conflict_keys(&self) -> &'static str {
+                        #keys
                     }
                 }
                 #named

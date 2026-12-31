@@ -27,9 +27,9 @@
 #![cfg(feature = "aws-data-api")]
 
 use crate::prelude::*;
-use crate::values::PostgresValue;
 #[cfg(any(feature = "chrono", feature = "time", feature = "jiff"))]
-use crate::values::temporal_text::{self, FromTemporalText};
+use crate::values::temporal_text;
+use crate::values::{FromPostgresText, PostgresValue};
 use aws_sdk_rdsdata::primitives::Blob;
 use aws_sdk_rdsdata::types::{ArrayValue, ColumnMetadata, Field, SqlParameter, TypeHint};
 use drizzle_core::error::DrizzleError;
@@ -375,37 +375,6 @@ impl<const N: usize> FromDrizzleRow<Row> for Option<[u8; N]> {
     }
 }
 
-#[cfg(feature = "uuid")]
-mod uuid_impls {
-    use super::{
-        DrizzleError, FromDrizzleRow, Row, expect_string, field_at, field_is_null, format,
-    };
-
-    impl FromDrizzleRow<Row> for uuid::Uuid {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let s = expect_string(field_at(row, offset)?)?;
-            Self::parse_str(s).map_err(|e| {
-                DrizzleError::ConversionError(format!("AWS Data API uuid: {e}").into())
-            })
-        }
-    }
-
-    impl FromDrizzleRow<Row> for Option<uuid::Uuid> {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let field = field_at(row, offset)?;
-            if field_is_null(field) {
-                return Ok(None);
-            }
-            let s = expect_string(field)?;
-            uuid::Uuid::parse_str(s).map(Some).map_err(|e| {
-                DrizzleError::ConversionError(format!("AWS Data API uuid: {e}").into())
-            })
-        }
-    }
-}
-
 #[cfg(feature = "serde")]
 mod serde_impls {
     use super::{
@@ -472,9 +441,7 @@ fn unsupported_column_type(type_name: &str, reason: &str) -> DrizzleError {
     )
 }
 
-/// Decodes a date or time column, which the Data API returns as
-/// `PostgreSQL` text: a year past 9999 with more digits, a year before 1 AD
-/// with a ` BC` suffix.
+/// Decodes a column that the Data API returns as the text `PostgreSQL` prints.
 ///
 /// The Data API returns a `timestamptz` converted to UTC without an offset,
 /// which reads as UTC. Two of its quirks are decoded as returned: it drops
@@ -482,8 +449,7 @@ fn unsupported_column_type(type_name: &str, reason: &str) -> DrizzleError {
 /// AD year, and it cuts `time` fractions to milliseconds. A `timetz` column
 /// is an error: the Data API has already converted it to UTC and dropped its
 /// offset.
-#[cfg(any(feature = "chrono", feature = "time", feature = "jiff"))]
-fn temporal_at<T: FromTemporalText>(row: &Row, offset: usize) -> Result<T, DrizzleError> {
+fn text_at<T: FromPostgresText>(row: &Row, offset: usize) -> Result<T, DrizzleError> {
     let column_type = row
         .metadata
         .get(offset)
@@ -494,17 +460,21 @@ fn temporal_at<T: FromTemporalText>(row: &Row, offset: usize) -> Result<T, Drizz
             TIMETZ_REASON,
         ));
     }
-    T::from_temporal_text(expect_string(field_at(row, offset)?)?)
-        .map_err(|e| DrizzleError::ConversionError(format!("AWS Data API: {e}").into()))
+    text_value(expect_string(field_at(row, offset)?)?)
 }
 
-#[cfg(any(feature = "chrono", feature = "time", feature = "jiff"))]
-macro_rules! temporal_row_impls {
+fn text_value<T: FromPostgresText>(text: &str) -> Result<T, DrizzleError> {
+    T::from_postgres_text(text)
+        .map_err(|error| DrizzleError::ConversionError(format!("AWS Data API: {error}").into()))
+}
+
+/// Decodes [`FromPostgresText`] types, and arrays of them.
+macro_rules! impl_text_leaf {
     ($($ty:ty),+ $(,)?) => {$(
         impl FromDrizzleRow<Row> for $ty {
             const COLUMN_COUNT: usize = 1;
             fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-                temporal_at(row, offset)
+                text_at(row, offset)
             }
         }
 
@@ -514,231 +484,12 @@ macro_rules! temporal_row_impls {
                 if field_is_null(field_at(row, offset)?) {
                     return Ok(None);
                 }
-                temporal_at(row, offset).map(Some)
+                text_at(row, offset).map(Some)
             }
         }
+
+        impl_array_leaf!($ty, StringValues, |text: String| text_value(&text));
     )+};
-}
-
-#[cfg(feature = "chrono")]
-temporal_row_impls!(
-    chrono::NaiveDate,
-    chrono::NaiveTime,
-    chrono::NaiveDateTime,
-    chrono::DateTime<chrono::Utc>,
-    chrono::DateTime<chrono::FixedOffset>,
-);
-
-#[cfg(feature = "time")]
-temporal_row_impls!(
-    time::Date,
-    time::Time,
-    time::PrimitiveDateTime,
-    time::OffsetDateTime,
-);
-
-#[cfg(feature = "jiff")]
-temporal_row_impls!(
-    jiff::civil::Date,
-    jiff::civil::Time,
-    jiff::civil::DateTime,
-    jiff::Timestamp,
-);
-
-#[cfg(feature = "chrono")]
-mod chrono_impls {
-    use super::{
-        DrizzleError, FromDrizzleRow, Row, expect_string, field_at, field_is_null, parse_interval,
-    };
-
-    impl FromDrizzleRow<Row> for chrono::Duration {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let s = expect_string(field_at(row, offset)?)?;
-            let (secs, nanos) = parse_interval(s)?;
-            Ok(Self::seconds(secs) + Self::nanoseconds(i64::from(nanos)))
-        }
-    }
-
-    impl FromDrizzleRow<Row> for Option<chrono::Duration> {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let field = field_at(row, offset)?;
-            if field_is_null(field) {
-                return Ok(None);
-            }
-            <chrono::Duration as FromDrizzleRow<Row>>::from_row_at(row, offset).map(Some)
-        }
-    }
-}
-
-/// Parses an INTERVAL string into `(seconds, nanoseconds)`, both
-/// carrying the interval's sign.
-///
-/// Accepts the `{n}[.fff] seconds` that [`encode_field`] writes, and the
-/// `HH:MM:SS[.fff]` and `N days HH:MM:SS[.fff]` that Aurora returns. Years and
-/// months are an error, because their length varies; decode such a value as
-/// `String`.
-#[cfg(any(feature = "chrono", feature = "time"))]
-fn parse_interval(s: &str) -> Result<(i64, i32), DrizzleError> {
-    let s = s.trim();
-    // "{n} seconds" or "{n} second"
-    if let Some(rest) = s
-        .strip_suffix(" seconds")
-        .or_else(|| s.strip_suffix(" second"))
-    {
-        let rest = rest.trim();
-        let (sign, body) = rest.strip_prefix('-').map_or((1, rest), |r| (-1, r));
-        let (secs, nanos) = parse_unsigned_seconds(body)?;
-        return Ok((sign * secs, sign_nanos(sign, nanos)));
-    }
-
-    let mut days_secs: i64 = 0;
-    let mut rest = s;
-    // "N days [HH:MM:SS]"
-    if let Some(idx) = rest.find(" day") {
-        let (days_part, after) = rest.split_at(idx);
-        let days: i64 = days_part.trim().parse().map_err(|e| {
-            DrizzleError::ConversionError(format!("AWS Data API interval days: {e}").into())
-        })?;
-        days_secs = days * 86_400;
-        rest = after
-            .trim_start_matches(" days")
-            .trim_start_matches(" day")
-            .trim();
-    }
-    if rest.is_empty() {
-        return Ok((days_secs, 0));
-    }
-    // What is left is HH:MM:SS[.fff], with an optional leading '-'.
-    let (sign, body): (i64, &str) = rest.strip_prefix('-').map_or((1, rest), |r| (-1, r));
-    let mut parts = body.split(':');
-    let h: i64 = parts
-        .next()
-        .ok_or_else(|| DrizzleError::ConversionError("interval: missing hours".into()))?
-        .parse()
-        .map_err(|e| DrizzleError::ConversionError(format!("interval hours: {e}").into()))?;
-    let m: i64 = parts
-        .next()
-        .ok_or_else(|| DrizzleError::ConversionError("interval: missing minutes".into()))?
-        .parse()
-        .map_err(|e| DrizzleError::ConversionError(format!("interval minutes: {e}").into()))?;
-    let sec_field = parts
-        .next()
-        .ok_or_else(|| DrizzleError::ConversionError("interval: missing seconds".into()))?;
-    let (sec, nanos) = parse_unsigned_seconds(sec_field)?;
-    let clock_secs = sign * (h * 3600 + m * 60 + sec);
-    let clock_nanos = sign_nanos(sign, nanos);
-    // "1 day -00:00:00.5" mixes signs; give both parts the same one.
-    let mut secs = days_secs + clock_secs;
-    let mut nanos = clock_nanos;
-    if secs > 0 && nanos < 0 {
-        secs -= 1;
-        nanos += 1_000_000_000;
-    } else if secs < 0 && nanos > 0 {
-        secs += 1;
-        nanos -= 1_000_000_000;
-    }
-    Ok((secs, nanos))
-}
-
-/// `"5"` / `"5.25"` → `(5, 250_000_000)`. Digits past nanosecond precision are
-/// truncated.
-#[cfg(any(feature = "chrono", feature = "time"))]
-fn parse_unsigned_seconds(s: &str) -> Result<(i64, i32), DrizzleError> {
-    let (whole, frac) = s.split_once('.').unwrap_or((s, ""));
-    let secs: i64 = whole
-        .parse()
-        .map_err(|e| DrizzleError::ConversionError(format!("interval seconds: {e}").into()))?;
-    if !frac.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(DrizzleError::ConversionError(
-            format!("interval seconds: invalid fraction {frac:?}").into(),
-        ));
-    }
-    let mut nanos: i32 = 0;
-    for (i, digit) in frac.bytes().take(9).enumerate() {
-        let place = 10_i32.pow(8 - u32::try_from(i).unwrap_or(8));
-        nanos += i32::from(digit - b'0') * place;
-    }
-    Ok((secs, nanos))
-}
-
-#[cfg(any(feature = "chrono", feature = "time"))]
-const fn sign_nanos(sign: i64, nanos: i32) -> i32 {
-    if sign < 0 { -nanos } else { nanos }
-}
-
-/// Formats `(seconds, nanoseconds)` (same sign) as the `{n}[.fffffffff]
-/// seconds` text [`parse_interval`] reads back.
-#[cfg(any(feature = "chrono", feature = "time"))]
-fn format_interval(secs: i64, nanos: i32) -> String {
-    let negative = secs < 0 || nanos < 0;
-    let sign = if negative { "-" } else { "" };
-    let (secs, nanos) = (secs.unsigned_abs(), nanos.unsigned_abs());
-    if nanos == 0 {
-        format!("{sign}{secs} seconds")
-    } else {
-        format!("{sign}{secs}.{nanos:09} seconds")
-    }
-}
-
-#[cfg(feature = "time")]
-mod time_impls {
-    use super::{
-        DrizzleError, FromDrizzleRow, Row, expect_string, field_at, field_is_null, parse_interval,
-    };
-
-    impl FromDrizzleRow<Row> for time::Duration {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let s = expect_string(field_at(row, offset)?)?;
-            let (secs, nanos) = parse_interval(s)?;
-            Ok(Self::new(secs, nanos))
-        }
-    }
-
-    impl FromDrizzleRow<Row> for Option<time::Duration> {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let field = field_at(row, offset)?;
-            if field_is_null(field) {
-                return Ok(None);
-            }
-            <time::Duration as FromDrizzleRow<Row>>::from_row_at(row, offset).map(Some)
-        }
-    }
-}
-
-#[cfg(feature = "rust-decimal")]
-mod decimal_impls {
-    use super::{
-        DrizzleError, FromDrizzleRow, Row, expect_string, field_at, field_is_null, format,
-    };
-    use core::str::FromStr;
-
-    impl FromDrizzleRow<Row> for rust_decimal::Decimal {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let s = expect_string(field_at(row, offset)?)?;
-            Self::from_str(s).map_err(|e| {
-                DrizzleError::ConversionError(format!("AWS Data API decimal: {e}").into())
-            })
-        }
-    }
-
-    impl FromDrizzleRow<Row> for Option<rust_decimal::Decimal> {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let field = field_at(row, offset)?;
-            if field_is_null(field) {
-                return Ok(None);
-            }
-            let s = expect_string(field)?;
-            rust_decimal::Decimal::from_str(s).map(Some).map_err(|e| {
-                DrizzleError::ConversionError(format!("AWS Data API decimal: {e}").into())
-            })
-        }
-    }
 }
 
 /// The elements of a flat array returned as the `ArrayValue` variant
@@ -847,12 +598,52 @@ impl_array_leaf!(
     |v: String| Ok::<String, DrizzleError>(v)
 );
 
+#[cfg(feature = "chrono")]
+impl_text_leaf!(
+    chrono::NaiveDate,
+    chrono::NaiveTime,
+    chrono::NaiveDateTime,
+    chrono::DateTime<chrono::Utc>,
+    chrono::DateTime<chrono::FixedOffset>,
+    chrono::Duration,
+);
+
+#[cfg(feature = "time")]
+impl_text_leaf!(
+    time::Date,
+    time::Time,
+    time::PrimitiveDateTime,
+    time::OffsetDateTime,
+    time::Duration,
+);
+
+#[cfg(feature = "jiff")]
+impl_text_leaf!(
+    jiff::civil::Date,
+    jiff::civil::Time,
+    jiff::civil::DateTime,
+    jiff::Timestamp,
+);
+
+#[cfg(feature = "uuid")]
+impl_text_leaf!(uuid::Uuid);
+
 #[cfg(feature = "rust-decimal")]
-impl_array_leaf!(rust_decimal::Decimal, StringValues, |v: String| v
-    .parse::<rust_decimal::Decimal>()
-    .map_err(|e| DrizzleError::ConversionError(
-        format!("AWS Data API decimal: {e}").into()
-    )));
+impl_text_leaf!(rust_decimal::Decimal);
+
+#[cfg(feature = "bit-vec")]
+impl_text_leaf!(bit_vec::BitVec);
+
+#[cfg(feature = "cidr")]
+impl_text_leaf!(cidr::IpInet, cidr::IpCidr, core::net::IpAddr);
+
+// `(x,y)`, `[(x,y),...]` and the like; PostGIS's WKT is an error.
+#[cfg(feature = "geo-types")]
+impl_text_leaf!(
+    geo_types::Point<f64>,
+    geo_types::LineString<f64>,
+    geo_types::Rect<f64>,
+);
 
 // The Data API returns decoded `Field`s, so the `FromSql` impls of these crates
 // do not apply: decode a `String` or `Vec<u8>` and convert it.
@@ -1012,243 +803,6 @@ mod smallvec_impls {
     }
 }
 
-#[cfg(feature = "bit-vec")]
-mod bit_vec_impls {
-    use super::{
-        DrizzleError, FromDrizzleRow, Row, expect_string, field_at, field_is_null, format,
-    };
-
-    /// Parses a bit string such as `010110` into a [`bit_vec::BitVec`].
-    /// The Data API returns BIT / BIT VARYING columns as `StringValues` in this
-    /// ASCII form (one char per bit).
-    fn parse_bits(s: &str) -> Result<bit_vec::BitVec, DrizzleError> {
-        let mut out = bit_vec::BitVec::with_capacity(s.len());
-        for c in s.chars() {
-            match c {
-                '0' => out.push(false),
-                '1' => out.push(true),
-                other => {
-                    return Err(DrizzleError::ConversionError(
-                        format!("AWS Data API bit: unexpected char {other:?} in {s:?}").into(),
-                    ));
-                }
-            }
-        }
-        Ok(out)
-    }
-
-    impl FromDrizzleRow<Row> for bit_vec::BitVec {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let s = expect_string(field_at(row, offset)?)?;
-            parse_bits(s)
-        }
-    }
-
-    impl FromDrizzleRow<Row> for Option<bit_vec::BitVec> {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let field = field_at(row, offset)?;
-            if field_is_null(field) {
-                return Ok(None);
-            }
-            parse_bits(expect_string(field)?).map(Some)
-        }
-    }
-}
-
-#[cfg(feature = "cidr")]
-mod cidr_impls {
-    use super::{
-        DrizzleError, FromDrizzleRow, Row, expect_string, field_at, field_is_null, format,
-    };
-    use core::str::FromStr;
-
-    impl FromDrizzleRow<Row> for cidr::IpInet {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let s = expect_string(field_at(row, offset)?)?;
-            Self::from_str(s).map_err(|e| {
-                DrizzleError::ConversionError(format!("AWS Data API inet: {e}").into())
-            })
-        }
-    }
-
-    impl FromDrizzleRow<Row> for Option<cidr::IpInet> {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let field = field_at(row, offset)?;
-            if field_is_null(field) {
-                return Ok(None);
-            }
-            let s = expect_string(field)?;
-            cidr::IpInet::from_str(s).map(Some).map_err(|e| {
-                DrizzleError::ConversionError(format!("AWS Data API inet: {e}").into())
-            })
-        }
-    }
-
-    impl FromDrizzleRow<Row> for cidr::IpCidr {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let s = expect_string(field_at(row, offset)?)?;
-            Self::from_str(s).map_err(|e| {
-                DrizzleError::ConversionError(format!("AWS Data API cidr: {e}").into())
-            })
-        }
-    }
-
-    impl FromDrizzleRow<Row> for Option<cidr::IpCidr> {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let field = field_at(row, offset)?;
-            if field_is_null(field) {
-                return Ok(None);
-            }
-            let s = expect_string(field)?;
-            cidr::IpCidr::from_str(s).map(Some).map_err(|e| {
-                DrizzleError::ConversionError(format!("AWS Data API cidr: {e}").into())
-            })
-        }
-    }
-}
-
-#[cfg(feature = "geo-types")]
-mod geo_types_impls {
-    //! `geo-types` values. The Data API returns a geometric value as a
-    //! `StringValue`. These decode the PostgreSQL literals `(x,y)`,
-    //! `[(x,y),...]` and `((x1,y1),(x2,y2))`; any other form, such as PostGIS's
-    //! WKT, is an error.
-    use super::{
-        DrizzleError, FromDrizzleRow, Row, Vec, expect_string, field_at, field_is_null, format,
-    };
-    use geo_types::{Coord, LineString, Point, Rect};
-
-    fn parse_xy(s: &str) -> Result<(f64, f64), DrizzleError> {
-        let trimmed = s.trim_matches(|c: char| c == '(' || c == ')');
-        let mut parts = trimmed.split(',');
-        let x = parts
-            .next()
-            .and_then(|v| v.trim().parse::<f64>().ok())
-            .ok_or_else(|| {
-                DrizzleError::ConversionError(format!("AWS Data API point: bad x in {s:?}").into())
-            })?;
-        let y = parts
-            .next()
-            .and_then(|v| v.trim().parse::<f64>().ok())
-            .ok_or_else(|| {
-                DrizzleError::ConversionError(format!("AWS Data API point: bad y in {s:?}").into())
-            })?;
-        Ok((x, y))
-    }
-
-    impl FromDrizzleRow<Row> for Point<f64> {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let s = expect_string(field_at(row, offset)?)?;
-            let (x, y) = parse_xy(s)?;
-            Ok(Self::new(x, y))
-        }
-    }
-
-    impl FromDrizzleRow<Row> for Option<Point<f64>> {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let field = field_at(row, offset)?;
-            if field_is_null(field) {
-                return Ok(None);
-            }
-            <Point<f64> as FromDrizzleRow<Row>>::from_row_at(row, offset).map(Some)
-        }
-    }
-
-    impl FromDrizzleRow<Row> for LineString<f64> {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let s = expect_string(field_at(row, offset)?)?;
-            // Accept either `[(x,y),(x,y)]` (open path, what `encode_field`
-            // writes) or `((x,y),(x,y))` (closed path). Strip exactly one
-            // outer pair: trimming every leading `(` would eat the first
-            // point's own parenthesis.
-            let s = s.trim();
-            let inner = s
-                .strip_prefix('[')
-                .and_then(|rest| rest.strip_suffix(']'))
-                .or_else(|| {
-                    s.strip_prefix('(')
-                        .and_then(|rest| rest.strip_suffix(')'))
-                        .filter(|rest| rest.trim_start().starts_with('('))
-                })
-                .unwrap_or(s);
-            let mut coords = Vec::new();
-            // Split at the commas between points, not the ones inside them.
-            let mut depth = 0i32;
-            let mut start = 0usize;
-            let bytes = inner.as_bytes();
-            for (i, &b) in bytes.iter().enumerate() {
-                match b {
-                    b'(' => depth += 1,
-                    b')' => depth -= 1,
-                    b',' if depth == 0 => {
-                        let part = &inner[start..i];
-                        if !part.trim().is_empty() {
-                            let (x, y) = parse_xy(part)?;
-                            coords.push(Coord { x, y });
-                        }
-                        start = i + 1;
-                    }
-                    _ => {}
-                }
-            }
-            let tail = &inner[start..];
-            if !tail.trim().is_empty() {
-                let (x, y) = parse_xy(tail)?;
-                coords.push(Coord { x, y });
-            }
-            Ok(Self::from(coords))
-        }
-    }
-
-    impl FromDrizzleRow<Row> for Option<LineString<f64>> {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let field = field_at(row, offset)?;
-            if field_is_null(field) {
-                return Ok(None);
-            }
-            <LineString<f64> as FromDrizzleRow<Row>>::from_row_at(row, offset).map(Some)
-        }
-    }
-
-    impl FromDrizzleRow<Row> for Rect<f64> {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let s = expect_string(field_at(row, offset)?)?;
-            // `((x1,y1),(x2,y2))`, as `encode_field` writes it.
-            let stripped = s.trim().trim_start_matches('(').trim_end_matches(')');
-            let mid = stripped.find("),(").ok_or_else(|| {
-                DrizzleError::ConversionError(format!("AWS Data API rect: bad format {s:?}").into())
-            })?;
-            let (a, b) = stripped.split_at(mid);
-            let b = &b[3..]; // skip "),("
-            let (x1, y1) = parse_xy(a)?;
-            let (x2, y2) = parse_xy(b)?;
-            Ok(Self::new(Coord { x: x1, y: y1 }, Coord { x: x2, y: y2 }))
-        }
-    }
-
-    impl FromDrizzleRow<Row> for Option<Rect<f64>> {
-        const COLUMN_COUNT: usize = 1;
-        fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
-            let field = field_at(row, offset)?;
-            if field_is_null(field) {
-                return Ok(None);
-            }
-            <Rect<f64> as FromDrizzleRow<Row>>::from_row_at(row, offset).map(Some)
-        }
-    }
-}
-
 impl<T> FromDrizzleRow<Row> for Option<T>
 where
     T: NullProbeRow<Row>,
@@ -1334,7 +888,10 @@ fn encode_chrono_field(value: &PostgresValue<'_>) -> Option<(Field, Option<TypeH
             timestamp_field(chrono_ymd(utc.date()), chrono_hms(utc.time()))
         }
         PostgresValue::Interval(dur) => Some((
-            Field::StringValue(format_interval(dur.num_seconds(), dur.subsec_nanos())),
+            Field::StringValue(temporal_text::format_interval(
+                dur.num_seconds(),
+                dur.subsec_nanos(),
+            )),
             None,
         )),
         _ => None,
@@ -1360,7 +917,7 @@ fn encode_time_field(value: &PostgresValue<'_>) -> Option<(Field, Option<TypeHin
             timestamp_field(date, time)
         }
         PostgresValue::TimeInterval(dur) => Some((
-            Field::StringValue(format_interval(
+            Field::StringValue(temporal_text::format_interval(
                 dur.whole_seconds(),
                 dur.subsec_nanoseconds(),
             )),
@@ -1659,21 +1216,39 @@ mod tests {
         assert_eq!(decoded, line);
     }
 
-    #[cfg(any(feature = "chrono", feature = "time"))]
+    #[cfg(all(feature = "chrono", feature = "cidr", feature = "geo-types"))]
     #[test]
-    fn interval_keeps_fractional_seconds() {
-        assert_eq!(parse_interval("00:00:01.5").unwrap(), (1, 500_000_000));
-        assert_eq!(parse_interval("-00:00:00.75").unwrap(), (0, -750_000_000));
-        assert_eq!(parse_interval("1.5 seconds").unwrap(), (1, 500_000_000));
-        assert_eq!(parse_interval("-2.25 seconds").unwrap(), (-2, -250_000_000));
-        assert_eq!(parse_interval("1 day 02:00:00").unwrap(), (93_600, 0));
+    fn arrays_of_values_sent_as_text_decode() {
+        fn decode<T: FromDrizzleRow<Row>>(texts: &[&str]) -> Result<T, DrizzleError> {
+            let array = ArrayValue::StringValues(
+                texts.iter().map(|text| Some((*text).to_string())).collect(),
+            );
+            T::from_row_at(
+                &Row::new(vec![Field::ArrayValue(array)], Arc::from(Vec::new())),
+                0,
+            )
+        }
+
         assert_eq!(
-            parse_interval("1 day -00:00:00.5").unwrap(),
-            (86_399, 500_000_000)
+            decode::<Vec<chrono::Duration>>(&["01:30:00", "-00:00:00.5"]).unwrap(),
+            [
+                chrono::Duration::minutes(90),
+                chrono::Duration::milliseconds(-500)
+            ]
         );
-        assert_eq!(format_interval(-1, -500_000_000), "-1.500000000 seconds");
-        assert_eq!(format_interval(0, -250_000_000), "-0.250000000 seconds");
-        assert_eq!(format_interval(3, 0), "3 seconds");
+        assert_eq!(
+            decode::<Vec<core::net::IpAddr>>(&["10.0.0.1", "::1"]).unwrap(),
+            [
+                core::net::IpAddr::from([10, 0, 0, 1]),
+                core::net::Ipv6Addr::LOCALHOST.into()
+            ]
+        );
+        assert_eq!(
+            decode::<Option<Vec<Option<geo_types::Point<f64>>>>>(&["(1,-2.5)"]).unwrap(),
+            Some(vec![Some(geo_types::Point::new(1.0, -2.5))])
+        );
+        assert!(decode::<Vec<core::net::IpAddr>>(&["10.0.0.1/8"]).is_err());
+        assert!(decode::<Vec<geo_types::Point<f64>>>(&["(1,2),(3,4)"]).is_err());
     }
 
     #[cfg(feature = "chrono")]

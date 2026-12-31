@@ -28,6 +28,7 @@ pub mod seed;
 pub mod select;
 pub mod setting;
 pub mod shared_contracts;
+pub mod text_values;
 pub mod transaction;
 pub mod type_inference;
 pub mod types;

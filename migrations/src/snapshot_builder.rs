@@ -476,8 +476,8 @@ fn public() -> String {
 
 fn sqlite_snapshot(schema: &Schema<'_>) -> SQLiteSnapshot {
     use crate::sqlite::{
-        CheckConstraint, Column, ForeignKey, Generated, GeneratedType, Index, IndexColumn,
-        IndexOrigin, PrimaryKey, SqliteEntity, Table, UniqueConstraint, View,
+        CheckConstraint, Column, ForeignKey, Generated, GeneratedType, Index, IndexOrigin,
+        PrimaryKey, SqliteEntity, Table, UniqueConstraint, View,
     };
 
     let mut snapshot = SQLiteSnapshot::new();
@@ -549,12 +549,14 @@ fn sqlite_snapshot(schema: &Schema<'_>) -> SQLiteSnapshot {
 
     for index in schema.indexes() {
         let spec = &index.spec;
-        let columns = spec.columns.iter().map(|column| &column.column);
-        let columns = schema.column_names(&spec.table, columns);
+        let names = spec.columns.iter().map(|column| &column.column);
+        let names = schema.column_names(&spec.table, names);
+        let columns = spec.columns.iter().zip(names);
+        let columns = columns.map(|(column, name)| column.sqlite.key_part(name));
         snapshot.add_entity(SqliteEntity::Index(Index {
             table: schema.table_name(&spec.table).into(),
             name: spec.name.clone().into(),
-            columns: columns.into_iter().map(IndexColumn::new).collect(),
+            columns: columns.collect(),
             is_unique: spec.unique,
             where_clause: owned(&spec.where_clause),
             origin: IndexOrigin::Manual,
@@ -572,7 +574,7 @@ fn sqlite_snapshot(schema: &Schema<'_>) -> SQLiteSnapshot {
 
 fn postgres_snapshot(schema: &Schema<'_>) -> PostgresSnapshot {
     use crate::postgres::{
-        CheckConstraint, Enum, ForeignKey, Index, IndexColumn, Policy, PostgresEntity, PrimaryKey,
+        CheckConstraint, Enum, ForeignKey, Index, Policy, PostgresEntity, PrimaryKey,
         Schema as DatabaseSchema, Table, UniqueConstraint, View,
     };
 
@@ -666,14 +668,16 @@ fn postgres_snapshot(schema: &Schema<'_>) -> PostgresSnapshot {
 
     for index in schema.indexes() {
         let spec = &index.spec;
-        let columns = spec.columns.iter().map(|column| &column.column);
-        let columns = schema.column_names(&spec.table, columns);
+        let names = spec.columns.iter().map(|column| &column.column);
+        let names = schema.column_names(&spec.table, names);
+        let columns = spec.columns.iter().zip(names);
+        let columns = columns.map(|(column, name)| column.postgres.key_part(name));
         snapshot.add_entity(PostgresEntity::Index(Index {
             schema: schema.postgres_schema(&spec.table).into(),
             table: schema.table_name(&spec.table).into(),
             name: spec.name.clone().into(),
             name_explicit: false,
-            columns: columns.into_iter().map(IndexColumn::new).collect(),
+            columns: columns.collect(),
             is_unique: spec.unique,
             where_clause: owned(&spec.where_clause),
             method: owned(&spec.method),
@@ -1729,7 +1733,8 @@ pub struct Sessions {
             ("LineString<f64>", "PATH"),
             ("IpInet", "INET"),
             ("IpCidr", "CIDR"),
-            ("MacAddress", "MACADDR"),
+            ("chrono::Duration", "INTERVAL"),
+            ("IpAddr", "INET"),
             ("BitVec", "VARBIT"),
             ("String", "TEXT"),
             ("i16", "SMALLINT"),

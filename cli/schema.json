@@ -43,10 +43,9 @@
       ]
     },
     "introspectCasing": {
-      "description": "Casing mode for introspected identifiers",
+      "description": "Casing of the generated field names. By default, `drizzle introspect` writes `camel` and `drizzle import` `snake_case`",
       "type": "string",
-      "enum": ["camel", "preserve"],
-      "default": "camel"
+      "enum": ["camel", "preserve"]
     },
     "introspectDatetime": {
       "description": "Crate whose types generated code uses for PostgreSQL date and time columns (needs the drizzle feature of the same name)",

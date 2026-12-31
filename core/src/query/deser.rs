@@ -481,6 +481,23 @@ where
     text.parse().map_err(conversion_error)
 }
 
+/// Decodes a floating-point number, or its text: SQLite writes all digits of a
+/// real, and an infinity, only as text.
+///
+/// # Errors
+///
+/// When the value is neither a number nor the text of one.
+#[doc(hidden)]
+pub fn decode_float<T>(raw: RawJson) -> Result<T, DrizzleError>
+where
+    T: FromStr<Err: fmt::Display> + DeserializeOwned,
+{
+    match raw {
+        serde_json::Value::String(text) => text.parse().map_err(conversion_error),
+        value => serde_json::from_value(value).map_err(conversion_error),
+    }
+}
+
 /// Decodes a JSON column whose storage is text, such as a SQLite JSON
 /// column.
 ///

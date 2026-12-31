@@ -400,6 +400,12 @@ pub enum JsonProjectionKind {
     TaggedHex,
     /// Cast the SQL value to text before JSON construction.
     Text,
+    /// Cast the elements of a `PostgreSQL` array to text before JSON
+    /// construction.
+    TextArray,
+    /// Write a `SQLite` real as text with all its digits; its JSON functions
+    /// round to 15.
+    Real,
     /// Cast the SQL value to an unsigned integer before JSON construction.
     Unsigned,
 }

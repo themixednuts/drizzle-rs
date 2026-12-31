@@ -192,10 +192,11 @@ pub trait DrizzlePostgresColumn: Sized {
     /// Decodes a value from the JSON that the relational query API reads
     /// (`query` feature).
     ///
-    /// PostgreSQL's `json_build_object` writes the column: numbers and
-    /// booleans as such, `json` columns unchanged, and most other types as
-    /// their text. `drizzle::core::query::decode_postgres_bytea` reads the
-    /// text of a `bytea` column.
+    /// PostgreSQL's `json_build_object` writes the column: integers and
+    /// booleans as such, `json` columns unchanged, and other types as their
+    /// text. `numeric`, `real` and `double precision` are text too, because a
+    /// JSON number would lose digits. `drizzle::core::query::decode_postgres_bytea`
+    /// reads the text of a `bytea` column.
     ///
     /// # Errors
     ///
@@ -223,4 +224,38 @@ where
     fn from(value: T) -> Self {
         value.encode_owned()
     }
+}
+
+/// How relational queries write a column of a [`DrizzlePostgresColumn`] type
+/// whose `SQL_TYPE` is `sql_type`.
+#[cfg(feature = "query")]
+#[doc(hidden)]
+#[must_use]
+pub const fn json_projection(sql_type: &str) -> drizzle_core::query::JsonProjectionKind {
+    use drizzle_core::query::JsonProjectionKind;
+
+    const fn starts_with(text: &[u8], prefix: &[u8]) -> bool {
+        let mut index = 0;
+        while index < prefix.len() {
+            if index == text.len() || !text[index].eq_ignore_ascii_case(&prefix[index]) {
+                return false;
+            }
+            index += 1;
+        }
+        true
+    }
+
+    const INEXACT: [&[u8]; 5] = [b"numeric", b"decimal", b"real", b"double", b"float"];
+    let text = sql_type.as_bytes();
+    let mut index = 0;
+    while index < INEXACT.len() {
+        if starts_with(text, INEXACT[index]) {
+            return match text {
+                [.., b']'] => JsonProjectionKind::TextArray,
+                _ => JsonProjectionKind::Text,
+            };
+        }
+        index += 1;
+    }
+    JsonProjectionKind::Native
 }

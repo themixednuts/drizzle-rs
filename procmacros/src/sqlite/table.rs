@@ -237,6 +237,7 @@ impl TableDialect for SQLite {
                 quote!(|raw| <#ty as #codec>::decode_json(&raw))
             }
             RustType::Bool => quote!(drizzle::core::query::decode_bool),
+            _ if is_real(field) => quote!(drizzle::core::query::decode_float::<#ty>),
             RustType::Date | RustType::Time | RustType::DateTime | RustType::Timestamp => {
                 quote!(|raw| drizzle::sqlite::traits::decode_projected_temporal::<#ty>(&raw))
             }
@@ -248,12 +249,25 @@ impl TableDialect for SQLite {
     }
 
     #[cfg(feature = "query")]
+    fn json_projection(field: &Info) -> Option<TokenStream> {
+        is_real(field).then(|| quote!(drizzle::core::query::JsonProjectionKind::Real))
+    }
+
+    #[cfg(feature = "query")]
     fn has_storage_tag(field: &Info) -> bool {
         !field.sql.is_json
             && (field.sql.has_codec
                 || field.sql.rust_type == RustType::Uuid
                 || field.stores(SQLiteType::Blob))
     }
+}
+
+/// Whether the column holds a float that no codec encodes.
+#[cfg(feature = "query")]
+fn is_real(field: &Info) -> bool {
+    !field.sql.is_json
+        && !field.sql.has_codec
+        && matches!(field.sql.rust_type, RustType::F32 | RustType::F64)
 }
 
 /// Checks what only the compiler knows: that an explicit storage type is the

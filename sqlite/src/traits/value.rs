@@ -196,7 +196,7 @@ pub trait DrizzleSQLiteColumn: Sized {
 ///
 /// Custom column types are projected as
 /// `{"$drizzle_storage": <typeof(column)>, "$drizzle_value": <value>}`, with
-/// BLOBs as hex strings. Keeping the storage class means a TEXT cell in a
+/// BLOBs as hex strings and reals as numbers or their text. Keeping the storage class means a TEXT cell in a
 /// BLOB column decodes as TEXT, rather than being read as hex bytes. JSON
 /// `null` decodes as [`SQLiteValue::Null`].
 ///
@@ -242,9 +242,7 @@ pub fn decode_projected_sqlite_value(
         "integer" => value.as_i64().map(SQLiteValue::Integer).ok_or_else(|| {
             DrizzleError::ConversionError("SQLite INTEGER query value is not a JSON integer".into())
         }),
-        "real" => value.as_f64().map(SQLiteValue::Real).ok_or_else(|| {
-            DrizzleError::ConversionError("SQLite REAL query value is not a JSON number".into())
-        }),
+        "real" => drizzle_core::query::decode_float(value.clone()).map(SQLiteValue::Real),
         "text" => value
             .as_str()
             .map(|value| SQLiteValue::from(value.to_owned()))

@@ -16,7 +16,10 @@
 //! call.
 
 use crate::error::DrizzleError;
+use crate::prelude::ToString;
 use crate::row::{FromDrizzleRow, NullProbeRow};
+
+mod text;
 
 // Re-export the `FromSql` trait from whichever postgres crate is enabled.
 // Both `tokio_postgres::types::FromSql` and `postgres::types::FromSql`
@@ -90,9 +93,9 @@ impl<'a> FromSql<'a> for RawBytes<'a> {
     }
 }
 
-/// A cell read as text: a text type, or an enum, whose binary wire format is
-/// its label. An expression over a native enum has no Rust enum to name, so
-/// it decodes as `String`.
+/// A cell read as text: a text type, or one that PostgreSQL prints and that has
+/// no Rust type here, such as a native enum or `macaddr`. An expression of
+/// such a type decodes as `String`.
 struct Text(String);
 
 impl<'a> FromSql<'a> for Text {
@@ -103,11 +106,94 @@ impl<'a> FromSql<'a> for Text {
         if String::accepts(ty) {
             return String::from_sql(ty, raw).map(Self);
         }
-        Ok(Self(core::str::from_utf8(raw)?.into()))
+        text::text(ty, raw).map(Self)
     }
 
     fn accepts(ty: &Type) -> bool {
-        String::accepts(ty) || matches!(ty.kind(), Kind::Enum(_))
+        String::accepts(ty) || text::is_readable(ty)
+    }
+}
+
+/// An INTERVAL cell without months, whose length varies: whole seconds and
+/// the nanoseconds of the same sign after them.
+#[cfg(any(feature = "chrono", feature = "time"))]
+struct ExactInterval {
+    seconds: i64,
+    nanoseconds: i32,
+}
+
+#[cfg(any(feature = "chrono", feature = "time"))]
+impl<'a> FromSql<'a> for ExactInterval {
+    fn from_sql(
+        _: &Type,
+        raw: &'a [u8],
+    ) -> Result<Self, Box<dyn core::error::Error + Sync + Send>> {
+        let Ok([micros @ .., d0, d1, d2, d3, m0, m1, m2, m3]) = <[u8; 16]>::try_from(raw) else {
+            return Err("an interval has 16 bytes".into());
+        };
+        let micros = i64::from_be_bytes(micros);
+        let days = i64::from(i32::from_be_bytes([d0, d1, d2, d3]));
+        let months = i32::from_be_bytes([m0, m1, m2, m3]);
+        if [i32::MIN, i32::MAX].contains(&months) {
+            return Err("an infinite interval has no length; read it as `String`".into());
+        }
+        if months != 0 {
+            return Err(
+                "an interval of months or years has no fixed length; read it as `String`".into(),
+            );
+        }
+        let micros = i128::from(micros) + i128::from(days) * 86_400_000_000;
+        Ok(Self {
+            seconds: i64::try_from(micros / 1_000_000)?,
+            nanoseconds: i32::try_from(micros % 1_000_000 * 1000)?,
+        })
+    }
+
+    fn accepts(ty: &Type) -> bool {
+        *ty == Type::INTERVAL
+    }
+}
+
+#[cfg(feature = "chrono")]
+impl From<ExactInterval> for chrono::Duration {
+    fn from(interval: ExactInterval) -> Self {
+        Self::seconds(interval.seconds) + Self::nanoseconds(interval.nanoseconds.into())
+    }
+}
+
+#[cfg(feature = "time")]
+impl From<ExactInterval> for time::Duration {
+    fn from(interval: ExactInterval) -> Self {
+        Self::new(interval.seconds, interval.nanoseconds)
+    }
+}
+
+/// The address of an INET cell without a netmask.
+#[cfg(feature = "cidr")]
+struct Host(core::net::IpAddr);
+
+#[cfg(feature = "cidr")]
+impl<'a> FromSql<'a> for Host {
+    fn from_sql(
+        ty: &Type,
+        raw: &'a [u8],
+    ) -> Result<Self, Box<dyn core::error::Error + Sync + Send>> {
+        let net = cidr::IpInet::from_sql(ty, raw)?;
+        if !net.is_host_address() {
+            return Err("an address with a netmask; read it as `cidr::IpInet`".into());
+        }
+        Ok(Self(net.address()))
+    }
+
+    fn accepts(ty: &Type) -> bool {
+        cidr::IpInet::accepts(ty)
+    }
+}
+
+#[cfg(feature = "cidr")]
+impl From<Host> for core::net::IpAddr {
+    fn from(host: Host) -> Self {
+        host.0
     }
 }
 
@@ -141,6 +227,19 @@ macro_rules! postgres_leaf_impls {
             }
         }
     )* };
+    // Read as `$cell`, also in arrays.
+    (@from $row_ty:ty; $cell:ty => $($ty:ty),*) => {
+        postgres_leaf_impls!(
+            @via $row_ty;
+            $(
+                $ty = $cell, Into::into;
+                Vec<$ty> = Vec<$cell>, |cells| cells.into_iter().map(Into::into).collect();
+                Vec<Option<$ty>> = Vec<Option<$cell>>, |cells| {
+                    cells.into_iter().map(|cell| cell.map(Into::into)).collect()
+                };
+            )*
+        );
+    };
     (@leaf $row_ty:ty; $($ty:ty),*) => { $(
         impl FromDrizzleRow<$row_ty> for $ty {
             const COLUMN_COUNT: usize = 1;
@@ -191,6 +290,12 @@ macro_rules! impl_postgres_value_row {
             time::Date, time::Time, time::PrimitiveDateTime, time::OffsetDateTime,
         );
 
+        #[cfg(feature = "chrono")]
+        postgres_leaf_impls!(@from $row_ty; ExactInterval => chrono::Duration);
+
+        #[cfg(feature = "time")]
+        postgres_leaf_impls!(@from $row_ty; ExactInterval => time::Duration);
+
         #[cfg(feature = "jiff")]
         postgres_leaf_impls!(
             $row_ty;
@@ -228,6 +333,9 @@ macro_rules! impl_postgres_value_row {
 
         #[cfg(feature = "cidr")]
         postgres_leaf_impls!($row_ty; cidr::IpInet, cidr::IpCidr);
+
+        #[cfg(feature = "cidr")]
+        postgres_leaf_impls!(@from $row_ty; Host => core::net::IpAddr);
 
         #[cfg(feature = "geo-types")]
         postgres_leaf_impls!(
@@ -274,14 +382,28 @@ macro_rules! impl_postgres_value_row {
     };
 }
 
+/// A driver's error for a column it could not read, with its causes: the
+/// error itself only names the column.
+#[doc(hidden)]
+#[must_use]
+pub fn column_error(error: &dyn core::error::Error) -> DrizzleError {
+    let mut message = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        message.push_str(": ");
+        message.push_str(&error.to_string());
+        cause = error.source();
+    }
+    DrizzleError::ConversionError(message.into())
+}
+
 #[cfg(feature = "tokio-postgres")]
 impl PostgresValueRow for ::tokio_postgres::Row {
     fn try_get_from_sql<'a, T>(&'a self, offset: usize) -> Result<T, DrizzleError>
     where
         T: FromSql<'a>,
     {
-        self.try_get(offset)
-            .map_err(|e| DrizzleError::ConversionError(e.to_string().into()))
+        self.try_get(offset).map_err(|error| column_error(&error))
     }
 }
 
@@ -294,8 +416,7 @@ impl PostgresValueRow for ::postgres::Row {
     where
         T: FromSql<'a>,
     {
-        self.try_get(offset)
-            .map_err(|e| DrizzleError::ConversionError(e.to_string().into()))
+        self.try_get(offset).map_err(|error| column_error(&error))
     }
 }
 

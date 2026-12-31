@@ -5,6 +5,48 @@ use crate::alloc_prelude::*;
 #[cfg(feature = "serde")]
 use crate::serde_helpers::{cow_from_string, cow_option_from_string};
 
+/// The value of a storage parameter that takes a floating-point number.
+///
+/// Compared bit by bit, so that the entities that hold it are `Eq`.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct StorageFloat(f64);
+
+impl StorageFloat {
+    /// Wraps the number.
+    #[must_use]
+    pub const fn new(value: f64) -> Self {
+        Self(value)
+    }
+
+    /// The number.
+    #[must_use]
+    pub const fn get(self) -> f64 {
+        self.0
+    }
+}
+
+impl PartialEq for StorageFloat {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.to_bits() == other.0.to_bits()
+    }
+}
+
+impl Eq for StorageFloat {}
+
+impl core::hash::Hash for StorageFloat {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.0.to_bits().hash(state);
+    }
+}
+
+impl core::fmt::Display for StorageFloat {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 /// A view's `WITH (...)` options that can be built in a `const`.
 ///
 /// `check_option`, `security_barrier` and `security_invoker` apply to plain
@@ -28,8 +70,8 @@ pub struct ViewWithOptionDef {
     pub vacuum_index_cleanup: Option<&'static str>,
     pub vacuum_truncate: Option<bool>,
     pub autovacuum_vacuum_threshold: Option<i32>,
-    pub autovacuum_vacuum_scale_factor: Option<i32>,
-    pub autovacuum_vacuum_cost_delay: Option<i32>,
+    pub autovacuum_vacuum_scale_factor: Option<StorageFloat>,
+    pub autovacuum_vacuum_cost_delay: Option<StorageFloat>,
     pub autovacuum_vacuum_cost_limit: Option<i32>,
     pub autovacuum_freeze_min_age: Option<i64>,
     pub autovacuum_freeze_max_age: Option<i64>,
@@ -162,18 +204,18 @@ impl ViewWithOptionDef {
 
     /// Sets `autovacuum_vacuum_scale_factor`.
     #[must_use]
-    pub const fn autovacuum_vacuum_scale_factor(self, value: i32) -> Self {
+    pub const fn autovacuum_vacuum_scale_factor(self, value: f64) -> Self {
         Self {
-            autovacuum_vacuum_scale_factor: Some(value),
+            autovacuum_vacuum_scale_factor: Some(StorageFloat::new(value)),
             ..self
         }
     }
 
     /// Sets `autovacuum_vacuum_cost_delay`.
     #[must_use]
-    pub const fn autovacuum_vacuum_cost_delay(self, value: i32) -> Self {
+    pub const fn autovacuum_vacuum_cost_delay(self, value: f64) -> Self {
         Self {
-            autovacuum_vacuum_cost_delay: Some(value),
+            autovacuum_vacuum_cost_delay: Some(StorageFloat::new(value)),
             ..self
         }
     }
@@ -364,10 +406,10 @@ pub struct ViewWithOption {
     pub autovacuum_vacuum_threshold: Option<i32>,
 
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub autovacuum_vacuum_scale_factor: Option<i32>,
+    pub autovacuum_vacuum_scale_factor: Option<StorageFloat>,
 
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
-    pub autovacuum_vacuum_cost_delay: Option<i32>,
+    pub autovacuum_vacuum_cost_delay: Option<StorageFloat>,
 
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub autovacuum_vacuum_cost_limit: Option<i32>,
@@ -680,6 +722,7 @@ mod tests {
         let with_options = View {
             with: Some(ViewWithOption {
                 security_barrier: Some(true),
+                autovacuum_vacuum_scale_factor: Some(StorageFloat::new(0.05)),
                 ..ViewWithOption::default()
             }),
             ..view
@@ -718,8 +761,8 @@ mod tests {
             .vacuum_index_cleanup("auto")
             .vacuum_truncate(false)
             .autovacuum_vacuum_threshold(100)
-            .autovacuum_vacuum_scale_factor(20)
-            .autovacuum_vacuum_cost_delay(10)
+            .autovacuum_vacuum_scale_factor(0.2)
+            .autovacuum_vacuum_cost_delay(2.5)
             .autovacuum_vacuum_cost_limit(200)
             .autovacuum_freeze_min_age(50_000_000)
             .autovacuum_freeze_max_age(200_000_000)
@@ -737,8 +780,14 @@ mod tests {
         assert_eq!(OPTIONS.vacuum_index_cleanup, Some("auto"));
         assert_eq!(OPTIONS.vacuum_truncate, Some(false));
         assert_eq!(OPTIONS.autovacuum_vacuum_threshold, Some(100));
-        assert_eq!(OPTIONS.autovacuum_vacuum_scale_factor, Some(20));
-        assert_eq!(OPTIONS.autovacuum_vacuum_cost_delay, Some(10));
+        assert_eq!(
+            OPTIONS.autovacuum_vacuum_scale_factor,
+            Some(StorageFloat::new(0.2))
+        );
+        assert_eq!(
+            OPTIONS.autovacuum_vacuum_cost_delay,
+            Some(StorageFloat::new(2.5))
+        );
         assert_eq!(OPTIONS.autovacuum_vacuum_cost_limit, Some(200));
         assert_eq!(OPTIONS.autovacuum_freeze_min_age, Some(50_000_000));
         assert_eq!(OPTIONS.autovacuum_freeze_max_age, Some(200_000_000));

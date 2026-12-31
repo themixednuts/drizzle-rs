@@ -5,8 +5,8 @@
 //! `(schema, name)`, or `(schema, table, name)` (columns, policies).
 
 use super::ddl::{
-    CheckConstraint, Column, Enum, ForeignKey, Index, Policy, PostgresEntity, PrimaryKey, Role,
-    Schema, Sequence, Table, UniqueConstraint, View,
+    CheckConstraint, Column, Enum, ForeignKey, Index, IndexColumn, Policy, PostgresEntity,
+    PrimaryKey, Role, Schema, Sequence, Table, UniqueConstraint, View, split_collation,
 };
 use crate::collection::EntityCollection;
 use crate::traits::EntityKind;
@@ -761,8 +761,8 @@ fn views_equivalent(left: &View, right: &View) -> bool {
 
 /// Compare indexes ignoring what does not change the index itself: whether
 /// it is (re)built `CONCURRENTLY` (drizzle-kit never recreates for that),
-/// whether its name was spelled out, the default `btree` method, and
-/// formatting/redundant parentheses in the predicate and key expressions
+/// whether its name was spelled out, the default `btree` method and operator
+/// class, and formatting/redundant parentheses in the predicate and key expressions
 /// (`(a IS NOT NULL)` as `PostgreSQL` prints it vs `a IS NOT NULL`).
 /// `nulls_first` is the effective NULLS order (`DESC` defaults to `NULLS
 /// FIRST`), as introspection reads it.
@@ -783,9 +783,17 @@ pub(crate) fn indexes_equivalent(left: &Index, right: &Index) -> bool {
             .as_deref()
             .map(|clause| Cow::Owned(normalize_expression(clause)));
         for column in &mut index.columns {
-            if column.is_expression {
-                column.value = Cow::Owned(normalize_expression(&column.value));
-            }
+            column.opclass = column.opclass.take().filter(|opclass| !opclass.default);
+            let (value, is_expression) = if let Some(key) = column.key_column() {
+                let key = IndexColumn::from(key);
+                (key.value, key.is_expression)
+            } else if let Some((key, collate)) = split_collation(&column.value) {
+                let key = normalize_expression(key);
+                (Cow::Owned(format!("({key}) COLLATE \"{collate}\"")), true)
+            } else {
+                (Cow::Owned(normalize_expression(&column.value)), true)
+            };
+            (column.value, column.is_expression) = (value, is_expression);
         }
     }
     left == right

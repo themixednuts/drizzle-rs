@@ -20,7 +20,7 @@ use drizzle_migrations::{
 };
 use drizzle_types::Dialect;
 use rusqlite::Connection;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// SQL to create a comprehensive test schema with various types and constraints
 const CREATE_SCHEMA_SQL: &str = r#"
@@ -147,9 +147,7 @@ fn introspect_database(conn: &Connection) -> IntrospectionResult {
     for (table_name, sql) in &table_sql_map {
         generated_columns.extend(parse_generated_columns_from_table_sql(table_name, sql));
     }
-    let pk_columns_set: HashSet<(String, String)> = HashSet::new();
-    let (columns, primary_keys) =
-        process_columns(&raw_columns, &generated_columns, &pk_columns_set);
+    let (columns, primary_keys) = process_columns(&raw_columns, &generated_columns);
     result.columns = columns;
     result.primary_keys = primary_keys;
 

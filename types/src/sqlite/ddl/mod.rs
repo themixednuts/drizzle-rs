@@ -56,6 +56,7 @@
 use crate::alloc_prelude::*;
 
 mod check_constraint;
+mod collation;
 mod column;
 mod foreign_key;
 mod index;
@@ -67,6 +68,7 @@ mod view;
 
 // Const-friendly definition types
 pub use check_constraint::CheckConstraintDef;
+pub use collation::{built_in_collation, collation_sql};
 pub use column::{ColumnDef, GeneratedDef, GeneratedType};
 pub use foreign_key::{ForeignKeyDef, ReferentialAction};
 pub use index::{IndexColumn, IndexColumnDef, IndexDef, IndexOrigin};
@@ -79,7 +81,7 @@ pub use view::ViewDef;
 pub use check_constraint::CheckConstraint;
 pub use column::{Column, Generated};
 pub use foreign_key::ForeignKey;
-pub use index::Index;
+pub use index::{Index, KeyColumn};
 pub use primary_key::PrimaryKey;
 pub use table::Table;
 pub use unique_constraint::UniqueConstraint;

@@ -13,6 +13,11 @@ use quote::quote;
 
 use crate::common::const_sql::ConstSql;
 use crate::common::table::{FieldInfo, Table, TableDialect, TraitConst, option};
+#[cfg(feature = "query")]
+use {
+    crate::common::types::rust_type,
+    drizzle_migrations::attributes::{option_inner, vec_inner},
+};
 
 pub const PUBLIC: &str = "public";
 
@@ -322,8 +327,14 @@ impl TableDialect for Postgres {
         if field.attrs.dialect.sql_type == Some(ColumnType::Enum) {
             return Some(quote!(|raw| drizzle::core::query::decode_enum::<#ty>(&raw)));
         }
-        if field.has_json() || field.sql.is_array {
+        if field.has_json() {
             return None;
+        }
+        let text = quote! {
+            |raw| <#ty as drizzle::postgres::values::FromProjectedText>::from_projected_text(&raw)
+        };
+        if field.sql.is_array {
+            return is_read_from_text(value_type(field)).then_some(text);
         }
         if Self::codec(field).is_some() {
             let codec = Self::column_codec();
@@ -331,7 +342,6 @@ impl TableDialect for Postgres {
         }
         let bytes = quote!(drizzle::core::query::decode_postgres_bytea);
         Some(match field.sql.rust_type {
-            RustType::Uuid => quote!(drizzle::core::query::decode_text::<#ty>),
             // `bytea` is hexadecimal text in JSON.
             RustType::Blob => bytes,
             // `Bytes` borrows only from `'static` slices.
@@ -348,11 +358,66 @@ impl TableDialect for Postgres {
                         })
                 }
             },
-            // serde's impls for these types do not all read PostgreSQL's text.
-            RustType::Date | RustType::Time | RustType::DateTime | RustType::Timestamp => {
-                quote!(|raw| drizzle::postgres::values::decode_projected_temporal::<#ty>(&raw))
-            }
+            rust_type if is_read_from_text(rust_type) => text,
             _ => return None,
         })
     }
+
+    #[cfg(feature = "query")]
+    fn json_projection(field: &Info) -> Option<TokenStream> {
+        if let Some(codec) = Self::codec(field) {
+            return Some(quote! {
+                drizzle::postgres::traits::json_projection(
+                    <#codec as drizzle::postgres::traits::DrizzlePostgresColumn>::SQL_TYPE,
+                )
+            });
+        }
+        // As a JSON number, a `numeric` would be read as an `f64`, and `NaN` and
+        // the infinities have none.
+        let is_text = !field.has_json()
+            && field.attrs.dialect.sql_type != Some(ColumnType::Enum)
+            && matches!(
+                value_type(field),
+                RustType::F32 | RustType::F64 | RustType::Decimal
+            );
+        let kind = if field.sql.is_array {
+            quote!(TextArray)
+        } else {
+            quote!(Text)
+        };
+        is_text.then(|| quote!(drizzle::core::query::JsonProjectionKind::#kind))
+    }
+}
+
+/// The type of the field, or of the elements of an array.
+#[cfg(feature = "query")]
+fn value_type(field: &Info) -> RustType {
+    match vec_inner(&field.base_type).filter(|_| field.sql.is_array) {
+        Some(element) => rust_type(option_inner(element).unwrap_or(element)),
+        None => field.sql.rust_type,
+    }
+}
+
+/// Whether serde's impl for the type may not read the text that PostgreSQL
+/// prints for it, so that relational queries have to decode it themselves.
+#[cfg(feature = "query")]
+const fn is_read_from_text(ty: RustType) -> bool {
+    matches!(
+        ty,
+        RustType::F32
+            | RustType::F64
+            | RustType::Decimal
+            | RustType::Uuid
+            | RustType::Date
+            | RustType::Time
+            | RustType::DateTime
+            | RustType::Timestamp
+            | RustType::Duration
+            | RustType::IpAddr
+            | RustType::IpCidr
+            | RustType::Point
+            | RustType::Rect
+            | RustType::LineString
+            | RustType::BitVec
+    )
 }

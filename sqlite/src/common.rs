@@ -2,6 +2,7 @@
 
 use drizzle_core::traits::SQLViewInfo;
 use drizzle_core::{SQLIndexInfo, SQLSchemaType, TableRef};
+pub use drizzle_types::sqlite::ddl::IndexColumnDef;
 
 /// The `SQLite` dialect marker for schema items.
 ///
@@ -15,12 +16,19 @@ pub enum SQLiteSchemaType {
     /// A view.
     View(&'static dyn SQLViewInfo),
     /// An index.
-    Index(&'static dyn SQLIndexInfo),
+    Index(&'static dyn SQLiteIndexInfo),
     /// A trigger.
     Trigger,
 }
 
 impl SQLSchemaType for SQLiteSchemaType {}
+
+/// `SQLite`-specific options of a generated index.
+pub trait SQLiteIndexInfo: SQLIndexInfo + core::fmt::Debug {
+    /// The columns and expressions the index covers, in order. A column with
+    /// a collation or a descending order is an expression.
+    fn key_parts(&self) -> &'static [IndexColumnDef];
+}
 
 /// A number that is either an integer or a floating-point value.
 ///

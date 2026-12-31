@@ -610,9 +610,8 @@ fn load_sqlite_rebuild_data_plan(
 /// `<out>/<tag>/migration.sql` and `snapshot.json`. Parse and diff warnings
 /// are printed as `cargo:warning=` lines.
 ///
-/// Returns [`Output::NoChanges`] when nothing changed, and also when the schema
-/// files declare no table and no index. So removing the last table writes no
-/// migration.
+/// Returns [`Output::NoChanges`] when nothing changed. Schema files that declare
+/// nothing get a warning, and a migration that drops what the last one had.
 ///
 /// # Examples
 ///
@@ -655,10 +654,6 @@ pub fn run(config: &Config) -> Result<Output, BuildError> {
     if !parse_result.errors.is_empty() {
         return Err(BuildError::SchemaParse(parse_result.errors.join("\n")));
     }
-    if parse_result.tables.is_empty() && parse_result.indexes.is_empty() {
-        return Ok(Output::NoChanges);
-    }
-
     let current_snapshot = Snapshot::from_parse_result(&parse_result, config.dialect);
     let merge_base =
         crate::history::load_merge_base(&config.out_dir, config.dialect, config.ignore_conflicts)?;
@@ -687,6 +682,9 @@ pub fn run(config: &Config) -> Result<Output, BuildError> {
         return Ok(Output::NoChanges);
     }
 
+    if parse_result.is_empty() {
+        println!("cargo:warning=The schema files declare nothing.");
+    }
     for warning in &generated.warnings {
         println!("cargo:warning={warning}");
     }
@@ -912,6 +910,53 @@ pub struct Users {{
             assert_eq!(base.prev_ids, None, "{dialect:?}: one head again");
             assert_eq!(base.snapshot.id(), merged.id());
         }
+    }
+
+    #[test]
+    fn removing_the_last_table_drops_it() {
+        for (dialect, attribute) in [
+            (Dialect::SQLite, "SQLiteTable"),
+            (Dialect::PostgreSQL, "PostgresTable"),
+            (Dialect::MySQL, "MySQLTable"),
+        ] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let schema = dir.path().join("schema.rs");
+            let config = Config::new(dialect)
+                .file(&schema)
+                .out(dir.path().join("drizzle"))
+                .prefix_mode(PrefixMode::Index);
+            let write = |source: &str| std::fs::write(&schema, source).expect("write schema");
+
+            write("");
+            assert_eq!(run(&config).expect("no history"), Output::NoChanges);
+            write(&format!(
+                "#[{attribute}]\nstruct Users {{ #[column(primary)] id: i32 }}"
+            ));
+            assert!(run(&config).expect("create").is_generated());
+            write("");
+            let Output::Generated { path, .. } = run(&config).expect("drop") else {
+                panic!("{dialect:?}: the table must be dropped");
+            };
+            let sql = std::fs::read_to_string(path.join("migration.sql")).expect("migration");
+            assert!(sql.contains("DROP TABLE"), "{dialect:?}: {sql}");
+            assert_eq!(run(&config).expect("stable"), Output::NoChanges);
+        }
+    }
+
+    #[test]
+    fn a_schema_of_only_an_enum_generates_a_migration() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let schema = dir.path().join("schema.rs");
+        std::fs::write(&schema, "#[derive(PostgresEnum)]\nenum Mood { Sad, Happy }")
+            .expect("write schema");
+        let config = Config::new(Dialect::PostgreSQL)
+            .file(&schema)
+            .out(dir.path().join("drizzle"));
+        let Output::Generated { path, .. } = run(&config).expect("run") else {
+            panic!("the enum must be created");
+        };
+        let sql = std::fs::read_to_string(path.join("migration.sql")).expect("migration");
+        assert!(sql.contains("CREATE TYPE"), "{sql}");
     }
 
     #[test]

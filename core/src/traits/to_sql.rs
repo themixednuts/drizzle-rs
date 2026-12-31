@@ -448,14 +448,7 @@ where
 }
 
 #[cfg(feature = "uuid")]
-impl<'a, V> ToSQL<'a, V> for Uuid
-where
-    V: SQLParam + 'a + From<Self> + Into<Cow<'a, V>>,
-{
-    fn to_sql(&self) -> SQL<'a, V> {
-        SQL::param(V::from(*self))
-    }
-}
+impl_tosql_param_copy!(Uuid);
 
 // Date and time values bind as parameters in every dialect that stores them.
 #[cfg(feature = "chrono")]
@@ -486,11 +479,35 @@ impl_tosql_param_copy!(
 );
 
 #[cfg(feature = "rust-decimal")]
-impl<'a, V> ToSQL<'a, V> for rust_decimal::Decimal
-where
-    V: SQLParam + 'a + From<Self> + Into<Cow<'a, V>>,
-{
-    fn to_sql(&self) -> SQL<'a, V> {
-        SQL::param(V::from(*self))
-    }
+impl_tosql_param_copy!(rust_decimal::Decimal);
+
+#[cfg(feature = "cidr")]
+impl_tosql_param_copy!(cidr::IpInet, cidr::IpCidr, core::net::IpAddr);
+
+#[cfg(feature = "geo-types")]
+impl_tosql_param_copy!(geo_types::Point<f64>, geo_types::Rect<f64>);
+
+#[cfg(any(feature = "geo-types", feature = "bit-vec"))]
+macro_rules! impl_tosql_param_clone {
+    ($ty:ty) => {
+        impl<'a, V> ToSQL<'a, V> for $ty
+        where
+            V: SQLParam + 'a + From<$ty>,
+            V: Into<Cow<'a, V>>,
+        {
+            fn to_sql(&self) -> SQL<'a, V> {
+                SQL::param(V::from(self.clone()))
+            }
+
+            fn into_sql(self) -> SQL<'a, V> {
+                SQL::param(V::from(self))
+            }
+        }
+    };
 }
+
+#[cfg(feature = "geo-types")]
+impl_tosql_param_clone!(geo_types::LineString<f64>);
+
+#[cfg(feature = "bit-vec")]
+impl_tosql_param_clone!(bit_vec::BitVec);

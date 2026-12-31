@@ -29,8 +29,8 @@ pub use deser::{
 };
 #[doc(hidden)]
 pub use deser::{
-    decode_bool, decode_column, decode_enum, decode_json_text, decode_nullable_column, decode_text,
-    deserialize_row,
+    decode_bool, decode_column, decode_enum, decode_float, decode_json_text,
+    decode_nullable_column, decode_text, deserialize_row,
 };
 pub use handle::RelationHandle;
 pub use row::QueryRow;

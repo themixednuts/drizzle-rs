@@ -205,9 +205,15 @@ pub struct RawPolicyInfo {
 #[derive(Debug, Clone)]
 pub struct RawRoleInfo {
     pub name: String,
+    pub superuser: bool,
     pub create_db: bool,
     pub create_role: bool,
     pub inherit: bool,
+    pub can_login: bool,
+    pub replication: bool,
+    pub bypass_rls: bool,
+    /// `-1` without a limit.
+    pub conn_limit: i32,
 }
 
 /// Every decoded catalog row of a database: the input to [`assemble_ddl`].
@@ -749,6 +755,9 @@ pub fn process_policies(raw_policies: &[RawPolicyInfo]) -> Vec<Policy> {
 }
 
 /// Converts role rows to [`Role`] entities.
+///
+/// The password and its expiry are left out: `pg_roles` hides the one, and has
+/// the other as a point in time and not as it was declared.
 #[must_use]
 pub fn process_roles(raw_roles: &[RawRoleInfo]) -> Vec<Role> {
     raw_roles
@@ -756,14 +765,14 @@ pub fn process_roles(raw_roles: &[RawRoleInfo]) -> Vec<Role> {
         .filter(|r| !is_system_role(&r.name))
         .map(|r| Role {
             name: r.name.clone().into(),
-            superuser: None,
+            superuser: Some(r.superuser),
             create_db: Some(r.create_db),
             create_role: Some(r.create_role),
             inherit: Some(r.inherit),
-            can_login: None,
-            replication: None,
-            bypass_rls: None,
-            conn_limit: None,
+            can_login: Some(r.can_login),
+            replication: Some(r.replication),
+            bypass_rls: Some(r.bypass_rls),
+            conn_limit: (r.conn_limit >= 0).then_some(r.conn_limit),
             password: None,
             valid_until: None,
         })
@@ -1036,10 +1045,24 @@ SELECT
     ix.indisunique AS is_unique,
     ix.indisprimary AS is_primary,
     am.amname AS method,
-    -- The per-column pg_get_indexdef omits the ordering and operator
-    -- class; append them so parse_index_columns sees the full key.
+    -- The per-column pg_get_indexdef omits the collation, operator class
+    -- and ordering; append them so parse_index_columns sees the full key.
+    -- Only the whole definition tells which collation an expression has not
+    -- by itself.
     array_agg(
         pg_get_indexdef(ix.indexrelid, s.n, true)
+        || CASE
+            WHEN ix.indkey[s.n - 1] <> 0 AND ix.indcollation[s.n - 1] <> att.attcollation
+                THEN coll.clause
+            WHEN ix.indkey[s.n - 1] = 0 AND EXISTS (
+                SELECT 1 FROM unnest(ARRAY['(', ', ']) AS start
+                WHERE strpos(
+                    pg_get_indexdef(ix.indexrelid, 0, true),
+                    start || pg_get_indexdef(ix.indexrelid, s.n, true) || coll.clause
+                ) > 0
+            ) THEN coll.clause
+            ELSE ''
+        END
         || CASE WHEN opc.opcdefault IS FALSE THEN ' ' || opc.opcname ELSE '' END
         || CASE (ix.indoption[s.n - 1] & 3)
             WHEN 1 THEN ' DESC NULLS LAST'
@@ -1057,6 +1080,19 @@ JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
 JOIN pg_am am ON am.oid = idx.relam
 JOIN generate_series(1, ix.indnkeyatts) AS s(n) ON TRUE
 LEFT JOIN pg_opclass opc ON opc.oid = ix.indclass[s.n - 1]
+LEFT JOIN pg_attribute att
+    ON att.attrelid = ix.indrelid AND att.attnum = ix.indkey[s.n - 1]
+LEFT JOIN LATERAL (
+    SELECT ' COLLATE '
+        || CASE
+            WHEN pg_collation_is_visible(c.oid) THEN ''
+            ELSE quote_ident(cns.nspname) || '.'
+        END
+        || quote_ident(c.collname) AS clause
+    FROM pg_collation c
+    JOIN pg_namespace cns ON cns.oid = c.collnamespace
+    WHERE c.oid = ix.indcollation[s.n - 1]
+) coll ON TRUE
 WHERE ns.nspname = ANY($1::text[])
   AND has_schema_privilege(current_user, ns.oid, 'USAGE')
   AND has_table_privilege(current_user, tbl.oid, 'SELECT')
@@ -1180,9 +1216,14 @@ ORDER BY ns.nspname, tbl.relname, con.conname
     pub const ROLES_QUERY: &str = r"
 SELECT
     rolname AS name,
+    rolsuper AS superuser,
     rolcreatedb AS create_db,
     rolcreaterole AS create_role,
-    rolinherit AS inherit
+    rolinherit AS inherit,
+    rolcanlogin AS can_login,
+    rolreplication AS replication,
+    rolbypassrls AS bypass_rls,
+    rolconnlimit AS conn_limit
 FROM pg_roles
 ORDER BY rolname
 ";

@@ -1497,6 +1497,45 @@ fn test_alter_role_emits_changed_flags() {
     );
 }
 
+#[test]
+fn a_role_is_created_and_altered_with_every_option() {
+    let declared = drizzle_types::postgres::ddl::RoleDef::new("app_role")
+        .superuser(true)
+        .create_db(true)
+        .create_role(true)
+        .inherit(false)
+        .can_login(true)
+        .replication(true)
+        .bypass_rls(true)
+        .conn_limit(3)
+        .password("it's")
+        .valid_until("2030-01-01")
+        .into_role();
+    let with = |role: Role| {
+        let mut ddl = PostgresDDL::new();
+        ddl.roles.push(role);
+        ddl
+    };
+    let options = "SUPERUSER CREATEDB CREATEROLE NOINHERIT LOGIN REPLICATION BYPASSRLS \
+                   CONNECTION LIMIT 3 PASSWORD 'it''s' VALID UNTIL '2030-01-01'";
+
+    assert_eq!(
+        diff_to_sql(&PostgresDDL::new(), &with(declared.clone())),
+        [format!("CREATE ROLE \"app_role\" WITH {options};")]
+    );
+    assert_eq!(
+        diff_to_sql(&with(Role::new("app_role")), &with(declared.clone())),
+        [format!("ALTER ROLE \"app_role\" WITH {options};")]
+    );
+    assert_eq!(
+        diff_to_sql(&with(declared), &with(Role::new("app_role"))),
+        [
+            "ALTER ROLE \"app_role\" WITH NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOLOGIN \
+          NOREPLICATION NOBYPASSRLS CONNECTION LIMIT -1 PASSWORD NULL VALID UNTIL 'infinity';"
+        ]
+    );
+}
+
 // =============================================================================
 // Dependency-phased statement ordering
 // =============================================================================

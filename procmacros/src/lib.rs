@@ -638,6 +638,14 @@ pub fn SQLiteView(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// | `name = "..."` | SQL index name. Defaults to the struct name lowercased, with `_` before each inner capital (`UsersEmailIdx` becomes `users_email_idx`). |
 /// | `where = "..."` | Partial index predicate, as raw SQL. Column names inside the string are not checked. |
 ///
+/// A column can have these in `#[index(...)]`:
+///
+/// | Attribute | Meaning |
+/// |---|---|
+/// | `asc`, `desc` | Sort order. Defaults to `asc`. |
+/// | `collate = NOCASE` | Collation of the column in this index: `BINARY`, `NOCASE`, `RTRIM`, or any name as a string. |
+/// | `expr = "..."` | Index this raw SQL expression in place of the column. It is not checked; use double quotes for names that need them. |
+///
 /// # Generated items
 ///
 /// The struct becomes a unit struct with `new()`, and `ddl_sql()` returns its
@@ -666,11 +674,18 @@ pub fn SQLiteView(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// #[SQLiteIndex(name = "posts_by_author", where = "title <> ''")]
 /// struct PostsAuthorIdx(Posts::author_id, Posts::title);
 ///
+/// #[SQLiteIndex]
+/// struct PostsTitleIdx(
+///     #[index(collate = NOCASE, desc)] Posts::title,
+///     #[index(expr = "length(title)")] Posts::title,
+/// );
+///
 /// #[derive(SQLiteSchema)]
 /// struct Schema {
 ///     posts: Posts,
 ///     posts_slug_idx: PostsSlugIdx,
 ///     posts_author_idx: PostsAuthorIdx,
+///     posts_title_idx: PostsTitleIdx,
 /// }
 ///
 /// assert_eq!(
@@ -680,6 +695,10 @@ pub fn SQLiteView(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// assert_eq!(
 ///     PostsAuthorIdx::ddl_sql(),
 ///     r#"CREATE INDEX "posts_by_author" ON "posts" ("author_id", "title") WHERE title <> '';"#
+/// );
+/// assert_eq!(
+///     PostsTitleIdx::ddl_sql(),
+///     r#"CREATE INDEX "posts_title_idx" ON "posts" ("title" COLLATE NOCASE DESC, length(title));"#
 /// );
 /// # }
 /// # #[cfg(not(feature = "sqlite"))]
@@ -1437,7 +1456,9 @@ pub fn postgres_enum_derive(input: TokenStream) -> TokenStream {
 /// The SQL type comes from the Rust type: for example `i16` is `SMALLINT`,
 /// `i32` is `INTEGER`, `i64` is `BIGINT`, `f64` is `DOUBLE PRECISION`, `bool`
 /// is `BOOLEAN`, `String` is `TEXT`, `Vec<u8>` is `BYTEA` and `uuid::Uuid` is
-/// `UUID`. Any other type must implement `DrizzlePostgresColumn`.
+/// `UUID`. Any other type must implement `DrizzlePostgresColumn`. The macro
+/// sees only the last part of a type's path, so a type of your own cannot have
+/// the name of one that drizzle knows, such as `Duration` or `Point`.
 ///
 /// # Nullability
 ///
@@ -1671,6 +1692,16 @@ pub fn PostgresView(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// | `method = "gin"` | Index method: `btree`, `hash`, `gin`, `gist`, `spgist` or `brin`. |
 /// | `where = "..."` | Partial index predicate, as raw SQL. Column names inside the string are not checked. |
 ///
+/// A column can have these in `#[index(...)]`:
+///
+/// | Attribute | Meaning |
+/// |---|---|
+/// | `asc`, `desc` | Sort order. Defaults to `asc`. |
+/// | `nulls_first`, `nulls_last` | Where NULLs sort. Defaults to last with `asc` and first with `desc`. |
+/// | `opclass = "text_pattern_ops"` | Operator class, if it is not the default one of the column's type. |
+/// | `collate = "C"` | Collation, if it is not the column's own. |
+/// | `expr = "..."` | Index this raw SQL expression, such as `lower(email)`, in place of the column. It is not checked; the parentheses around it are added. Write its collation as `collate`, so that `on_conflict(...)` finds the index. |
+///
 /// # Generated items
 ///
 /// The struct becomes a unit struct with `new()`, and `ddl_sql()` returns its
@@ -1698,11 +1729,18 @@ pub fn PostgresView(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// #[PostgresIndex(concurrent, where = "deleted_at IS NULL")]
 /// struct LiveUsersIdx(Users::email, Users::deleted_at);
 ///
+/// #[PostgresIndex]
+/// struct UsersSearchIdx(
+///     #[index(expr = "lower(email)", opclass = "text_pattern_ops")] Users::email,
+///     #[index(desc, nulls_last)] Users::deleted_at,
+/// );
+///
 /// #[derive(PostgresSchema)]
 /// struct Schema {
 ///     users: Users,
 ///     users_email: UsersEmail,
 ///     live_users_idx: LiveUsersIdx,
+///     users_search_idx: UsersSearchIdx,
 /// }
 ///
 /// assert_eq!(
@@ -1712,6 +1750,10 @@ pub fn PostgresView(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// assert_eq!(
 ///     LiveUsersIdx::ddl_sql(),
 ///     r#"CREATE INDEX CONCURRENTLY "live_users_idx" ON "users" ("email", "deleted_at") WHERE deleted_at IS NULL;"#
+/// );
+/// assert_eq!(
+///     UsersSearchIdx::ddl_sql(),
+///     r#"CREATE INDEX "users_search_idx" ON "users" ((lower(email)) text_pattern_ops, "deleted_at" DESC NULLS LAST);"#
 /// );
 /// # }
 /// # #[cfg(not(feature = "postgres"))]

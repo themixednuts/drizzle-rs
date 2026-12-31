@@ -2465,60 +2465,53 @@ impl Generator {
         ))
     }
 
-    /// ALTER ROLE with only the changed flags. Returns `None` when no
-    /// tracked flag differs.
+    /// `ALTER ROLE` with only the changed options. Returns `None` when none
+    /// changed.
     fn alter_role_sql(old: &Role, new: &Role) -> Option<String> {
-        let mut options = Vec::new();
+        let options = Self::role_options(old, new);
+        (!options.is_empty()).then(|| {
+            format!(
+                "ALTER ROLE {} WITH {};",
+                Self::quote_ident(&new.name),
+                options.join(" ")
+            )
+        })
+    }
 
-        if old.create_db.unwrap_or(false) != new.create_db.unwrap_or(false) {
-            options.push(if new.create_db.unwrap_or(false) {
-                "CREATEDB"
-            } else {
-                "NOCREATEDB"
+    /// The options that make `old` into `new`. An option that is not set has
+    /// the value of a new role.
+    fn role_options(old: &Role, new: &Role) -> Vec<String> {
+        let mut options: Vec<String> = [
+            (old.superuser, new.superuser, false, "SUPERUSER"),
+            (old.create_db, new.create_db, false, "CREATEDB"),
+            (old.create_role, new.create_role, false, "CREATEROLE"),
+            (old.inherit, new.inherit, true, "INHERIT"),
+            (old.can_login, new.can_login, false, "LOGIN"),
+            (old.replication, new.replication, false, "REPLICATION"),
+            (old.bypass_rls, new.bypass_rls, false, "BYPASSRLS"),
+        ]
+        .into_iter()
+        .filter_map(|(old, new, default, option)| {
+            let new = new.unwrap_or(default);
+            let no = if new { "" } else { "NO" };
+            (new != old.unwrap_or(default)).then(|| format!("{no}{option}"))
+        })
+        .collect();
+        let limit = |role: &Role| role.conn_limit.unwrap_or(-1);
+        if limit(old) != limit(new) {
+            options.push(format!("CONNECTION LIMIT {}", limit(new)));
+        }
+        if old.password != new.password {
+            options.push(match &new.password {
+                Some(password) => format!("PASSWORD {}", Self::quote_literal(password)),
+                None => "PASSWORD NULL".to_owned(),
             });
         }
-        if old.create_role.unwrap_or(false) != new.create_role.unwrap_or(false) {
-            options.push(if new.create_role.unwrap_or(false) {
-                "CREATEROLE"
-            } else {
-                "NOCREATEROLE"
-            });
+        if old.valid_until != new.valid_until {
+            let until = new.valid_until.as_deref().unwrap_or("infinity");
+            options.push(format!("VALID UNTIL {}", Self::quote_literal(until)));
         }
-        if old.inherit.unwrap_or(true) != new.inherit.unwrap_or(true) {
-            options.push(if new.inherit.unwrap_or(true) {
-                "INHERIT"
-            } else {
-                "NOINHERIT"
-            });
-        }
-        if old.can_login.unwrap_or(false) != new.can_login.unwrap_or(false) {
-            options.push(if new.can_login.unwrap_or(false) {
-                "LOGIN"
-            } else {
-                "NOLOGIN"
-            });
-        }
-        if old.bypass_rls.unwrap_or(false) != new.bypass_rls.unwrap_or(false) {
-            options.push(if new.bypass_rls.unwrap_or(false) {
-                "BYPASSRLS"
-            } else {
-                "NOBYPASSRLS"
-            });
-        }
-
-        let mut sql_options: Vec<String> = options.iter().map(ToString::to_string).collect();
-        if old.conn_limit != new.conn_limit {
-            sql_options.push(format!("CONNECTION LIMIT {}", new.conn_limit.unwrap_or(-1)));
-        }
-
-        if sql_options.is_empty() {
-            return None;
-        }
-        Some(format!(
-            "ALTER ROLE {} WITH {};",
-            Self::quote_ident(&new.name),
-            sql_options.join(" ")
-        ))
+        options
     }
 
     /// Recreate an enum whose values were removed or reordered, drizzle-kit
@@ -3036,25 +3029,10 @@ impl Generator {
 
     fn create_role_sql(role: &super::ddl::Role) -> String {
         let mut sql = format!("CREATE ROLE {}", Self::quote_ident(&role.name));
-        if role.create_db.unwrap_or(false) {
-            sql.push_str(" CREATEDB");
-        }
-        if role.create_role.unwrap_or(false) {
-            sql.push_str(" CREATEROLE");
-        }
-        if role.inherit.unwrap_or(true) {
-            sql.push_str(" INHERIT");
-        } else {
-            sql.push_str(" NOINHERIT");
-        }
-        if role.can_login.unwrap_or(false) {
-            sql.push_str(" LOGIN");
-        }
-        if role.bypass_rls.unwrap_or(false) {
-            sql.push_str(" BYPASSRLS");
-        }
-        if let Some(conn_limit) = role.conn_limit {
-            let _ = write!(sql, " CONNECTION LIMIT {conn_limit}");
+        let options = Self::role_options(&Role::new(role.name.clone()), role);
+        if !options.is_empty() {
+            sql.push_str(" WITH ");
+            sql.push_str(&options.join(" "));
         }
         sql.push(';');
         sql

@@ -439,8 +439,6 @@ where
     type Aggregate = Scalar;
 }
 
-// Lets a date or time value stand where an expression goes (`eq(col, value)`,
-// `gt(col, value)`), typed as the SQL type its dialect stores it as.
 /// A bound value or raw SQL: reads no column, and has one value for every row.
 macro_rules! impl_literal {
     ($($(#[$meta:meta])* [$($generics:tt)*] $ty:ty;)+) => {$(
@@ -456,7 +454,16 @@ macro_rules! impl_literal {
     )+};
 }
 
-#[cfg(any(feature = "chrono", feature = "time", feature = "jiff"))]
+// Lets a value stand where an expression goes (`eq(col, value)`,
+// `gt(col, value)`), typed as the SQL type its dialect stores it as.
+#[cfg(any(
+    feature = "chrono",
+    feature = "time",
+    feature = "jiff",
+    feature = "cidr",
+    feature = "geo-types",
+    feature = "bit-vec"
+))]
 macro_rules! impl_value_expr {
     ($($ty:ty),+ $(,)?) => {$(
         impl<'a, V> Expr<'a, V> for $ty
@@ -499,6 +506,19 @@ impl_value_expr!(
     jiff::civil::DateTime,
     jiff::Timestamp,
 );
+
+#[cfg(feature = "cidr")]
+impl_value_expr!(cidr::IpInet, cidr::IpCidr, core::net::IpAddr);
+
+#[cfg(feature = "geo-types")]
+impl_value_expr!(
+    geo_types::Point<f64>,
+    geo_types::Rect<f64>,
+    geo_types::LineString<f64>,
+);
+
+#[cfg(feature = "bit-vec")]
+impl_value_expr!(bit_vec::BitVec);
 
 // Raw `SQL` has no known type. `Any` lets it go wherever a typed expression goes.
 impl<'a, V> Expr<'a, V> for crate::sql::SQL<'a, V>

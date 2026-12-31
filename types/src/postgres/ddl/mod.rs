@@ -61,14 +61,14 @@ pub use role::RoleDef;
 pub use schema::SchemaDef;
 pub use sequence::SequenceDef;
 pub use unique_constraint::UniqueConstraintDef;
-pub use view::{ViewDef, ViewWithOptionDef};
+pub use view::{StorageFloat, ViewDef, ViewWithOptionDef};
 
 // Runtime types for serde
 pub use check_constraint::CheckConstraint;
 pub use column::{Column, Generated, Identity};
 pub use enum_type::Enum;
 pub use foreign_key::ForeignKey;
-pub use index::{Index, Opclass};
+pub use index::{Index, KeyColumn, Opclass, split_collation};
 pub use policy::Policy;
 pub use primary_key::PrimaryKey;
 pub use privilege::Privilege;

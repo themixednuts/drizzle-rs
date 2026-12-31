@@ -995,7 +995,8 @@ pub const TIMETZ: TypeMarker = TypeMarker;
 /// Alias for TIMETZ.
 pub const TIME_WITH_TIME_ZONE: TypeMarker = TypeMarker;
 
-/// Span of time. No field type maps to it.
+/// Span of time: a `chrono::Duration` or `time::Duration` field, which holds
+/// days and time but no months or years.
 ///
 /// See: <https://www.postgresql.org/docs/current/datatype-datetime.html>
 pub const INTERVAL: TypeMarker = TypeMarker;

@@ -93,7 +93,7 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &CheckOptions) -> Resul
 
         if journal_path.exists() {
             println!(
-                "    Legacy journal: {} (run upgrade)",
+                "    Legacy journal: {} (run `drizzle up`)",
                 output::warning("found")
             );
             warnings.push("Legacy migration journal detected");

@@ -278,7 +278,7 @@ impl_value_type!(PostgresDialect, pg_ty::Timestamp => jiff::civil::DateTime);
 impl_value_type!(PostgresDialect, pg_ty::Timestamptz => jiff::Timestamp);
 
 #[cfg(feature = "cidr")]
-impl_value_type!(PostgresDialect, pg_ty::Inet => cidr::IpInet);
+impl_value_type!(PostgresDialect, pg_ty::Inet => cidr::IpInet, core::net::IpAddr);
 #[cfg(feature = "cidr")]
 impl_value_type!(PostgresDialect, pg_ty::Cidr => cidr::IpCidr);
 
@@ -292,47 +292,64 @@ impl_value_type!(PostgresDialect, pg_ty::Rect => geo_types::Rect<f64>);
 #[cfg(feature = "bit-vec")]
 impl_value_type!(PostgresDialect, pg_ty::BitString => bit_vec::BitVec);
 
-// Postgres Vec<T> → Array<T>
+/// Declares `Vec<T>` an array of the type of `T`.
+#[cfg(any(feature = "alloc", feature = "std"))]
+macro_rules! impl_array_type {
+    ($($ty:ty),+ $(,)?) => {
+        $(
+            impl<'a> ValueTypeForDialect<PostgresDialect> for Vec<$ty> {
+                type SQLType = drizzle_types::Array<
+                    <$ty as ValueTypeForDialect<PostgresDialect>>::SQLType,
+                >;
+            }
+        )+
+    };
+}
 
 #[cfg(any(feature = "alloc", feature = "std"))]
-impl_value_type!(PostgresDialect, drizzle_types::Array<pg_ty::Text> =>
-    Vec<String>, Vec<&str>);
+mod postgres_arrays {
+    use super::{PostgresDialect, String, ValueTypeForDialect, Vec};
 
-#[cfg(any(feature = "alloc", feature = "std"))]
-impl_value_type!(PostgresDialect, drizzle_types::Array<pg_ty::Int2> => Vec<i16>);
-
-#[cfg(any(feature = "alloc", feature = "std"))]
-impl_value_type!(PostgresDialect, drizzle_types::Array<pg_ty::Int4> => Vec<i32>);
-
-#[cfg(any(feature = "alloc", feature = "std"))]
-impl_value_type!(PostgresDialect, drizzle_types::Array<pg_ty::Int8> => Vec<i64>);
-
-#[cfg(any(feature = "alloc", feature = "std"))]
-impl_value_type!(PostgresDialect, drizzle_types::Array<pg_ty::Float4> => Vec<f32>);
-
-#[cfg(any(feature = "alloc", feature = "std"))]
-impl_value_type!(PostgresDialect, drizzle_types::Array<pg_ty::Float8> => Vec<f64>);
-
-#[cfg(any(feature = "alloc", feature = "std"))]
-impl_value_type!(PostgresDialect, drizzle_types::Array<pg_ty::Boolean> => Vec<bool>);
-
-#[cfg(all(any(feature = "alloc", feature = "std"), feature = "uuid"))]
-impl_value_type!(PostgresDialect, drizzle_types::Array<pg_ty::Uuid> => Vec<uuid::Uuid>);
-
-#[cfg(all(any(feature = "alloc", feature = "std"), feature = "chrono"))]
-impl_value_type!(PostgresDialect, drizzle_types::Array<pg_ty::Date> => Vec<chrono::NaiveDate>);
-
-#[cfg(all(any(feature = "alloc", feature = "std"), feature = "chrono"))]
-impl_value_type!(PostgresDialect, drizzle_types::Array<pg_ty::Time> => Vec<chrono::NaiveTime>);
-
-#[cfg(all(any(feature = "alloc", feature = "std"), feature = "chrono"))]
-impl_value_type!(PostgresDialect, drizzle_types::Array<pg_ty::Timestamp> => Vec<chrono::NaiveDateTime>);
-
-#[cfg(all(any(feature = "alloc", feature = "std"), feature = "chrono"))]
-impl_value_type!(PostgresDialect, drizzle_types::Array<pg_ty::Timestamptz> => Vec<chrono::DateTime<chrono::Utc>>);
-
-#[cfg(all(any(feature = "alloc", feature = "std"), feature = "rust-decimal"))]
-impl_value_type!(PostgresDialect, drizzle_types::Array<pg_ty::Numeric> => Vec<rust_decimal::Decimal>);
+    impl_array_type!(String, &'a str, i16, i32, i64, f32, f64, bool);
+    #[cfg(feature = "uuid")]
+    impl_array_type!(uuid::Uuid);
+    #[cfg(feature = "chrono")]
+    impl_array_type!(
+        chrono::NaiveDate,
+        chrono::NaiveTime,
+        chrono::NaiveDateTime,
+        chrono::DateTime<chrono::Utc>,
+        chrono::DateTime<chrono::FixedOffset>,
+        chrono::Duration,
+    );
+    #[cfg(feature = "time")]
+    impl_array_type!(
+        time::Date,
+        time::Time,
+        time::PrimitiveDateTime,
+        time::OffsetDateTime,
+        time::Duration,
+    );
+    #[cfg(feature = "jiff")]
+    impl_array_type!(
+        jiff::civil::Date,
+        jiff::civil::Time,
+        jiff::civil::DateTime,
+        jiff::Timestamp,
+    );
+    #[cfg(feature = "rust-decimal")]
+    impl_array_type!(rust_decimal::Decimal);
+    #[cfg(feature = "cidr")]
+    impl_array_type!(cidr::IpInet, core::net::IpAddr, cidr::IpCidr);
+    #[cfg(feature = "geo-types")]
+    impl_array_type!(
+        geo_types::Point<f64>,
+        geo_types::LineString<f64>,
+        geo_types::Rect<f64>,
+    );
+    #[cfg(feature = "bit-vec")]
+    impl_array_type!(bit_vec::BitVec);
+}
 
 // =============================================================================
 // MySQL mappings

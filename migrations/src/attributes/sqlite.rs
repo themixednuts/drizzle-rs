@@ -1,14 +1,16 @@
 //! What SQLite adds to the schema attributes.
 
 use drizzle_types::Dialect;
+use drizzle_types::parens::parenthesize;
 use drizzle_types::sqlite::SQLiteType;
+use drizzle_types::sqlite::ddl::{IndexColumn, KeyColumn, collation_sql};
 use syn::parse::{Parse, ParseStream};
 use syn::{Error, Result, Type};
 
 use super::default::Literal;
 use super::{
-    ColumnAttributes, ColumnDeclaration, ColumnKeys, Errors, Key, RustType, TableDeclaration,
-    TableKeys, ViewKeys, parse_keys,
+    ColumnAttributes, ColumnDeclaration, ColumnKeys, Errors, IndexColumnKeys, Key, RustType,
+    TableDeclaration, TableKeys, ViewKeys, parse_keys,
 };
 
 /// SQLite's keys in `#[column(...)]`.
@@ -311,6 +313,62 @@ impl Parse for IndexAttributes {
             },
         )?;
         Ok(attrs)
+    }
+}
+
+/// `#[index(...)]` on a column of a SQLite index.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IndexColumnAttributes {
+    pub ascending: Option<bool>,
+    pub collate: Option<String>,
+    /// The expression the index has in place of the column.
+    pub expression: Option<String>,
+}
+
+impl IndexColumnAttributes {
+    /// The part of the index, whose column has the name `column`.
+    #[must_use]
+    pub fn key_part(&self, column: String) -> IndexColumn {
+        let descending = self.ascending == Some(false);
+        let Some(expression) = &self.expression else {
+            let column = KeyColumn {
+                name: column,
+                collate: self.collate.clone(),
+                descending,
+            };
+            return column.into();
+        };
+        let mut sql = expression.clone();
+        if let Some(collate) = &self.collate {
+            // `a || b COLLATE NOCASE` is the collation of `b`.
+            sql = format!(
+                "{} COLLATE {}",
+                parenthesize(Dialect::SQLite, &sql),
+                collation_sql(collate)
+            );
+        }
+        if descending {
+            sql.push_str(" DESC");
+        }
+        IndexColumn::expression(sql)
+    }
+}
+
+impl IndexColumnKeys for IndexColumnAttributes {
+    const KEYS: &'static [&'static str] = &["asc", "desc", "collate", "expr"];
+
+    fn key(&mut self, key: &mut Key, input: ParseStream<'_>) -> Result<bool> {
+        match key.name() {
+            "ASC" => key.set(&mut self.ascending, true)?,
+            "DESC" => key.set(&mut self.ascending, false)?,
+            "COLLATE" => {
+                let name = key.collation(input)?;
+                key.set(&mut self.collate, name)?;
+            }
+            "EXPR" => key.set(&mut self.expression, key.string(input)?.trim().to_owned())?,
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 }
 

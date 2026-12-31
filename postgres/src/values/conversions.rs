@@ -23,6 +23,8 @@ use jiff::{
 
 #[cfg(feature = "cidr")]
 use cidr::{IpCidr, IpInet};
+#[cfg(feature = "cidr")]
+use core::net::IpAddr;
 
 #[cfg(feature = "geo-types")]
 use geo_types::{LineString, Point, Rect};
@@ -119,16 +121,25 @@ impl<'a> From<&'a u32> for PostgresValue<'a> {
     }
 }
 
-// A value past `i64::MAX` becomes `i64::MAX`.
+/// `PostgreSQL` has no unsigned integers. A value past `i64::MAX` is sent as
+/// text, which the server refuses for an integer rather than store another
+/// number.
+fn unsigned(value: u64) -> PostgresValue<'static> {
+    i64::try_from(value).map_or_else(
+        |_| PostgresValue::Text(value.to_string().into()),
+        PostgresValue::Bigint,
+    )
+}
+
 impl From<u64> for PostgresValue<'_> {
     fn from(value: u64) -> Self {
-        PostgresValue::Bigint(i64::try_from(value).unwrap_or(i64::MAX))
+        unsigned(value)
     }
 }
 
 impl<'a> From<&'a u64> for PostgresValue<'a> {
     fn from(value: &'a u64) -> Self {
-        PostgresValue::Bigint(i64::try_from(*value).unwrap_or(i64::MAX))
+        unsigned(*value)
     }
 }
 
@@ -144,16 +155,15 @@ impl<'a> From<&'a isize> for PostgresValue<'a> {
     }
 }
 
-// A value past `i64::MAX` becomes `i64::MAX`.
 impl From<usize> for PostgresValue<'_> {
     fn from(value: usize) -> Self {
-        PostgresValue::Bigint(i64::try_from(value).unwrap_or(i64::MAX))
+        unsigned(value as u64)
     }
 }
 
 impl<'a> From<&'a usize> for PostgresValue<'a> {
     fn from(value: &'a usize) -> Self {
-        PostgresValue::Bigint(i64::try_from(*value).unwrap_or(i64::MAX))
+        unsigned(*value as u64)
     }
 }
 
@@ -706,6 +716,20 @@ impl<'a> From<&'a IpInet> for PostgresValue<'a> {
 }
 
 #[cfg(feature = "cidr")]
+impl From<IpAddr> for PostgresValue<'_> {
+    fn from(value: IpAddr) -> Self {
+        PostgresValue::Inet(IpInet::new_host(value))
+    }
+}
+
+#[cfg(feature = "cidr")]
+impl<'a> From<&'a IpAddr> for PostgresValue<'a> {
+    fn from(value: &'a IpAddr) -> Self {
+        Self::from(*value)
+    }
+}
+
+#[cfg(feature = "cidr")]
 impl From<IpCidr> for PostgresValue<'_> {
     fn from(value: IpCidr) -> Self {
         PostgresValue::Cidr(value)
@@ -787,53 +811,59 @@ impl<'a> From<&'a [Self]> for PostgresValue<'a> {
     }
 }
 
-impl From<Vec<String>> for PostgresValue<'_> {
-    fn from(value: Vec<String>) -> Self {
-        PostgresValue::Array(value.into_iter().map(PostgresValue::from).collect())
-    }
+macro_rules! impl_from_array {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl<'a> From<Vec<$ty>> for PostgresValue<'a> {
+            fn from(value: Vec<$ty>) -> Self {
+                PostgresValue::Array(value.into_iter().map(Self::from).collect())
+            }
+        }
+    )+};
 }
 
-impl<'a> From<Vec<&'a str>> for PostgresValue<'a> {
-    fn from(value: Vec<&'a str>) -> Self {
-        PostgresValue::Array(value.into_iter().map(PostgresValue::from).collect())
-    }
-}
+impl_from_array!(String, &'a str, i16, i32, i64, f32, f64, bool);
 
-impl From<Vec<i16>> for PostgresValue<'_> {
-    fn from(value: Vec<i16>) -> Self {
-        PostgresValue::Array(value.into_iter().map(PostgresValue::from).collect())
-    }
-}
+#[cfg(feature = "uuid")]
+impl_from_array!(uuid::Uuid);
 
-impl From<Vec<i32>> for PostgresValue<'_> {
-    fn from(value: Vec<i32>) -> Self {
-        PostgresValue::Array(value.into_iter().map(PostgresValue::from).collect())
-    }
-}
+#[cfg(feature = "chrono")]
+impl_from_array!(
+    NaiveDate,
+    NaiveTime,
+    NaiveDateTime,
+    DateTime<Utc>,
+    DateTime<FixedOffset>,
+    Duration,
+);
 
-impl From<Vec<i64>> for PostgresValue<'_> {
-    fn from(value: Vec<i64>) -> Self {
-        PostgresValue::Array(value.into_iter().map(PostgresValue::from).collect())
-    }
-}
+#[cfg(feature = "time")]
+impl_from_array!(
+    time::Date,
+    time::Time,
+    time::PrimitiveDateTime,
+    time::OffsetDateTime,
+    time::Duration,
+);
 
-impl From<Vec<f32>> for PostgresValue<'_> {
-    fn from(value: Vec<f32>) -> Self {
-        PostgresValue::Array(value.into_iter().map(PostgresValue::from).collect())
-    }
-}
+#[cfg(feature = "jiff")]
+impl_from_array!(
+    jiff::civil::Date,
+    jiff::civil::Time,
+    jiff::civil::DateTime,
+    jiff::Timestamp,
+);
 
-impl From<Vec<f64>> for PostgresValue<'_> {
-    fn from(value: Vec<f64>) -> Self {
-        PostgresValue::Array(value.into_iter().map(PostgresValue::from).collect())
-    }
-}
+#[cfg(feature = "rust-decimal")]
+impl_from_array!(Decimal);
 
-impl From<Vec<bool>> for PostgresValue<'_> {
-    fn from(value: Vec<bool>) -> Self {
-        PostgresValue::Array(value.into_iter().map(PostgresValue::from).collect())
-    }
-}
+#[cfg(feature = "cidr")]
+impl_from_array!(IpInet, IpAddr, IpCidr);
+
+#[cfg(feature = "geo-types")]
+impl_from_array!(Point<f64>, Rect<f64>, LineString<f64>);
+
+#[cfg(feature = "bit-vec")]
+impl_from_array!(BitVec);
 
 /// An array whose `None` elements are NULL.
 impl<'a, T> From<Vec<Option<T>>> for PostgresValue<'a>
@@ -847,48 +877,6 @@ where
                 .map(|element| element.map_or(PostgresValue::Null, Into::into))
                 .collect(),
         )
-    }
-}
-
-#[cfg(feature = "uuid")]
-impl From<Vec<uuid::Uuid>> for PostgresValue<'_> {
-    fn from(value: Vec<uuid::Uuid>) -> Self {
-        PostgresValue::Array(value.into_iter().map(PostgresValue::from).collect())
-    }
-}
-
-#[cfg(feature = "chrono")]
-impl From<Vec<NaiveDate>> for PostgresValue<'_> {
-    fn from(value: Vec<NaiveDate>) -> Self {
-        PostgresValue::Array(value.into_iter().map(PostgresValue::from).collect())
-    }
-}
-
-#[cfg(feature = "chrono")]
-impl From<Vec<NaiveTime>> for PostgresValue<'_> {
-    fn from(value: Vec<NaiveTime>) -> Self {
-        PostgresValue::Array(value.into_iter().map(PostgresValue::from).collect())
-    }
-}
-
-#[cfg(feature = "chrono")]
-impl From<Vec<NaiveDateTime>> for PostgresValue<'_> {
-    fn from(value: Vec<NaiveDateTime>) -> Self {
-        PostgresValue::Array(value.into_iter().map(PostgresValue::from).collect())
-    }
-}
-
-#[cfg(feature = "chrono")]
-impl From<Vec<DateTime<Utc>>> for PostgresValue<'_> {
-    fn from(value: Vec<DateTime<Utc>>) -> Self {
-        PostgresValue::Array(value.into_iter().map(PostgresValue::from).collect())
-    }
-}
-
-#[cfg(feature = "rust-decimal")]
-impl From<Vec<Decimal>> for PostgresValue<'_> {
-    fn from(value: Vec<Decimal>) -> Self {
-        PostgresValue::Array(value.into_iter().map(PostgresValue::from).collect())
     }
 }
 
@@ -1502,6 +1490,26 @@ impl<'a> TryFrom<PostgresValue<'a>> for IpInet {
                 format!("Cannot convert {value:?} to IpInet").into(),
             )),
         }
+    }
+}
+
+/// The address of an `inet` without a netmask.
+#[cfg(feature = "cidr")]
+pub(crate) fn host(net: IpInet) -> Result<IpAddr, DrizzleError> {
+    if net.is_host_address() {
+        return Ok(net.address());
+    }
+    Err(DrizzleError::ConversionError(
+        format!("{net} has a netmask, which IpAddr cannot hold").into(),
+    ))
+}
+
+#[cfg(feature = "cidr")]
+impl<'a> TryFrom<PostgresValue<'a>> for IpAddr {
+    type Error = DrizzleError;
+
+    fn try_from(value: PostgresValue<'a>) -> Result<Self, Self::Error> {
+        IpInet::try_from(value).and_then(host)
     }
 }
 

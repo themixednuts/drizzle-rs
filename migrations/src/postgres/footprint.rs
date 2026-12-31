@@ -13,7 +13,7 @@
 //! read by objects a drop takes with it).
 
 use super::ddl::{
-    CheckConstraint, Column, Enum, ForeignKey, Index, Policy, PrimaryKey, Sequence,
+    CheckConstraint, Column, Enum, ForeignKey, Index, IndexColumn, Policy, PrimaryKey, Sequence,
     UniqueConstraint, View,
 };
 use serde::Serialize;
@@ -124,8 +124,8 @@ fn index_columns(index: &Index, node: impl Fn(&str) -> String) -> Vec<String> {
     index
         .columns
         .iter()
-        .filter(|column| !column.is_expression)
-        .map(|column| node(&column.value))
+        .filter_map(IndexColumn::key_column)
+        .map(|column| node(&column.name))
         .collect()
 }
 

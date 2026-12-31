@@ -163,8 +163,26 @@ fn matching_paren(text: &str, open: usize) -> Option<usize> {
     None
 }
 
+/// The offsets of the first `(` in `text` and of its `)`, skipping quotes and
+/// comments.
+pub(crate) fn first_group(text: &str) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    loop {
+        match bytes.get(i)? {
+            b'\'' => i = skip_quoted(bytes, i, b'\''),
+            b'"' => i = skip_quoted(bytes, i, b'"'),
+            b'`' => i = skip_quoted(bytes, i, b'`'),
+            b'[' => i = skip_quoted(bytes, i, b']'),
+            b'-' | b'/' if skip_comment(bytes, i) != i => i = skip_comment(bytes, i),
+            b'(' => return matching_paren(text, i).map(|close| (i, close)),
+            _ => i += 1,
+        }
+    }
+}
+
 /// Splits `text` at commas outside quotes, comments and parentheses.
-fn split_top_level(text: &str) -> Vec<&str> {
+pub(crate) fn split_top_level(text: &str) -> Vec<&str> {
     let bytes = text.as_bytes();
     let mut parts = Vec::new();
     let mut start = 0;
@@ -286,20 +304,7 @@ fn column_list(group: &str) -> Vec<String> {
 /// Parses `sql`, a stored `CREATE TABLE` statement. Returns `None` when it
 /// has no column list (for example `CREATE TABLE t AS SELECT ...`).
 pub(crate) fn parse_table_sql(sql: &str) -> Option<ParsedTableSql> {
-    let open = {
-        let bytes = sql.as_bytes();
-        let mut i = 0;
-        loop {
-            match bytes.get(i)? {
-                b'\'' => i = skip_quoted(bytes, i, b'\''),
-                b'"' => i = skip_quoted(bytes, i, b'"'),
-                b'`' => i = skip_quoted(bytes, i, b'`'),
-                b'[' => i = skip_quoted(bytes, i, b']'),
-                b'(' => break i,
-                _ => i += 1,
-            }
-        }
-    };
+    let (open, close) = first_group(sql)?;
     // `CREATE TABLE t AS SELECT ...` has no column list.
     if tokenize(&sql[..open])
         .iter()
@@ -307,7 +312,6 @@ pub(crate) fn parse_table_sql(sql: &str) -> Option<ParsedTableSql> {
     {
         return None;
     }
-    let close = matching_paren(sql, open)?;
     let mut parsed = ParsedTableSql::default();
 
     for element in split_top_level(&sql[open + 1..close]) {

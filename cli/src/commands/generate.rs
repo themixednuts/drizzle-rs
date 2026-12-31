@@ -135,12 +135,9 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: GenerateOptions) -> Res
 
     let parse_result = crate::snapshot::parse_schema_files(db, opts.schema.as_deref())?;
 
-    if parse_result.tables.is_empty() && parse_result.indexes.is_empty() {
-        println!(
-            "{}",
-            output::warning("No tables or indexes found in schema files.")
-        );
-        return Ok(());
+    // Not an error: this is how the last table is dropped.
+    if parse_result.is_empty() {
+        println!("{}", output::warning("The schema files declare nothing."));
     }
 
     println!(

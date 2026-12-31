@@ -21,9 +21,10 @@ use super::types::{
     UniqueSpec, entity_key,
 };
 use crate::attributes::{
-    ColumnAttributes, ColumnDeclaration, ColumnKeys, ForeignKey, RustType, TableAttributes,
-    TableDeclaration, TableKeys, ViewAttributes, ViewKeys, ViewSelect, check_columns, default_name,
-    doc_comment, index_columns, index_name, mysql, option_inner, postgres, sqlite,
+    ColumnAttributes, ColumnDeclaration, ColumnKeys, ForeignKey, IndexColumnKeys, RustType,
+    TableAttributes, TableDeclaration, TableKeys, ViewAttributes, ViewKeys, ViewSelect,
+    check_columns, default_name, doc_comment, index_columns, index_name, mysql, option_inner,
+    postgres, sqlite,
 };
 
 /// What the parser has to say about the schema.
@@ -447,28 +448,39 @@ pub(super) fn index_spec(
     };
     spec.name = name.unwrap_or_else(|| index_name(&item.ident, dialect));
 
-    let Some((table, columns)) = diags.ok(
-        desc,
-        index_columns(&item.ident, Some(&item.fields), dialect),
-    ) else {
+    let Some((table, columns)) = diags.ok(desc, index_columns(&item.ident, Some(&item.fields)))
+    else {
         return spec;
     };
     spec.table = path_text(&table);
     for (field, column) in columns {
-        let options = match dialect {
-            Dialect::MySQL => diags.ok(desc, mysql::IndexColumnAttributes::from_field(field)),
-            Dialect::SQLite | Dialect::PostgreSQL => None,
-        };
-        spec.columns.push(IndexColumnSpec {
+        let mut column = IndexColumnSpec {
             column: column
                 .path
                 .segments
                 .last()
                 .map_or_else(String::new, |part| part.ident.to_string()),
-            mysql: options.unwrap_or_default(),
-        });
+            ..IndexColumnSpec::default()
+        };
+        match dialect {
+            Dialect::SQLite => read_index_column(desc, field, diags, &mut column.sqlite),
+            Dialect::PostgreSQL => read_index_column(desc, field, diags, &mut column.postgres),
+            Dialect::MySQL => read_index_column(desc, field, diags, &mut column.mysql),
+        }
+        spec.columns.push(column);
     }
     spec
+}
+
+fn read_index_column<T: IndexColumnKeys>(
+    desc: &str,
+    field: &Field,
+    diags: &mut Diags,
+    options: &mut T,
+) {
+    if let Some(read) = diags.ok(desc, T::from_field(field)) {
+        *options = read;
+    }
 }
 
 /// The keys of a view attribute; its dialect's are in `dialect`.

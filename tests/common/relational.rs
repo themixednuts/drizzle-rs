@@ -1449,6 +1449,59 @@ macro_rules! shared_relational_api_suite {
                 let rows = db.query(authors).with(authors.posts()).find_many();
                 assert!(rows[0].posts.is_empty(), "rollback discards the insert");
             }
+
+            #[$table(NAME = "shared_api_samples")]
+            struct SharedApiSample {
+                #[column(PRIMARY, DEFAULT = 0)]
+                id: i32,
+                wide: f64,
+                narrow: f32,
+                missing: Option<f64>,
+            }
+
+            #[$table(NAME = "shared_api_sample_labels")]
+            struct SharedApiSampleLabel {
+                #[column(PRIMARY, DEFAULT = 0)]
+                id: i32,
+                #[column(REFERENCES = SharedApiSample::id, RELATION = "labels")]
+                sample_id: i32,
+            }
+
+            #[derive($schema)]
+            struct SampleSchema {
+                samples: SharedApiSample,
+                labels: SharedApiSampleLabel,
+            }
+
+            /// Related rows arrive as JSON, whose numbers some databases write
+            /// with fewer digits than a float has.
+            #[drizzle::test($dialect)]
+            fn relations_read_every_digit_of_a_float(db: &mut TestDb<SampleSchema>) {
+                let SampleSchema { samples, labels } = schema;
+                let wide = [0.1 + 0.2, -1.0 / 3.0, 5e-324, f64::MAX, 1e15 + 0.3, 0.0, 4.0];
+                let narrow = [0.1, -1.0 / 3.0, 1.0e-30, 3.0e30, 16_777_217.0, 0.0, 4.0];
+                db.insert(samples)
+                    .values((1..).zip(wide.into_iter().zip(narrow)).map(
+                        |(id, (wide, narrow))| {
+                            InsertSharedApiSample::new(wide, narrow).with_id(id)
+                        },
+                    ))
+                    .execute();
+                db.insert(labels)
+                    .values((1..=7).map(|id| InsertSharedApiSampleLabel::new(id).with_id(id)))
+                    .execute();
+                let rows = db
+                    .query(labels)
+                    .with(labels.sample())
+                    .order_by(asc(labels.id))
+                    .find_many();
+                assert_eq!(rows.len(), wide.len());
+                for (row, (wide, narrow)) in rows.iter().zip(wide.into_iter().zip(narrow)) {
+                    let sample = &row.sample;
+                    assert_eq!((sample.wide, sample.narrow), (wide, narrow));
+                    assert_eq!(sample.missing, None);
+                }
+            }
         }
     };
 }

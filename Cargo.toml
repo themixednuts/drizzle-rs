@@ -85,7 +85,8 @@ serde = { version = "1.0", features = [
   "derive",
   "alloc",
 ], default-features = false }
-serde_json = { version = "1.0", default-features = false }
+# Without `float_roundtrip`, a parsed `f64` can be one bit off.
+serde_json = { version = "1.0", default-features = false, features = ["float_roundtrip"] }
 smallvec = { version = "1.15", default-features = false, features = [
   "union",
   "const_new",
@@ -294,6 +295,14 @@ rust-decimal = ["drizzle-core/rust-decimal", "drizzle-postgres?/rust-decimal", "
 cidr = ["drizzle-core/cidr", "drizzle-seed/cidr", "drizzle-postgres?/cidr", "drizzle-macros/cidr"]
 geo-types = ["drizzle-core/geo-types", "drizzle-seed/geo-types", "drizzle-postgres?/geo-types", "drizzle-macros/geo-types"]
 bit-vec = ["drizzle-core/bit-vec", "drizzle-seed/bit-vec", "drizzle-postgres?/bit-vec", "drizzle-macros/bit-vec"]
+
+# Tuples of more than 8 columns, for example as a row value
+col16 = ["drizzle-core/col16"]
+col32 = ["drizzle-core/col32"]
+col64 = ["drizzle-core/col64"]
+col128 = ["drizzle-core/col128"]
+col200 = ["drizzle-core/col200"]
+
 arrayvec = [
   "dep:arrayvec",
   "drizzle-postgres?/arrayvec",

@@ -28,7 +28,7 @@ use filters::{compile_patterns, matches_patterns};
 #[derive(Debug, Default)]
 pub struct MigrationResult {
     pub applied_count: usize,
-    /// Hashes of the migrations this run applied; their tags on MySQL.
+    /// Tags of the migrations this run applied.
     pub applied_migrations: Vec<String>,
     /// Tags of interrupted migrations reconciled by `--repair`.
     pub repaired_migrations: Vec<String>,
@@ -1781,14 +1781,11 @@ fn run_sqlite_migrations_on_connection(
         let mut applied = Vec::with_capacity(pending.len());
         for (migration, execution) in pending {
             run_statements_sqlite(conn, execution, |error, _| {
-                CliError::MigrationError(format!(
-                    "Migration '{}' failed: {error}",
-                    migration.hash()
-                ))
+                CliError::MigrationError(format!("Migration '{}' failed: {error}", migration.tag()))
             })?;
             conn.execute(&set.record_migration_sql(migration), [])
                 .map_err(|e| CliError::MigrationError(e.to_string()))?;
-            applied.push(migration.hash().to_string());
+            applied.push(migration.tag().to_string());
         }
 
         Ok(MigrationResult {
@@ -2178,7 +2175,7 @@ async fn run_postgres_async_migrations_locked(
         applied_count: applied.len(),
         applied_migrations: applied
             .iter()
-            .map(|migration| migration.hash().to_string())
+            .map(|migration| migration.tag().to_string())
             .collect(),
         repaired_migrations: repaired,
     })
@@ -2498,14 +2495,14 @@ async fn run_libsql_sqlite_migrations_on_connection(
                 run_statements_libsql(&tx, execution, |error, _| {
                     CliError::MigrationError(format!(
                         "Migration '{}' failed: {error}",
-                        migration.hash()
+                        migration.tag()
                     ))
                 })
                 .await?;
                 tx.execute(&set.record_migration_sql(migration), ())
                     .await
                     .map_err(|error| CliError::MigrationError(error.to_string()))?;
-                applied.push(migration.hash().to_string());
+                applied.push(migration.tag().to_string());
             }
 
             Ok::<_, CliError>(MigrationResult {
@@ -5080,7 +5077,7 @@ pub struct Events {
         let result = block_on(run_postgres_migrations(&set, &creds, false))
             .expect("sync migration upgrade should succeed");
         assert_eq!(result.applied_count, 1);
-        assert_eq!(result.applied_migrations, vec![second.hash().to_string()]);
+        assert_eq!(result.applied_migrations, [second.tag()]);
 
         let mut verify_client = connect_postgres_sync(&creds).expect("reconnect for verification");
         let columns: Vec<String> = verify_client
@@ -5450,7 +5447,7 @@ pub struct Events {
                 .await
                 .expect("async migration upgrade should succeed");
             assert_eq!(result.applied_count, 1);
-            assert_eq!(result.applied_migrations, vec![second.hash().to_string()]);
+            assert_eq!(result.applied_migrations, [second.tag()]);
 
             let columns: Vec<String> = client
                 .query(

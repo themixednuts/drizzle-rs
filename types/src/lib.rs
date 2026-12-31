@@ -39,7 +39,7 @@ pub(crate) mod alloc_prelude {
 
     #[cfg(all(feature = "alloc", not(feature = "std")))]
     pub use alloc::{
-        borrow::Cow,
+        borrow::{Cow, ToOwned},
         boxed::Box,
         format,
         string::{String, ToString},

@@ -4,7 +4,7 @@
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 use super::const_sql::ConstSql;
 use super::generators::attr_markers;
-use super::table::{TableDialect, dialect, option};
+use super::table::{TableDialect, option};
 use drizzle_migrations::attributes::index_columns;
 use proc_macro2::{Ident, TokenStream};
 use quote::quote;
@@ -16,18 +16,20 @@ pub fn columns<D: TableDialect>(input: &DeriveInput) -> Result<(Path, Vec<(&Fiel
         Data::Struct(data) => Some(&data.fields),
         _ => None,
     };
-    index_columns(&input.ident, fields, dialect::<D>())
+    index_columns(&input.ident, fields)
 }
 
-/// The names of `columns` in a `CREATE INDEX` statement.
+/// The column in double quotes, or the expression that is in its place.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
-pub fn quoted_columns(names: &[TokenStream]) -> ConstSql {
-    let quoted = names.iter().map(|name| {
-        let mut sql = ConstSql::default();
-        sql.push_name(name, '"');
-        sql
-    });
-    ConstSql::join(quoted, ", ")
+pub fn key_sql(name: &TokenStream, expression: Option<String>) -> ConstSql {
+    expression.map_or_else(
+        || {
+            let mut sql = ConstSql::default();
+            sql.push_name(name, '"');
+            sql
+        },
+        ConstSql::from,
+    )
 }
 
 /// An index struct and what its dialect generates differently.
@@ -151,16 +153,18 @@ pub fn name_scope_of_table(table: &Path, name: &str) -> TokenStream {
 
 /// Lets a unique index be the target of `ON CONFLICT`. `CREATE UNIQUE INDEX`
 /// makes no constraint, so the index is not one `ON CONSTRAINT` can name.
+///
+/// `keys` are the parts of the index without their order.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
-pub fn unique_index_conflict_target(index: &Index) -> TokenStream {
+pub fn unique_index_conflict_target(index: &Index, keys: &ConstSql) -> TokenStream {
     let Index { ident, table, .. } = index;
     if !index.unique {
         return TokenStream::new();
     }
     quote! {
         impl drizzle::core::ConflictTarget<#table> for #ident {
-            fn conflict_columns(&self) -> &'static [&'static str] {
-                Self::COLUMN_NAMES
+            fn conflict_keys(&self) -> &'static str {
+                #keys
             }
 
             fn conflict_where_clause(&self) -> ::core::option::Option<&'static str> {

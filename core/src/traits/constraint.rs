@@ -178,8 +178,9 @@ impl<S, Item> ValidateSchemaItemForeignKeys<S> for Item where
     note = "ON CONFLICT targets must be primary key columns, unique columns, or unique indexes"
 )]
 pub trait ConflictTarget<Table>: Copy {
-    /// The column names inside `ON CONFLICT (...)`.
-    fn conflict_columns(&self) -> &'static [&'static str];
+    /// The SQL inside `ON CONFLICT (...)`: the quoted column names, or the
+    /// expressions and collations of a unique index.
+    fn conflict_keys(&self) -> &'static str;
 
     /// The `WHERE` predicate of a partial unique index, which the conflict
     /// target must repeat for the database to pick that index.

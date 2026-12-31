@@ -1,7 +1,7 @@
 //! `#[MySQLIndex]`.
 
-use drizzle_migrations::attributes::index_name;
 use drizzle_migrations::attributes::mysql::{IndexAttributes, IndexColumnAttributes};
+use drizzle_migrations::attributes::{IndexColumnKeys, index_name};
 use drizzle_types::Dialect;
 use drizzle_types::mysql::ddl::{IndexAlgorithm, IndexLock, IndexMethod};
 use proc_macro2::TokenStream;

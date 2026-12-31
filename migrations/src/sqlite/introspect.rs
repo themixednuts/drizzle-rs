@@ -3,11 +3,12 @@
 //! Mirrors drizzle-kit's `introspect.ts`.
 
 use super::ddl::{
-    Column, ForeignKey, Index, IndexColumn, IndexOrigin, PrimaryKey, SqliteEntity, Table,
-    UniqueConstraint, View,
+    Column, ForeignKey, Index, IndexColumn, IndexOrigin, KeyColumn, PrimaryKey, SqliteEntity,
+    Table, UniqueConstraint, View,
 };
 use super::ddl::{GeneratedType, ParsedGenerated};
 use super::snapshot::SQLiteSnapshot;
+use super::table_sql::{blank_comments, first_group, leading_identifiers, split_top_level};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Why an introspection failed.
@@ -139,15 +140,8 @@ pub fn assemble_ddl(raw: RawIntrospection) -> super::SQLiteDDL {
     for (table, parsed) in &parsed_sql {
         generated_columns.extend(generated_from_parsed(table, parsed));
     }
-    let primary_key_columns: HashSet<(String, String)> = raw
-        .columns
-        .iter()
-        .filter(|column| column.pk > 0)
-        .map(|column| (column.table.clone(), column.name.clone()))
-        .collect();
 
-    let (mut columns, primary_keys) =
-        process_columns(&raw.columns, &generated_columns, &primary_key_columns);
+    let (mut columns, primary_keys) = process_columns(&raw.columns, &generated_columns);
     for column in &mut columns {
         column.collate = parsed_sql
             .get(column.table.as_ref())
@@ -298,15 +292,6 @@ fn generated_from_parsed(
         .into_iter()
 }
 
-/// A predicate for keeping an entity, called with two strings. Nothing in this
-/// crate calls it.
-pub type EntityFilter = Box<dyn Fn(&str, &str) -> bool>;
-
-/// An [`EntityFilter`] that keeps everything.
-pub fn default_filter() -> EntityFilter {
-    Box::new(|_entity_type, _name| true)
-}
-
 /// Returns `false` for internal tables: `sqlite_*`, Cloudflare (`_cf_*`,
 /// `d1_*`), Litestream (`_litestream_*`), libSQL (`libsql_*`), and the
 /// default `__drizzle_migrations` tracking table.
@@ -377,13 +362,12 @@ impl IntrospectionResult {
 /// [`parse_generated_columns_from_table_sql`] returns them. Collations are left
 /// out, because the PRAGMAs do not report them; [`assemble_ddl`] adds them.
 #[must_use]
-pub fn process_columns<S1: std::hash::BuildHasher, S2: std::hash::BuildHasher>(
+pub fn process_columns<S: std::hash::BuildHasher>(
     raw_columns: &[RawColumnInfo],
-    generated_columns: &std::collections::HashMap<String, super::ddl::ParsedGenerated, S1>,
-    _pk_columns: &std::collections::HashSet<(String, String), S2>, // unused
+    generated_columns: &std::collections::HashMap<String, super::ddl::ParsedGenerated, S>,
 ) -> (Vec<Column>, Vec<PrimaryKey>) {
     // Precompute AUTOINCREMENT columns once per table (avoids per-column regex compilation).
-    let mut autoinc_by_table: HashMap<String, std::collections::HashSet<String>> = HashMap::new();
+    let mut autoinc_by_table: HashMap<String, HashSet<String>> = HashMap::new();
     for c in raw_columns {
         if autoinc_by_table.contains_key(&c.table) {
             continue;
@@ -466,62 +450,15 @@ fn normalize_sql_type(sql_type: &str) -> String {
     sql_type.to_lowercase()
 }
 
-/// Returns the text between the outermost balanced parentheses of a CREATE TABLE body.
-///
-/// Returns the slice between the first '(' and its matching ')', or `None` if
-/// either is missing.
-fn extract_table_body(sql: &str) -> Option<&str> {
-    let sql = sql.trim();
-    let start = sql.find('(')?;
-
-    let mut depth = 0i32;
-    let mut end: Option<usize> = None;
-    for (i, ch) in sql.char_indices().skip(start) {
-        match ch {
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    end = Some(i);
-                    break;
-                }
-            }
-            _ => {}
-        }
-    }
-    Some(&sql[start + 1..end?])
-}
-
-/// Returns the text AFTER the balanced closing paren of the table body.
-///
-/// Only there can the options `STRICT` and `WITHOUT ROWID` be; the body can have
-/// a column named `strict`.
-fn table_options_tail(sql: &str) -> Option<&str> {
-    let start = sql.find('(')?;
-    let mut depth = 0i32;
-    for (i, ch) in sql.char_indices().skip(start) {
-        match ch {
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(&sql[i + ch.len_utf8()..]);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 /// Returns whether a `CREATE TABLE` statement has the options `STRICT` and
 /// `WITHOUT ROWID`.
 #[must_use]
 pub fn parse_table_options(sql: &str) -> (bool, bool) {
-    let Some(tail) = table_options_tail(sql) else {
+    // Only after the columns: one of them can have the name `strict`.
+    let Some((_, close)) = first_group(sql) else {
         return (false, false);
     };
-    let upper = tail.to_uppercase();
+    let upper = sql[close + 1..].to_uppercase();
     let tokens: Vec<&str> = upper
         .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
         .filter(|t| !t.is_empty())
@@ -531,26 +468,6 @@ pub fn parse_table_options(sql: &str) -> (bool, bool) {
         .windows(2)
         .any(|w| w[0] == "WITHOUT" && w[1] == "ROWID");
     (strict, without_rowid)
-}
-
-/// Splits a string at the commas outside parentheses.
-fn split_top_level_commas(body: &str) -> Vec<&str> {
-    let mut parts: Vec<&str> = Vec::new();
-    let mut part_start = 0usize;
-    let mut p_depth = 0i32;
-    for (i, ch) in body.char_indices() {
-        match ch {
-            '(' => p_depth += 1,
-            ')' => p_depth -= 1,
-            ',' if p_depth == 0 => {
-                parts.push(body[part_start..i].trim());
-                part_start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    parts.push(body[part_start..].trim());
-    parts
 }
 
 /// Returns true if the column definition is actually a table-level constraint
@@ -563,42 +480,15 @@ fn is_table_level_constraint(upper: &str) -> bool {
         || upper.starts_with("FOREIGN ")
 }
 
-/// Splits a column definition after its name.
-///
-/// Returns the `(name, remainder_after_name)` pair. Handles `"…"`, `` `…` ``,
-/// `[…]` quoted identifiers and bare identifiers.
-fn take_column_name(def: &str) -> Option<(String, &str)> {
-    let def = def.trim();
-    if let Some(r) = def.strip_prefix('"') {
-        let endq = r.find('"')?;
-        return Some((r[..endq].to_string(), r[endq + 1..].trim_start()));
-    }
-    if let Some(r) = def.strip_prefix('`') {
-        let endq = r.find('`')?;
-        return Some((r[..endq].to_string(), r[endq + 1..].trim_start()));
-    }
-    if let Some(r) = def.strip_prefix('[') {
-        let endq = r.find(']')?;
-        return Some((r[..endq].to_string(), r[endq + 1..].trim_start()));
-    }
-    let name = def.split_whitespace().next()?;
-    let rest = def[name.len()..].trim_start();
-    Some((name.to_string(), rest))
-}
-
 /// The columns that a `CREATE TABLE` statement declares `AUTOINCREMENT`.
-fn parse_autoincrement_columns_from_table_sql(sql: &str) -> std::collections::HashSet<String> {
-    let mut out = std::collections::HashSet::new();
+fn parse_autoincrement_columns_from_table_sql(sql: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
 
-    let Some(body) = extract_table_body(sql) else {
+    let Some((open, close)) = first_group(sql) else {
         return out;
     };
 
-    for item in split_top_level_commas(body) {
-        if item.is_empty() {
-            continue;
-        }
-
+    for item in split_top_level(&sql[open + 1..close]) {
         let upper = item.to_uppercase();
         if is_table_level_constraint(&upper) {
             continue;
@@ -611,7 +501,7 @@ fn parse_autoincrement_columns_from_table_sql(sql: &str) -> std::collections::Ha
             continue;
         }
 
-        if let Some((col_name, _rest)) = take_column_name(item) {
+        if let Some(col_name) = leading_identifiers(item, 1).pop() {
             out.insert(col_name);
         }
     }
@@ -628,53 +518,12 @@ pub struct ParsedIndexSql {
     pub where_clause: Option<String>,
 }
 
-/// Returns true if `s` is a bare identifier (letters/digits/underscore).
-fn is_bare_identifier(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-}
-
-/// Parse a single item of a CREATE INDEX column list into an [`IndexColumn`].
-///
-/// Named columns may carry `ASC`/`DESC`/`COLLATE <name>` modifiers, which are
-/// dropped: `IndexColumn` cannot represent a direction or collation.
-// TODO: extend `IndexColumn` with `desc`/`collate` so introspected indexes
-// keep those modifiers.
+/// Reads an item of an index's column list.
 fn parse_index_item(item: &str) -> IndexColumn {
-    let expression = || IndexColumn {
-        value: item.trim().to_string().into(),
-        is_expression: true,
-    };
-
-    let Some((name, rest)) = take_column_name(item) else {
-        return expression();
-    };
-
-    // Quoted identifiers were unwrapped by take_column_name; a bare token has
-    // to look like an identifier (e.g. `lower(email)` must stay an expression).
-    let quoted = matches!(item.trim_start().chars().next(), Some('"' | '`' | '['));
-    if !quoted && !is_bare_identifier(&name) {
-        return expression();
-    }
-
-    // Only ASC/DESC/COLLATE <collation> may follow a plain column reference.
-    let mut tokens = rest.split_whitespace();
-    loop {
-        match tokens.next().map(str::to_ascii_uppercase) {
-            None => break,
-            Some(t) if t == "ASC" || t == "DESC" => {}
-            Some(t) if t == "COLLATE" => {
-                if tokens.next().is_none() {
-                    return expression();
-                }
-            }
-            Some(_) => return expression(),
-        }
-    }
-
-    IndexColumn {
-        value: name.into(),
-        is_expression: false,
-    }
+    KeyColumn::parse(item).map_or_else(
+        || IndexColumn::expression(item.trim().to_owned()),
+        Into::into,
+    )
 }
 
 /// Parse a `CREATE INDEX` statement (from `sqlite_master.sql`) to recover the
@@ -684,86 +533,27 @@ fn parse_index_item(item: &str) -> IndexColumn {
 pub fn parse_index_sql(sql: &str) -> ParsedIndexSql {
     let mut parsed = ParsedIndexSql::default();
     // Comments can hold parentheses, commas or `WHERE`.
-    let sql = super::table_sql::blank_comments(sql);
+    let sql = blank_comments(sql);
     let sql = sql.as_str();
 
-    // Find the first '(' outside quoted identifiers/strings, then its
-    // balanced closing paren.
-    let mut in_quote: Option<char> = None;
-    let mut open: Option<usize> = None;
-    for (i, ch) in sql.char_indices() {
-        match (in_quote, ch) {
-            (Some(q), _) if quote_closer(q) == ch => in_quote = None,
-            (Some(_), _) => {}
-            (None, '\'' | '"' | '`' | '[') => in_quote = Some(ch),
-            (None, '(') => {
-                open = Some(i);
-                break;
-            }
-            _ => {}
-        }
-    }
-    let Some(open) = open else {
+    let Some((open, close)) = first_group(sql) else {
         return parsed;
     };
-
-    let mut depth = 0i32;
-    let mut close: Option<usize> = None;
-    let mut in_quote: Option<char> = None;
-    for (i, ch) in sql.char_indices().skip(open) {
-        match (in_quote, ch) {
-            (Some(q), _) if quote_closer(q) == ch => in_quote = None,
-            (Some(_), _) => {}
-            (None, '\'' | '"' | '`' | '[') => in_quote = Some(ch),
-            (None, '(') => depth += 1,
-            (None, ')') => {
-                depth -= 1;
-                if depth == 0 {
-                    close = Some(i);
-                    break;
-                }
-            }
-            _ => {}
-        }
-    }
-    let Some(close) = close else {
-        return parsed;
-    };
-
-    let body = &sql[open + 1..close];
-    parsed.columns = split_top_level_commas(body)
+    parsed.columns = split_top_level(&sql[open + 1..close])
         .into_iter()
-        .filter(|item| !item.is_empty())
         .map(parse_index_item)
         .collect();
 
-    // Scan the tail (quote-aware) for the WHERE keyword.
-    let tail = &sql[close + 1..];
-    let mut in_quote: Option<char> = None;
-    let bytes = tail.as_bytes();
-    for (i, ch) in tail.char_indices() {
-        match (in_quote, ch) {
-            (Some(q), _) if quote_closer(q) == ch => in_quote = None,
-            (Some(_), _) => {}
-            (None, '\'' | '"' | '`' | '[') => in_quote = Some(ch),
-            (None, 'w' | 'W') => {
-                let end = i + 5;
-                if end <= tail.len()
-                    && tail[i..end].eq_ignore_ascii_case("where")
-                    && (i == 0 || !is_ident_byte(bytes[i - 1]))
-                    && (end == tail.len() || !is_ident_byte(bytes[end]))
-                {
-                    let clause = tail[end..].trim().trim_end_matches(';').trim();
-                    if !clause.is_empty() {
-                        parsed.where_clause = Some(clause.to_string());
-                    }
-                    break;
-                }
-            }
-            _ => {}
+    let tail = sql[close + 1..].trim();
+    if let Some((keyword, clause)) = tail.split_at_checked(5)
+        && keyword.eq_ignore_ascii_case("where")
+        && !clause.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+    {
+        let clause = clause.trim().trim_end_matches(';').trim();
+        if !clause.is_empty() {
+            parsed.where_clause = Some(clause.to_string());
         }
     }
-
     parsed
 }
 
@@ -780,8 +570,8 @@ const fn is_ident_byte(b: u8) -> bool {
 
 /// Converts index rows to [`Index`] entities.
 ///
-/// This does not see partial-index WHERE clauses or expression
-/// columns; prefer [`process_indexes_with_sql`] when the indexes' CREATE SQL
+/// This does not see partial-index WHERE clauses, expressions or
+/// collations; prefer [`process_indexes_with_sql`] when the indexes' CREATE SQL
 /// (from `sqlite_master`) is available.
 #[must_use]
 pub fn process_indexes<S: std::hash::BuildHasher>(
@@ -797,7 +587,9 @@ pub fn process_indexes<S: std::hash::BuildHasher>(
 /// tells. `index_sql` has the `CREATE INDEX` text by index name:
 ///
 /// - partial-index WHERE clauses (`pragma_index_list` only reports a flag)
-/// - expression columns (`pragma_index_xinfo` returns NULL names for them)
+/// - expressions (`pragma_index_xinfo` returns NULL names for them, and the
+///   one of Turso their text)
+/// - collations that are not the column's own
 #[must_use]
 pub fn process_indexes_with_sql<S: std::hash::BuildHasher>(
     raw_indexes: &[RawIndexInfo],
@@ -816,25 +608,35 @@ pub fn process_indexes_with_sql<S: std::hash::BuildHasher>(
                 .collect();
             key_columns.sort_by_key(|c| c.seqno);
 
-            let has_expression = key_columns.iter().any(|c| c.name.is_none());
-            let columns: Vec<IndexColumn> = match &parsed {
-                // Expression columns (or missing xinfo rows): the parsed SQL
-                // has the verbatim column list, including expression text.
-                Some(parsed)
-                    if (has_expression || key_columns.is_empty()) && !parsed.columns.is_empty() =>
-                {
-                    parsed.columns.clone()
-                }
-                _ => key_columns
+            let mut columns = parsed
+                .as_ref()
+                .map(|parsed| parsed.columns.clone())
+                .unwrap_or_default();
+            if columns.is_empty() {
+                columns = key_columns
                     .iter()
                     .filter_map(|c| {
-                        c.name.clone().map(|name| IndexColumn {
-                            value: name.into(),
-                            is_expression: false,
-                        })
+                        let key = KeyColumn {
+                            name: c.name.clone()?,
+                            collate: None,
+                            descending: c.desc,
+                        };
+                        Some(key.into())
                     })
-                    .collect(),
-            };
+                    .collect();
+            } else {
+                // The statement can have the table's name for a column in
+                // another case.
+                for (column, reported) in columns.iter_mut().zip(&key_columns) {
+                    if let Some(name) = &reported.name
+                        && let Some(mut key) = column.key_column()
+                        && key.name.eq_ignore_ascii_case(name)
+                    {
+                        key.name.clone_from(name);
+                        *column = key.into();
+                    }
+                }
+            }
 
             let where_clause = if idx.partial {
                 parsed
@@ -1136,7 +938,7 @@ pub mod queries {
 pub fn parse_view_sql(sql: &str) -> Option<String> {
     // Find `AS` with comments blanked out, then return the original text
     // after it.
-    let blanked = super::table_sql::blank_comments(sql);
+    let blanked = blank_comments(sql);
     let bytes = blanked.as_bytes();
     let mut in_quote: Option<char> = None;
     let mut depth = 0i32;
@@ -1267,6 +1069,45 @@ CREATE TABLE users (
     }
 
     #[test]
+    fn index_columns_have_the_names_of_the_table() {
+        let raw = RawIndexInfo {
+            table: "users".to_string(),
+            name: "users_idx".to_string(),
+            unique: false,
+            origin: "c".to_string(),
+            partial: false,
+        };
+        let column = |seqno, name: &str| RawIndexColumn {
+            index_name: "users_idx".to_string(),
+            seqno,
+            cid: seqno,
+            name: Some(name.to_string()),
+            desc: seqno == 1,
+            coll: "BINARY".to_string(),
+            key: true,
+        };
+        let raw_columns = [column(0, "email"), column(1, "age"), column(2, "Id + 1")];
+        let sql = "CREATE INDEX users_idx ON users (EMAIL, Age DESC, Id + 1)".to_string();
+        let sql = HashMap::from([("users_idx".to_string(), sql)]);
+        let raw = [raw];
+        assert_eq!(
+            process_indexes_with_sql(&raw, &raw_columns, &sql)[0].columns,
+            [
+                IndexColumn::new("email"),
+                IndexColumn::expression("\"age\" DESC"),
+                IndexColumn::expression("Id + 1"),
+            ]
+        );
+        assert_eq!(
+            process_indexes_with_sql(&raw, &raw_columns[..2], &HashMap::new())[0].columns,
+            [
+                IndexColumn::new("email"),
+                IndexColumn::expression("\"age\" DESC"),
+            ]
+        );
+    }
+
+    #[test]
     fn test_parse_index_sql_recovers_where_and_expressions() {
         let parsed =
             parse_index_sql("CREATE INDEX idx_c_positive ON multi_indexed(col_c) WHERE col_c > 0");
@@ -1283,14 +1124,34 @@ CREATE TABLE users (
         assert!(!parsed.columns[1].is_expression);
         assert!(parsed.where_clause.is_none());
 
-        // Quoted identifiers and ASC/DESC/COLLATE modifiers stay named columns.
-        let parsed =
-            parse_index_sql("CREATE INDEX i ON t(`email` DESC, \"name\" COLLATE NOCASE ASC)");
-        assert_eq!(parsed.columns.len(), 2);
-        assert_eq!(parsed.columns[0].value, "email");
-        assert!(!parsed.columns[0].is_expression);
-        assert_eq!(parsed.columns[1].value, "name");
-        assert!(!parsed.columns[1].is_expression);
+        // A direction or collation other than the default is kept, as
+        // `#[index(...)]` gives it.
+        let parsed = parse_index_sql(
+            "CREATE INDEX i ON t(`email` ASC, \"name\" COLLATE NOCASE ASC, age DESC)",
+        );
+        assert_eq!(
+            parsed.columns,
+            [
+                IndexColumn::new("email"),
+                IndexColumn::expression("\"name\" COLLATE NOCASE"),
+                IndexColumn::expression("\"age\" DESC"),
+            ]
+        );
+
+        // A name can have a comma, a parenthesis and characters of more
+        // than one byte.
+        let parsed = parse_index_sql(
+            "CREATE INDEX \"é\" ON \"tä\" (\"a,b\", \"a(b\" DESC, lower(\"ö\")) WHERE \"é\" > 1;",
+        );
+        assert_eq!(
+            parsed.columns,
+            [
+                IndexColumn::new("a,b"),
+                IndexColumn::expression("\"a(b\" DESC"),
+                IndexColumn::expression("lower(\"ö\")"),
+            ]
+        );
+        assert_eq!(parsed.where_clause.as_deref(), Some("\"é\" > 1"));
 
         // WHERE inside a string literal in an expression must not be picked up.
         let parsed = parse_index_sql("CREATE INDEX i ON t(coalesce(kind, 'WHERE x'))");
@@ -1347,8 +1208,7 @@ CREATE TABLE users (
         ];
 
         let generated = parse_generated_columns_from_table_sql("g", table_sql);
-        let pk_columns: HashSet<(String, String)> = HashSet::new();
-        let (columns, _pks) = process_columns(&raw, &generated, &pk_columns);
+        let (columns, _pks) = process_columns(&raw, &generated);
 
         assert_eq!(columns.len(), 3, "generated columns must be kept");
         let v = columns.iter().find(|c| c.name == "v").expect("v column");
@@ -1389,8 +1249,7 @@ CREATE TABLE users (
             },
         ];
         let generated = HashMap::new();
-        let pk_columns: HashSet<(String, String)> = HashSet::new();
-        let (_cols, pks) = process_columns(&raw, &generated, &pk_columns);
+        let (_cols, pks) = process_columns(&raw, &generated);
         assert_eq!(pks.len(), 1);
         let cols: Vec<&str> = pks[0].columns.iter().map(AsRef::as_ref).collect();
         assert_eq!(cols, vec!["b", "a"]);

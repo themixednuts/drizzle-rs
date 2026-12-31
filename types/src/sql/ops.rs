@@ -60,9 +60,9 @@ impl ArithmeticNullability for AlwaysNullable {}
 ///   `Real`; `Numeric` with `Integer` stays `Numeric`; `Any` with anything
 ///   is `Any`.
 /// - **PostgreSQL**: integers widen to the wider integer (`Int2 + Int8` is
-///   `Int8`); an integer with a float gives a float (`Int4 + Float8` is
-///   `Float8`; only `Int2` with `Float4` stays `Float4`); `Numeric` with an
-///   integer stays `Numeric`; `Numeric` with a float gives `Float8`.
+///   `Int8`); an integer with a float gives `Float8`, even `Int2 + Float4`;
+///   `Numeric` with an integer stays `Numeric`; `Numeric` with a float gives
+///   `Float8`.
 /// - **MySQL**: integer `+`, `-` and `*` give `BigInt` (`BigIntUnsigned` if
 ///   an operand is unsigned); integer `%` gives `BigInt` or `BigIntUnsigned`
 ///   following the left operand; `/` of exact values gives `Decimal`;
@@ -100,8 +100,8 @@ pub trait ArithmeticOutput<Rhs: Numeric = Self, Op = ArithmeticOp>: Numeric {
     type Output: Numeric;
 
     /// Whether the operator itself can produce `NULL` even from non-NULL
-    /// operands: `/` and `%` on SQLite's `Integer`, `Real` and `Numeric` and
-    /// on every MySQL numeric type, which return `NULL` for a zero divisor.
+    /// operands: `/` and `%` on every numeric type of SQLite and MySQL,
+    /// which return `NULL` for a zero divisor.
     /// PostgreSQL raises an error instead, so its operators only propagate
     /// operand nullability.
     type Nullability: ArithmeticNullability;
@@ -188,13 +188,13 @@ arithmetic_output!(SqliteNumeric, SqliteNumeric => SqliteNumeric; zero_divisor: 
 // SQLite Any ↔ all SQLite numeric types
 use crate::sqlite::types::Any as SqliteAny;
 
-arithmetic_output!(SqliteAny, SqliteAny => SqliteAny);
-arithmetic_output!(SqliteAny, Integer => SqliteAny);
-arithmetic_output!(SqliteAny, Real => SqliteAny);
-arithmetic_output!(SqliteAny, SqliteNumeric => SqliteAny);
-arithmetic_output!(Integer, SqliteAny => SqliteAny);
-arithmetic_output!(Real, SqliteAny => SqliteAny);
-arithmetic_output!(SqliteNumeric, SqliteAny => SqliteAny);
+arithmetic_output!(SqliteAny, SqliteAny => SqliteAny; zero_divisor: AlwaysNullable);
+arithmetic_output!(SqliteAny, Integer => SqliteAny; zero_divisor: AlwaysNullable);
+arithmetic_output!(SqliteAny, Real => SqliteAny; zero_divisor: AlwaysNullable);
+arithmetic_output!(SqliteAny, SqliteNumeric => SqliteAny; zero_divisor: AlwaysNullable);
+arithmetic_output!(Integer, SqliteAny => SqliteAny; zero_divisor: AlwaysNullable);
+arithmetic_output!(Real, SqliteAny => SqliteAny; zero_divisor: AlwaysNullable);
+arithmetic_output!(SqliteNumeric, SqliteAny => SqliteAny; zero_divisor: AlwaysNullable);
 
 neg_output!(Integer => Integer);
 neg_output!(Real => Real);
@@ -208,7 +208,7 @@ neg_output!(SqliteAny => SqliteAny);
 // PostgreSQL type promotion lattice:
 //   Int2 < Int4 < Int8 < Numeric
 //   Float4 < Float8
-//   Int2 + Float4 → Float4; any other Int + Float → Float8
+//   Any integer + any float → Float8
 //   Any integer + Numeric → Numeric
 //   Any float + Numeric → Float8
 
@@ -217,7 +217,7 @@ use crate::postgres::types::{Float4, Float8, Int2, Int4, Int8, Numeric as PgNume
 arithmetic_output!(Int2, Int2 => Int2);
 arithmetic_output!(Int2, Int4 => Int4);
 arithmetic_output!(Int2, Int8 => Int8);
-arithmetic_output!(Int2, Float4 => Float4);
+arithmetic_output!(Int2, Float4 => Float8);
 arithmetic_output!(Int2, Float8 => Float8);
 arithmetic_output!(Int2, PgNumeric => PgNumeric);
 
@@ -235,7 +235,7 @@ arithmetic_output!(Int8, Float4 => Float8);
 arithmetic_output!(Int8, Float8 => Float8);
 arithmetic_output!(Int8, PgNumeric => PgNumeric);
 
-arithmetic_output!(Float4, Int2 => Float4);
+arithmetic_output!(Float4, Int2 => Float8);
 arithmetic_output!(Float4, Int4 => Float8);
 arithmetic_output!(Float4, Int8 => Float8);
 arithmetic_output!(Float4, Float4 => Float4);

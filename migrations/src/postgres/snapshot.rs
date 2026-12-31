@@ -304,6 +304,9 @@ impl Snapshot<PostgresEntity> {
     /// the text of `desired`. A push therefore does not notice a changed
     /// expression.
     ///
+    /// A role takes each option that `desired` does not declare from there, and
+    /// its password and expiry, which the catalog does not tell.
+    ///
     /// A constraint or index also takes the name in `desired` when it differs
     /// only in name from exactly one entity there with a derived name.
     ///
@@ -343,6 +346,27 @@ impl Snapshot<PostgresEntity> {
 
         for entity in &mut self.ddl {
             match entity {
+                PostgresEntity::Role(live) => {
+                    let name = &live.name;
+                    let Some(wanted) = desired_ddl.roles.list().iter().find(|r| r.name == *name)
+                    else {
+                        continue;
+                    };
+                    for (live, wanted) in [
+                        (&mut live.superuser, wanted.superuser),
+                        (&mut live.create_db, wanted.create_db),
+                        (&mut live.create_role, wanted.create_role),
+                        (&mut live.inherit, wanted.inherit),
+                        (&mut live.can_login, wanted.can_login),
+                        (&mut live.replication, wanted.replication),
+                        (&mut live.bypass_rls, wanted.bypass_rls),
+                    ] {
+                        *live = live.filter(|_| wanted.is_some());
+                    }
+                    live.conn_limit = live.conn_limit.filter(|_| wanted.conn_limit.is_some());
+                    live.password.clone_from(&wanted.password);
+                    live.valid_until.clone_from(&wanted.valid_until);
+                }
                 PostgresEntity::View(view) => {
                     if let Some(wanted) = desired_ddl.views.one(&view.schema, &view.name) {
                         copy_if_both(&mut view.definition, wanted.definition.as_ref());
@@ -403,7 +427,7 @@ impl Snapshot<PostgresEntity> {
                         copy_if_both(&mut index.where_clause, wanted.where_clause.as_ref());
                         if index.columns.len() == wanted.columns.len() {
                             for (live, wanted) in index.columns.iter_mut().zip(&wanted.columns) {
-                                if live.is_expression && wanted.is_expression {
+                                if live.key_column().is_none() && wanted.key_column().is_none() {
                                     live.value.clone_from(&wanted.value);
                                 }
                             }
@@ -723,6 +747,35 @@ mod tests {
             "{:?}",
             plan.statements
         );
+    }
+
+    #[test]
+    fn push_ignores_the_role_options_that_are_not_declared() {
+        use crate::postgres::ddl::Role;
+
+        let snapshot = |role: Role| {
+            let mut snapshot = PostgresSnapshot::new();
+            snapshot.add_entity(PostgresEntity::Role(role));
+            snapshot
+        };
+        let mut role = Role::new("app");
+        role.can_login = Some(true);
+        role.bypass_rls = Some(true);
+        role.conn_limit = Some(4);
+        let live = snapshot(role);
+
+        let mut role = Role::new("app");
+        role.password = Some("secret".into());
+        role.valid_until = Some("2030-01-01".into());
+        role.can_login = Some(false);
+        let desired = snapshot(role);
+
+        let plan = crate::diff(
+            &crate::schema::Snapshot::Postgres(live.prepare_for_push(&desired)),
+            &crate::schema::Snapshot::Postgres(desired),
+        )
+        .expect("diff");
+        assert_eq!(plan.statements, ["ALTER ROLE \"app\" WITH NOLOGIN;"]);
     }
 
     #[test]

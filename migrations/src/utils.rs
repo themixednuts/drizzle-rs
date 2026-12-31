@@ -50,6 +50,30 @@ pub fn escape_for_sql_default(input: &str, mode: EscapeMode) -> String {
     value
 }
 
+/// The column that stands for an indexed expression in an index struct: the
+/// first of `columns` that it has the name of, or the first.
+pub(crate) fn index_witness<'a>(
+    expression: &str,
+    mut columns: impl Iterator<Item = &'a str> + Clone,
+) -> Option<&'a str> {
+    let words: Vec<&str> = expression
+        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
+        .collect();
+    columns
+        .clone()
+        .find(|column| words.contains(column))
+        .or_else(|| columns.next())
+}
+
+/// A field of an index struct: `#[index(desc)] Users::email`.
+pub(crate) fn index_field(options: &[String], table: &str, field: &str) -> String {
+    if options.is_empty() {
+        format!("{table}::{field}")
+    } else {
+        format!("#[index({})] {table}::{field}", options.join(", "))
+    }
+}
+
 /// Escapes backslashes and double quotes for a Rust `"..."` literal in
 /// generated code.
 #[must_use]
