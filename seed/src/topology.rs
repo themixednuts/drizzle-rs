@@ -147,6 +147,7 @@ mod tests {
         TableRef {
             name,
             column_names: &[],
+            quoted: None,
             schema,
             qualified_name: name,
             columns,
@@ -165,6 +166,7 @@ mod tests {
         ColumnRef {
             table: "nodes",
             name,
+            quoted: None,
             sql_type: "INTEGER",
             flags: if not_null {
                 ColumnFlags::NOT_NULL

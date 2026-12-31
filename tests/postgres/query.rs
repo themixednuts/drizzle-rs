@@ -50,15 +50,17 @@ struct QueryTenantMetadata {
     id: i32,
 }
 
+/// The name of `T` in a statement.
+fn name_of<T: drizzle::core::query::QueryTable>() -> String {
+    SQL::<PostgresValue>::table(T::TABLE).sql()
+}
+
 #[test]
 fn query_table_metadata_only_qualifies_explicit_postgres_schemas() {
+    assert_eq!(name_of::<QueryTempMetadata>(), r#""query_temp_metadata""#);
     assert_eq!(
-        <QueryTempMetadata as drizzle::core::query::QueryTable>::TABLE.schema,
-        None
-    );
-    assert_eq!(
-        <QueryTenantMetadata as drizzle::core::query::QueryTable>::TABLE.schema,
-        Some("tenant")
+        name_of::<QueryTenantMetadata>(),
+        r#""tenant"."query_tenant_metadata""#
     );
 }
 
@@ -78,13 +80,10 @@ struct QualifiedPostView {
 
 #[test]
 fn query_view_schema_metadata_only_qualifies_explicit_schemas() {
+    assert_eq!(name_of::<PostView>(), r#""post_view""#);
     assert_eq!(
-        <PostView as drizzle::core::query::QueryTable>::TABLE_SCHEMA,
-        None
-    );
-    assert_eq!(
-        <QualifiedPostView as drizzle::core::query::QueryTable>::TABLE_SCHEMA,
-        Some("analytics")
+        name_of::<QualifiedPostView>(),
+        r#""analytics"."qualified_post_view""#
     );
 }
 

@@ -155,6 +155,6 @@ where
     Projection: DerivedProjection<Name>,
 {
     fn to_sql(&self) -> SQL<'a, V> {
-        SQL::table(crate::TableRef::sql(Name::NAME, &[]))
+        SQL::table(const { &crate::TableRef::sql(Name::NAME, &[]) })
     }
 }

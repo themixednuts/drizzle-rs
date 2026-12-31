@@ -393,7 +393,7 @@ fn bench_sql(c: &mut Criterion) {
                 .select((user.id, user.name, user.email))
                 .from(user)
                 .r#where(eq(user.id, black_box(42)))
-                .to_sql();
+                .into_sql();
             let (sql, params) = query.build();
             black_box((sql.len(), params.len()))
         });
@@ -406,7 +406,7 @@ fn bench_sql(c: &mut Criterion) {
                 .r#where(gt(user.id, black_box(10)))
                 .order_by([asc(user.name)])
                 .limit(10)
-                .to_sql();
+                .into_sql();
             let (sql, params) = query.build();
             black_box((sql.len(), params.len()))
         });
@@ -422,7 +422,7 @@ fn bench_sql(c: &mut Criterion) {
                 let query = QueryBuilder::new::<Schema>()
                     .insert(account)
                     .values(rows)
-                    .to_sql();
+                    .into_sql();
                 let (sql, params) = query.build();
                 black_box((sql.len(), params.len()))
             },

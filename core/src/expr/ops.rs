@@ -246,13 +246,15 @@ fn needs_grouping<V: SQLParam>(operand: &SQL<'_, V>, operator: Token, right_hand
 /// that is one is parenthesized, as is a subquery.
 #[doc(hidden)]
 #[must_use]
-pub fn comparison_operand_sql<'a, V: SQLParam + 'a>(sql: SQL<'a, V>) -> SQL<'a, V> {
-    let sql = sql.parens_if_subquery();
-    if top_level_operator(&sql).is_some_and(|inner| inner.power == LOOSEST) {
-        sql.parens()
-    } else {
-        sql
+#[inline(always)]
+pub fn comparison_operand_sql<'a, V: SQLParam + 'a>(mut sql: SQL<'a, V>) -> SQL<'a, V> {
+    if !sql.is_term()
+        && (sql.is_subquery()
+            || top_level_operator(&sql).is_some_and(|inner| inner.power == LOOSEST))
+    {
+        sql.wrap_in_parens();
     }
+    sql
 }
 
 /// Whether `sql` has an operator outside any parentheses, so that a suffix
@@ -267,23 +269,22 @@ pub(crate) fn is_compound<V: SQLParam>(sql: &SQL<'_, V>) -> bool {
 #[doc(hidden)]
 #[must_use]
 pub fn raw_operator_sql<'a, V: SQLParam + 'a>(
-    left: SQL<'a, V>,
+    mut left: SQL<'a, V>,
     operator: &'static str,
-    right: SQL<'a, V>,
+    mut right: SQL<'a, V>,
 ) -> SQL<'a, V> {
     let power = raw_operator_power(V::DIALECT, operator).unwrap_or(LOOSEST);
-    let group = |operand: SQL<'a, V>, right_hand: bool| {
-        let operand = operand.parens_if_subquery();
-        match top_level_operator(&operand) {
-            Some(inner) if inner.power < power || (right_hand && inner.power == power) => {
-                operand.parens()
-            }
-            _ => operand,
+    for (operand, right_hand) in [(&mut left, false), (&mut right, true)] {
+        if operand.is_subquery()
+            || top_level_operator(operand)
+                .is_some_and(|inner| inner.power < power || (right_hand && inner.power == power))
+        {
+            operand.wrap_in_parens();
         }
-    };
-    group(left, false)
-        .push(SQLChunk::raw_static(operator))
-        .append(group(right, true))
+    }
+    left.push_mut(SQLChunk::raw_static(operator));
+    left.append_mut(right);
+    left
 }
 
 /// Renders `left operator right` so the database evaluates the tree the Rust
@@ -295,26 +296,21 @@ pub fn raw_operator_sql<'a, V: SQLParam + 'a>(
 /// Operands that already read correctly stay flat: a single term renders as
 /// before, and so does a chain such as `a * b + c`.
 pub(crate) fn binary_operator_sql<'a, V>(
-    left: SQL<'a, V>,
+    mut left: SQL<'a, V>,
     operator: Token,
-    right: SQL<'a, V>,
+    mut right: SQL<'a, V>,
 ) -> SQL<'a, V>
 where
     V: SQLParam + 'a,
 {
-    let left = left.parens_if_subquery();
-    let right = right.parens_if_subquery();
-    let left = if needs_grouping(&left, operator, false) {
-        left.parens()
-    } else {
-        left
-    };
-    let right = if needs_grouping(&right, operator, true) {
-        right.parens()
-    } else {
-        right
-    };
-    left.push(operator).append(right)
+    for (operand, right_hand) in [(&mut left, false), (&mut right, true)] {
+        if operand.is_subquery() || needs_grouping(operand, operator, right_hand) {
+            operand.wrap_in_parens();
+        }
+    }
+    left.push_mut(operator);
+    left.append_mut(right);
+    left
 }
 
 impl<'a, V, T, N, A, S, Rhs> Add<Rhs> for SQLExpr<'a, V, T, N, A, S>

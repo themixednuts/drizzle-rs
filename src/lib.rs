@@ -432,9 +432,9 @@ pub mod core {
     pub use drizzle_core::{
         ColumnDialect, ColumnFlags, ColumnRef, ConstraintRef, Derived, DerivedField,
         EnumVariantRef, ForeignKeyRef, MySQLValues, OrderBy, OrderExpr, OrderTerm, Ordered,
-        OutputAlias, Param, ParamBind, ParamSet, Placeholder, PrimaryKeyRef, SQL, SQLChunk,
-        SQLEnumVariants, TableDialect, TableRef, TableSqlRef, Tag, Token, TypedPlaceholder, asc,
-        desc, enum_default_literal, output_alias,
+        OutputAlias, Param, ParamBind, ParamSet, Placeholder, PrimaryKeyRef, QuotedColumn,
+        QuotedTable, SQL, SQLChunk, SQLEnumVariants, TableDialect, TableRef, Tag, Token,
+        TypedPlaceholder, asc, desc, enum_default_literal, output_alias,
     };
 
     #[doc(inline)]
@@ -481,7 +481,8 @@ pub mod core {
     pub use drizzle_core::AnyNullProbe;
     #[doc(hidden)]
     pub use drizzle_core::{
-        ColumnSource, InsertColumn, InsertSelectAllColumns, InsertSelectTable, ProjectionIn,
+        ColumnNames, ColumnSource, InsertColumn, InsertSelectAllColumns, InsertSelectTable,
+        ProjectionIn,
     };
 
     /// Type-level query scope: which sources a query reads, and how outer

@@ -5,7 +5,7 @@ use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 
 use super::relations;
-use super::table::{FieldInfo, Table, TableDialect, option};
+use super::table::{FieldInfo, Table, TableDialect};
 
 pub fn generate_query_api<D: TableDialect>(table: &Table<D>) -> TokenStream {
     let ident = &table.ident;
@@ -36,12 +36,9 @@ pub fn generate_query_api<D: TableDialect>(table: &Table<D>) -> TokenStream {
 
 fn query_table_impl<D: TableDialect>(table: &Table<D>) -> TokenStream {
     let ident = &table.ident;
-    let name = &table.name;
-    let schema = option(table.other_schema());
     let select = table.model_ident("Select");
     let partial_select = table.model_ident("PartialSelect");
     let selector = column_selector_ident(table);
-    let columns = table.fields.iter().map(|field| &field.column_name);
     let tagged = table
         .fields
         .iter()
@@ -57,9 +54,8 @@ fn query_table_impl<D: TableDialect>(table: &Table<D>) -> TokenStream {
             type Select = #select;
             type PartialSelect = #partial_select;
             type ColumnSelector = #selector;
-            const TABLE_NAME: &'static str = #name;
-            const TABLE_SCHEMA: ::core::option::Option<&'static str> = #schema;
-            const COLUMN_NAMES: &'static [&'static str] = &[#(#columns),*];
+            const TABLE: &'static drizzle::core::TableRef =
+                &<#ident as drizzle::core::DrizzleTable>::TABLE_REF;
             const BLOB_COLUMNS: &'static [&'static str] = &[#(#tagged),*];
             const JSON_PROJECTIONS: &'static [drizzle::core::query::JsonColumnProjection] =
                 &[#(#projections),*];

@@ -5,25 +5,17 @@
 //! must push the base scan into a derived table. These tests pin that shape.
 
 use drizzle_core::query::{RelCardinality, RenderedRelation, build_query_sql};
-use drizzle_core::{ColumnRef, PaginationArg, SQL, SQLChunk, TableSqlRef};
+use drizzle_core::{ColumnRef, PaginationArg, SQL, SQLChunk, TableRef};
 
 use crate::values::PostgresValue;
 
 type PgSql = SQL<'static, PostgresValue<'static>>;
 
-const ORDERS: TableSqlRef = TableSqlRef {
-    schema: None,
-    name: "orders",
-    column_names: &["id", "name"],
-};
+const ORDERS: &TableRef = &TableRef::sql("orders", &["id", "name"]);
 
 fn details_relation() -> RenderedRelation<'static, PostgresValue<'static>> {
     RenderedRelation {
-        table: TableSqlRef {
-            schema: None,
-            name: "order_details",
-            column_names: &["quantity", "order_id"],
-        },
+        table: const { &TableRef::sql("order_details", &["quantity", "order_id"]) },
         column_names: vec!["quantity", "order_id"],
         blob_columns: &[],
         json_projections: &[],
@@ -41,7 +33,7 @@ fn details_relation() -> RenderedRelation<'static, PostgresValue<'static>> {
 
 fn order_by_id() -> PgSql {
     let mut sql = PgSql::empty();
-    sql.push_mut(SQLChunk::Column(ColumnRef::sql("orders", "id").into()));
+    sql.push_mut(const { &ColumnRef::sql("orders", "id") });
     sql.push_mut(SQLChunk::Raw(" ASC".into()));
     sql
 }

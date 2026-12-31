@@ -25,7 +25,6 @@ pub fn generate<D: TableDialect>(table: &Table<D>) -> TokenStream {
     let module = D::module();
     let table_trait = format_ident!("{}Table", D::PREFIX);
     let table_trait = quote!(#module::traits::#table_trait<'a>);
-    let table_ref = table.statement_ref();
     let table_consts = D::table_consts(table);
     let table_consts = table_consts
         .iter()
@@ -108,7 +107,9 @@ pub fn generate<D: TableDialect>(table: &Table<D>) -> TokenStream {
         }
         impl<'a, __Tag: drizzle::core::Tag> drizzle::core::ToSQL<'a, #value<'a>> for #alias<__Tag> {
             fn to_sql(&self) -> drizzle::core::SQL<'a, #value<'a>> {
-                drizzle::core::SQL::table(#table_ref).alias(__Tag::NAME)
+                drizzle::core::SQL::table(
+                    const { &<#ident as drizzle::core::DrizzleTable>::TABLE_REF },
+                ).alias(__Tag::NAME)
             }
         }
         impl<__Tag: drizzle::core::Tag> drizzle::core::HasSelectModel for #alias<__Tag> {

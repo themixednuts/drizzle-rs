@@ -9,7 +9,7 @@ use crate::{
     inference,
 };
 
-pub(crate) fn build_statement(chunk: &GeneratedChunk<'_>) -> Result<MySQLSeedStatement, SeedError> {
+pub(crate) fn build_statement(chunk: &GeneratedChunk) -> Result<MySQLSeedStatement, SeedError> {
     let table = TableId::from_ref(chunk.table);
     let rows: Result<Vec<Vec<SQL<'static, MySQLValue<'static>>>>, SeedError> = chunk
         .rows

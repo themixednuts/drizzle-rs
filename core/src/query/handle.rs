@@ -249,7 +249,8 @@ where
         selector: S,
     ) -> RelationHandle<'a, V, R, Nested, PartialColumns, Cl> {
         let omitted = selector.into_column_names();
-        let columns = <R::Target as QueryTable>::COLUMN_NAMES
+        let columns = <R::Target as QueryTable>::TABLE
+            .column_names
             .iter()
             .copied()
             .filter(|c| !omitted.contains(c))
@@ -276,7 +277,7 @@ where
         super::sql::relation_subquery_sql(
             select,
             <R::Target as QueryTable>::TABLE,
-            <R::Source as QueryTable>::TABLE_NAME,
+            <R::Source as QueryTable>::TABLE,
             R::NAME,
             R::junction(),
             R::fk_columns(),

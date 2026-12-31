@@ -115,7 +115,7 @@ where
             .to_sql()
             .parens()
             .push(Token::AS)
-            .append(SQL::table(crate::TableRef::sql(Name::NAME, &[])))
+            .append(SQL::table(const { &crate::TableRef::sql(Name::NAME, &[]) }))
     }
 
     fn into_sql(self) -> SQL<'a, V> {
@@ -123,7 +123,7 @@ where
             .into_sql()
             .parens()
             .push(Token::AS)
-            .append(SQL::table(crate::TableRef::sql(Name::NAME, &[])))
+            .append(SQL::table(const { &crate::TableRef::sql(Name::NAME, &[]) }))
     }
 }
 

@@ -9,6 +9,9 @@ macro_rules! tokens {
         }
 
         impl Token {
+            /// Every token, at the place of its number.
+            const EVERY: &'static [Self] = &[$(Self::$variant,)+];
+
             /// Returns the SQL text of this token.
             #[inline]
             #[must_use]
@@ -17,10 +20,20 @@ macro_rules! tokens {
                     $(Self::$variant => tokens!(@text $variant $($text)?),)+
                 }
             }
+
+            /// Returns the text with a space in front.
+            #[inline]
+            pub(crate) const fn as_spaced_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => tokens!(@spaced $variant $($text)?),)+
+                }
+            }
         }
     };
     (@text $variant:ident) => { stringify!($variant) };
     (@text $variant:ident $text:literal) => { $text };
+    (@spaced $variant:ident) => { concat!(" ", stringify!($variant)) };
+    (@spaced $variant:ident $text:literal) => { concat!(" ", $text) };
 }
 
 tokens! {
@@ -254,6 +267,88 @@ impl Token {
             self,
             Self::LPAREN | Self::RPAREN | Self::COMMA | Self::SEMI | Self::DOT
         )
+    }
+}
+
+/// Where a chunk of SQL wants a space around it.
+#[derive(Clone, Copy)]
+pub(crate) struct Spacing {
+    /// What kind of chunk this is to the one in front of it.
+    kind: u8,
+    /// The kinds of chunk that need a space after this one.
+    before: u8,
+}
+
+impl Spacing {
+    /// Closing and separating punctuation, which nothing puts a space before.
+    const CLOSE: u8 = 0;
+    const OPERATOR: u8 = 1;
+    const PAREN: u8 = 1 << 1;
+    const WORD: u8 = 1 << 2;
+    const ANY: u8 = Self::OPERATOR | Self::PAREN | Self::WORD;
+
+    /// What the first chunk follows.
+    pub(crate) const START: Self = Self::new(Self::CLOSE, 0);
+    /// Names, values and keywords.
+    pub(crate) const TERM: Self = Self::new(Self::WORD, Self::ANY);
+
+    const fn new(kind: u8, before: u8) -> Self {
+        Self { kind, before }
+    }
+
+    /// The spacing of raw text, which may bring its own spaces and
+    /// punctuation.
+    pub(crate) fn of_raw(text: &str) -> Self {
+        let kind = match text.as_bytes() {
+            [b' ' | b'\n' | b',' | b')' | b']' | b';', ..] | [b':', b':', ..] => Self::CLOSE,
+            _ => Self::WORD,
+        };
+        let before = match text.as_bytes().last() {
+            Some(b' ' | b'\n' | b'(' | b'[') => 0,
+            // A function name touches its `(`: MySQL reads a built-in function
+            // with a space there as a stored function.
+            Some(b'_' | b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z') => Self::OPERATOR | Self::WORD,
+            Some(0x80..) if text.ends_with(char::is_alphanumeric) => Self::OPERATOR | Self::WORD,
+            _ => Self::ANY,
+        };
+        Self::new(kind, before)
+    }
+
+    /// Whether a space goes between this chunk and `next`.
+    #[inline]
+    pub(crate) const fn needs_space_before(self, next: Self) -> bool {
+        self.before & next.kind != 0
+    }
+}
+
+impl Token {
+    /// The spacing of every token.
+    const SPACING: [Spacing; Self::EVERY.len()] = {
+        let mut spacing = [Spacing::TERM; Self::EVERY.len()];
+        let mut index = 0;
+        while index < spacing.len() {
+            spacing[index] = Self::EVERY[index].find_spacing();
+            index += 1;
+        }
+        spacing
+    };
+
+    #[inline]
+    pub(crate) const fn spacing(self) -> Spacing {
+        const SPACING: &[Spacing; Token::EVERY.len()] = &Token::SPACING;
+        SPACING[self as usize]
+    }
+
+    const fn find_spacing(self) -> Spacing {
+        match self {
+            Self::LPAREN => Spacing::new(Spacing::PAREN, 0),
+            Self::DOT => Spacing::new(Spacing::CLOSE, 0),
+            Self::RPAREN => Spacing::new(Spacing::CLOSE, Spacing::OPERATOR | Spacing::WORD),
+            Self::COMMA => Spacing::new(Spacing::CLOSE, Spacing::ANY),
+            Self::SEMI => Spacing::new(Spacing::CLOSE, Spacing::OPERATOR),
+            _ if self.is_operator() => Spacing::new(Spacing::OPERATOR, Spacing::ANY),
+            _ => Spacing::TERM,
+        }
     }
 }
 

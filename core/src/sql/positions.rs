@@ -13,16 +13,22 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     /// The database compares expressions by their text. The two placeholders
     /// of a value that is in the select list and in this one are different
     /// values to it, so it does not find the expression it groups by.
-    pub(crate) fn by_position_in(self, query: &Self) -> Self {
+    #[inline(always)]
+    pub(crate) fn by_position_in(mut self, query: &Self) -> Self {
+        self.use_positions_in(query);
+        self
+    }
+
+    fn use_positions_in(&mut self, query: &Self) {
         if !self
             .chunks
             .iter()
             .any(|chunk| matches!(chunk, SQLChunk::Param(_)))
         {
-            return self;
+            return;
         }
         let Some(selected) = select_list(&query.chunks) else {
-            return self;
+            return;
         };
         let elements: Vec<_> = split(&self.chunks)
             .into_iter()
@@ -36,7 +42,7 @@ impl<'a, V: SQLParam> SQL<'a, V> {
             })
             .collect();
         if elements.iter().all(|(position, ..)| position.is_none()) {
-            return self;
+            return;
         }
         let mut list = SmallVec::new();
         for (index, (position, expr, direction)) in elements.into_iter().enumerate() {
@@ -49,7 +55,7 @@ impl<'a, V: SQLParam> SQL<'a, V> {
             }
             list.extend(direction.iter().cloned());
         }
-        Self { chunks: list }
+        self.chunks = list;
     }
 }
 
@@ -163,8 +169,8 @@ fn is_same<V: SQLParam>(a: &SQLChunk<'_, V>, b: &SQLChunk<'_, V>) -> bool {
         (SQLChunk::Token(a), SQLChunk::Token(b)) => a == b,
         (SQLChunk::Ident(a), SQLChunk::Ident(b)) | (SQLChunk::Raw(a), SQLChunk::Raw(b)) => a == b,
         (SQLChunk::Number(a), SQLChunk::Number(b)) => a == b,
-        (SQLChunk::Table(a), SQLChunk::Table(b)) => a == b,
-        (SQLChunk::Column(a), SQLChunk::Column(b)) => a == b,
+        (SQLChunk::Table(a), SQLChunk::Table(b)) => (a.schema, a.name) == (b.schema, b.name),
+        (SQLChunk::Column(a), SQLChunk::Column(b)) => (a.table, a.name) == (b.table, b.name),
         (SQLChunk::Param(a), SQLChunk::Param(b)) => {
             a.placeholder == b.placeholder
                 && match (&a.value, &b.value) {

@@ -430,8 +430,8 @@ pub struct SeedRows {
     pub rows: Vec<Vec<SeedValue>>,
 }
 
-struct GeneratedChunk<'a> {
-    table: &'a TableRef,
+struct GeneratedChunk {
+    table: &'static TableRef,
     rows: Vec<Vec<SeedValue>>,
 }
 
@@ -461,7 +461,7 @@ where
     fn generate_table(
         &mut self,
         table: &'static TableRef,
-    ) -> Result<Option<Vec<GeneratedChunk<'a>>>, SeedError> {
+    ) -> Result<Option<Vec<GeneratedChunk>>, SeedError> {
         let table_id = TableId::from_ref(table);
         let columns = table.columns;
         if columns.is_empty() {
@@ -579,7 +579,7 @@ impl<'a, D, S> Iterator for TableChunks<'a, D, S>
 where
     S: drizzle_core::SQLSchemaImpl,
 {
-    type Item = Result<Vec<GeneratedChunk<'a>>, SeedError>;
+    type Item = Result<Vec<GeneratedChunk>, SeedError>;
 
     fn next(&mut self) -> Option<Self::Item> {
         if let Some(error) = self.error.take() {
@@ -793,7 +793,7 @@ where
 
     fn derived_count_for(
         &self,
-        table: &TableRef,
+        table: &'static TableRef,
         generated_counts: &HashMap<TableId, usize>,
     ) -> usize {
         let table_id = TableId::from_ref(table);
@@ -1024,7 +1024,7 @@ where
                 Ok(chunks) => {
                     let mut statements: Vec<_> =
                         chunks.iter().map(build_postgres_statement).collect();
-                    let chunks: Vec<&GeneratedChunk<'_>> = chunks.iter().collect();
+                    let chunks: Vec<&GeneratedChunk> = chunks.iter().collect();
                     statements.extend(build_postgres_sequence_sync(&chunks));
                     statements.into_iter().map(Ok).collect()
                 }
@@ -1088,17 +1088,6 @@ where
     }
 }
 
-/// The table as the query builder writes it: a `PostgreSQL` table in the
-/// default `public` schema stays unqualified, so `search_path` decides,
-/// as it does for every other query.
-fn statement_table(table: &TableRef) -> TableRef {
-    let mut table = *table;
-    if table.schema == Some("public") {
-        table.schema = None;
-    }
-    table
-}
-
 /// The expression of a generated (computed) column, which INSERTs leave out.
 const fn generated_expression(column: &ColumnRef) -> Option<&'static str> {
     match column.dialect {
@@ -1156,7 +1145,7 @@ fn unique_column(table: &TableRef, column: &ColumnRef) -> bool {
 /// multi-column `UNIQUE` constraint. Rows with a `NULL` (or `DEFAULT`) in
 /// the key are kept, as the database does not compare those.
 fn drop_composite_key_repeats(
-    table: &TableRef,
+    table: &'static TableRef,
     column_indexes: &HashMap<&'static str, usize>,
     rows: &mut Vec<Vec<SeedValue>>,
 ) {
@@ -1310,7 +1299,7 @@ fn batch_ranges_by_param_limit(
     feature = "mysql",
     all(test, any(feature = "sqlite", feature = "postgres"))
 ))]
-fn build_insert_sql<V>(table: &TableRef, rows: &[Vec<SQL<'static, V>>]) -> SQL<'static, V>
+fn build_insert_sql<V>(table: &'static TableRef, rows: &[Vec<SQL<'static, V>>]) -> SQL<'static, V>
 where
     V: drizzle_core::SQLParam,
 {
@@ -1321,7 +1310,7 @@ where
 /// which lets explicit values into `GENERATED ALWAYS AS IDENTITY` columns.
 #[cfg(any(feature = "postgres", feature = "mysql", all(test, feature = "sqlite")))]
 fn build_insert_sql_with<V>(
-    table: &TableRef,
+    table: &'static TableRef,
     rows: &[Vec<SQL<'static, V>>],
     overriding_system_value: bool,
 ) -> SQL<'static, V>
@@ -1342,7 +1331,7 @@ where
 /// `columns` (indexes into `table.columns` and each row).
 #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 fn build_insert_sql_columns<V>(
-    table: &TableRef,
+    table: &'static TableRef,
     columns: &[usize],
     rows: &[Vec<SQL<'static, V>>],
     overriding_system_value: bool,
@@ -1359,7 +1348,7 @@ where
 
     let mut sql = SQL::<'static, V>::token(Token::INSERT)
         .push(Token::INTO)
-        .append(SQL::<'static, V>::table(statement_table(table)))
+        .append(SQL::<'static, V>::table(table))
         .append(column_idents.parens());
     if overriding_system_value {
         sql = sql.append(SQL::raw("OVERRIDING SYSTEM VALUE"));
@@ -1383,17 +1372,17 @@ where
 }
 
 #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
-fn build_delete_sql<V>(table: &TableRef) -> SQL<'static, V>
+fn build_delete_sql<V>(table: &'static TableRef) -> SQL<'static, V>
 where
     V: drizzle_core::SQLParam,
 {
     SQL::<'static, V>::token(Token::DELETE)
         .push(Token::FROM)
-        .append(SQL::table(statement_table(table)))
+        .append(SQL::table(table))
 }
 
 #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
-fn build_reset_sql<V>(tables: &[&TableRef]) -> Vec<(&'static str, SQL<'static, V>)>
+fn build_reset_sql<V>(tables: &[&'static TableRef]) -> Vec<(&'static str, SQL<'static, V>)>
 where
     V: drizzle_core::SQLParam,
 {
@@ -1412,7 +1401,7 @@ where
             statements.push((
                 table.name,
                 SQL::<'static, V>::token(Token::UPDATE)
-                    .append(SQL::table(statement_table(table)))
+                    .append(SQL::table(table))
                     .push(Token::SET)
                     .append(assignments),
             ));
@@ -1423,10 +1412,12 @@ where
 }
 
 #[cfg(feature = "mysql")]
-fn build_mysql_auto_increment_reset_sql(table: &TableRef) -> SQL<'static, MySQLValue<'static>> {
+fn build_mysql_auto_increment_reset_sql(
+    table: &'static TableRef,
+) -> SQL<'static, MySQLValue<'static>> {
     SQL::<'static, MySQLValue<'static>>::token(Token::ALTER)
         .push(Token::TABLE)
-        .append(SQL::table(statement_table(table)))
+        .append(SQL::table(table))
         .append(SQL::raw(" AUTO_INCREMENT = 1"))
 }
 
@@ -1449,7 +1440,7 @@ fn seed_value_to_sqlite_sql(value: &SeedValue) -> SQL<'static, SQLiteValue<'stat
 /// runs that default the same columns, keeping their order; a row that
 /// defaults every column becomes `INSERT ... DEFAULT VALUES`.
 #[cfg(feature = "sqlite")]
-fn build_sqlite_statements(chunk: &GeneratedChunk<'_>, out: &mut Vec<SQLiteSeedStatement>) {
+fn build_sqlite_statements(chunk: &GeneratedChunk, out: &mut Vec<SQLiteSeedStatement>) {
     let insertable: Vec<usize> = chunk
         .table
         .columns
@@ -1479,7 +1470,7 @@ fn build_sqlite_statements(chunk: &GeneratedChunk<'_>, out: &mut Vec<SQLiteSeedS
                 out.push(SQLiteSeedStatement {
                     inner: SQL::<'static, SQLiteValue<'static>>::token(Token::INSERT)
                         .push(Token::INTO)
-                        .append(SQL::table(statement_table(chunk.table)))
+                        .append(SQL::table(chunk.table))
                         .append(SQL::raw("DEFAULT VALUES")),
                     table: chunk.table.name,
                     rows: 1,
@@ -1668,7 +1659,7 @@ fn text_to_jiff_postgres_value(value: &str, col: &ColumnRef) -> Option<PostgresV
 }
 
 #[cfg(feature = "postgres")]
-fn build_postgres_statement(chunk: &GeneratedChunk<'_>) -> PostgresSeedStatement {
+fn build_postgres_statement(chunk: &GeneratedChunk) -> PostgresSeedStatement {
     let columns = chunk.table.columns;
     let rows: Vec<Vec<SQL<'static, PostgresValue<'static>>>> = chunk
         .rows
@@ -1708,14 +1699,11 @@ fn build_postgres_statement(chunk: &GeneratedChunk<'_>) -> PostgresSeedStatement
 /// moves each column's sequence past the largest value, so the next insert
 /// that relies on the sequence does not collide with a seeded row.
 #[cfg(feature = "postgres")]
-fn build_postgres_sequence_sync(chunks: &[&GeneratedChunk<'_>]) -> Vec<PostgresSeedStatement> {
+fn build_postgres_sequence_sync(chunks: &[&GeneratedChunk]) -> Vec<PostgresSeedStatement> {
     let Some(table) = chunks.first().map(|chunk| chunk.table) else {
         return Vec::new();
     };
-    let qualified_table = match statement_table(table).schema {
-        Some(schema) => format!("{}.{}", quote_pg_ident(schema), quote_pg_ident(table.name)),
-        None => quote_pg_ident(table.name),
-    };
+    let qualified_table = SQL::<PostgresValue<'_>>::table(table).sql();
     table
         .columns
         .iter()
@@ -1752,7 +1740,7 @@ fn build_postgres_sequence_sync(chunks: &[&GeneratedChunk<'_>]) -> Vec<PostgresS
             .append(SQL::raw("), (SELECT MAX("))
             .append(SQL::ident(column.name.to_string()))
             .append(SQL::raw(") FROM"))
-            .append(SQL::table(statement_table(table)))
+            .append(SQL::table(table))
             .append(SQL::raw("))"));
             PostgresSeedStatement {
                 inner: sql,
@@ -1761,11 +1749,6 @@ fn build_postgres_sequence_sync(chunks: &[&GeneratedChunk<'_>]) -> Vec<PostgresS
             }
         })
         .collect()
-}
-
-#[cfg(feature = "postgres")]
-fn quote_pg_ident(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
 #[cfg(test)]
@@ -1834,6 +1817,7 @@ where
         let col_ref = ColumnRef {
             table: "",
             name: self.name(),
+            quoted: None,
             sql_type: self.r#type(),
             flags,
             dialect: drizzle_core::ColumnDialect::SQLite {
@@ -2038,6 +2022,7 @@ mod tests {
                 ColumnRef {
                     table: "seed_values",
                     name: "computed",
+                    quoted: None,
                     sql_type: "INTEGER",
                     flags: drizzle_core::ColumnFlags::empty(),
                     dialect: generated_dialect,
@@ -2046,13 +2031,14 @@ mod tests {
             let mut table =
                 TableRef::sql("seed_values", &["db_default", "app_default", "computed"]);
             table.columns = columns;
+            let table = Box::leak(Box::new(table));
             let rows = [vec![
                 SQL::<'static, SeedTestValue>::token(Token::DEFAULT),
                 SQL::raw("'application-default'"),
                 SQL::raw("'generated-value'"),
             ]];
 
-            let sql = build_insert_sql(&table, &rows).to_sql().sql();
+            let sql = build_insert_sql(table, &rows).to_sql().sql();
 
             assert!(sql.contains("db_default"), "{generated_dialect:?}");
             assert!(sql.contains("DEFAULT"), "{generated_dialect:?}");
@@ -2071,6 +2057,7 @@ mod tests {
         let col = ColumnRef {
             table: "employees",
             name: "birth_date",
+            quoted: None,
             sql_type: "DATE",
             flags: ColumnFlags::empty(),
             dialect: ColumnDialect::PostgreSQL {
@@ -2104,6 +2091,7 @@ mod tests {
         let column = |sql_type: &'static str| ColumnRef {
             table: "events",
             name: "at",
+            quoted: None,
             sql_type,
             flags: ColumnFlags::empty(),
             dialect: ColumnDialect::PostgreSQL {
@@ -2157,6 +2145,7 @@ mod tests {
             let col = ColumnRef {
                 table: "t",
                 name: "c",
+                quoted: None,
                 sql_type,
                 flags: ColumnFlags::empty(),
                 dialect: ColumnDialect::PostgreSQL {

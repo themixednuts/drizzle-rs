@@ -445,6 +445,7 @@ impl Table {
 
         TableRef {
             name,
+            quoted: None,
             column_names: leak_slice(column_names),
             schema,
             qualified_name: schema.map_or(name, |schema| leak_str(&format!("{schema}.{name}"))),
@@ -724,6 +725,7 @@ impl Column {
         ColumnRef {
             table,
             name: leak_str(&self.name),
+            quoted: None,
             sql_type,
             flags,
             dialect,

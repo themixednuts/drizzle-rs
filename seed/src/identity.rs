@@ -79,6 +79,7 @@ mod tests {
     const SOURCE: TableRef = TableRef {
         name: "children",
         column_names: &[],
+        quoted: None,
         schema: Some("tenant_a"),
         qualified_name: "tenant_a.children",
         columns: &[],

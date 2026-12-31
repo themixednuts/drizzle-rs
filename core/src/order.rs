@@ -22,11 +22,19 @@ pub enum OrderBy {
 
 /// Renders `ASC` or `DESC`.
 impl<'a, V: SQLParam + 'a> ToSQL<'a, V> for OrderBy {
+    #[inline]
     fn to_sql(&self) -> SQL<'a, V> {
-        SQL::token(match self {
-            Self::Asc => Token::ASC,
-            Self::Desc => Token::DESC,
-        })
+        SQL::token((*self).into())
+    }
+}
+
+impl From<OrderBy> for Token {
+    #[inline]
+    fn from(direction: OrderBy) -> Self {
+        match direction {
+            OrderBy::Asc => Self::ASC,
+            OrderBy::Desc => Self::DESC,
+        }
     }
 }
 
@@ -61,7 +69,7 @@ impl<T> OrderExpr<T> {
     /// # impl<X: ToString> From<X> for Value { fn from(v: X) -> Self { Value(v.to_string()) } }
     /// # impl From<Value> for std::borrow::Cow<'_, Value> { fn from(v: Value) -> Self { Self::Owned(v) } }
     /// # type C<X, N = NonNull> = &'static SQLExpr<'static, Value, X, N>;
-    /// # fn col<X: drizzle_core::types::DataType, N: Nullability>(c: &'static str) -> C<X, N> { Box::leak(Box::new(SQLExpr::new(SQL::column(ColumnRef::sql("users", c))))) }
+    /// # fn col<X: drizzle_core::types::DataType, N: Nullability>(c: &'static str) -> C<X, N> { Box::leak(Box::new(SQLExpr::new(SQL::column(Box::leak(Box::new(ColumnRef::sql("users", c))))))) }
     /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
     /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
     /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
@@ -101,7 +109,7 @@ where
             .to_sql()
             .without_aliases()
             .parens_if_subquery()
-            .append(&self.direction)
+            .push(Token::from(self.direction))
     }
 
     fn into_sql(self) -> SQL<'a, V> {
@@ -109,7 +117,7 @@ where
             .into_sql()
             .without_aliases()
             .parens_if_subquery()
-            .append(&self.direction)
+            .push(Token::from(self.direction))
     }
 }
 
@@ -188,7 +196,7 @@ impl<T: OrderTerm> ExprSources for Vec<T> {
 /// # impl<X: ToString> From<X> for Value { fn from(v: X) -> Self { Value(v.to_string()) } }
 /// # impl From<Value> for std::borrow::Cow<'_, Value> { fn from(v: Value) -> Self { Self::Owned(v) } }
 /// # type C<X, N = NonNull> = &'static SQLExpr<'static, Value, X, N>;
-/// # fn col<X: drizzle_core::types::DataType, N: Nullability>(c: &'static str) -> C<X, N> { Box::leak(Box::new(SQLExpr::new(SQL::column(ColumnRef::sql("users", c))))) }
+/// # fn col<X: drizzle_core::types::DataType, N: Nullability>(c: &'static str) -> C<X, N> { Box::leak(Box::new(SQLExpr::new(SQL::column(Box::leak(Box::new(ColumnRef::sql("users", c))))))) }
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
@@ -220,7 +228,7 @@ pub const fn asc<T>(value: T) -> OrderExpr<T> {
 /// # impl<X: ToString> From<X> for Value { fn from(v: X) -> Self { Value(v.to_string()) } }
 /// # impl From<Value> for std::borrow::Cow<'_, Value> { fn from(v: Value) -> Self { Self::Owned(v) } }
 /// # type C<X, N = NonNull> = &'static SQLExpr<'static, Value, X, N>;
-/// # fn col<X: drizzle_core::types::DataType, N: Nullability>(c: &'static str) -> C<X, N> { Box::leak(Box::new(SQLExpr::new(SQL::column(ColumnRef::sql("users", c))))) }
+/// # fn col<X: drizzle_core::types::DataType, N: Nullability>(c: &'static str) -> C<X, N> { Box::leak(Box::new(SQLExpr::new(SQL::column(Box::leak(Box::new(ColumnRef::sql("users", c))))))) }
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
@@ -258,7 +266,7 @@ pub struct OutputAlias(&'static str);
 /// # impl<X: ToString> From<X> for Value { fn from(v: X) -> Self { Value(v.to_string()) } }
 /// # impl From<Value> for std::borrow::Cow<'_, Value> { fn from(v: Value) -> Self { Self::Owned(v) } }
 /// # type C<X, N = NonNull> = &'static SQLExpr<'static, Value, X, N>;
-/// # fn col<X: drizzle_core::types::DataType, N: Nullability>(c: &'static str) -> C<X, N> { Box::leak(Box::new(SQLExpr::new(SQL::column(ColumnRef::sql("users", c))))) }
+/// # fn col<X: drizzle_core::types::DataType, N: Nullability>(c: &'static str) -> C<X, N> { Box::leak(Box::new(SQLExpr::new(SQL::column(Box::leak(Box::new(ColumnRef::sql("users", c))))))) }
 /// # type Int = <D as DialectTypes>::Int; type Text = <D as DialectTypes>::Text; type Real = <D as DialectTypes>::Double;
 /// # struct Users { id: C<Int>, age: C<Int>, name: C<Text>, email: C<Text, Null>, score: C<Real, Null>, active: C<<D as DialectTypes>::Bool>, created_at: C<<D as DialectTypes>::Timestamp> }
 /// # let users = Users { id: col("id"), age: col("age"), name: col("name"), email: col("email"), score: col("score"), active: col("active"), created_at: col("created_at") };
@@ -377,7 +385,7 @@ where
     type Sources = ();
 
     fn into_order_sql(self) -> SQL<'a, V> {
-        SQL::ident(self.value.name()).append(&self.direction)
+        SQL::ident(self.value.name()).push(Token::from(self.direction))
     }
 }
 

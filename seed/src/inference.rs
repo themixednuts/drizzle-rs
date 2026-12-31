@@ -705,6 +705,7 @@ mod tests {
         ColumnRef {
             table: "items",
             name: "value",
+            quoted: None,
             sql_type,
             flags: ColumnFlags::empty(),
             dialect: ColumnDialect::MySQL {
