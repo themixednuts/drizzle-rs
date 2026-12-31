@@ -199,7 +199,7 @@ Use `let (db, ()) = Drizzle::new(conn)` to run queries with no schema.
 > A table has no limit on its columns, but one with more than about 120 needs `#![recursion_limit = "256"]` in your crate.
 
 > [!NOTE]
-> `rusqlite` and `libsql` both link a copy of SQLite, and a binary keeps only one. With both features on, `rusqlite` runs on libSQL's fork.
+> `rusqlite` and `libsql` both link a copy of SQLite, and a binary keeps only one. With both features on, `rusqlite` runs on libSQL's fork. If the linker reports duplicate `sqlite3_` symbols, put `extern crate rusqlite as _;` at the top of your `main.rs`.
 
 ## Migrations
 
