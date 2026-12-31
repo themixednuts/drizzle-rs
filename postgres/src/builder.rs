@@ -178,10 +178,10 @@ impl<'a, Schema, State: StartState> QueryBuilder<'a, Schema, State> {
         (),
         Columns::Marker,
         (),
-        drizzle_core::row::DistinctOnRows,
+        drizzle_core::row::DistinctOnRows<On::Sources>,
     >
     where
-        On: ToSQL<'a, PostgresValue<'a>>,
+        On: ToSQL<'a, PostgresValue<'a>> + drizzle_core::expr::ExprSources,
         Columns: ToSQL<'a, PostgresValue<'a>> + drizzle_core::IntoSelectTarget,
     {
         QueryBuilder::from_sql(helpers::start_statement(
@@ -260,7 +260,7 @@ where
     Columns: ToSQL<'a, PostgresValue<'a>>,
 {
     SQL::from_iter([Token::SELECT, Token::DISTINCT, Token::ON, Token::LPAREN])
-        .append(on.into_sql())
+        .append(on.into_sql().parens_if_subquery())
         .push(Token::RPAREN)
         .append(columns.into_sql())
 }

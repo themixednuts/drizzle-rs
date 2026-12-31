@@ -92,6 +92,20 @@ fn for_update_of_joined_tables(db: &mut TestDb<SimpleSchema>) {
         [("joined_lock".to_string(), "joined_lock".to_string())]
     );
 
+    tag!(Named, "named");
+    let named = db
+        .select((simple.id, simple.name))
+        .from(simple)
+        .alias(Named);
+    let (id, name) = named.fields();
+    let rows: Vec<(i32, String)> = db
+        .select((simple.id, name))
+        .from(simple)
+        .join((named, eq(id, simple.id)))
+        .for_update()
+        .all();
+    assert_eq!(rows.len(), 1);
+
     // PostgreSQL cannot lock the side of an outer join that may be missing.
     let stmt = db
         .select((simple.name, other.name))

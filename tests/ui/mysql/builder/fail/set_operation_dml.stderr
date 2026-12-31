@@ -10,5 +10,5 @@ error[E0599]: the method `union` exists for struct `QueryBuilder<'_, Schema, Del
    | ------------------------- doesn't satisfy `_: ClauseAllowed<Compound>`
    |
    = note: the following trait bounds were not satisfied:
-           `(): SetOperand<_>`
+           `(): SetOperand<_, drizzle::core::scope::AddsRows>`
            `DeleteWhereSet: drizzle_core::builder::ClauseAllowed<drizzle_core::builder::clause::Compound>`

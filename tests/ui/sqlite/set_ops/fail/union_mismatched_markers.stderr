@@ -28,7 +28,7 @@ note: required by a bound in `select::<impl drizzle::sqlite::builder::QueryBuild
    |
    |           impl<$($g)*, S, State, T, M, R, G> $B<$($g)*, S, State, T, M, R, G>
 ...
-   |                   $B $mode [$($g)*] $a $V; union,
+   |                   $B $mode [$($g)*] $a $V; union, AddsRows,
 ...
    |               O: $crate::builder::IntoSelectQuery<$a, $V, S, R>,
    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::union`

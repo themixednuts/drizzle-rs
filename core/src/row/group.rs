@@ -21,9 +21,9 @@ use crate::expr::{
     HasAggStatus, MixedAgg, NamedExpr, NonNull, Null, Nullability, SQLExpr, Scalar,
 };
 use crate::scope::{
-    Aggregated, AliasKey, AnyColumn, At, Coalesce, ColumnsRead, False, FoundIn, KeyedColumn,
-    NoAggregates, SameColumn, ScopeEntry, ScopeHere, ScopeThere, SourceColumns, Src, TableKey,
-    True, Windowed,
+    Aggregated, AliasKey, AnyColumn, At, Checked, Coalesce, ColumnsRead, False, FoundIn,
+    KeyedColumn, NoAggregates, Outside, QueryCheck, SameColumn, ScopeEntry, ScopeHere, ScopeThere,
+    SourceColumns, SourcesIn, Src, TableKey, True, Windowed,
 };
 use crate::traits::TupleList;
 use crate::types::DataType;
@@ -56,10 +56,17 @@ pub struct GroupedBy<Tables = Nil, Columns = Nil, Exprs = Nil>(
 pub struct DistinctRows;
 
 /// The grouping of `SELECT DISTINCT ON`: each row is one of several, and
-/// ORDER BY, which may read any column, decides which.
+/// ORDER BY, which may read any column, decides which. The ON list reads
+/// `Sources`.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default)]
-pub struct DistinctOnRows;
+pub struct DistinctOnRows<Sources = ()>(PhantomData<Sources>);
+
+/// The grouping of `SELECT DISTINCT ON` with the GROUP BY `Groups`. The ON
+/// list reads `Sources`.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DistinctOnGroups<Sources, Groups>(PhantomData<(Sources, Groups)>);
 
 /// The grouping of `SELECT DISTINCT` with the GROUP BY `Groups`.
 #[doc(hidden)]
@@ -241,9 +248,9 @@ impl<C, D, T, N> GroupByIdentity for ColumnNeg<C, D, T, N> {
 #[diagnostic::on_unimplemented(
     message = "`{Column}` is read outside of an aggregate but is not in GROUP BY",
     label = "this column must appear in .group_by(...) or be wrapped in an aggregate function",
-    note = "with GROUP BY or an aggregate, every column that SELECT, HAVING and ORDER BY read \
-            outside of an aggregate must be in GROUP BY, unless its table is grouped by its \
-            primary key (`.group_by(table.pk)`); that needs a key of one column"
+    note = "with GROUP BY or an aggregate, every column that SELECT, HAVING, ORDER BY and \
+            DISTINCT ON read outside of an aggregate must be in GROUP BY, unless its table is \
+            grouped by its primary key (`.group_by(table.pk)`); that needs a key of one column"
 )]
 pub trait GroupedColumn<Column, Witness> {}
 
@@ -331,6 +338,12 @@ macro_rules! grouped_key {
 }
 
 grouped_key!(TableKey<Name, Table>, AliasKey<Name>);
+
+impl<Inner, Tables, Columns, Check> GroupedSources<Inner, Tables, Columns, ()> for Checked<Check> {}
+
+impl<Known, Check> ReadsOnly<Known> for Checked<Check> {
+    type Out = True;
+}
 
 /// Whether the sources tree `Self` reads only the sources in `Known`:
 /// `Out` is [`True`] or [`False`].
@@ -426,8 +439,8 @@ pub struct ScalarCheck<Proof>(PhantomData<Proof>);
 
 /// The selected expression `Self` has one value per group of `Grouped`.
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` is selected next to an aggregate but is not grouped",
-    label = "this query mixes aggregated and ungrouped columns",
+    message = "`{Self}` is selected in a query with groups but is not grouped",
+    label = "this query, or a subquery in it, mixes aggregated and ungrouped columns",
     note = "add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`"
 )]
 pub trait SingleColGroupCheck<Grouped, Proof> {}
@@ -593,77 +606,114 @@ where
 ///   group (see [`SingleColGroupCheck`]). `SELECT *` and `FromRow` selectors
 ///   are checked column by column.
 ///
+/// A column of a query around a subquery has one value for the whole subquery.
+/// `Outer` is the scope of those queries.
+///
 /// Raw SQL selections are not checked, and neither is a `FromRow` struct whose
 /// fields name no table column.
 #[diagnostic::on_unimplemented(
     message = "non-aggregate column in SELECT is not in GROUP BY",
     label = "add this column to .group_by(...) or wrap it in an aggregate function"
 )]
-pub trait MarkerAggValidFor<Grouped, Proof = ()> {}
+pub trait MarkerAggValidFor<Grouped, Proof = (), Outer = Nil> {}
 
 // A statement without a SELECT list, such as DELETE, has nothing to group.
 impl MarkerAggValidFor<()> for () {}
 
-impl<Scope, Used> MarkerAggValidFor<()> for Scoped<SelectStar, Scope, Used> {}
+impl<Scope, Used, Outer> MarkerAggValidFor<(), (), Outer> for Scoped<SelectStar, Scope, Used> {}
 
-impl<R, Scope, Used> MarkerAggValidFor<()> for Scoped<SelectAs<R>, Scope, Used> {}
+impl<R, Scope, Used, Outer> MarkerAggValidFor<(), (), Outer> for Scoped<SelectAs<R>, Scope, Used> {}
 
-impl<Scope, Used, Cols, Proof> MarkerAggValidFor<(), Proof>
+impl<Scope, Used, Cols, Proof, Outer> MarkerAggValidFor<(), Proof, Outer>
     for Scoped<SelectCols<Cols>, Scope, Used>
 where
     Cols: HasAggStatus,
-    Cols::Status: UngroupedList<Cols, Proof>,
+    Cols::Status: UngroupedList<Cols, Proof, Scope>,
 {
 }
 
-impl<Grouped, Scope, Used> MarkerAggValidFor<Grouped> for Scoped<SelectExpr, Scope, Used> {}
+impl<Grouped, Scope, Used, Outer> MarkerAggValidFor<Grouped, (), Outer>
+    for Scoped<SelectExpr, Scope, Used>
+{
+}
 
-impl<Tables, Columns, Exprs, Scope, Used, Proof>
-    MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof> for Scoped<SelectStar, Scope, Used>
+impl<Tables, Columns, Exprs, Scope, Used, Proof, Outer>
+    MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof, Outer>
+    for Scoped<SelectStar, Scope, Used>
 where
     Scope: StarGrouped<Tables, Columns, Proof>,
 {
 }
 
-impl<Tables, Columns, Exprs, R, Scope, Used, Proof>
-    MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof> for Scoped<SelectAs<R>, Scope, Used>
+impl<Tables, Columns, Exprs, R, Scope, Used, Proof, Outer>
+    MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof, Outer>
+    for Scoped<SelectAs<R>, Scope, Used>
 where
     R: SelectTableFields,
     R::TableFields: TableFieldsGrouped<Tables, Columns, Proof>,
 {
 }
 
-impl<Tables, Columns, Exprs, Cols, Scope, Used, Proof>
-    MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>
+impl<Tables, Columns, Exprs, Cols, Scope, Used, Proof, Outer>
+    MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof, Outer>
     for Scoped<SelectCols<Cols>, Scope, Used>
 where
-    Cols: TupleList<List: ScalarColumnsIn<GroupedBy<Tables, Columns, Exprs>, Proof>>,
+    Tables: crate::TypeSet,
+    Cols:
+        TupleList<List: ScalarColumnsIn<GroupedBy<Outside<Scope, Tables>, Columns, Exprs>, Proof>>,
 {
 }
 
-impl<M, Scope, Used, Proof> MarkerAggValidFor<DistinctRows, (Proof,)> for Scoped<M, Scope, Used> where
-    Self: MarkerAggValidFor<(), Proof>
-{
-}
-
-impl<Groups, M, Scope, Used, Proof> MarkerAggValidFor<DistinctGroups<Groups>, (Proof,)>
+impl<M, Scope, Used, Proof, Outer> MarkerAggValidFor<DistinctRows, (Proof,), Outer>
     for Scoped<M, Scope, Used>
 where
-    Self: MarkerAggValidFor<Groups, Proof>,
+    Self: MarkerAggValidFor<(), Proof, Outer>,
 {
 }
 
-impl<M, Scope, Used, Proof> MarkerAggValidFor<DistinctOnRows, (Proof,)> for Scoped<M, Scope, Used> where
-    Self: MarkerAggValidFor<(), Proof>
+impl<Groups, M, Scope, Used, Proof, Outer>
+    MarkerAggValidFor<DistinctGroups<Groups>, (Proof,), Outer> for Scoped<M, Scope, Used>
+where
+    Self: MarkerAggValidFor<Groups, Proof, Outer>,
 {
 }
 
-impl<M, Scope, Used, Left, Other, OtherGrouped, LeftProof, OtherProof>
-    MarkerAggValidFor<CompoundGroups<Left, Other, OtherGrouped>, (LeftProof, OtherProof)>
+impl<Sources, M, Scope, Used, Proof, OnProof, OnScope, Outer>
+    MarkerAggValidFor<DistinctOnRows<Sources>, (Proof, OnProof, OnScope), Outer>
     for Scoped<M, Scope, Used>
 where
-    Self: MarkerAggValidFor<Left, LeftProof>,
-    Other: MarkerAggValidFor<OtherGrouped, OtherProof>,
+    Self: MarkerAggValidFor<(), Proof, Outer> + ClauseGrouped<(), Sources, OnProof>,
+    Scope: Concat<Outer>,
+    Sources: SourcesIn<Scope::Output, OnScope>,
+{
+}
+
+impl<Sources, Groups, M, Scope, Used, Proof, OnProof, OnScope, Outer>
+    MarkerAggValidFor<DistinctOnGroups<Sources, Groups>, (Proof, OnProof, OnScope), Outer>
+    for Scoped<M, Scope, Used>
+where
+    Self: MarkerAggValidFor<Groups, Proof, Outer> + ClauseGrouped<Groups, Sources, OnProof>,
+    Scope: Concat<Outer>,
+    Sources: SourcesIn<Scope::Output, OnScope>,
+{
+}
+
+impl<M, Scope, Used, Left, Other, OtherGrouped, LeftProof, OtherProof, Outer>
+    MarkerAggValidFor<CompoundGroups<Left, Other, OtherGrouped>, (LeftProof, OtherProof), Outer>
+    for Scoped<M, Scope, Used>
+where
+    Self: MarkerAggValidFor<Left, LeftProof, Outer>,
+    Other: MarkerAggValidFor<OtherGrouped, OtherProof, Outer>,
+{
+}
+
+/// The [`QueryCheck`] of a subquery: its selection `Marker` is valid for its
+/// GROUP BY `Grouped`.
+#[doc(hidden)]
+pub struct SubqueryGroups<Marker, Grouped>(PhantomData<(Marker, Grouped)>);
+
+impl<Outer, Marker, Grouped, Proof> QueryCheck<Outer, Proof> for SubqueryGroups<Marker, Grouped> where
+    Marker: MarkerAggValidFor<Grouped, Proof, Outer>
 {
 }
 
@@ -672,31 +722,31 @@ where
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "aggregates and plain columns are selected together without GROUP BY",
-    label = "this query mixes aggregated and ungrouped columns",
+    label = "this query, or a subquery in it, mixes aggregated and ungrouped columns",
     note = "add the plain columns to `.group_by(...)`, or wrap them in an aggregate such as \
             `max(...)`"
 )]
-pub trait UngroupedList<Cols, Proof> {}
+pub trait UngroupedList<Cols, Proof, Scope> {}
 
-impl<Cols> UngroupedList<Cols, ()> for AllScalar {}
+impl<Cols, Scope> UngroupedList<Cols, (), Scope> for AllScalar {}
 
 // One group, by nothing.
-impl<Cols, Proof> UngroupedList<Cols, Proof> for AllAgg where
-    Cols: TupleList<List: ScalarColumnsIn<GroupedBy, Proof>>
+impl<Cols, Proof, Scope> UngroupedList<Cols, Proof, Scope> for AllAgg where
+    Cols: TupleList<List: ScalarColumnsIn<GroupedBy<Outside<Scope>>, Proof>>
 {
 }
 
-impl<Cols, Proof> UngroupedList<Cols, Proof> for MixedAgg where
-    Cols: TupleList<List: ScalarColumnsIn<GroupedBy, Proof>>
+impl<Cols, Proof, Scope> UngroupedList<Cols, Proof, Scope> for MixedAgg where
+    Cols: TupleList<List: ScalarColumnsIn<GroupedBy<Outside<Scope>>, Proof>>
 {
 }
 
 // =============================================================================
-// HAVING and ORDER BY
+// HAVING, ORDER BY and DISTINCT ON
 // =============================================================================
 
-/// A HAVING or ORDER BY that reads `Sources` has one value per result row of a
-/// query that selects `Self` and is grouped by `Grouped`.
+/// A HAVING, ORDER BY or DISTINCT ON that reads `Sources` has one value per
+/// result row of a query that selects `Self` and is grouped by `Grouped`.
 ///
 /// Not checked: raw SQL, erased terms, and queries grouped by an expression,
 /// which the clause may use too.
@@ -731,15 +781,22 @@ where
 {
 }
 
-impl<Sources, Scope, Used, M: OneRow<Sources, Proof>, Proof>
-    ClauseGrouped<DistinctOnRows, Sources, Proof> for Scoped<M, Scope, Used>
+impl<OnSources, Sources, Scope, Used, M: OneRow<Sources, Proof>, Proof>
+    ClauseGrouped<DistinctOnRows<OnSources>, Sources, Proof> for Scoped<M, Scope, Used>
+{
+}
+
+impl<OnSources, Groups, Sources, Scope, Used, M, Proof>
+    ClauseGrouped<DistinctOnGroups<OnSources, Groups>, Sources, Proof> for Scoped<M, Scope, Used>
+where
+    Self: ClauseGrouped<Groups, Sources, Proof>,
 {
 }
 
 impl<Tables, Columns, Sources, M, Scope, Used, Proof>
     ClauseGrouped<GroupedBy<Tables, Columns>, Sources, Proof> for Scoped<M, Scope, Used>
 where
-    Sources: GroupedSources<Nil, Tables, Columns, Proof>,
+    Sources: GroupedSources<Outside<Scope>, Tables, Columns, Proof>,
 {
 }
 

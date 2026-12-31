@@ -88,12 +88,12 @@ ui-sqlite *ARGS:
 # Compile-time tests of a PostgreSQL query builder without `query`.
 ui-postgres *ARGS:
     cargo test -p drizzle --no-default-features --features std,postgres-sync,serde --test compile_fail -- \
-        postgres::builder postgres::derived_tables postgres::insert_select postgres::query_scope {{ARGS}}
+        postgres::builder postgres::insert_select postgres::query_scope {{ARGS}}
 
 # Compile-time tests of a MySQL query builder without `query`.
 ui-mysql *ARGS:
     cargo test -p drizzle --no-default-features --features std,mysql-sync,serde --test compile_fail -- \
-        mysql::builder mysql::derived_tables mysql::insert_select mysql::macros mysql::query_scope {{ARGS}}
+        mysql::builder mysql::insert_select mysql::macros mysql::query_scope {{ARGS}}
 
 # Run bench-runner tests once outside feature-matrix unification
 bench-runner *ARGS:

@@ -318,6 +318,20 @@ macro_rules! shared_lateral_derived_table_suite {
                     .from(posts)
                     .r#where(eq(posts.user_id, users.id))
                     .alias(SharedLateralPosts);
+                let fields = source.fields();
+                let rows: Vec<(i32, Option<String>)> = db
+                    .select((users.id, fields.title))
+                    .from(users)
+                    .left_join_lateral((source, eq(fields.user_id, users.id)))
+                    .order_by(users.id)
+                    .all();
+                assert_eq!(rows, [(1, Some("compiler".to_owned())), (2, None)]);
+
+                let source = db
+                    .select(())
+                    .from(posts)
+                    .r#where(eq(posts.user_id, users.id))
+                    .alias(SharedLateralPosts);
                 let source_user_id = source.fields().user_id;
                 let rows: Vec<(i32,)> = db
                     .select(users.id)

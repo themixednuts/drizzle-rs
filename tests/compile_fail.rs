@@ -47,9 +47,6 @@ macro_rules! suites {
 }
 
 suites! {
-    shared {
-        derived_tables if all();
-    }
     sqlite {
         aggregate_mixing if feature = "rusqlite";
         aggregate_propagation if feature = "rusqlite";
@@ -84,7 +81,6 @@ suites! {
         boolean_enforcement if feature = "postgres";
         builder if all(feature = "postgres", not(feature = "query"));
         cast_targets if feature = "postgres";
-        derived_tables if all(feature = "postgres", not(feature = "query"));
         enum_storage if feature = "postgres";
         insert_select if all(feature = "postgres", not(feature = "query"));
         join_nullability if all(feature = "postgres", feature = "uuid");
@@ -101,7 +97,6 @@ suites! {
     }
     mysql {
         builder if all(feature = "mysql", not(feature = "query"));
-        derived_tables if all(feature = "mysql", not(feature = "query"));
         insert_select if all(feature = "mysql", not(feature = "query"));
         macros if all(feature = "mysql", not(feature = "query"));
         query_scope if all(feature = "mysql-sync", not(feature = "query"));

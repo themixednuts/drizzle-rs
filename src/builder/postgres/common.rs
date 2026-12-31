@@ -10,6 +10,7 @@ use drizzle_core::builder::{
     CTEInit, ConflictConstraint, InsertDoUpdateSet, InsertOnConflictSet, InsertValuesSet,
     IntoSelectQuery, SelectInitial,
 };
+use drizzle_core::expr::ExprSources;
 use drizzle_core::row::DistinctOnRows;
 use drizzle_core::{ConflictTarget, IntoSelectTarget, NamedConstraint, ToSQL};
 use drizzle_postgres::builder::{
@@ -70,9 +71,19 @@ impl<'db, 'q, Runner, Schema> Attached<'db, 'q, Runner, Schema, CTEInit> {
         self,
         on: On,
         columns: Columns,
-    ) -> Attached<'db, 'q, Runner, Schema, SelectInitial, (), Columns::Marker, (), DistinctOnRows>
+    ) -> Attached<
+        'db,
+        'q,
+        Runner,
+        Schema,
+        SelectInitial,
+        (),
+        Columns::Marker,
+        (),
+        DistinctOnRows<On::Sources>,
+    >
     where
-        On: ToSQL<'q, PostgresValue<'q>>,
+        On: ToSQL<'q, PostgresValue<'q>> + ExprSources,
         Columns: ToSQL<'q, PostgresValue<'q>> + IntoSelectTarget,
     {
         self.map(|builder| builder.select_distinct_on(on, columns))
@@ -132,12 +143,12 @@ macro_rules! postgres_start_methods {
                 (),
                 Columns::Marker,
                 (),
-                drizzle_core::row::DistinctOnRows,
+                drizzle_core::row::DistinctOnRows<On::Sources>,
             >,
             drizzle_core::builder::SelectInitial,
         >
         where
-            On: drizzle_core::ToSQL<'q, PostgresValue<'q>>,
+            On: drizzle_core::ToSQL<'q, PostgresValue<'q>> + drizzle_core::expr::ExprSources,
             Columns: drizzle_core::ToSQL<'q, PostgresValue<'q>> + drizzle_core::IntoSelectTarget,
         {
             $crate::builder::postgres::common::DrizzleBuilder::new(

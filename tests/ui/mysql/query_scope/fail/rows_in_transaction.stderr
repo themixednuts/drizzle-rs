@@ -40,19 +40,19 @@ note: required by a bound in `drizzle::transaction::mysql::mysql_sync::<impl dri
    | |_- in this macro invocation
    = note: this error originates in the macro `$crate::builder::run::query_methods` which comes from the expansion of the macro `crate::builder::run::query_methods` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: `Name` is selected next to an aggregate but is not grouped
+error[E0277]: `Name` is selected in a query with groups but is not grouped
   --> tests/ui/mysql/query_scope/fail/rows_in_transaction.rs:41:14
    |
 41 |             .rows()?;
-   |              ^^^^ this query mixes aggregated and ungrouped columns
+   |              ^^^^ this query, or a subquery in it, mixes aggregated and ungrouped columns
    |
-help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<Nil, Cons<Email, Nil>>, _>` is not implemented for `Name`
+help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<drizzle::core::scope::Outside<Cons<Users, Nil>>, Cons<Email, Nil>>, _>` is not implemented for `Name`
   --> tests/ui/mysql/query_scope/fail/rows_in_transaction.rs:6:1
    |
  6 | #[MySQLTable]
    | ^^^^^^^^^^^^^
    = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
-   = note: required for `Cons<Name, Cons<SQLExpr<'_, MySQLValue<'_>, drizzle::mysql::types::BigInt, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<(), drizzle::core::types::NonNull>>>, Nil>>` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<Nil, Cons<Email, Nil>>, (_, (drizzle_core::row::group::AggSkip, ()))>`
+   = note: required for `Cons<Name, Cons<SQLExpr<'_, MySQLValue<'_>, drizzle::mysql::types::BigInt, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<(), drizzle::core::types::NonNull>>>, Nil>>` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<drizzle::core::scope::Outside<Cons<Users, Nil>>, Cons<Email, Nil>>, (_, (drizzle_core::row::group::AggSkip, ()))>`
    = note: required for `Scoped<SelectCols<(Name, SQLExpr<'_, MySQLValue<'_>, drizzle::mysql::types::BigInt, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<(), drizzle::core::types::NonNull>>>)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users, Email>>)>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Nil, Cons<Email, Nil>>, (_, (drizzle_core::row::group::AggSkip, ()))>`
    = note: required for `Scoped<SelectCols<(Name, SQLExpr<'_, MySQLValue<'_>, drizzle::mysql::types::BigInt, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<(), drizzle::core::types::NonNull>>>)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users, Email>>)>` to implement `for<'r> drizzle_core::row::DecodeQuery<&'r MySQLRow<'r, Row>, (std::string::String, i64), (std::string::String, i64), GroupedBy<Nil, Cons<Email, Nil>>, ((((), ScopeFound), (ScopeFound, (((), ()), ()))), (_, (drizzle_core::row::group::AggSkip, ())))>`
 note: required by a bound in `drizzle::transaction::mysql::mysql_sync::<impl drizzle::builder::mysql::common::DrizzleBuilder<'_, &drizzle::mysql::mysql_sync::Transaction<'_, S>, S, QueryBuilder<'_, Schema, State, Table, Mk, Rw, Grouped>, State>>::rows`

@@ -139,7 +139,7 @@ macro_rules! change_method {
             /// time.
             $(#[$doc])*
             #[inline]
-            pub fn select<Q, Row, RequiredProof, ScopeProof, AggProof>(
+            pub fn select<Q, Row, RequiredProof, ColumnsProof, ScopeProof, AggProof>(
                 self,
                 query: Q,
             ) -> $B<$($g)*, S, $crate::builder::InsertValuesSet, T>
@@ -147,7 +147,7 @@ macro_rules! change_method {
                 Targets: $crate::IncludesRequired<T::RequiredColumns, RequiredProof>,
                 Q: $crate::builder::IntoSelectQuery<$a, $V, S, Row>,
                 Q::State: $crate::ClauseAllowed<$crate::clause::Source>,
-                Q::Marker: $crate::PartialInsertSelectCompatible<$a, $V, Targets>
+                Q::Marker: $crate::PartialInsertSelectCompatible<$a, $V, Targets, ColumnsProof>
                     + $crate::MarkerScopeValidFor<ScopeProof>
                     + $crate::MarkerAggValidFor<Q::Grouped, AggProof>,
             {
@@ -434,7 +434,7 @@ macro_rules! insert_rows_methods {
             /// and GROUP BY checks. All of this is checked at compile time. To
             /// fill only some columns, call [`columns`](Self::columns) first.
             #[inline]
-            pub fn select<Q, Row, ScopeProof, AggProof>(
+            pub fn select<Q, Row, ColumnsProof, ScopeProof, AggProof>(
                 self,
                 query: Q,
             ) -> $B<$($g)*, S, $crate::builder::InsertValuesSet, T>
@@ -442,7 +442,7 @@ macro_rules! insert_rows_methods {
                 T: $crate::InsertSelectTable,
                 Q: $crate::builder::IntoSelectQuery<$a, $V, S, Row>,
                 Q::State: $crate::ClauseAllowed<$crate::clause::Source>,
-                Q::Marker: $crate::InsertSelectCompatible<$a, $V, T, Row>
+                Q::Marker: $crate::InsertSelectCompatible<$a, $V, T, Row, ColumnsProof>
                     + $crate::MarkerScopeValidFor<ScopeProof>
                     + $crate::MarkerAggValidFor<Q::Grouped, AggProof>,
             {

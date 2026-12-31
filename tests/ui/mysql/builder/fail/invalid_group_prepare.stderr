@@ -1,26 +1,26 @@
-error[E0277]: `Name` is selected next to an aggregate but is not grouped
+error[E0277]: `Name` is selected in a query with groups but is not grouped
   --> tests/ui/mysql/builder/fail/invalid_group_prepare.rs:24:10
    |
 24 |         .prepare();
-   |          ^^^^^^^ this query mixes aggregated and ungrouped columns
+   |          ^^^^^^^ this query, or a subquery in it, mixes aggregated and ungrouped columns
    |
-help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<Nil, Cons<Active, Nil>>, _>` is not implemented for `Name`
+help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<drizzle::core::scope::Outside<Cons<Users, Nil>>, Cons<Active, Nil>>, _>` is not implemented for `Name`
   --> tests/ui/mysql/builder/fail/invalid_group_prepare.rs:4:1
    |
  4 | #[MySQLTable]
    | ^^^^^^^^^^^^^
    = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
-   = help: the following other types implement trait `drizzle_core::row::group::MarkerAggValidFor<Grouped, Proof>`:
-             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::CompoundGroups<Left, Other, OtherGrouped>, (LeftProof, OtherProof)>`
-             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::DistinctGroups<Groups>, (Proof,)>`
-             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::DistinctOnRows, (Proof,)>`
-             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::DistinctRows, (Proof,)>`
-             `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<()>`
-             `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>`
-             `Scoped<SelectCols<Cols>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<(), Proof>`
-             `Scoped<SelectCols<Cols>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>`
+   = help: the following other types implement trait `drizzle_core::row::group::MarkerAggValidFor<Grouped, Proof, Outer>`:
+             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::CompoundGroups<Left, Other, OtherGrouped>, (LeftProof, OtherProof), Outer>`
+             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::DistinctGroups<Groups>, (Proof,), Outer>`
+             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::DistinctOnGroups<Sources, Groups>, (Proof, OnProof, OnScope), Outer>`
+             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::DistinctOnRows<Sources>, (Proof, OnProof, OnScope), Outer>`
+             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::DistinctRows, (Proof,), Outer>`
+             `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<(), (), Outer>`
+             `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof, Outer>`
+             `Scoped<SelectCols<Cols>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<(), Proof, Outer>`
            and $N others
-   = note: required for `Cons<Name, Cons<SQLExpr<'_, MySQLValue<'_>, drizzle::mysql::types::BigInt, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<Src<Users, Id>, drizzle::core::types::NonNull>>>, Nil>>` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<Nil, Cons<Active, Nil>>, (_, (drizzle_core::row::group::AggSkip, ()))>`
+   = note: required for `Cons<Name, Cons<SQLExpr<'_, MySQLValue<'_>, drizzle::mysql::types::BigInt, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<Src<Users, Id>, drizzle::core::types::NonNull>>>, Nil>>` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<drizzle::core::scope::Outside<Cons<Users, Nil>>, Cons<Active, Nil>>, (_, (drizzle_core::row::group::AggSkip, ()))>`
    = note: required for `Scoped<SelectCols<(Name, SQLExpr<'_, MySQLValue<'_>, drizzle::mysql::types::BigInt, drizzle::core::types::NonNull, Agg, Aggregated<Coalesce<Src<Users, Id>, drizzle::core::types::NonNull>>>)>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users, Active>>)>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Nil, Cons<Active, Nil>>, (_, (drizzle_core::row::group::AggSkip, ()))>`
 note: required by a bound in `QueryBuilder::<'a, S, State, T, M, R, G>::prepare`
   --> core/src/builder/change.rs

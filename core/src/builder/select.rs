@@ -126,6 +126,8 @@ pub trait ClausesWithoutWindows {}
 
 impl ClausesWithoutWindows for () {}
 
+impl<Check> ClausesWithoutWindows for crate::scope::Checked<Check> {}
+
 impl<Scope, S: NoWindows> ClausesWithoutWindows for At<Scope, S> {}
 
 // A clause after the others, or a joined derived table's own clauses.
@@ -560,11 +562,11 @@ macro_rules! builder_method {
             /// Adds `LEFT JOIN LATERAL (subquery) AS name ON condition`.
             ///
             /// Like [`inner_join_lateral`](Self::inner_join_lateral), but
-            /// keeps rows with no match. The selection must allow the lateral
-            /// columns to be missing.
+            /// keeps rows with no match: the columns of the subquery are then
+            /// NULL, so they decode as `Option`.
             #[inline]
             #[allow(clippy::type_complexity)]
-            pub fn left_join_lateral<J, SelectionProof>(
+            pub fn left_join_lateral<J>(
                 self,
                 arg: J,
             ) -> $B<
@@ -578,8 +580,7 @@ macro_rules! builder_method {
             >
             where
                 J: $crate::LateralArg<$a, $V>,
-                M: $crate::JoinStep<R, J::JoinedTable, $crate::Lateral<$crate::LeftJoin>, J::OnSources>
-                    + $crate::LeftLateralSelection<SelectionProof>,
+                M: $crate::JoinStep<R, J::JoinedTable, $crate::Lateral<$crate::LeftJoin>, J::OnSources>,
                 J::OnSources: $crate::scope::RowSources,
             {
                 $crate::method_body!($mode $B, self.left_join_lateral(arg), self.sql.append(arg.into_lateral_sql($crate::Join::new().left())))
@@ -615,11 +616,13 @@ macro_rules! builder_method {
             State: $crate::ClauseAllowed<$crate::clause::Compound>,
         {
             $crate::select_set_operation! {
-                $B $mode [$($g)*] $a $V; union,
+                $B $mode [$($g)*] $a $V; union, AddsRows,
                 /// Combines this query with `other` using `UNION`, which drops
                 /// duplicate rows.
                 ///
-                /// Both queries must select the same row type. An operand with
+                /// Both queries must select the same row type, and a column that
+                /// an outer join can leave NULL in `other` must be nullable in
+                /// this query too. An operand with
                 /// its own ORDER BY or LIMIT is grouped, so those clauses stay
                 /// with it, and a chain applies left to right. After a set
                 /// operation you can chain more, then `order_by`, `limit` and
@@ -627,17 +630,17 @@ macro_rules! builder_method {
                 $(#[$doc])*
             }
             $crate::select_set_operation! {
-                $B $mode [$($g)*] $a $V; union_all,
+                $B $mode [$($g)*] $a $V; union_all, AddsRows,
                 /// Combines this query with `other` using `UNION ALL`, which
                 /// keeps duplicate rows. See [`union`](Self::union).
             }
             $crate::select_set_operation! {
-                $B $mode [$($g)*] $a $V; intersect,
+                $B $mode [$($g)*] $a $V; intersect, FiltersRows,
                 /// Keeps the rows `other` also returns, without duplicates
                 /// (`INTERSECT`). See [`union`](Self::union).
             }
             $crate::select_set_operation! {
-                $B $mode [$($g)*] $a $V; except,
+                $B $mode [$($g)*] $a $V; except, FiltersRows,
                 /// Keeps the rows `other` does not return, without duplicates
                 /// (`EXCEPT`). See [`union`](Self::union).
             }
@@ -650,13 +653,13 @@ macro_rules! builder_method {
             State: $crate::ClauseAllowed<$crate::clause::Compound>,
         {
             $crate::select_set_operation! {
-                $B $mode [$($g)*] $a $V; intersect_all,
+                $B $mode [$($g)*] $a $V; intersect_all, FiltersRows,
                 /// Keeps the rows `other` also returns, counting duplicates
                 /// (`INTERSECT ALL`). See [`union`](Self::union).
                 $(#[$doc])*
             }
             $crate::select_set_operation! {
-                $B $mode [$($g)*] $a $V; except_all,
+                $B $mode [$($g)*] $a $V; except_all, FiltersRows,
                 /// Keeps the rows `other` does not return, counting duplicates
                 /// (`EXCEPT ALL`). See [`union`](Self::union).
             }
@@ -939,7 +942,7 @@ macro_rules! select_join {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! select_set_operation {
-    ($B:ident $mode:ident [$($g:tt)*] $a:lifetime $V:ty; $name:ident, $(#[$doc:meta])*) => {
+    ($B:ident $mode:ident [$($g:tt)*] $a:lifetime $V:ty; $name:ident, $kind:ident, $(#[$doc:meta])*) => {
         $(#[$doc])*
         #[inline]
         #[allow(clippy::type_complexity)]
@@ -951,14 +954,14 @@ macro_rules! select_set_operation {
             S,
             $crate::builder::SelectSetOpSet,
             T,
-            <M as $crate::SetOperand<O::Marker>>::Combined,
+            <M as $crate::SetOperand<O::Marker, $crate::scope::$kind>>::Combined,
             R,
             $crate::row::CompoundGroups<G, O::Marker, O::Grouped>,
         >
         where
             O: $crate::builder::IntoSelectQuery<$a, $V, S, R>,
             O::State: $crate::ClauseAllowed<$crate::clause::Compound>,
-            M: $crate::SetOperand<O::Marker>,
+            M: $crate::SetOperand<O::Marker, $crate::scope::$kind>,
         {
             $crate::method_body!($mode $B, self.$name(other), $crate::helpers::$name(self.sql, other.into_select_sql()))
         }
@@ -1046,7 +1049,7 @@ macro_rules! select_query_traits {
         where
             M: $crate::SelectSources,
         {
-            type Sources = M::Sources;
+            type Sources = (M::Sources, $crate::scope::Checked<$crate::row::SubqueryGroups<M::Selection, G>>);
         }
 
         /// A subquery has one value for each row of the query around it.

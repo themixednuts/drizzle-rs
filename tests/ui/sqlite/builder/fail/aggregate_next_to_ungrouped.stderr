@@ -1,23 +1,23 @@
-error[E0277]: `SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, (Aggregated<Coalesce<Src<Users, Name>, drizzle::core::types::NonNull>>, Src<Users, users::Id>)>` is selected next to an aggregate but is not grouped
+error[E0277]: `SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, (Aggregated<Coalesce<Src<Users, Name>, drizzle::core::types::NonNull>>, Src<Users, users::Id>)>` is selected in a query with groups but is not grouped
   --> tests/ui/sqlite/builder/fail/aggregate_next_to_ungrouped.rs:32:10
    |
 32 |         .prepare();
-   |          ^^^^^^^ this query mixes aggregated and ungrouped columns
+   |          ^^^^^^^ this query, or a subquery in it, mixes aggregated and ungrouped columns
    |
-   = help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy, _>` is not implemented for `SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, (Aggregated<Coalesce<Src<Users, Name>, drizzle::core::types::NonNull>>, Src<Users, users::Id>)>`
+   = help: the trait `drizzle_core::row::group::SingleColGroupCheck<GroupedBy<drizzle::core::scope::Outside<Cons<Users, Nil>>>, _>` is not implemented for `SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, (Aggregated<Coalesce<Src<Users, Name>, drizzle::core::types::NonNull>>, Src<Users, users::Id>)>`
    = note: add the column to `.group_by(...)`, or wrap it in an aggregate such as `max(...)`
-   = help: the following other types implement trait `drizzle_core::row::group::MarkerAggValidFor<Grouped, Proof>`:
-             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::CompoundGroups<Left, Other, OtherGrouped>, (LeftProof, OtherProof)>`
-             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::DistinctGroups<Groups>, (Proof,)>`
-             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::DistinctOnRows, (Proof,)>`
-             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::DistinctRows, (Proof,)>`
-             `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<()>`
-             `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>`
-             `Scoped<SelectCols<Cols>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<(), Proof>`
-             `Scoped<SelectCols<Cols>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>`
+   = help: the following other types implement trait `drizzle_core::row::group::MarkerAggValidFor<Grouped, Proof, Outer>`:
+             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::CompoundGroups<Left, Other, OtherGrouped>, (LeftProof, OtherProof), Outer>`
+             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::DistinctGroups<Groups>, (Proof,), Outer>`
+             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::DistinctOnGroups<Sources, Groups>, (Proof, OnProof, OnScope), Outer>`
+             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::DistinctOnRows<Sources>, (Proof, OnProof, OnScope), Outer>`
+             `Scoped<M, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<drizzle_core::row::group::DistinctRows, (Proof,), Outer>`
+             `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<(), (), Outer>`
+             `Scoped<SelectAs<R>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof, Outer>`
+             `Scoped<SelectCols<Cols>, Scope, Used>` implements `drizzle_core::row::group::MarkerAggValidFor<(), Proof, Outer>`
            and $N others
-   = note: required for `Cons<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, (Aggregated<Coalesce<Src<Users, Name>, drizzle::core::types::NonNull>>, Src<Users, users::Id>)>, Nil>` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy, (_, ())>`
-   = note: required for `AllAgg` to implement `drizzle_core::row::group::UngroupedList<(SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, (Aggregated<Coalesce<Src<Users, Name>, drizzle::core::types::NonNull>>, Src<Users, users::Id>)>,), (_, ())>`
+   = note: required for `Cons<SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, (Aggregated<Coalesce<Src<Users, Name>, drizzle::core::types::NonNull>>, Src<Users, users::Id>)>, Nil>` to implement `drizzle_core::row::group::ScalarColumnsIn<GroupedBy<drizzle::core::scope::Outside<Cons<Users, Nil>>>, (_, ())>`
+   = note: required for `AllAgg` to implement `drizzle_core::row::group::UngroupedList<(SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, (Aggregated<Coalesce<Src<Users, Name>, drizzle::core::types::NonNull>>, Src<Users, users::Id>)>,), (_, ()), Cons<Users, Nil>>`
    = note: required for `Scoped<SelectCols<(SQLExpr<'_, SQLiteValue<'_>, drizzle::sqlite::types::Integer, drizzle::core::types::NonNull, Agg, (Aggregated<Coalesce<Src<Users, Name>, drizzle::core::types::NonNull>>, Src<Users, users::Id>)>,)>, Cons<Users, Nil>>` to implement `drizzle_core::row::group::MarkerAggValidFor<(), (_, ())>`
 note: required by a bound in `QueryBuilder::<'a, S, State, T, M, R, G>::prepare`
   --> core/src/builder/change.rs

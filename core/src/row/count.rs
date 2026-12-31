@@ -7,8 +7,8 @@
 //! clause, which returns one row even when no row matches its WHERE.
 
 use super::{
-    CompoundGroups, DistinctGroups, DistinctOnRows, DistinctRows, GroupedBy, Scoped, SelectAs,
-    SelectCols, SelectExpr, SelectStar,
+    CompoundGroups, DistinctGroups, DistinctOnGroups, DistinctOnRows, DistinctRows, GroupedBy,
+    Scoped, SelectAs, SelectCols, SelectExpr, SelectStar,
 };
 use crate::ExecutableState;
 use crate::error::DrizzleError;
@@ -142,10 +142,16 @@ impl<Grouped> GroupingRows for DistinctGroups<Grouped> {
     type GroupBy<Groups> = DistinctGroups<Groups>;
 }
 
-impl GroupingRows for DistinctOnRows {
+impl<Sources> GroupingRows for DistinctOnRows<Sources> {
     type Rows<R: RowCount> = R;
     type Having = Self;
-    type GroupBy<Groups> = Groups;
+    type GroupBy<Groups> = DistinctOnGroups<Sources, Groups>;
+}
+
+impl<Sources, Grouped> GroupingRows for DistinctOnGroups<Sources, Grouped> {
+    type Rows<R: RowCount> = ZeroOrMore;
+    type Having = Grouped;
+    type GroupBy<Groups> = DistinctOnGroups<Sources, Groups>;
 }
 
 impl<Tables, Columns, Exprs> GroupingRows for GroupedBy<Tables, Columns, Exprs> {

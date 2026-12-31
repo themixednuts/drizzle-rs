@@ -7,32 +7,30 @@ error[E0277]: the SELECT does not provide one value of a matching type for each 
    |                                   required by a bound introduced by this call
    |
    = note: select one value per target column, in the same order, each assignable to its column
-help: the trait `InsertSelectColumns<'_, MySQLValue<'_>, Nil>` is not implemented for `Cons<Name, Nil>`
-      but trait `InsertSelectColumns<'_, MySQLValue<'_>, Cons<_, Nil>>` is implemented for it
+help: the trait `InsertSelectColumns<'_, MySQLValue<'_>, Nil, Cons<Users, Nil>, _>` is not implemented for `Cons<Name, Nil>`
+      but trait `InsertSelectColumns<'_, MySQLValue<'_>, Cons<_, Nil>, Cons<Users, Nil>, (_, ())>` is implemented for it
   --> core/src/builder/insert_select.rs
    |
-   | / impl<'a, V, TargetExpr, TargetTail, SourceExpr, SourceTail>
-   | |     InsertSelectColumns<'a, V, Cons<SourceExpr, SourceTail>> for Cons<TargetExpr, TargetTail>
+   | / impl<'a, V, TargetExpr, TargetTail, SourceExpr, SourceTail, Scope, HeadProof, TailProof>
+   | |     InsertSelectColumns<'a, V, Cons<SourceExpr, SourceTail>, Scope, (HeadProof, TailProof)>
+   | |     for Cons<TargetExpr, TargetTail>
    | | where
-   | |     V: SQLParam,
 ...  |
-   | |     TargetExpr::Nullable: crate::expr::AcceptsNullability<SourceExpr::Nullable>,
-   | |     TargetTail: InsertSelectColumns<'a, V, SourceTail>,
-   | |_______________________________________________________^
+   | |     >,
+   | |     TargetTail: InsertSelectColumns<'a, V, SourceTail, Scope, TailProof>,
+   | |_________________________________________________________________________^
    = help: for that trait implementation, expected `Cons<_, Nil>`, found `Nil`
-   = note: required for `Cons<Id, Cons<Name, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, MySQLValue<'_>, Cons<Id, Nil>>`
-   = note: required for `SelectCols<(Id,)>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, MySQLValue<'_>, Users, (u64,)>`
-   = note: 1 redundant requirement hidden
-   = note: required for `Scoped<SelectCols<(Id,)>, Cons<Users, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, MySQLValue<'_>, Users, (u64,)>`
+   = note: required for `Cons<Id, Cons<Name, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, MySQLValue<'_>, Cons<Id, Nil>, Cons<Users, Nil>, (ScopeFound, _)>`
+   = note: required for `Scoped<SelectCols<(Id,)>, Cons<Users, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, MySQLValue<'_>, Users, (u64,), (ScopeFound, _)>`
 note: required by a bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
   --> core/src/builder/change.rs
    |
    |           impl<$($g)*, S, T> $B<$($g)*, S, $crate::builder::$state, T>
 ...
-   |               pub fn select<Q, Row, ScopeProof, AggProof>(
+   |               pub fn select<Q, Row, ColumnsProof, ScopeProof, AggProof>(
 ...
-   |                   Q::Marker: $crate::InsertSelectCompatible<$a, $V, T, Row>
-   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
+   |                   Q::Marker: $crate::InsertSelectCompatible<$a, $V, T, Row, ColumnsProof>
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
    |
   ::: mysql/src/builder/insert.rs
    |

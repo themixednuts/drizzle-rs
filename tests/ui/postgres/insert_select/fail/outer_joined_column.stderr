@@ -1,0 +1,79 @@
+error[E0277]: a nullable expression cannot be assigned to a non-null column
+  --> tests/ui/postgres/insert_select/fail/outer_joined_column.rs:37:44
+   |
+37 |     let _ = builder.insert(targets).select(titles());
+   |                                     ------ ^^^^^^^^ this assignment could produce NULL
+   |                                     |
+   |                                     required by a bound introduced by this call
+   |
+   = note: handle the NULL case in the expression or make the target column nullable
+help: the trait `AcceptsNullability<drizzle::core::types::Null>` is not implemented for `drizzle::core::types::NonNull`
+      but trait `AcceptsNullability<drizzle::core::types::NonNull>` is implemented for it
+  --> core/src/expr/mod.rs
+   |
+   | impl AcceptsNullability<NonNull> for NonNull {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `drizzle::core::types::NonNull`, found `drizzle::core::types::Null`
+   = note: required for `Cons<targets::Title, Nil>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, PostgresValue<'_>, Cons<posts::Title, Nil>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (ScopeFound, ())>`
+   = note: required for `Scoped<SelectCols<(posts::Title,)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::types::NonNull, Src<Posts, AuthorId>), (drizzle::core::types::NonNull, Src<Users, Id>))>)>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, PostgresValue<'_>, Targets, (std::string::String,), (ScopeFound, ())>`
+note: required by a bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
+  --> core/src/builder/change.rs
+   |
+   |           impl<$($g)*, S, T> $B<$($g)*, S, $crate::builder::$state, T>
+...
+   |               pub fn select<Q, Row, ColumnsProof, ScopeProof, AggProof>(
+...
+   |                   Q::Marker: $crate::InsertSelectCompatible<$a, $V, T, Row, ColumnsProof>
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
+   |
+  ::: postgres/src/builder/insert.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (InsertBuilder query ['a] 'a PostgresValue<'a>; PostgresSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     returning;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::insert_rows_methods` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: a nullable expression cannot be assigned to a non-null column
+  --> tests/ui/postgres/insert_select/fail/outer_joined_column.rs:38:67
+   |
+38 |     let _ = builder.insert(targets).columns(targets.title).select(titles());
+   |                                                            ------ ^^^^^^^^ this assignment could produce NULL
+   |                                                            |
+   |                                                            required by a bound introduced by this call
+   |
+   = note: handle the NULL case in the expression or make the target column nullable
+help: the trait `AcceptsNullability<drizzle::core::types::Null>` is not implemented for `drizzle::core::types::NonNull`
+      but trait `AcceptsNullability<drizzle::core::types::NonNull>` is implemented for it
+  --> core/src/expr/mod.rs
+   |
+   | impl AcceptsNullability<NonNull> for NonNull {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `drizzle::core::types::NonNull`, found `drizzle::core::types::Null`
+   = note: required for `Cons<targets::Title, Nil>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, PostgresValue<'_>, Cons<posts::Title, Nil>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (ScopeFound, ())>`
+   = note: required for `Scoped<SelectCols<(posts::Title,)>, Cons<OuterJoined<Posts>, Cons<Users, Nil>>, (((), ()), At<Cons<OuterJoined<Posts>, Cons<Users, Nil>>, ((drizzle::core::types::NonNull, Src<Posts, AuthorId>), (drizzle::core::types::NonNull, Src<Users, Id>))>)>` to implement `drizzle_core::builder::insert_select::PartialInsertSelectCompatible<'_, PostgresValue<'_>, Cons<targets::Title, Nil>, (ScopeFound, ())>`
+note: required by a bound in `insert::<impl QueryBuilder<'a, S, InsertColumnsSet<Targets>, T>>::select`
+  --> core/src/builder/change.rs
+   |
+   |           impl<$($g)*, S, T, Targets> $B<$($g)*, S, $crate::builder::InsertColumnsSet<Targets>, T>
+...
+   |               pub fn select<Q, Row, RequiredProof, ColumnsProof, ScopeProof, AggProof>(
+...
+   |                   Q::Marker: $crate::PartialInsertSelectCompatible<$a, $V, Targets, ColumnsProof>
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, S, InsertColumnsSet<Targets>, T>>::select`
+   |
+  ::: postgres/src/builder/insert.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (InsertBuilder query ['a] 'a PostgresValue<'a>; PostgresSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     returning;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::change_method` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

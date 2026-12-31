@@ -1,4 +1,4 @@
-error[E0277]: an aggregate cannot order a query that returns plain rows
+error[E0277]: an aggregate is used in a query that returns plain rows
   --> tests/ui/sqlite/query_api/fail/order_by_aggregate.rs:15:19
    |
 15 |         .order_by(count(user.id));
