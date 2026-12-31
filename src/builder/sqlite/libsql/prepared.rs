@@ -9,7 +9,7 @@ use drizzle_core::error::ResultExt as _;
 ///
 /// Implemented for [`libsql::Connection`] and [`libsql::Transaction`], so the same
 /// prepared statement runs inside or outside a transaction.
-pub trait LibsqlExecutor {
+pub trait LibSQLExecutor {
     /// Runs `sql` with `params` and returns its rows.
     ///
     /// # Errors
@@ -33,7 +33,7 @@ pub trait LibsqlExecutor {
     ) -> impl std::future::Future<Output = drizzle_core::error::Result<u64>>;
 }
 
-impl LibsqlExecutor for Connection {
+impl LibSQLExecutor for Connection {
     async fn fetch(
         &self,
         sql: &str,
@@ -54,7 +54,7 @@ impl LibsqlExecutor for Connection {
     }
 }
 
-impl LibsqlExecutor for libsql::Transaction {
+impl LibSQLExecutor for libsql::Transaction {
     async fn fetch(
         &self,
         sql: &str,
@@ -88,4 +88,4 @@ impl PreparedDriver for Connection {
     type Cache = ();
 }
 
-sqlite_async_prepared_impl!(LibsqlExecutor, Row, libsql::Value);
+sqlite_async_prepared_impl!(LibSQLExecutor, Row, libsql::Value);

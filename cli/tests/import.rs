@@ -74,7 +74,7 @@ fn newest_snapshot(dir: &Path, dialect: Dialect) -> Snapshot {
     }
     let upgraded = upgrade_to_latest(json, dialect);
     match dialect {
-        Dialect::SQLite => Snapshot::Sqlite(serde_json::from_value(upgraded).expect("sqlite")),
+        Dialect::SQLite => Snapshot::SQLite(serde_json::from_value(upgraded).expect("sqlite")),
         Dialect::PostgreSQL => {
             Snapshot::Postgres(serde_json::from_value(upgraded).expect("postgres"))
         }

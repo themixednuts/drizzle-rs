@@ -9,8 +9,8 @@ use libsql::{Connection, Row};
 
 use super::Drizzle;
 use crate::builder::sqlite::{
-    common::{LibsqlCachedStatement, LibsqlStatementCache, is_pragma},
-    rows::LibsqlRows as Rows,
+    common::{LibSQLCachedStatement, LibSQLStatementCache, is_pragma},
+    rows::LibSQLRows as Rows,
 };
 
 pub(crate) trait Runner {
@@ -18,7 +18,7 @@ pub(crate) trait Runner {
     fn conn(&self) -> Result<&Connection>;
 
     /// Where to keep the statement of the last query. A transaction has none.
-    fn cache(&self) -> Option<&LibsqlStatementCache>;
+    fn cache(&self) -> Option<&LibSQLStatementCache>;
 }
 
 impl<Schema> Runner for Drizzle<Schema> {
@@ -26,7 +26,7 @@ impl<Schema> Runner for Drizzle<Schema> {
         Ok(&self.conn)
     }
 
-    fn cache(&self) -> Option<&LibsqlStatementCache> {
+    fn cache(&self) -> Option<&LibSQLStatementCache> {
         Some(&self.libsql_statement_cache)
     }
 }
@@ -55,7 +55,7 @@ pub(crate) async fn run_statement(
     Ok(changed)
 }
 
-impl LibsqlStatementCache {
+impl LibSQLStatementCache {
     /// The cached statement for `sql`, or a new one.
     ///
     /// It is out of the cache while in use, and only a run that succeeds
@@ -64,14 +64,14 @@ impl LibsqlStatementCache {
         &self,
         conn: &Connection,
         sql: &str,
-    ) -> libsql::Result<LibsqlCachedStatement> {
+    ) -> libsql::Result<LibSQLCachedStatement> {
         if let Some(cached) = self.take(sql) {
             cached.statement.reset();
             return Ok(cached);
         }
 
         let statement = conn.prepare(sql).await?;
-        Ok(LibsqlCachedStatement {
+        Ok(LibSQLCachedStatement {
             sql: sql.into(),
             statement,
         })
@@ -81,13 +81,13 @@ impl LibsqlStatementCache {
 /// A running query, with the statement to store once its rows are read.
 struct Running<'c> {
     rows: libsql::Rows,
-    cached: Option<(&'c LibsqlStatementCache, LibsqlCachedStatement)>,
+    cached: Option<(&'c LibSQLStatementCache, LibSQLCachedStatement)>,
 }
 
 impl<'c> Running<'c> {
     async fn start(
         conn: &Connection,
-        cache: Option<&'c LibsqlStatementCache>,
+        cache: Option<&'c LibSQLStatementCache>,
         sql: &str,
         params: Vec<libsql::Value>,
     ) -> libsql::Result<Self> {

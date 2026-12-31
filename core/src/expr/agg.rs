@@ -33,7 +33,7 @@ use drizzle_types::postgres::types::{
     Boolean as PgBoolean, Float4, Float8, Int2, Int4, Int8, Numeric as PgNumeric,
 };
 use drizzle_types::sqlite::types::{
-    Integer as SqliteInteger, Numeric as SqliteNumeric, Real as SqliteReal,
+    Integer as SQLiteInteger, Numeric as SQLiteNumeric, Real as SQLiteReal,
 };
 
 use super::ExprSources;
@@ -212,21 +212,21 @@ mysql_statistical_aggregate_policy!(
     MyDouble,
 );
 
-impl AggregatePolicy<SQLiteDialect> for SqliteInteger {
+impl AggregatePolicy<SQLiteDialect> for SQLiteInteger {
     type Sum = Self;
-    type Avg = SqliteReal;
+    type Avg = SQLiteReal;
 }
-impl AggregatePolicy<SQLiteDialect> for SqliteReal {
+impl AggregatePolicy<SQLiteDialect> for SQLiteReal {
     type Sum = Self;
     type Avg = Self;
 }
-impl AggregatePolicy<SQLiteDialect> for SqliteNumeric {
+impl AggregatePolicy<SQLiteDialect> for SQLiteNumeric {
     type Sum = Self;
-    type Avg = SqliteReal;
+    type Avg = SQLiteReal;
 }
 impl AggregatePolicy<SQLiteDialect> for drizzle_types::sqlite::types::Any {
     type Sum = Self;
-    type Avg = SqliteReal;
+    type Avg = SQLiteReal;
 }
 
 impl StatisticalAggregatePolicy<PostgresDialect> for Int2 {

@@ -12,8 +12,8 @@
 //! There is no journal file: migrations are found by scanning folders.
 
 use crate::naming::{PrefixMode, generate_migration_tag, validate_migration_name};
-use crate::sqlite::statements::Generator as SqliteGenerator;
-use crate::sqlite::{SQLiteSnapshot, SchemaDiff as SqliteSchemaDiff};
+use crate::sqlite::statements::Generator as SQLiteGenerator;
+use crate::sqlite::{SQLiteSnapshot, SchemaDiff as SQLiteSchemaDiff};
 use crate::version::ORIGIN_UUID;
 use drizzle_types::Dialect;
 
@@ -235,7 +235,7 @@ impl Writer {
     /// a filesystem operation fails.
     pub fn write_sqlite_migration(
         &self,
-        diff: &SqliteSchemaDiff,
+        diff: &SQLiteSchemaDiff,
         current_snapshot: &SQLiteSnapshot,
     ) -> Result<String, MigrationError> {
         self.ensure_dirs()
@@ -268,8 +268,8 @@ impl Writer {
             }
         }
         let statements = crate::diff(
-            &crate::Snapshot::Sqlite(previous),
-            &crate::Snapshot::Sqlite(current_snapshot.clone()),
+            &crate::Snapshot::SQLite(previous),
+            &crate::Snapshot::SQLite(current_snapshot.clone()),
         )?
         .statements;
 
@@ -280,7 +280,7 @@ impl Writer {
             return Err(MigrationError::NoChanges);
         }
 
-        let sql = SqliteGenerator::new()
+        let sql = SQLiteGenerator::new()
             .with_breakpoints(self.breakpoints)
             .statements_to_sql(&statements);
 
@@ -457,8 +457,8 @@ mod tests {
         let (prev, cur) = (snapshot(&prev), snapshot(&cur));
 
         let expected = crate::diff(
-            &crate::Snapshot::Sqlite(prev.clone()),
-            &crate::Snapshot::Sqlite(cur.clone()),
+            &crate::Snapshot::SQLite(prev.clone()),
+            &crate::Snapshot::SQLite(cur.clone()),
         )
         .expect("diff")
         .statements;

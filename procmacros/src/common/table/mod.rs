@@ -16,7 +16,7 @@ use syn::spanned::Spanned;
 use syn::{Data, DeriveInput, Error, Field, Fields, Path, Result, Type, Visibility};
 
 use super::column_types::column_type;
-use super::const_sql::ConstSql;
+use super::const_sql::ConstSQL;
 use super::generators::{attr_markers, table_name_scope};
 use super::types::rust_type;
 
@@ -95,11 +95,11 @@ pub trait TableDialect: Sized + 'static {
     }
 
     /// The column in `CREATE TABLE`.
-    fn column_definition(table: &Table<Self>, field: &FieldInfo<Self>) -> ConstSql;
+    fn column_definition(table: &Table<Self>, field: &FieldInfo<Self>) -> ConstSQL;
     /// The table's `CREATE TABLE` statement.
-    fn create_table(table: &Table<Self>) -> ConstSql;
+    fn create_table(table: &Table<Self>) -> ConstSQL;
     /// The name of a foreign key, which may contain the target's names.
-    fn foreign_key_name(table: &Table<Self>, key: &ForeignKey) -> ConstSql;
+    fn foreign_key_name(table: &Table<Self>, key: &ForeignKey) -> ConstSQL;
     /// The name of the primary key, where a statement can refer to it.
     fn primary_key_name(_table: &Table<Self>) -> Option<String> {
         None

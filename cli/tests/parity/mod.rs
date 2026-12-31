@@ -65,10 +65,10 @@ impl<B: LiveDriverCase> Drop for TableCleanup<'_, B> {
 }
 
 #[cfg(feature = "rusqlite")]
-pub struct Sqlite;
+pub struct SQLite;
 
 #[cfg(feature = "rusqlite")]
-impl DialectCase for Sqlite {
+impl DialectCase for SQLite {
     const DIALECT: &'static str = "sqlite";
     const DRIVER: &'static str = "rusqlite";
 
@@ -90,7 +90,7 @@ impl DialectCase for Sqlite {
 }
 
 #[cfg(feature = "rusqlite")]
-impl LiveDriverCase for Sqlite {
+impl LiveDriverCase for SQLite {
     fn execute_batch(root: &Path, sql: &str) {
         rusqlite::Connection::open(Self::database_url(root))
             .expect("open sqlite parity database")
@@ -222,10 +222,10 @@ impl LiveDriverCase for PostgresAsync {
 }
 
 #[cfg(feature = "mysql-sync")]
-pub struct MySqlSync;
+pub struct MySQLSync;
 
 #[cfg(feature = "mysql-sync")]
-impl DialectCase for MySqlSync {
+impl DialectCase for MySQLSync {
     const DIALECT: &'static str = "mysql";
     const DRIVER: &'static str = "mysql-sync";
 
@@ -247,7 +247,7 @@ impl DialectCase for MySqlSync {
 }
 
 #[cfg(feature = "mysql-sync")]
-impl LiveDriverCase for MySqlSync {
+impl LiveDriverCase for MySQLSync {
     fn lock_database() -> Option<MutexGuard<'static, ()>> {
         Some(
             MYSQL_DATABASE_LOCK
@@ -278,10 +278,10 @@ impl LiveDriverCase for MySqlSync {
 }
 
 #[cfg(feature = "mysql-async")]
-pub struct MySqlAsync;
+pub struct MySQLAsync;
 
 #[cfg(feature = "mysql-async")]
-impl DialectCase for MySqlAsync {
+impl DialectCase for MySQLAsync {
     const DIALECT: &'static str = "mysql";
     const DRIVER: &'static str = "mysql-async";
 
@@ -303,7 +303,7 @@ impl DialectCase for MySqlAsync {
 }
 
 #[cfg(feature = "mysql-async")]
-impl LiveDriverCase for MySqlAsync {
+impl LiveDriverCase for MySQLAsync {
     fn lock_database() -> Option<MutexGuard<'static, ()>> {
         Some(
             MYSQL_DATABASE_LOCK

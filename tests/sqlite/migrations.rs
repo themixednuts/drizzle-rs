@@ -769,7 +769,7 @@ fn constraint_names_reach_the_ddl_sql() {
 /// a named `INTEGER` key still fills itself as the rowid.
 #[drizzle::test]
 fn constraint_names_survive_introspection(db: &mut TestDb<Empty>) {
-    use drizzle::migrations::sqlite::{SQLiteDDL, SqliteEntity};
+    use drizzle::migrations::sqlite::{SQLiteDDL, SQLiteEntity};
     use drizzle_migrations::sqlite::codegen::{CodegenOptions, generate_rust_schema};
 
     let schema = NamedKeySchema::default();
@@ -777,15 +777,15 @@ fn constraint_names_survive_introspection(db: &mut TestDb<Empty>) {
     let live = result!(db.introspect())?;
     assert_no_changes(&live, &schema.to_snapshot());
 
-    let Snapshot::Sqlite(live) = live else {
+    let Snapshot::SQLite(live) = live else {
         panic!("expected a SQLite snapshot");
     };
     let explicit: Vec<&str> = live
         .ddl
         .iter()
         .filter_map(|entity| match entity {
-            SqliteEntity::PrimaryKey(key) if key.name_explicit => Some(key.name.as_ref()),
-            SqliteEntity::ForeignKey(key) if key.name_explicit => Some(key.name.as_ref()),
+            SQLiteEntity::PrimaryKey(key) if key.name_explicit => Some(key.name.as_ref()),
+            SQLiteEntity::ForeignKey(key) if key.name_explicit => Some(key.name.as_ref()),
             _ => None,
         })
         .collect();

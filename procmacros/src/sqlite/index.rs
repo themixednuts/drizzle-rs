@@ -10,7 +10,7 @@ use quote::quote;
 use syn::{DeriveInput, Result};
 
 use super::table::SQLite;
-use crate::common::const_sql::ConstSql;
+use crate::common::const_sql::ConstSQL;
 use crate::common::index::{self, Index};
 use crate::common::names::{column_name, table_name};
 use crate::common::table::TableDialect;
@@ -36,13 +36,13 @@ pub fn expand(attrs: IndexAttributes, input: &DeriveInput) -> Result<TokenStream
     } else {
         "INDEX"
     };
-    let mut sql = ConstSql::from(format!(
+    let mut sql = ConstSQL::from(format!(
         "CREATE {kind} \"{}\" ON ",
         name.replace('"', "\"\"")
     ));
     sql.append(table_name::<SQLite>(&table, SQLite::QUOTE))
         .push(" (")
-        .append(ConstSql::join(parts.iter().map(KeyPart::sql), ", "))
+        .append(ConstSQL::join(parts.iter().map(KeyPart::sql), ", "))
         .push(")");
     if let Some(predicate) = &attrs.where_clause {
         sql.push(" WHERE ").push(predicate);
@@ -65,7 +65,7 @@ pub fn expand(attrs: IndexAttributes, input: &DeriveInput) -> Result<TokenStream
         name_scope: index::name_scope_of_table(&table, &name),
     };
     let index_impls = index::generate_index(&index);
-    let conflict_keys = ConstSql::join(parts.iter().map(|part| part.key.clone()), ", ");
+    let conflict_keys = ConstSQL::join(parts.iter().map(|part| part.key.clone()), ", ");
     let conflict_target = index::unique_index_conflict_target(&index, &conflict_keys);
     let ident = &input.ident;
     let key_parts = parts.iter().map(KeyPart::metadata);
@@ -85,7 +85,7 @@ pub fn expand(attrs: IndexAttributes, input: &DeriveInput) -> Result<TokenStream
 struct KeyPart<'a> {
     name: &'a TokenStream,
     /// The column or expression, and its collation.
-    key: ConstSql,
+    key: ConstSQL,
     descending: bool,
     is_expression: bool,
 }
@@ -116,7 +116,7 @@ impl<'a> KeyPart<'a> {
         })
     }
 
-    fn sql(&self) -> ConstSql {
+    fn sql(&self) -> ConstSQL {
         let mut sql = self.key.clone();
         if self.descending {
             sql.push(" DESC");

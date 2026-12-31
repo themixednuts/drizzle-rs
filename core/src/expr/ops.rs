@@ -464,9 +464,9 @@ mod tests {
     use crate::{Dialect, MySQLDialect, PostgresDialect, SQLParam, SQLiteDialect};
 
     #[derive(Clone, Debug)]
-    struct SqliteParam;
+    struct SQLiteParam;
 
-    impl SQLParam for SqliteParam {
+    impl SQLParam for SQLiteParam {
         const DIALECT: Dialect = Dialect::SQLite;
         type DialectMarker = SQLiteDialect;
     }
@@ -480,9 +480,9 @@ mod tests {
     }
 
     #[derive(Clone, Debug)]
-    struct MySqlParam;
+    struct MySQLParam;
 
-    impl SQLParam for MySqlParam {
+    impl SQLParam for MySQLParam {
         const DIALECT: Dialect = Dialect::MySQL;
         type DialectMarker = MySQLDialect;
     }
@@ -501,13 +501,13 @@ mod tests {
 
     #[test]
     fn single_operator_stays_flat() {
-        let product = apply::<SqliteParam>(term("a"), Token::STAR, term("b"));
+        let product = apply::<SQLiteParam>(term("a"), Token::STAR, term("b"));
         assert_eq!(product.sql(), r#""a" * "b""#);
     }
 
     #[test]
     fn looser_operand_is_grouped_on_either_side() {
-        let sum = || apply::<SqliteParam>(term("b"), Token::PLUS, term("c"));
+        let sum = || apply::<SQLiteParam>(term("b"), Token::PLUS, term("c"));
         assert_eq!(
             apply(term("a"), Token::STAR, sum()).sql(),
             r#""a" * ("b" + "c")"#
@@ -531,7 +531,7 @@ mod tests {
 
     #[test]
     fn equal_precedence_on_the_right_is_grouped() {
-        let difference = apply::<MySqlParam>(term("b"), Token::MINUS, term("c"));
+        let difference = apply::<MySQLParam>(term("b"), Token::MINUS, term("c"));
         assert_eq!(
             apply(term("a"), Token::MINUS, difference).sql(),
             "`a` - (`b` - `c`)"
@@ -540,7 +540,7 @@ mod tests {
 
     #[test]
     fn concatenation_chain_stays_flat_on_the_right() {
-        let tail = apply::<SqliteParam>(term("b"), Token::CONCAT, term("c"));
+        let tail = apply::<SQLiteParam>(term("b"), Token::CONCAT, term("c"));
         assert_eq!(
             apply(term("a"), Token::CONCAT, tail).sql(),
             r#""a" || "b" || "c""#
@@ -550,7 +550,7 @@ mod tests {
     #[test]
     fn concatenation_precedence_follows_the_dialect() {
         // SQLite binds `||` tighter than `+`; PostgreSQL binds it looser.
-        let sqlite_sum = apply::<SqliteParam>(term("b"), Token::PLUS, term("c"));
+        let sqlite_sum = apply::<SQLiteParam>(term("b"), Token::PLUS, term("c"));
         assert_eq!(
             apply(term("a"), Token::CONCAT, sqlite_sum).sql(),
             r#""a" || ("b" + "c")"#
@@ -567,7 +567,7 @@ mod tests {
     fn terms_with_inner_operators_stay_flat() {
         // A function call, a parenthesized group and a signed term are each
         // a single operand, whatever they contain.
-        let call = SQL::<SqliteParam>::raw("ABS")
+        let call = SQL::<SQLiteParam>::raw("ABS")
             .push(Token::LPAREN)
             .append(apply(term("b"), Token::MINUS, term("c")))
             .push(Token::RPAREN);
@@ -576,7 +576,7 @@ mod tests {
             r#""a" * ABS("b" - "c")"#
         );
 
-        let signed = SQL::<SqliteParam>::raw("-").append(term("b"));
+        let signed = SQL::<SQLiteParam>::raw("-").append(term("b"));
         assert_eq!(
             apply(term("a"), Token::MINUS, signed).sql(),
             r#""a" - - "b""#
@@ -585,7 +585,7 @@ mod tests {
 
     #[test]
     fn comparison_operand_is_grouped() {
-        let comparison = SQL::<SqliteParam>::ident("b")
+        let comparison = SQL::<SQLiteParam>::ident("b")
             .push(Token::EQ)
             .append(term("c"));
         assert_eq!(

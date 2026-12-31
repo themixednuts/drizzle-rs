@@ -656,7 +656,7 @@ pub struct DiffOptions {
     pub strict_renames: bool,
     /// Typed data movement for SQLite table rebuilds, bound to the exact
     /// predecessor snapshot.
-    pub sqlite_rebuild_data: Option<crate::sqlite::SqliteRebuildDataPlanRegistry>,
+    pub sqlite_rebuild_data: Option<crate::sqlite::SQLiteRebuildDataPlanRegistry>,
     /// The defaults of the live MySQL database, for a push. An error for other
     /// dialects.
     pub mysql_catalog_defaults: Option<crate::mysql::MySQLCatalogDefaults>,
@@ -765,8 +765,8 @@ impl DiffOptions {
 
     /// Attaches one SQLite rebuild-data plan.
     #[must_use]
-    pub fn sqlite_rebuild_data(mut self, plan: crate::sqlite::SqliteRebuildDataPlan) -> Self {
-        self.sqlite_rebuild_data = Some(crate::sqlite::SqliteRebuildDataPlanRegistry::single(plan));
+    pub fn sqlite_rebuild_data(mut self, plan: crate::sqlite::SQLiteRebuildDataPlan) -> Self {
+        self.sqlite_rebuild_data = Some(crate::sqlite::SQLiteRebuildDataPlanRegistry::single(plan));
         self
     }
 
@@ -774,7 +774,7 @@ impl DiffOptions {
     #[must_use]
     pub fn sqlite_rebuild_data_registry(
         mut self,
-        registry: crate::sqlite::SqliteRebuildDataPlanRegistry,
+        registry: crate::sqlite::SQLiteRebuildDataPlanRegistry,
     ) -> Self {
         self.sqlite_rebuild_data = Some(registry);
         self
@@ -941,7 +941,7 @@ pub fn diff_with(
     let mut preserved_names = Vec::new();
     let mut kit = KitChange::default();
     let (statements, warnings, data_loss) = match (prev, current) {
-        (Snapshot::Sqlite(p), Snapshot::Sqlite(c)) => {
+        (Snapshot::SQLite(p), Snapshot::SQLite(c)) => {
             if options.mysql_catalog_defaults.is_some() {
                 return Err(MigrationError::ConfigError(
                     "MySQL catalog defaults cannot be used for a SQLite migration".to_string(),
@@ -2150,12 +2150,12 @@ mod tests {
     };
     use crate::schema::Schema as MigrationSchema;
     use crate::sqlite::SQLiteSnapshot;
-    use crate::sqlite::ddl::{Column, SqliteEntity, Table, View as SqliteView};
+    use crate::sqlite::ddl::{Column, SQLiteEntity, Table, View as SQLiteView};
 
     #[derive(Default)]
-    struct EmptySqliteSchema;
+    struct EmptySQLiteSchema;
 
-    impl MigrationSchema for EmptySqliteSchema {
+    impl MigrationSchema for EmptySQLiteSchema {
         fn dialect(&self) -> drizzle_types::Dialect {
             drizzle_types::Dialect::SQLite
         }
@@ -2185,13 +2185,13 @@ mod tests {
     #[test]
     fn shared_view_rename_hint_uses_each_dialects_supported_operation() {
         let mut sqlite_previous = SQLiteSnapshot::new();
-        let mut sqlite_old = SqliteView::new("old_view");
+        let mut sqlite_old = SQLiteView::new("old_view");
         sqlite_old.definition = Some(Cow::Borrowed("SELECT 1"));
-        sqlite_previous.add_entity(SqliteEntity::View(sqlite_old));
+        sqlite_previous.add_entity(SQLiteEntity::View(sqlite_old));
         let mut sqlite_current = SQLiteSnapshot::new();
-        let mut sqlite_new = SqliteView::new("new_view");
+        let mut sqlite_new = SQLiteView::new("new_view");
         sqlite_new.definition = Some(Cow::Borrowed("SELECT 1"));
-        sqlite_current.add_entity(SqliteEntity::View(sqlite_new));
+        sqlite_current.add_entity(SQLiteEntity::View(sqlite_new));
 
         let mut postgres_previous = PostgresSnapshot::new();
         let mut postgres_old = PgView::new("public", "old_view");
@@ -2209,8 +2209,8 @@ mod tests {
 
         let cases = [
             (
-                Snapshot::Sqlite(sqlite_previous),
-                Snapshot::Sqlite(sqlite_current),
+                Snapshot::SQLite(sqlite_previous),
+                Snapshot::SQLite(sqlite_current),
                 vec![
                     "DROP VIEW `old_view`;".to_string(),
                     "CREATE VIEW `new_view` AS SELECT 1;".to_string(),
@@ -2246,14 +2246,14 @@ mod tests {
         let prev = Snapshot::empty(drizzle_types::Dialect::SQLite);
 
         let mut cur_snap = SQLiteSnapshot::new();
-        cur_snap.add_entity(SqliteEntity::Table(Table::new("users")));
-        cur_snap.add_entity(SqliteEntity::Column(
+        cur_snap.add_entity(SQLiteEntity::Table(Table::new("users")));
+        cur_snap.add_entity(SQLiteEntity::Column(
             Column::new("users", "id", "integer").not_null(),
         ));
-        cur_snap.add_entity(SqliteEntity::Column(
+        cur_snap.add_entity(SQLiteEntity::Column(
             Column::new("users", "name", "text").not_null(),
         ));
-        let cur = Snapshot::Sqlite(cur_snap);
+        let cur = Snapshot::SQLite(cur_snap);
 
         let migration = diff(&prev, &cur).unwrap();
         assert!(!migration.statements.is_empty());
@@ -2271,8 +2271,8 @@ mod tests {
 
     #[test]
     fn test_diff_schemas_empty() {
-        let prev = EmptySqliteSchema;
-        let cur = EmptySqliteSchema;
+        let prev = EmptySQLiteSchema;
+        let cur = EmptySQLiteSchema;
         let migration = diff_schemas(&prev, &cur).unwrap();
         assert!(migration.statements.is_empty());
     }
@@ -2280,19 +2280,19 @@ mod tests {
     #[test]
     fn test_diff_with_sqlite_rename_hints() {
         let mut prev_snap = SQLiteSnapshot::new();
-        prev_snap.add_entity(SqliteEntity::Table(Table::new("users")));
-        prev_snap.add_entity(SqliteEntity::Column(
+        prev_snap.add_entity(SQLiteEntity::Table(Table::new("users")));
+        prev_snap.add_entity(SQLiteEntity::Column(
             Column::new("users", "full_name", "text").not_null(),
         ));
 
         let mut cur_snap = SQLiteSnapshot::new();
-        cur_snap.add_entity(SqliteEntity::Table(Table::new("accounts")));
-        cur_snap.add_entity(SqliteEntity::Column(
+        cur_snap.add_entity(SQLiteEntity::Table(Table::new("accounts")));
+        cur_snap.add_entity(SQLiteEntity::Column(
             Column::new("accounts", "display_name", "text").not_null(),
         ));
 
-        let prev = Snapshot::Sqlite(prev_snap);
-        let cur = Snapshot::Sqlite(cur_snap);
+        let prev = Snapshot::SQLite(prev_snap);
+        let cur = Snapshot::SQLite(cur_snap);
 
         let options = DiffOptions::new()
             .rename_table("users", "accounts")
@@ -2311,23 +2311,23 @@ mod tests {
     #[test]
     fn test_diff_with_sqlite_table_rename_hint_and_add_column() {
         let mut prev_snap = SQLiteSnapshot::new();
-        prev_snap.add_entity(SqliteEntity::Table(Table::new("users")));
-        prev_snap.add_entity(SqliteEntity::Column(
+        prev_snap.add_entity(SQLiteEntity::Table(Table::new("users")));
+        prev_snap.add_entity(SQLiteEntity::Column(
             Column::new("users", "id", "integer").not_null(),
         ));
 
         let mut cur_snap = SQLiteSnapshot::new();
-        cur_snap.add_entity(SqliteEntity::Table(Table::new("accounts")));
-        cur_snap.add_entity(SqliteEntity::Column(
+        cur_snap.add_entity(SQLiteEntity::Table(Table::new("accounts")));
+        cur_snap.add_entity(SQLiteEntity::Column(
             Column::new("accounts", "id", "integer").not_null(),
         ));
-        cur_snap.add_entity(SqliteEntity::Column(Column::new(
+        cur_snap.add_entity(SQLiteEntity::Column(Column::new(
             "accounts", "email", "text",
         )));
 
         let migration = diff_with(
-            &Snapshot::Sqlite(prev_snap),
-            &Snapshot::Sqlite(cur_snap),
+            &Snapshot::SQLite(prev_snap),
+            &Snapshot::SQLite(cur_snap),
             &DiffOptions::new().rename_table("users", "accounts"),
         )
         .unwrap();

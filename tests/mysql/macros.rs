@@ -502,7 +502,7 @@ fn mysql_schema_emits_views_last_and_preserves_typed_view_metadata() {
     assert_eq!(view.definer, None);
     assert_eq!(
         view.sql_security,
-        Some(drizzle::ddl::mysql::ddl::ViewSqlSecurity::Invoker)
+        Some(drizzle::ddl::mysql::ddl::ViewSQLSecurity::Invoker)
     );
     assert_eq!(
         view.check_option,

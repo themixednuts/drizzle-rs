@@ -254,7 +254,7 @@ impl ColumnKeys for Column {
 impl ColumnDeclaration<'_, Column> {
     /// Checks the keys whose value depends on the column's type.
     fn check_type(&self) -> Result<()> {
-        use PostgreSQLType as Sql;
+        use PostgreSQLType as SQL;
         let storage = self.storage;
         if self.attrs.dialect.sql_type == Some(ColumnType::Enum) {
             return self.check_enum_default();
@@ -262,14 +262,14 @@ impl ColumnDeclaration<'_, Column> {
         let Some(sql_type) = &storage.sql_type else {
             return Ok(());
         };
-        if self.attrs.collate.is_some() && !matches!(sql_type, Sql::Text | Sql::Varchar | Sql::Char)
+        if self.attrs.collate.is_some() && !matches!(sql_type, SQL::Text | SQL::Varchar | SQL::Char)
         {
             return Err(self.error("`collate` needs a column of a character type"));
         }
         let integers = match sql_type {
-            Sql::Smallint => Some(i128::from(i16::MIN)..=i128::from(i16::MAX)),
-            Sql::Integer => Some(i128::from(i32::MIN)..=i128::from(i32::MAX)),
-            Sql::Bigint => Some(i128::from(i64::MIN)..=i128::from(i64::MAX)),
+            SQL::Smallint => Some(i128::from(i16::MIN)..=i128::from(i16::MAX)),
+            SQL::Integer => Some(i128::from(i32::MIN)..=i128::from(i32::MAX)),
+            SQL::Bigint => Some(i128::from(i64::MIN)..=i128::from(i64::MAX)),
             _ => None,
         }
         .filter(|_| !storage.is_array);
@@ -290,24 +290,24 @@ impl ColumnDeclaration<'_, Column> {
         };
         self.check_default(&name, |literal| match sql_type {
             _ if storage.is_array => matches!(literal, Literal::Text(_)),
-            Sql::Text => true,
-            Sql::Varchar | Sql::Char => match literal {
+            SQL::Text => true,
+            SQL::Varchar | SQL::Char => match literal {
                 Literal::Text(text) => storage.args.first().is_none_or(|length| {
                     text.trim_end_matches(' ').chars().count() <= *length as usize
                 }),
                 _ => true,
             },
-            Sql::Boolean => match literal {
+            SQL::Boolean => match literal {
                 Literal::Bool(_) => true,
                 Literal::Text(text) => is_bool(text),
                 _ => false,
             },
-            Sql::Real => float(literal).is_some_and(|value| {
+            SQL::Real => float(literal).is_some_and(|value| {
                 let stored = value as f32;
                 stored.is_infinite() == value.is_infinite() && (stored == 0.0) == (value == 0.0)
             }),
-            Sql::DoublePrecision => float(literal).is_some(),
-            Sql::Numeric => {
+            SQL::DoublePrecision => float(literal).is_some(),
+            SQL::Numeric => {
                 let value = match literal {
                     Literal::Integer(value) => Some(*value as f64),
                     Literal::Fraction(fraction) => Some(fraction.value),
@@ -444,57 +444,57 @@ fn named_type(
     rust_type: RustType,
     inferred: Option<&PostgreSQLType>,
 ) -> Result<(Option<PostgreSQLType>, Vec<i32>)> {
-    use PostgreSQLType as Sql;
+    use PostgreSQLType as SQL;
     let is_text = matches!(
         rust_type,
         RustType::String | RustType::ArrayString | RustType::CompactString
-    ) || inferred == Some(&Sql::Text);
+    ) || inferred == Some(&SQL::Text);
     let (sql_type, args, fits, needs) = match named {
         ColumnType::SmallSerial => (
-            Sql::Smallserial,
+            SQL::Smallserial,
             vec![],
             rust_type == RustType::I16,
             "of type `i16`",
         ),
         ColumnType::Serial => (
-            Sql::Serial,
+            SQL::Serial,
             vec![],
             rust_type == RustType::I32,
             "of type `i32`",
         ),
         ColumnType::BigSerial => (
-            Sql::Bigserial,
+            SQL::Bigserial,
             vec![],
             rust_type == RustType::I64,
             "of type `i64`",
         ),
-        ColumnType::Json => return Ok((Some(Sql::Json), vec![])),
-        ColumnType::Jsonb => return Ok((Some(Sql::Jsonb), vec![])),
+        ColumnType::Json => return Ok((Some(SQL::Json), vec![])),
+        ColumnType::Jsonb => return Ok((Some(SQL::Jsonb), vec![])),
         ColumnType::Enum => return Ok((None, vec![])),
-        ColumnType::Varchar(length) => (Sql::Varchar, vec![length], is_text, "of type `String`"),
-        ColumnType::Char(length) => (Sql::Char, vec![length], is_text, "of type `String`"),
+        ColumnType::Varchar(length) => (SQL::Varchar, vec![length], is_text, "of type `String`"),
+        ColumnType::Char(length) => (SQL::Char, vec![length], is_text, "of type `String`"),
         ColumnType::Timestamp(precision) => (
-            Sql::Timestamp,
+            SQL::Timestamp,
             vec![precision],
-            inferred == Some(&Sql::Timestamp),
+            inferred == Some(&SQL::Timestamp),
             "that is a date and time without a time zone",
         ),
         ColumnType::Timestamptz(precision) => (
-            Sql::Timestamptz,
+            SQL::Timestamptz,
             vec![precision],
-            inferred == Some(&Sql::Timestamptz),
+            inferred == Some(&SQL::Timestamptz),
             "that is a date and time with a time zone",
         ),
         ColumnType::Time(precision) => (
-            Sql::Time,
+            SQL::Time,
             vec![precision],
-            inferred == Some(&Sql::Time),
+            inferred == Some(&SQL::Time),
             "that is a time of day",
         ),
         ColumnType::Numeric(precision, scale) => (
-            Sql::Numeric,
+            SQL::Numeric,
             vec![precision, scale],
-            inferred == Some(&Sql::Numeric),
+            inferred == Some(&SQL::Numeric),
             "of type `rust_decimal::Decimal`",
         ),
     };

@@ -10,7 +10,7 @@
 //!   and can be serialized with the `serde` feature. Migration snapshots
 //!   store these, as a list of [`PostgresEntity`] values.
 //!
-//! Convert a definition with its `into_*` method or `From`. [`TableSql`]
+//! Convert a definition with its `into_*` method or `From`. [`TableSQL`]
 //! renders `CREATE TABLE` and related statements.
 //!
 //! Compared with `SQLite`, `PostgreSQL` adds schemas, enum types, sequences,
@@ -79,7 +79,7 @@ pub use unique_constraint::UniqueConstraint;
 pub use view::{View, ViewWithOption};
 
 // SQL generation
-pub use sql::TableSql;
+pub use sql::TableSQL;
 
 #[cfg(feature = "serde")]
 pub use crate::serde_helpers::{

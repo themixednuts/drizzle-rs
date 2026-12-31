@@ -1591,7 +1591,7 @@ fn column_type(column: &model::Column) -> ColumnType {
         Some(model::InlineType::Set(values)) => ColumnType::InlineSet {
             values: values.values.iter().map(ToString::to_string).collect(),
         },
-        None => ColumnType::Sql {
+        None => ColumnType::Raw {
             sql: column.sql_type.to_string(),
         },
     }
@@ -2554,7 +2554,7 @@ fn identifier_tokens(sql: &str) -> BTreeSet<String> {
 fn words(sql: &str) -> Vec<Word<'static>> {
     #[derive(Clone, Copy)]
     enum State {
-        Sql,
+        Unquoted,
         QuotedIdentifier,
         SingleQuotedString,
         DoubleQuotedString,
@@ -2565,13 +2565,13 @@ fn words(sql: &str) -> Vec<Word<'static>> {
     let mut words = Vec::new();
     let mut token = String::new();
     let characters: Vec<_> = sql.chars().collect();
-    let mut state = State::Sql;
+    let mut state = State::Unquoted;
     let mut index = 0;
 
     while index < characters.len() {
         let character = characters[index];
         match state {
-            State::Sql => match character {
+            State::Unquoted => match character {
                 '`' => {
                     flush_identifier(&mut words, &mut token);
                     state = State::QuotedIdentifier;
@@ -2619,7 +2619,7 @@ fn words(sql: &str) -> Vec<Word<'static>> {
                         index += 1;
                     } else {
                         words.push(Word::Quoted(std::mem::take(&mut token).into()));
-                        state = State::Sql;
+                        state = State::Unquoted;
                     }
                 } else {
                     token.push(character);
@@ -2637,18 +2637,18 @@ fn words(sql: &str) -> Vec<Word<'static>> {
                     if characters.get(index + 1) == Some(&quote) {
                         index += 1;
                     } else {
-                        state = State::Sql;
+                        state = State::Unquoted;
                     }
                 }
             }
             State::LineComment => {
                 if matches!(character, '\n' | '\r') {
-                    state = State::Sql;
+                    state = State::Unquoted;
                 }
             }
             State::BlockComment => {
                 if character == '*' && characters.get(index + 1) == Some(&'/') {
-                    state = State::Sql;
+                    state = State::Unquoted;
                     index += 1;
                 }
             }

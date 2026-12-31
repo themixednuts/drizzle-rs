@@ -8,9 +8,9 @@
 //!   items. The schema macros generate these.
 //! - **Runtime types** ([`Table`], [`Column`], ...) hold `Cow<'static, str>`
 //!   and can be serialized with the `serde` feature. Migration snapshots
-//!   store these, as a list of [`SqliteEntity`] values.
+//!   store these, as a list of [`SQLiteEntity`] values.
 //!
-//! Convert a definition with its `into_*` method or `From`. [`TableSql`]
+//! Convert a definition with its `into_*` method or `From`. [`TableSQL`]
 //! renders `CREATE TABLE` and related statements.
 //!
 //! # Examples
@@ -88,7 +88,7 @@ pub use unique_constraint::UniqueConstraint;
 pub use view::View;
 
 // SQL generation
-pub use sql::TableSql;
+pub use sql::TableSQL;
 
 #[cfg(feature = "serde")]
 pub use crate::serde_helpers::{cow_from_string, cow_option_from_string};
@@ -118,7 +118,7 @@ pub const ENTITY_TYPE_VIEWS: &str = "views";
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(tag = "entityType"))]
-pub enum SqliteEntity {
+pub enum SQLiteEntity {
     #[cfg_attr(feature = "serde", serde(rename = "tables"))]
     Table(Table),
     #[cfg_attr(feature = "serde", serde(rename = "columns"))]

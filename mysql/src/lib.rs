@@ -62,7 +62,7 @@ pub mod variable;
 pub use common::MySQLViewInfo;
 pub use driver::{MySQLRow, MySQLRowAccess};
 pub use drizzle_core::{MySQLDialect, ParamBind};
-pub use drizzle_types::mysql::ddl::{ViewAlgorithm, ViewCheckOption, ViewSqlSecurity};
+pub use drizzle_types::mysql::ddl::{ViewAlgorithm, ViewCheckOption, ViewSQLSecurity};
 pub use index::{IndexAlgorithm, IndexColumn, IndexLock, IndexMethod};
 pub use result::MySQLMutationResult;
 pub use transaction::{AccessMode, IsolationLevel, TransactionConfig};

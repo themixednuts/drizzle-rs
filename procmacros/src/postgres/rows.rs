@@ -73,7 +73,7 @@ pub fn read(ty: &Type, index: &TokenStream) -> TokenStream {
                 }
             };
             quote! {{
-                use drizzle::postgres::driver_types::{ViaColumn as _, ViaFromSql as _};
+                use drizzle::postgres::driver_types::{ViaColumn as _, ViaFromSQL as _};
                 #read
             }}
         }

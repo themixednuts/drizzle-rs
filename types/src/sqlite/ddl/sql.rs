@@ -1,6 +1,6 @@
 //! Renders `SQLite` DDL statements from the runtime schema types.
 //!
-//! [`TableSql`] renders `CREATE TABLE` with all of a table's columns and
+//! [`TableSQL`] renders `CREATE TABLE` with all of a table's columns and
 //! constraints. The entity types also get methods here for single
 //! statements and clauses (`add_column_sql`, `create_index_sql`,
 //! `to_constraint_sql`, ...). Identifiers are quoted with backticks; SQL
@@ -28,12 +28,12 @@ fn quote_ident(ident: &str) -> String {
 /// A table and the entities that belong to it, for rendering
 /// `CREATE TABLE`.
 ///
-/// Start with [`TableSql::new`] and add the rest with the builder methods.
+/// Start with [`TableSQL::new`] and add the rest with the builder methods.
 ///
 /// # Examples
 ///
 /// ```
-/// use drizzle_types::sqlite::ddl::{ColumnDef, TableDef, TableSql};
+/// use drizzle_types::sqlite::ddl::{ColumnDef, TableDef, TableSQL};
 ///
 /// let table = TableDef::new("users").strict().into_table();
 /// let columns = [
@@ -41,14 +41,14 @@ fn quote_ident(ident: &str) -> String {
 ///     ColumnDef::new("users", "name", "TEXT").not_null().into_column(),
 /// ];
 ///
-/// let sql = TableSql::new(&table).columns(&columns).create_table_sql();
+/// let sql = TableSQL::new(&table).columns(&columns).create_table_sql();
 /// assert_eq!(
 ///     sql,
 ///     "CREATE TABLE `users` (\n\t`id` INTEGER PRIMARY KEY,\n\t`name` TEXT NOT NULL\n) STRICT;"
 /// );
 /// ```
 #[derive(Clone, Debug)]
-pub struct TableSql<'a> {
+pub struct TableSQL<'a> {
     /// The table.
     pub table: &'a Table,
     /// Its columns, in order.
@@ -63,7 +63,7 @@ pub struct TableSql<'a> {
     pub check_constraints: &'a [CheckConstraint],
 }
 
-impl<'a> TableSql<'a> {
+impl<'a> TableSQL<'a> {
     /// Starts with just the table: no columns or constraints.
     #[must_use]
     pub const fn new(table: &'a Table) -> Self {
@@ -524,7 +524,7 @@ mod tests {
             .columns(PK_COLS)
             .into_primary_key();
 
-        let sql = TableSql::new(&table)
+        let sql = TableSQL::new(&table)
             .columns(&columns)
             .primary_key(Some(&pk))
             .create_table_sql();
@@ -577,7 +577,7 @@ mod tests {
             .on_delete(ReferentialAction::Cascade)
             .into_foreign_key()];
 
-        let sql = TableSql::new(&table)
+        let sql = TableSQL::new(&table)
             .columns(&columns)
             .primary_key(Some(&pk))
             .foreign_keys(&fks)
@@ -618,7 +618,7 @@ mod tests {
                 .into_column(),
         ];
 
-        let sql = TableSql::new(&table).columns(&columns).create_table_sql();
+        let sql = TableSQL::new(&table).columns(&columns).create_table_sql();
 
         assert!(
             sql.contains("`id` INTEGER PRIMARY KEY AUTOINCREMENT"),
@@ -642,7 +642,7 @@ mod tests {
                 .into_column(),
         ];
 
-        let sql = TableSql::new(&table).columns(&columns).create_table_sql();
+        let sql = TableSQL::new(&table).columns(&columns).create_table_sql();
 
         assert!(
             sql.contains("PRIMARY KEY(`a`, `b`)"),
@@ -696,7 +696,7 @@ mod tests {
             .columns(PK_COLS)
             .into_primary_key();
 
-        let sql = TableSql::new(&table)
+        let sql = TableSQL::new(&table)
             .columns(&columns)
             .primary_key(Some(&pk))
             .create_table_sql();

@@ -155,7 +155,7 @@ pub fn build_query_sql<'a, V: SQLParam>(
     offset: Option<SQL<'a, V>>,
     wrap_base_json: bool,
 ) -> SQL<'a, V> {
-    let mut sql = QuerySql::new();
+    let mut sql = QuerySQL::new();
     let alias = "t0";
     let dialect = V::DIALECT;
     let table_name = table.name;
@@ -328,12 +328,12 @@ pub fn build_query_sql<'a, V: SQLParam>(
 ///
 /// Most relation SQL is static scaffolding, so it is buffered as raw text and
 /// flushed into the chunk list only when a typed user fragment is inserted.
-struct QuerySql<'a, V: SQLParam> {
+struct QuerySQL<'a, V: SQLParam> {
     sql: SQL<'a, V>,
     buf: String,
 }
 
-impl<'a, V: SQLParam> QuerySql<'a, V> {
+impl<'a, V: SQLParam> QuerySQL<'a, V> {
     fn new() -> Self {
         Self {
             sql: SQL::empty(),
@@ -563,10 +563,10 @@ fn alloc_internal_column_name(target_columns: &[&str], extra_cols: &[&str]) -> S
 /// Mutable scratch state threaded through subquery emitters.
 struct SubqueryCtx<'s, 'a, V: SQLParam> {
     alias_counter: &'s mut usize,
-    sql: &'s mut QuerySql<'a, V>,
+    sql: &'s mut QuerySQL<'a, V>,
 }
 
-struct RelationClauseSql<'a, V: SQLParam> {
+struct RelationClauseSQL<'a, V: SQLParam> {
     where_sql: SQL<'a, V>,
     order_by_sql: Option<SQL<'a, V>>,
     limit: Option<SQL<'a, V>>,
@@ -580,10 +580,10 @@ fn write_where_order_limit_offset<'a, V: SQLParam>(
     alias: &str,
     pg_order_in_agg: bool,
     cardinality: RelCardinality,
-    clauses: RelationClauseSql<'a, V>,
+    clauses: RelationClauseSQL<'a, V>,
     ctx: &mut SubqueryCtx<'_, 'a, V>,
 ) {
-    let RelationClauseSql {
+    let RelationClauseSQL {
         where_sql,
         order_by_sql,
         limit,
@@ -695,7 +695,7 @@ pub(crate) fn relation_subquery_sql<'a, V: SQLParam>(
         ],
     );
     let alias = alias.as_str();
-    let mut sql = QuerySql::new();
+    let mut sql = QuerySQL::new();
     sql.push_str("SELECT ");
     sql.push_fragment(select, target.name, alias);
     sql.push_str(" FROM ");
@@ -783,7 +783,7 @@ fn write_relation_subquery<'a, V: SQLParam>(
     rel: RenderedRelation<'a, V>,
     parent_alias: &str,
     alias_counter: &mut usize,
-    sql: &mut QuerySql<'a, V>,
+    sql: &mut QuerySQL<'a, V>,
 ) {
     let RenderedRelation {
         table: target,
@@ -933,7 +933,7 @@ fn write_relation_subquery<'a, V: SQLParam>(
         alias,
         pg_order_in_agg,
         cardinality,
-        RelationClauseSql {
+        RelationClauseSQL {
             where_sql,
             order_by_sql,
             limit,

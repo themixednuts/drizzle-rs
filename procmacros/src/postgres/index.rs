@@ -8,7 +8,7 @@ use quote::quote;
 use syn::{DeriveInput, Result};
 
 use super::table::Postgres;
-use crate::common::const_sql::ConstSql;
+use crate::common::const_sql::ConstSQL;
 use crate::common::ddl::quoted;
 use crate::common::index::{self, Index};
 use crate::common::names::{column_name, table_name};
@@ -43,14 +43,14 @@ pub fn expand(attrs: IndexAttributes, input: &DeriveInput) -> Result<TokenStream
     let kind = if unique { "UNIQUE INDEX" } else { "INDEX" };
     let concurrently = if concurrent { "CONCURRENTLY " } else { "" };
     let using = method.map(|method| format!(" USING {method}"));
-    let mut sql = ConstSql::from(format!(
+    let mut sql = ConstSQL::from(format!(
         "CREATE {kind} {concurrently}{} ON ",
         quoted::<Postgres>(&name)
     ));
     sql.append(table_name::<Postgres>(&table, Postgres::QUOTE))
         .push(&using.unwrap_or_default())
         .push(" (")
-        .append(ConstSql::join(parts.iter().map(KeyPart::sql), ", "))
+        .append(ConstSQL::join(parts.iter().map(KeyPart::sql), ", "))
         .push(")");
     if let Some(predicate) = &where_clause {
         sql.push(" WHERE ").push(predicate);
@@ -73,7 +73,7 @@ pub fn expand(attrs: IndexAttributes, input: &DeriveInput) -> Result<TokenStream
         name_scope: index::name_scope_of_table(&table, &name),
     };
     let index_impls = index::generate_index(&index);
-    let conflict_keys = ConstSql::join(parts.iter().map(KeyPart::key), ", ");
+    let conflict_keys = ConstSQL::join(parts.iter().map(KeyPart::key), ", ");
     let conflict_target = index::unique_index_conflict_target(&index, &conflict_keys);
     let key_parts = parts.iter().map(KeyPart::metadata);
     let method = option(method);
@@ -103,12 +103,12 @@ struct KeyPart<'a> {
 
 impl KeyPart<'_> {
     /// The column or the expression in parentheses, and its collation.
-    fn key(&self) -> ConstSql {
+    fn key(&self) -> ConstSQL {
         let expression = self.attrs.expression.as_ref();
         let mut key = index::key_sql(self.name, expression.map(|sql| format!("({sql})")));
         if let Some(collate) = &self.attrs.collate {
             key.push(" COLLATE ")
-                .append(ConstSql::from(&**collate).quoted('"'));
+                .append(ConstSQL::from(&**collate).quoted('"'));
         }
         key
     }
@@ -117,7 +117,7 @@ impl KeyPart<'_> {
         self.attrs.ascending.unwrap_or(true)
     }
 
-    fn sql(&self) -> ConstSql {
+    fn sql(&self) -> ConstSQL {
         let mut sql = self.key();
         if let Some(opclass) = &self.attrs.opclass {
             sql.push(" ").push(opclass);

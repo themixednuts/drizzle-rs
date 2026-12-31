@@ -459,16 +459,16 @@ macro_rules! sqlite_pragma_method {
 pub(crate) use sqlite_pragma_method;
 
 #[cfg(feature = "libsql")]
-pub(crate) struct LibsqlCachedStatement {
+pub(crate) struct LibSQLCachedStatement {
     pub(crate) sql: Box<str>,
     pub(crate) statement: ::libsql::Statement,
 }
 
 #[cfg(feature = "libsql")]
-pub(crate) struct LibsqlStatementCache(pub(crate) std::sync::Mutex<Option<LibsqlCachedStatement>>);
+pub(crate) struct LibSQLStatementCache(pub(crate) std::sync::Mutex<Option<LibSQLCachedStatement>>);
 
 #[cfg(feature = "libsql")]
-impl LibsqlStatementCache {
+impl LibSQLStatementCache {
     pub(crate) const fn new() -> Self {
         Self(std::sync::Mutex::new(None))
     }
@@ -478,7 +478,7 @@ impl LibsqlStatementCache {
         *self.0.lock().unwrap_or_else(|err| err.into_inner()) = None;
     }
 
-    pub(crate) fn take(&self, sql: &str) -> Option<LibsqlCachedStatement> {
+    pub(crate) fn take(&self, sql: &str) -> Option<LibSQLCachedStatement> {
         let mut cache = self.0.lock().unwrap_or_else(|err| err.into_inner());
         if cache
             .as_ref()
@@ -494,7 +494,7 @@ impl LibsqlStatementCache {
     /// (after `get()` read one row) holds the connection's read transaction
     /// open, which can serve later reads a stale snapshot and blocks WAL
     /// checkpoints until the statement is reused or evicted.
-    pub(crate) fn store(&self, cached: LibsqlCachedStatement) {
+    pub(crate) fn store(&self, cached: LibSQLCachedStatement) {
         cached.statement.reset();
         let mut cache = self.0.lock().unwrap_or_else(|err| err.into_inner());
         *cache = Some(cached);
@@ -502,23 +502,23 @@ impl LibsqlStatementCache {
 }
 
 #[cfg(feature = "libsql")]
-impl Clone for LibsqlStatementCache {
+impl Clone for LibSQLStatementCache {
     fn clone(&self) -> Self {
         Self::new()
     }
 }
 
 #[cfg(feature = "libsql")]
-impl Default for LibsqlStatementCache {
+impl Default for LibSQLStatementCache {
     fn default() -> Self {
         Self::new()
     }
 }
 
 #[cfg(feature = "libsql")]
-impl core::fmt::Debug for LibsqlStatementCache {
+impl core::fmt::Debug for LibSQLStatementCache {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("LibsqlStatementCache")
+        f.debug_struct("LibSQLStatementCache")
             .finish_non_exhaustive()
     }
 }
@@ -537,7 +537,7 @@ pub struct Drizzle<Conn, Schema = ()> {
     pub(crate) conn: Conn,
     pub(crate) schema: Schema,
     #[cfg(feature = "libsql")]
-    pub(crate) libsql_statement_cache: LibsqlStatementCache,
+    pub(crate) libsql_statement_cache: LibSQLStatementCache,
 }
 
 impl<Conn: Clone, S: Clone> Clone for Drizzle<Conn, S> {
@@ -600,7 +600,7 @@ impl<Conn, Schema: Default> Drizzle<Conn, Schema> {
             conn,
             schema: Schema::default(),
             #[cfg(feature = "libsql")]
-            libsql_statement_cache: LibsqlStatementCache::new(),
+            libsql_statement_cache: LibSQLStatementCache::new(),
         };
         (drizzle, Schema::default())
     }

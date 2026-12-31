@@ -6,7 +6,7 @@ use super::{Column, Schema, Table};
 use std::collections::HashMap;
 
 /// A DDL entity type a [`Schema`] can be built from with
-/// [`Schema::from_ddl`]: `drizzle_types::sqlite::ddl::SqliteEntity`,
+/// [`Schema::from_ddl`]: `drizzle_types::sqlite::ddl::SQLiteEntity`,
 /// `drizzle_types::postgres::ddl::PostgresEntity` or
 /// `drizzle_types::mysql::ddl::MySQLEntity` (each behind its dialect
 /// feature).
@@ -191,22 +191,22 @@ fn strings<S: AsRef<str>>(values: &[S]) -> Vec<String> {
 mod sqlite {
     use super::{DdlEntity, Parts, Schema, sealed, strings};
     use crate::schema::Column;
-    use drizzle_types::sqlite::ddl::SqliteEntity;
+    use drizzle_types::sqlite::ddl::SQLiteEntity;
 
-    impl sealed::Sealed for SqliteEntity {}
+    impl sealed::Sealed for SQLiteEntity {}
 
-    impl DdlEntity for SqliteEntity {
+    impl DdlEntity for SQLiteEntity {
         fn build_schema<'a>(entities: impl IntoIterator<Item = &'a Self>) -> Schema {
             let entities: Vec<&Self> = entities.into_iter().collect();
             let mut parts = Parts::default();
             for entity in &entities {
-                if let SqliteEntity::Table(table) = entity {
+                if let SQLiteEntity::Table(table) = entity {
                     parts.add_table(None, &table.name);
                 }
             }
             for entity in &entities {
                 match entity {
-                    SqliteEntity::Column(column) => {
+                    SQLiteEntity::Column(column) => {
                         let Some(table) = parts.table(None, &column.table) else {
                             continue;
                         };
@@ -225,17 +225,17 @@ mod sqlite {
                         }
                         table.columns.push((column.ordinal_position, built));
                     }
-                    SqliteEntity::PrimaryKey(pk) => {
+                    SQLiteEntity::PrimaryKey(pk) => {
                         if let Some(table) = parts.table(None, &pk.table) {
                             table.primary_key = Some(strings(&pk.columns));
                         }
                     }
-                    SqliteEntity::UniqueConstraint(unique) => {
+                    SQLiteEntity::UniqueConstraint(unique) => {
                         if let Some(table) = parts.table(None, &unique.table) {
                             table.add_unique(strings(&unique.columns));
                         }
                     }
-                    SqliteEntity::Index(index) if index.is_unique => {
+                    SQLiteEntity::Index(index) if index.is_unique => {
                         if let Some(table) = parts.table(None, &index.table)
                             && let Some(columns) = index
                                 .columns
@@ -246,7 +246,7 @@ mod sqlite {
                             table.add_unique(columns);
                         }
                     }
-                    SqliteEntity::ForeignKey(fk) => {
+                    SQLiteEntity::ForeignKey(fk) => {
                         if let Some(table) = parts.table(None, &fk.table) {
                             table.foreign_keys.push(super::ForeignKeyParts {
                                 columns: strings(&fk.columns),
@@ -256,7 +256,7 @@ mod sqlite {
                             });
                         }
                     }
-                    SqliteEntity::CheckConstraint(check) => {
+                    SQLiteEntity::CheckConstraint(check) => {
                         if let Some(table) = parts.table(None, &check.table) {
                             table.checks.push(check.value.to_string());
                         }
@@ -493,7 +493,7 @@ impl Schema {
         use drizzle_migrations::Snapshot;
         match snapshot {
             #[cfg(feature = "sqlite")]
-            Snapshot::Sqlite(snapshot) => Ok(Self::from_ddl(&snapshot.ddl)),
+            Snapshot::SQLite(snapshot) => Ok(Self::from_ddl(&snapshot.ddl)),
             #[cfg(feature = "postgres")]
             Snapshot::Postgres(snapshot) => Ok(Self::from_ddl(&snapshot.ddl)),
             #[cfg(feature = "mysql")]

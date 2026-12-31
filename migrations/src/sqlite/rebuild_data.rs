@@ -8,9 +8,9 @@
 //! says how to convert it.
 //!
 //! A plan is bound to the exact snapshot it migrates from
-//! ([`SqliteRebuildDataPlan::predecessor_snapshot_id`]), so it is used once
+//! ([`SQLiteRebuildDataPlan::predecessor_snapshot_id`]), so it is used once
 //! and ignored afterwards. Only the closed set of conversions in
-//! [`SqliteCopyExpression`] is allowed, and each one also adds a check that
+//! [`SQLiteCopyExpression`] is allowed, and each one also adds a check that
 //! makes the migration fail before touching data if an old value cannot be
 //! converted. Pass plans through
 //! [`build::Config::sqlite_rebuild_data_plan`](crate::build::Config::sqlite_rebuild_data_plan)
@@ -23,9 +23,9 @@
 //!
 //! ```rust
 //! use drizzle_migrations::serde_json;
-//! use drizzle_migrations::sqlite::{SqliteCopyExpression, SqliteRebuildDataPlanRegistry};
+//! use drizzle_migrations::sqlite::{SQLiteCopyExpression, SQLiteRebuildDataPlanRegistry};
 //!
-//! let registry: SqliteRebuildDataPlanRegistry = serde_json::from_str(
+//! let registry: SQLiteRebuildDataPlanRegistry = serde_json::from_str(
 //!     r#"{
 //!         "version": 1,
 //!         "plans": [{
@@ -49,7 +49,7 @@
 //! let table = &registry.plans[0].tables[0];
 //! assert!(matches!(
 //!     table.columns[0].expression,
-//!     SqliteCopyExpression::HexTextToBlob { bytes: 32, .. }
+//!     SQLiteCopyExpression::HexTextToBlob { bytes: 32, .. }
 //! ));
 //! # Ok::<(), serde_json::Error>(())
 //! ```
@@ -69,12 +69,12 @@ pub const SQLITE_REBUILD_DATA_PLAN_VERSION: u32 = 1;
 /// snapshot. This is the plan-file format.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SqliteRebuildDataPlanRegistry {
+pub struct SQLiteRebuildDataPlanRegistry {
     /// Must be [`SQLITE_REBUILD_DATA_PLAN_VERSION`].
     pub version: u32,
     /// Plans; the one whose predecessor is the snapshot being diffed from
     /// is used.
-    pub plans: Vec<SqliteRebuildDataPlan>,
+    pub plans: Vec<SQLiteRebuildDataPlan>,
 }
 
 /// Data movement for the migration that follows one exact snapshot.
@@ -83,18 +83,18 @@ pub struct SqliteRebuildDataPlanRegistry {
 /// whose affinity changes must be mapped; otherwise the diff fails.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SqliteRebuildDataPlan {
+pub struct SQLiteRebuildDataPlan {
     /// ID of the snapshot this plan migrates from (the newest
     /// `snapshot.json` before the migration is generated).
     pub predecessor_snapshot_id: uuid::Uuid,
     /// Per-table instructions.
-    pub tables: Vec<SqliteTableRebuildPlan>,
+    pub tables: Vec<SQLiteTableRebuildPlan>,
 }
 
-impl SqliteRebuildDataPlanRegistry {
+impl SQLiteRebuildDataPlanRegistry {
     /// Wraps one plan in a registry at the current version.
     #[must_use]
-    pub fn single(plan: SqliteRebuildDataPlan) -> Self {
+    pub fn single(plan: SQLiteRebuildDataPlan) -> Self {
         Self {
             version: SQLITE_REBUILD_DATA_PLAN_VERSION,
             plans: vec![plan],
@@ -105,32 +105,32 @@ impl SqliteRebuildDataPlanRegistry {
 /// Data movement and validation for one table rebuilt by the schema diff.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SqliteTableRebuildPlan {
+pub struct SQLiteTableRebuildPlan {
     /// Table name (after the migration).
     pub table: String,
     /// Columns filled by a conversion instead of a plain copy.
     #[serde(default)]
-    pub columns: Vec<SqliteColumnCopy>,
+    pub columns: Vec<SQLiteColumnCopy>,
     /// Extra checks on the old rows.
     #[serde(default)]
-    pub validations: Vec<SqliteDataValidation>,
+    pub validations: Vec<SQLiteDataValidation>,
 }
 
 /// One new-table column filled by a conversion instead of a plain copy.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SqliteColumnCopy {
+pub struct SQLiteColumnCopy {
     /// Column in the new table (must not be generated).
     pub target: String,
     /// How to compute it from the old row.
-    pub expression: SqliteCopyExpression,
+    pub expression: SQLiteCopyExpression,
 }
 
 /// The conversions a rebuild may apply. Each adds a matching check on the
 /// old rows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
-pub enum SqliteCopyExpression {
+pub enum SQLiteCopyExpression {
     /// `unhex(source)`: TEXT hex digits to a BLOB of exactly `bytes` bytes
     /// (TEXT-affinity source, BLOB-affinity target).
     HexTextToBlob {
@@ -145,14 +145,14 @@ pub enum SqliteCopyExpression {
         /// Old column.
         source: String,
         /// Non-empty list of remaps with distinct `from` values.
-        cases: Vec<SqliteIntegerMapping>,
+        cases: Vec<SQLiteIntegerMapping>,
     },
 }
 
-/// One exact integer remap in a [`SqliteCopyExpression::IntegerMap`].
+/// One exact integer remap in a [`SQLiteCopyExpression::IntegerMap`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SqliteIntegerMapping {
+pub struct SQLiteIntegerMapping {
     /// Old value.
     pub from: i64,
     /// New value.
@@ -163,7 +163,7 @@ pub struct SqliteIntegerMapping {
 /// rebuild runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
-pub enum SqliteDataValidation {
+pub enum SQLiteDataValidation {
     /// `column` (TEXT) holds valid JSON.
     JsonValid { column: String },
     /// `column` (INTEGER) holds one of the `allowed` values.
@@ -171,7 +171,7 @@ pub enum SqliteDataValidation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SqliteAffinity {
+enum Affinity {
     Integer,
     Text,
     Blob,
@@ -184,7 +184,7 @@ pub(crate) fn apply_rebuild_data_plan(
     previous: &SQLiteDDL,
     current: &SQLiteDDL,
     statements: &mut [JsonStatement],
-    registry: Option<&SqliteRebuildDataPlanRegistry>,
+    registry: Option<&SQLiteRebuildDataPlanRegistry>,
 ) -> Result<(), String> {
     let affinity_changes = changed_affinities(previous, current);
     let plan = select_plan(predecessor_snapshot_id, registry)?;
@@ -273,8 +273,8 @@ pub(crate) fn apply_rebuild_data_plan(
 
 fn select_plan<'a>(
     predecessor_snapshot_id: &str,
-    registry: Option<&'a SqliteRebuildDataPlanRegistry>,
-) -> Result<Option<&'a SqliteRebuildDataPlan>, String> {
+    registry: Option<&'a SQLiteRebuildDataPlanRegistry>,
+) -> Result<Option<&'a SQLiteRebuildDataPlan>, String> {
     let Some(registry) = registry else {
         return Ok(None);
     };
@@ -302,7 +302,7 @@ fn select_plan<'a>(
 }
 
 fn validate_table_plan(
-    plan: &SqliteTableRebuildPlan,
+    plan: &SQLiteTableRebuildPlan,
     from: &[Column],
     to: &[Column],
     required: &BTreeSet<&str>,
@@ -338,7 +338,7 @@ fn validate_table_plan(
             ));
         }
         let expression = match &copy.expression {
-            SqliteCopyExpression::HexTextToBlob { source, bytes } => {
+            SQLiteCopyExpression::HexTextToBlob { source, bytes } => {
                 let source_column = source_column(&plan.table, source, &from_columns)?;
                 if *bytes == 0 {
                     return Err(format!(
@@ -350,9 +350,9 @@ fn validate_table_plan(
                     &plan.table,
                     &copy.target,
                     affinity(&source_column.sql_type),
-                    SqliteAffinity::Text,
+                    Affinity::Text,
                     affinity(&target.sql_type),
-                    SqliteAffinity::Blob,
+                    Affinity::Blob,
                 )?;
                 derived_validations.push(super::statements::RebuildDataValidation::HexText {
                     column: source.clone(),
@@ -362,15 +362,15 @@ fn validate_table_plan(
                     source: source.clone(),
                 }
             }
-            SqliteCopyExpression::IntegerMap { source, cases } => {
+            SQLiteCopyExpression::IntegerMap { source, cases } => {
                 let source_column = source_column(&plan.table, source, &from_columns)?;
                 require_affinities(
                     &plan.table,
                     &copy.target,
                     affinity(&source_column.sql_type),
-                    SqliteAffinity::Integer,
+                    Affinity::Integer,
                     affinity(&target.sql_type),
-                    SqliteAffinity::Integer,
+                    Affinity::Integer,
                 )?;
                 if cases.is_empty() {
                     return Err(format!(
@@ -419,9 +419,9 @@ fn validate_table_plan(
     }
     for validation in &plan.validations {
         let normalized = match validation {
-            SqliteDataValidation::JsonValid { column } => {
+            SQLiteDataValidation::JsonValid { column } => {
                 let source = source_column(&plan.table, column, &from_columns)?;
-                if affinity(&source.sql_type) != SqliteAffinity::Text {
+                if affinity(&source.sql_type) != Affinity::Text {
                     return Err(format!(
                         "SQLite JsonValid validation requires TEXT source `{}.{column}`",
                         plan.table
@@ -431,16 +431,16 @@ fn validate_table_plan(
                     &plan.table,
                     column,
                     &to_columns,
-                    SqliteAffinity::Text,
+                    Affinity::Text,
                     "JsonValid",
                 )?;
                 super::statements::RebuildDataValidation::JsonValid {
                     column: column.clone(),
                 }
             }
-            SqliteDataValidation::IntegerSet { column, allowed } => {
+            SQLiteDataValidation::IntegerSet { column, allowed } => {
                 let source = source_column(&plan.table, column, &from_columns)?;
-                if affinity(&source.sql_type) != SqliteAffinity::Integer {
+                if affinity(&source.sql_type) != Affinity::Integer {
                     return Err(format!(
                         "SQLite IntegerSet validation requires INTEGER source `{}.{column}`",
                         plan.table
@@ -450,7 +450,7 @@ fn validate_table_plan(
                     &plan.table,
                     column,
                     &to_columns,
-                    SqliteAffinity::Integer,
+                    Affinity::Integer,
                     "IntegerSet",
                 )?;
                 let allowed = allowed.iter().copied().collect::<BTreeSet<_>>();
@@ -479,7 +479,7 @@ fn validation_target(
     table: &str,
     name: &str,
     columns: &BTreeMap<String, &Column>,
-    expected_affinity: SqliteAffinity,
+    expected_affinity: Affinity,
     validation: &str,
 ) -> Result<(), String> {
     let column = columns.get(name).copied().ok_or_else(|| {
@@ -518,10 +518,10 @@ fn source_column<'a>(
 fn require_affinities(
     table: &str,
     target: &str,
-    actual_source: SqliteAffinity,
-    expected_source: SqliteAffinity,
-    actual_target: SqliteAffinity,
-    expected_target: SqliteAffinity,
+    actual_source: Affinity,
+    expected_source: Affinity,
+    actual_target: Affinity,
+    expected_target: Affinity,
 ) -> Result<(), String> {
     if actual_source != expected_source || actual_target != expected_target {
         return Err(format!(
@@ -553,18 +553,18 @@ fn changed_affinities(previous: &SQLiteDDL, current: &SQLiteDDL) -> BTreeSet<(St
     changed
 }
 
-fn affinity(sql_type: &str) -> SqliteAffinity {
+fn affinity(sql_type: &str) -> Affinity {
     let sql_type = sql_type.to_ascii_uppercase();
     if sql_type.contains("INT") {
-        SqliteAffinity::Integer
+        Affinity::Integer
     } else if sql_type.contains("CHAR") || sql_type.contains("CLOB") || sql_type.contains("TEXT") {
-        SqliteAffinity::Text
+        Affinity::Text
     } else if sql_type.contains("BLOB") || sql_type.trim().is_empty() {
-        SqliteAffinity::Blob
+        Affinity::Blob
     } else if sql_type.contains("REAL") || sql_type.contains("FLOA") || sql_type.contains("DOUB") {
-        SqliteAffinity::Real
+        Affinity::Real
     } else {
-        SqliteAffinity::Numeric
+        Affinity::Numeric
     }
 }
 
@@ -606,8 +606,8 @@ mod tests {
         (previous, current)
     }
 
-    fn registry(plan: SqliteRebuildDataPlan) -> SqliteRebuildDataPlanRegistry {
-        SqliteRebuildDataPlanRegistry::single(plan)
+    fn registry(plan: SQLiteRebuildDataPlan) -> SQLiteRebuildDataPlanRegistry {
+        SQLiteRebuildDataPlanRegistry::single(plan)
     }
 
     #[test]
@@ -629,7 +629,7 @@ mod tests {
     fn plan_is_bound_to_the_exact_predecessor_snapshot() {
         let (previous, current) = schemas();
         let mut migration = compute_migration(&previous, &current);
-        let plan = SqliteRebuildDataPlan {
+        let plan = SQLiteRebuildDataPlan {
             predecessor_snapshot_id: uuid(OTHER),
             tables: Vec::new(),
         };
@@ -650,9 +650,9 @@ mod tests {
         let (previous, _) = schemas();
         let current = previous.clone();
         let mut migration = compute_migration(&previous, &current);
-        let plan = SqliteRebuildDataPlan {
+        let plan = SQLiteRebuildDataPlan {
             predecessor_snapshot_id: uuid(PREDECESSOR),
-            tables: vec![SqliteTableRebuildPlan {
+            tables: vec![SQLiteTableRebuildPlan {
                 table: "missing".to_string(),
                 columns: Vec::new(),
                 validations: Vec::new(),
@@ -673,13 +673,13 @@ mod tests {
     #[test]
     fn every_affinity_change_must_attach_to_a_rebuild_statement() {
         let (previous, current) = schemas();
-        let plan = SqliteRebuildDataPlan {
+        let plan = SQLiteRebuildDataPlan {
             predecessor_snapshot_id: uuid(PREDECESSOR),
-            tables: vec![SqliteTableRebuildPlan {
+            tables: vec![SQLiteTableRebuildPlan {
                 table: "assets".to_string(),
-                columns: vec![SqliteColumnCopy {
+                columns: vec![SQLiteColumnCopy {
                     target: "digest".to_string(),
-                    expression: SqliteCopyExpression::HexTextToBlob {
+                    expression: SQLiteCopyExpression::HexTextToBlob {
                         source: "digest".to_string(),
                         bytes: 32,
                     },
@@ -698,9 +698,9 @@ mod tests {
     fn historical_registry_entry_is_inert_when_the_schema_is_unchanged() {
         let (previous, _) = schemas();
         let current = previous.clone();
-        let registry = registry(SqliteRebuildDataPlan {
+        let registry = registry(SQLiteRebuildDataPlan {
             predecessor_snapshot_id: uuid(OTHER),
-            tables: vec![SqliteTableRebuildPlan {
+            tables: vec![SQLiteTableRebuildPlan {
                 table: "assets".to_string(),
                 columns: Vec::new(),
                 validations: Vec::new(),
@@ -723,11 +723,11 @@ mod tests {
                 .generated_stored("x'00'")
                 .into(),
         ];
-        let plan = SqliteTableRebuildPlan {
+        let plan = SQLiteTableRebuildPlan {
             table: "assets".to_string(),
-            columns: vec![SqliteColumnCopy {
+            columns: vec![SQLiteColumnCopy {
                 target: "digest".to_string(),
-                expression: SqliteCopyExpression::HexTextToBlob {
+                expression: SQLiteCopyExpression::HexTextToBlob {
                     source: "source".to_string(),
                     bytes: 1,
                 },
@@ -748,10 +748,10 @@ mod tests {
     fn json_validation_requires_text_storage() {
         let from = vec![ColumnDef::new("assets", "metadata", "integer").into_column()];
         let to = from.clone();
-        let plan = SqliteTableRebuildPlan {
+        let plan = SQLiteTableRebuildPlan {
             table: "assets".to_string(),
             columns: Vec::new(),
-            validations: vec![SqliteDataValidation::JsonValid {
+            validations: vec![SQLiteDataValidation::JsonValid {
                 column: "metadata".to_string(),
             }],
         };
@@ -763,10 +763,10 @@ mod tests {
     #[test]
     fn validations_must_protect_a_copied_current_column() {
         let from = vec![ColumnDef::new("assets", "metadata", "text").into_column()];
-        let validation = SqliteTableRebuildPlan {
+        let validation = SQLiteTableRebuildPlan {
             table: "assets".to_string(),
             columns: Vec::new(),
-            validations: vec![SqliteDataValidation::JsonValid {
+            validations: vec![SQLiteDataValidation::JsonValid {
                 column: "metadata".to_string(),
             }],
         };
@@ -793,10 +793,10 @@ mod tests {
     #[test]
     fn integer_validation_requires_a_copied_current_integer_column() {
         let from = vec![ColumnDef::new("assets", "status", "integer").into_column()];
-        let validation = SqliteTableRebuildPlan {
+        let validation = SQLiteTableRebuildPlan {
             table: "assets".to_string(),
             columns: Vec::new(),
-            validations: vec![SqliteDataValidation::IntegerSet {
+            validations: vec![SQLiteDataValidation::IntegerSet {
                 column: "status".to_string(),
                 allowed: vec![0, 1],
             }],

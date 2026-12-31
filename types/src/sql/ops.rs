@@ -171,35 +171,35 @@ macro_rules! arithmetic_output {
 // =============================================================================
 //
 
-use crate::sqlite::types::{Integer, Numeric as SqliteNumeric, Real};
+use crate::sqlite::types::{Integer, Numeric as SQLiteNumeric, Real};
 
 arithmetic_output!(Integer, Integer => Integer; zero_divisor: AlwaysNullable);
 arithmetic_output!(Integer, Real => Real; zero_divisor: AlwaysNullable);
-arithmetic_output!(Integer, SqliteNumeric => SqliteNumeric; zero_divisor: AlwaysNullable);
+arithmetic_output!(Integer, SQLiteNumeric => SQLiteNumeric; zero_divisor: AlwaysNullable);
 
 arithmetic_output!(Real, Integer => Real; zero_divisor: AlwaysNullable);
 arithmetic_output!(Real, Real => Real; zero_divisor: AlwaysNullable);
-arithmetic_output!(Real, SqliteNumeric => Real; zero_divisor: AlwaysNullable);
+arithmetic_output!(Real, SQLiteNumeric => Real; zero_divisor: AlwaysNullable);
 
-arithmetic_output!(SqliteNumeric, Integer => SqliteNumeric; zero_divisor: AlwaysNullable);
-arithmetic_output!(SqliteNumeric, Real => Real; zero_divisor: AlwaysNullable);
-arithmetic_output!(SqliteNumeric, SqliteNumeric => SqliteNumeric; zero_divisor: AlwaysNullable);
+arithmetic_output!(SQLiteNumeric, Integer => SQLiteNumeric; zero_divisor: AlwaysNullable);
+arithmetic_output!(SQLiteNumeric, Real => Real; zero_divisor: AlwaysNullable);
+arithmetic_output!(SQLiteNumeric, SQLiteNumeric => SQLiteNumeric; zero_divisor: AlwaysNullable);
 
 // SQLite Any ↔ all SQLite numeric types
-use crate::sqlite::types::Any as SqliteAny;
+use crate::sqlite::types::Any as SQLiteAny;
 
-arithmetic_output!(SqliteAny, SqliteAny => SqliteAny; zero_divisor: AlwaysNullable);
-arithmetic_output!(SqliteAny, Integer => SqliteAny; zero_divisor: AlwaysNullable);
-arithmetic_output!(SqliteAny, Real => SqliteAny; zero_divisor: AlwaysNullable);
-arithmetic_output!(SqliteAny, SqliteNumeric => SqliteAny; zero_divisor: AlwaysNullable);
-arithmetic_output!(Integer, SqliteAny => SqliteAny; zero_divisor: AlwaysNullable);
-arithmetic_output!(Real, SqliteAny => SqliteAny; zero_divisor: AlwaysNullable);
-arithmetic_output!(SqliteNumeric, SqliteAny => SqliteAny; zero_divisor: AlwaysNullable);
+arithmetic_output!(SQLiteAny, SQLiteAny => SQLiteAny; zero_divisor: AlwaysNullable);
+arithmetic_output!(SQLiteAny, Integer => SQLiteAny; zero_divisor: AlwaysNullable);
+arithmetic_output!(SQLiteAny, Real => SQLiteAny; zero_divisor: AlwaysNullable);
+arithmetic_output!(SQLiteAny, SQLiteNumeric => SQLiteAny; zero_divisor: AlwaysNullable);
+arithmetic_output!(Integer, SQLiteAny => SQLiteAny; zero_divisor: AlwaysNullable);
+arithmetic_output!(Real, SQLiteAny => SQLiteAny; zero_divisor: AlwaysNullable);
+arithmetic_output!(SQLiteNumeric, SQLiteAny => SQLiteAny; zero_divisor: AlwaysNullable);
 
 neg_output!(Integer => Integer);
 neg_output!(Real => Real);
-neg_output!(SqliteNumeric => SqliteNumeric);
-neg_output!(SqliteAny => SqliteAny);
+neg_output!(SQLiteNumeric => SQLiteNumeric);
+neg_output!(SQLiteAny => SQLiteAny);
 
 // =============================================================================
 // PostgreSQL arithmetic output

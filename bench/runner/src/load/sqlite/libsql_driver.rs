@@ -5,13 +5,13 @@
 //! `/orders-with-details` is one aggregate query.
 
 use super::*;
-use ::libsql::Result as LibsqlResult;
+use ::libsql::Result as LibSQLResult;
 use std::collections::BTreeMap;
 
-type LibsqlDb = drizzle::sqlite::libsql::Drizzle<Schema>;
+type LibSQLDb = drizzle::sqlite::libsql::Drizzle<Schema>;
 
-row_decoders!(::libsql::Row, LibsqlResult);
-order_aggregate_decoder!(::libsql::Row, LibsqlResult);
+row_decoders!(::libsql::Row, LibSQLResult);
+order_aggregate_decoder!(::libsql::Row, LibSQLResult);
 
 /// Every statement the raw baselines issue, in the order they are compiled.
 const RAW_SQL: [&str; 14] = [
@@ -37,12 +37,12 @@ const RAW_SQL: [&str; 14] = [
 /// libsql exposes no `prepare_cached` (unlike turso), so "prepared" has to mean
 /// statements the target compiled once and kept. They are per connection
 /// because a `libsql::Statement` is bound to the connection that made it.
-struct LibsqlConn {
-    db: LibsqlDb,
+struct LibSQLConn {
+    db: LibSQLDb,
     statements: Option<BTreeMap<&'static str, ::libsql::Statement>>,
 }
 
-impl LibsqlConn {
+impl LibSQLConn {
     /// Run one raw query and decode its rows.
     ///
     /// The prepared baseline reuses the connection's compiled statement; the
@@ -54,7 +54,7 @@ impl LibsqlConn {
         &self,
         sql: &'static str,
         params: impl ::libsql::params::IntoParams,
-        decode: fn(&::libsql::Row) -> LibsqlResult<T>,
+        decode: fn(&::libsql::Row) -> LibSQLResult<T>,
     ) -> Result<Vec<T>, StatusCode> {
         let mut rows = match self.statements.as_ref().and_then(|cache| cache.get(sql)) {
             Some(stmt) => {
@@ -80,40 +80,40 @@ impl LibsqlConn {
 
 #[derive(Clone)]
 struct AppState {
-    pool: AsyncResourcePool<LibsqlConn>,
-    mode: LibsqlMode,
+    pool: AsyncResourcePool<LibSQLConn>,
+    mode: LibSQLMode,
     // Table ZSTs are `Copy`; the schema handle is built once at startup.
     schema: Schema,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum LibsqlMode {
+enum LibSQLMode {
     /// drizzle-rs typed select builder.
     Drizzle,
     RawPrepared,
     RawUnprepared,
 }
 
-impl LibsqlMode {
+impl LibSQLMode {
     fn is_raw(self) -> bool {
         matches!(self, Self::RawPrepared | Self::RawUnprepared)
     }
 }
 
-async fn acquire(state: &AppState) -> Result<PooledResource<LibsqlConn>, StatusCode> {
+async fn acquire(state: &AppState) -> Result<PooledResource<LibSQLConn>, StatusCode> {
     state.pool.acquire().await.map_err(db_err)
 }
 
 pub async fn serve(seed: u64) -> Result<ServerHandle, Fail> {
-    serve_with_mode(seed, LibsqlMode::Drizzle).await
+    serve_with_mode(seed, LibSQLMode::Drizzle).await
 }
 
 pub async fn serve_raw_prepared(seed: u64) -> Result<ServerHandle, Fail> {
-    serve_with_mode(seed, LibsqlMode::RawPrepared).await
+    serve_with_mode(seed, LibSQLMode::RawPrepared).await
 }
 
 pub async fn serve_raw_unprepared(seed: u64) -> Result<ServerHandle, Fail> {
-    serve_with_mode(seed, LibsqlMode::RawUnprepared).await
+    serve_with_mode(seed, LibSQLMode::RawUnprepared).await
 }
 
 /// Journal mode every libsql target runs under, matching the rusqlite family.
@@ -222,8 +222,8 @@ async fn read_pragma_i64(conn: &::libsql::Connection, sql: &str) -> Result<Optio
 
 async fn open_connection(
     database: &::libsql::Database,
-    mode: LibsqlMode,
-) -> Result<LibsqlConn, Fail> {
+    mode: LibSQLMode,
+) -> Result<LibSQLConn, Fail> {
     let conn = database
         .connect()
         .map_err(|err| Fail::new(Code::RunFail, format!("libsql connect failed: {err}")))?;
@@ -231,7 +231,7 @@ async fn open_connection(
 
     // Compile every statement now, so the first measured request of each route
     // does not pay for its own prepare.
-    let statements = if mode == LibsqlMode::RawPrepared {
+    let statements = if mode == LibSQLMode::RawPrepared {
         let mut map = BTreeMap::new();
         for sql in RAW_SQL {
             let stmt = conn
@@ -246,10 +246,10 @@ async fn open_connection(
     };
 
     let (db, _) = drizzle::sqlite::libsql::Drizzle::<Schema>::new(conn);
-    Ok(LibsqlConn { db, statements })
+    Ok(LibSQLConn { db, statements })
 }
 
-async fn serve_with_mode(seed: u64, mode: LibsqlMode) -> Result<ServerHandle, Fail> {
+async fn serve_with_mode(seed: u64, mode: LibSQLMode) -> Result<ServerHandle, Fail> {
     // File-backed, like the rest of the SQLite family: an in-memory database
     // would let libsql skip the storage costs its counterparts pay, and the
     // families are ranked against each other.

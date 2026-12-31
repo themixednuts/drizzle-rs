@@ -23,7 +23,8 @@ pub enum Cmd {
     /// Seed the PostgreSQL database an external target will use.
     SeedPostgres(SeedPostgres),
     /// Seed the SQLite database file an external target will use.
-    SeedSqlite(SeedFile),
+    #[command(name = "seed-sqlite")]
+    SeedSQLite(SeedFile),
     /// Seed the turso database file an external target will use.
     SeedTurso(SeedFile),
     /// Validate a completed run (and optionally its inputs) against the schemas.
@@ -242,5 +243,18 @@ impl Class {
     /// Whether the workload seed is authoritative regardless of `--seed`.
     pub const fn pins_workload_seed(self) -> bool {
         matches!(self, Self::Full | Self::Publish)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `bench/targets` starts the runner with these names.
+    #[test]
+    fn seed_commands_keep_their_names() {
+        for name in ["seed-sqlite", "seed-turso"] {
+            Cli::try_parse_from(["bench-runner", name, "--db", "bench.db"]).unwrap();
+        }
     }
 }

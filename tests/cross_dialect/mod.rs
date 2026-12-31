@@ -42,7 +42,7 @@ mod sqlite_and_postgres {
         use drizzle::sqlite::prelude::*;
 
         #[SQLiteTable(NAME = "dual_enum_sqlite_accounts")]
-        struct SqliteAccount {
+        struct SQLiteAccount {
             #[column(primary)]
             id: i64,
             #[column(enum)]
@@ -52,25 +52,25 @@ mod sqlite_and_postgres {
         }
 
         #[derive(SQLiteSchema)]
-        struct SqliteAccountSchema {
-            account: SqliteAccount,
+        struct SQLiteAccountSchema {
+            account: SQLiteAccount,
         }
 
         #[test]
         fn dual_enum_is_a_text_column_on_sqlite() {
-            let ddl = SqliteAccount::ddl_sql();
+            let ddl = SQLiteAccount::ddl_sql();
             assert!(ddl.contains("`role` TEXT NOT NULL"), "{ddl}");
             assert!(ddl.contains("`level` INTEGER NOT NULL"), "{ddl}");
         }
 
         #[drizzle::test(sqlite)]
-        fn dual_enum_round_trips_on_sqlite(db: &mut TestDb<SqliteAccountSchema>) {
-            let SqliteAccountSchema { account } = schema;
+        fn dual_enum_round_trips_on_sqlite(db: &mut TestDb<SQLiteAccountSchema>) {
+            let SQLiteAccountSchema { account } = schema;
 
             db.insert(account)
-                .values([InsertSqliteAccount::new(DualRole::Admin, DualLevel::High).with_id(1)])
+                .values([InsertSQLiteAccount::new(DualRole::Admin, DualLevel::High).with_id(1)])
                 .execute();
-            let rows: Vec<SelectSqliteAccount> = db
+            let rows: Vec<SelectSQLiteAccount> = db
                 .select(())
                 .from(account)
                 .r#where(eq(account.role, DualRole::Admin))
@@ -171,7 +171,7 @@ mod postgres_and_mysql {
         use drizzle::mysql::prelude::*;
 
         #[MySQLTable(NAME = "dual_enum_mysql_posts")]
-        struct MySqlPost {
+        struct MySQLPost {
             #[column(PRIMARY)]
             id: i32,
             #[column(ENUM)]
@@ -180,7 +180,7 @@ mod postgres_and_mysql {
 
         #[test]
         fn enum_is_an_inline_mysql_enum() {
-            assert!(MySqlPost::ddl_sql().contains("`status` ENUM('Draft', 'Published') NOT NULL"));
+            assert!(MySQLPost::ddl_sql().contains("`status` ENUM('Draft', 'Published') NOT NULL"));
         }
     }
 }

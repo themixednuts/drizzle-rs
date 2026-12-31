@@ -80,7 +80,7 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: MigrateOptions) -> Resu
 
     // The CLI cannot reach a Durable Object, which migrates itself. Say how,
     // instead of reporting missing credentials.
-    if matches!(db.driver, Some(Driver::DurableSqlite)) {
+    if matches!(db.driver, Some(Driver::DurableSQLite)) {
         print_durable_sqlite_notice(out_dir);
         return Ok(());
     }
@@ -190,10 +190,10 @@ fn print_missing_credentials_help(dialect: Dialect) {
     println!();
     println!("  {}", output::muted("[dbCredentials]"));
     let example = match dialect {
-        Dialect::Sqlite => "url = \"./dev.db\"",
+        Dialect::SQLite => "url = \"./dev.db\"",
         Dialect::Turso => "url = \"libsql://your-db.turso.io\"",
-        Dialect::Postgresql => "url = \"postgres://user:password@localhost:5432/mydb\"",
-        Dialect::Mysql => "url = \"mysql://user:password@localhost:3306/mydb\"",
+        Dialect::PostgreSQL => "url = \"postgres://user:password@localhost:5432/mydb\"",
+        Dialect::MySQL => "url = \"mysql://user:password@localhost:3306/mydb\"",
     };
     println!("  {}", output::muted(example));
     println!();

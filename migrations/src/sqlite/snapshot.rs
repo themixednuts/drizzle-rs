@@ -2,12 +2,12 @@
 //!
 //! The load, save and JSON methods are in [`crate::snapshot`].
 
-use super::ddl::SqliteEntity;
+use super::ddl::SQLiteEntity;
 use crate::snapshot::{Snapshot, SnapshotEntity};
 use crate::version::SQLITE_SNAPSHOT_VERSION;
 use serde::{Deserialize, Serialize};
 
-impl SnapshotEntity for SqliteEntity {
+impl SnapshotEntity for SQLiteEntity {
     const DIALECT: &'static str = "sqlite";
     const SNAPSHOT_VERSION: &'static str = SQLITE_SNAPSHOT_VERSION;
 }
@@ -15,7 +15,7 @@ impl SnapshotEntity for SqliteEntity {
 /// SQLite schema snapshot in drizzle-kit's v7 format.
 ///
 /// Fields and file access are on [`Snapshot`].
-pub type SQLiteSnapshot = Snapshot<SqliteEntity>;
+pub type SQLiteSnapshot = Snapshot<SQLiteEntity>;
 
 use super::ddl::{Table, View};
 use std::collections::HashMap;
@@ -98,7 +98,7 @@ mod tests {
 
         // Add a table entity
         let table = Table::new("users");
-        snapshot.add_entity(SqliteEntity::Table(table));
+        snapshot.add_entity(SQLiteEntity::Table(table));
 
         // Add column entities
         let id_col = Column::new("users", "id", "integer")
@@ -106,8 +106,8 @@ mod tests {
             .autoincrement();
         let name_col = Column::new("users", "name", "text").not_null();
 
-        snapshot.add_entity(SqliteEntity::Column(id_col));
-        snapshot.add_entity(SqliteEntity::Column(name_col));
+        snapshot.add_entity(SQLiteEntity::Column(id_col));
+        snapshot.add_entity(SQLiteEntity::Column(name_col));
 
         assert_eq!(snapshot.ddl.len(), 3);
     }
@@ -117,10 +117,10 @@ mod tests {
         let mut snapshot = SQLiteSnapshot::new();
 
         let table = Table::new("users");
-        snapshot.add_entity(SqliteEntity::Table(table));
+        snapshot.add_entity(SQLiteEntity::Table(table));
 
         let col = Column::new("users", "id", "integer").not_null();
-        snapshot.add_entity(SqliteEntity::Column(col));
+        snapshot.add_entity(SQLiteEntity::Column(col));
 
         let json = snapshot.to_json().unwrap();
 
@@ -143,7 +143,7 @@ mod tests {
         let mut snapshot = SQLiteSnapshot::new();
         let mut index = Index::new("jobs", "idx_jobs_unclaimed", vec![IndexColumn::new("id")]);
         index.where_clause = Some("builder IS NULL".into());
-        snapshot.add_entity(SqliteEntity::Index(index));
+        snapshot.add_entity(SQLiteEntity::Index(index));
 
         let json = snapshot.to_json().unwrap();
         assert_eq!(
@@ -155,7 +155,7 @@ mod tests {
             .ddl
             .iter()
             .find_map(|entity| match entity {
-                SqliteEntity::Index(index) => Some(index),
+                SQLiteEntity::Index(index) => Some(index),
                 _ => None,
             })
             .expect("partial index");

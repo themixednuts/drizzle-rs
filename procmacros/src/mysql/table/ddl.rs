@@ -7,12 +7,12 @@ use drizzle_migrations::attributes::mysql::{Column as ColumnKeys, Table as Keys}
 use drizzle_types::mysql::names;
 
 use super::{Info, MySQL};
-use crate::common::const_sql::ConstSql;
+use crate::common::const_sql::ConstSQL;
 use crate::common::ddl::{self, constraint, qualified, quoted, quoted_list};
 use crate::common::table::{Table, TableDialect};
 use crate::mysql::string_literal;
 
-pub fn column(field: &Info) -> ConstSql {
+pub fn column(field: &Info) -> ConstSQL {
     let ColumnKeys {
         auto_increment,
         charset,
@@ -20,7 +20,7 @@ pub fn column(field: &Info) -> ConstSql {
         on_update,
         ..
     } = &field.attrs.dialect;
-    let mut sql = ConstSql::from(format!("{} ", quoted::<MySQL>(&field.column_name)));
+    let mut sql = ConstSQL::from(format!("{} ", quoted::<MySQL>(&field.column_name)));
     sql.push_const(MySQL::sql_type(field));
     if let Some(charset) = charset {
         sql.push(&format!(" CHARACTER SET {}", quoted::<MySQL>(charset)));
@@ -56,7 +56,7 @@ pub fn column(field: &Info) -> ConstSql {
     sql
 }
 
-pub fn create_table(table: &Table<MySQL>) -> ConstSql {
+pub fn create_table(table: &Table<MySQL>) -> ConstSQL {
     let columns = table.fields.iter().map(column);
     let key = table.primary_key_names();
     let primary_key =
@@ -83,8 +83,8 @@ pub fn create_table(table: &Table<MySQL>) -> ConstSql {
     } = &table.attrs.dialect;
     let kind = if *temporary { "TEMPORARY " } else { "" };
     let name = qualified::<MySQL>(database.as_deref(), &table.name);
-    let mut sql = ConstSql::from(format!("CREATE {kind}TABLE {name} ("));
-    sql.append(ConstSql::join(
+    let mut sql = ConstSQL::from(format!("CREATE {kind}TABLE {name} ("));
+    sql.append(ConstSQL::join(
         columns
             .chain(primary_key)
             .chain(foreign_keys)
@@ -110,7 +110,7 @@ pub fn create_table(table: &Table<MySQL>) -> ConstSql {
     sql
 }
 
-fn foreign_key(table: &Table<MySQL>, key: &ForeignKey) -> ConstSql {
+fn foreign_key(table: &Table<MySQL>, key: &ForeignKey) -> ConstSQL {
     let mut sql = ddl::foreign_key(table, key);
     sql.push(&ddl::action("ON DELETE", key.options.on_delete))
         .push(&ddl::action("ON UPDATE", key.options.on_update));

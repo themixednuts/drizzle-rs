@@ -10,11 +10,11 @@ mod parity;
 
 #[cfg(feature = "rusqlite")]
 mod sqlite {
-    use super::parity::Sqlite;
+    use super::parity::SQLite;
 
-    crate::parity::shared_dialect_contract!(Sqlite);
-    crate::parity::shared_live_driver_contract!(Sqlite);
-    crate::parity::shared_non_postgres_contract!(Sqlite);
+    crate::parity::shared_dialect_contract!(SQLite);
+    crate::parity::shared_live_driver_contract!(SQLite);
+    crate::parity::shared_non_postgres_contract!(SQLite);
 }
 
 #[cfg(feature = "postgres-sync")]
@@ -47,32 +47,32 @@ mod postgres_async {
 
 #[cfg(feature = "mysql-sync")]
 mod mysql_dialect {
-    use super::parity::MySqlSync;
+    use super::parity::MySQLSync;
 
-    crate::parity::shared_dialect_contract!(MySqlSync);
-    crate::parity::shared_non_postgres_contract!(MySqlSync);
+    crate::parity::shared_dialect_contract!(MySQLSync);
+    crate::parity::shared_non_postgres_contract!(MySQLSync);
 }
 
 #[cfg(all(not(feature = "mysql-sync"), feature = "mysql-async"))]
 mod mysql_dialect {
-    use super::parity::MySqlAsync;
+    use super::parity::MySQLAsync;
 
-    crate::parity::shared_dialect_contract!(MySqlAsync);
-    crate::parity::shared_non_postgres_contract!(MySqlAsync);
+    crate::parity::shared_dialect_contract!(MySQLAsync);
+    crate::parity::shared_non_postgres_contract!(MySQLAsync);
 }
 
 #[cfg(feature = "mysql-sync")]
 mod mysql_sync {
-    use super::parity::MySqlSync;
+    use super::parity::MySQLSync;
 
-    crate::parity::shared_live_driver_contract!(MySqlSync);
+    crate::parity::shared_live_driver_contract!(MySQLSync);
 }
 
 #[cfg(feature = "mysql-async")]
 mod mysql_async {
-    use super::parity::MySqlAsync;
+    use super::parity::MySQLAsync;
 
-    crate::parity::shared_live_driver_contract!(MySqlAsync);
+    crate::parity::shared_live_driver_contract!(MySQLAsync);
 }
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]

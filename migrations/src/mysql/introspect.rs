@@ -14,7 +14,7 @@ use drizzle_types::mysql::MySQLTypeCategory;
 use drizzle_types::mysql::ddl::{
     CheckConstraint, Column, ForeignKey, Generated, GeneratedType, Index, IndexColumn, IndexMethod,
     InlineEnum, InlineType, PrimaryKey, ReferentialAction, Table, View, ViewAlgorithm,
-    ViewCheckOption, ViewSqlSecurity,
+    ViewCheckOption, ViewSQLSecurity,
 };
 use drizzle_types::mysql::default::{canonical_default, is_current_timestamp};
 use drizzle_types::{Dialect, parens::parenthesize};
@@ -389,7 +389,7 @@ pub fn assemble_ddl(mut raw: RawIntrospection) -> Result<MySQLDDL, IntrospectErr
         entity.sql_security = keyword(
             view.sql_security.as_deref(),
             "view SQL security",
-            ViewSqlSecurity::from_sql,
+            ViewSQLSecurity::from_sql,
         )?;
         entity.check_option = keyword(
             view.check_option
@@ -1450,7 +1450,7 @@ pub struct Users {
         let view = ddl.views.list().first().expect("view");
 
         assert_eq!(view.definer, None);
-        assert_eq!(view.sql_security, Some(ViewSqlSecurity::Definer));
+        assert_eq!(view.sql_security, Some(ViewSQLSecurity::Definer));
     }
 
     fn catalog_column(name: &str, column_type: &str, default: &str, extra: &str) -> RawColumnInfo {

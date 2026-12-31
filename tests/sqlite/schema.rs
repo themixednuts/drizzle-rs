@@ -144,7 +144,7 @@ fn rusqlite_executes_sqlite_macro_ddl_features() {
 #[test]
 fn sqlite_macro_snapshot_carries_column_ddl_metadata() {
     let snapshot = SQLiteMacroDdlSchema::new().to_snapshot();
-    let drizzle::migrations::Snapshot::Sqlite(snapshot) = snapshot else {
+    let drizzle::migrations::Snapshot::SQLite(snapshot) = snapshot else {
         panic!("expected sqlite snapshot");
     };
 
@@ -152,7 +152,7 @@ fn sqlite_macro_snapshot_carries_column_ddl_metadata() {
         .ddl
         .iter()
         .filter_map(|entity| match entity {
-            drizzle::migrations::sqlite::SqliteEntity::Column(column) => Some(column),
+            drizzle::migrations::sqlite::SQLiteEntity::Column(column) => Some(column),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -194,7 +194,7 @@ fn sqlite_macro_snapshot_carries_column_ddl_metadata() {
     assert!(
         snapshot.ddl.iter().any(|entity| matches!(
             entity,
-            drizzle::migrations::sqlite::SqliteEntity::CheckConstraint(check)
+            drizzle::migrations::sqlite::SQLiteEntity::CheckConstraint(check)
                 if check.name == "macro_ddl_score_check" && check.value == "score >= 0"
         )),
         "check constraint metadata missing"
@@ -203,7 +203,7 @@ fn sqlite_macro_snapshot_carries_column_ddl_metadata() {
     assert!(
         snapshot.ddl.iter().any(|entity| matches!(
             entity,
-            drizzle::migrations::sqlite::SqliteEntity::UniqueConstraint(unique)
+            drizzle::migrations::sqlite::SQLiteEntity::UniqueConstraint(unique)
                 if unique.name == "macro_ddl_name_score_unique"
                     && unique.columns.iter().map(|col| col.as_ref()).collect::<Vec<_>>() == ["name", "score"]
                     && !unique.name_explicit
@@ -213,7 +213,7 @@ fn sqlite_macro_snapshot_carries_column_ddl_metadata() {
     assert!(
         snapshot.ddl.iter().any(|entity| matches!(
             entity,
-            drizzle::migrations::sqlite::SqliteEntity::UniqueConstraint(unique)
+            drizzle::migrations::sqlite::SQLiteEntity::UniqueConstraint(unique)
                 if unique.name == "macro_ddl_created_name_uq"
                     && unique.name_explicit
         )),
@@ -223,12 +223,12 @@ fn sqlite_macro_snapshot_carries_column_ddl_metadata() {
 
 #[test]
 fn sqlite_macro_stored_generated_column_diff_rebuilds_table() {
-    let drizzle::migrations::Snapshot::Sqlite(prev) =
+    let drizzle::migrations::Snapshot::SQLite(prev) =
         SQLiteGeneratedRebuildBaseSchema::new().to_snapshot()
     else {
         panic!("expected sqlite snapshot");
     };
-    let drizzle::migrations::Snapshot::Sqlite(cur) =
+    let drizzle::migrations::Snapshot::SQLite(cur) =
         SQLiteGeneratedRebuildStoredSchema::new().to_snapshot()
     else {
         panic!("expected sqlite snapshot");

@@ -120,7 +120,7 @@ use drizzle_sqlite::{
 };
 
 use crate::builder::sqlite::common;
-use crate::builder::sqlite::rows::LibsqlRows as Rows;
+use crate::builder::sqlite::rows::LibSQLRows as Rows;
 use crate::transaction::sqlite::libsql::Transaction;
 
 /// The libsql database handle: a [`libsql::Connection`] plus the schema's table handles.
@@ -459,7 +459,7 @@ async fn run_migration_transaction(
 /// triggers its table rebuilds would lose.
 async fn run_sqlite_statements(
     conn: &libsql::Connection,
-    execution: drizzle_migrations::SqliteMigrationExecution<'_>,
+    execution: drizzle_migrations::SQLiteMigrationExecution<'_>,
 ) -> drizzle_core::error::Result<()> {
     let guard = execution.trigger_guard();
     let mut restores = Vec::new();
@@ -845,7 +845,7 @@ impl<Schema> common::Drizzle<Connection, Schema> {
             snapshot.add_entity(entity);
         }
 
-        Ok(drizzle_migrations::schema::Snapshot::Sqlite(snapshot))
+        Ok(drizzle_migrations::schema::Snapshot::SQLite(snapshot))
     }
 
     /// Changes the live database to match `schema`, without migration files.
@@ -986,7 +986,7 @@ impl<T, Rels, Cols> common::DrizzlePreparedQuery<'_, Connection, T, Rels, Cols> 
     /// query fails, or when a row cannot be decoded.
     pub async fn find_many<'b, const N: usize>(
         &'b self,
-        conn: &impl prepared::LibsqlExecutor,
+        conn: &impl prepared::LibSQLExecutor,
         params: [drizzle_core::param::ParamBind<'b, SQLiteValue<'b>>; N],
     ) -> drizzle_core::error::Result<Vec<Loaded<T, Rels, Cols>>>
     where
@@ -1017,7 +1017,7 @@ impl<T, Rels, Cols> common::DrizzlePreparedQuery<'_, Connection, T, Rels, Cols> 
     /// query fails, or when a row cannot be decoded.
     pub async fn find_first<'b, const N: usize>(
         &'b self,
-        conn: &impl prepared::LibsqlExecutor,
+        conn: &impl prepared::LibSQLExecutor,
         params: [drizzle_core::param::ParamBind<'b, SQLiteValue<'b>>; N],
     ) -> drizzle_core::error::Result<Option<Loaded<T, Rels, Cols>>>
     where

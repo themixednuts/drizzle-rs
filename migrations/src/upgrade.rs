@@ -548,7 +548,7 @@ pub fn upgrade_mysql_v5_to_v6(json: Value) -> Value {
             definer: mysql_optional_string(view, "definer"),
             sql_security: str_of(view, "sqlSecurity")
                 .or_else(|| str_of(view, "security"))
-                .and_then(mysql::ViewSqlSecurity::from_sql),
+                .and_then(mysql::ViewSQLSecurity::from_sql),
             check_option: str_of(view, "checkOption").and_then(mysql::ViewCheckOption::from_sql),
             charset: mysql_optional_string_any(view, &["charset", "characterSet"]),
             collation: mysql_optional_string_any(view, &["collation", "collate"]),
@@ -898,7 +898,7 @@ pub fn upgrade_sqlite_v6_to_v7(json: Value) -> Value {
 
         // v6 carries no STRICT or WITHOUT ROWID info: drizzle-kit does not
         // model either, so `false` is exact, not a guess.
-        snapshot.add_entity(lite::SqliteEntity::Table(lite::Table::new(
+        snapshot.add_entity(lite::SQLiteEntity::Table(lite::Table::new(
             table_name.clone(),
         )));
 
@@ -923,7 +923,7 @@ pub fn upgrade_sqlite_v6_to_v7(json: Value) -> Value {
             if bool_of(col, "primaryKey") {
                 flagged_pk_columns.push(col_name);
             }
-            snapshot.add_entity(lite::SqliteEntity::Column(column));
+            snapshot.add_entity(lite::SQLiteEntity::Column(column));
         }
 
         // Composite entry wins; otherwise fold the column flags into one
@@ -944,9 +944,9 @@ pub fn upgrade_sqlite_v6_to_v7(json: Value) -> Value {
                 string_list(cpk, "columns"),
             );
             pk.name_explicit = name_explicit;
-            snapshot.add_entity(lite::SqliteEntity::PrimaryKey(pk));
+            snapshot.add_entity(lite::SQLiteEntity::PrimaryKey(pk));
         } else if !flagged_pk_columns.is_empty() {
-            snapshot.add_entity(lite::SqliteEntity::PrimaryKey(
+            snapshot.add_entity(lite::SQLiteEntity::PrimaryKey(
                 lite::PrimaryKey::from_strings(
                     table_name.clone(),
                     lite::name_for_pk(&table_name),
@@ -966,7 +966,7 @@ pub fn upgrade_sqlite_v6_to_v7(json: Value) -> Value {
             foreign_key.name_explicit = true;
             foreign_key.on_delete = fk_action(fk, "onDelete");
             foreign_key.on_update = fk_action(fk, "onUpdate");
-            snapshot.add_entity(lite::SqliteEntity::ForeignKey(foreign_key));
+            snapshot.add_entity(lite::SQLiteEntity::ForeignKey(foreign_key));
         }
 
         for (uq_key, uq) in sorted_objects(table.get("uniqueConstraints")) {
@@ -976,11 +976,11 @@ pub fn upgrade_sqlite_v6_to_v7(json: Value) -> Value {
                 string_list(uq, "columns"),
             );
             unique.name_explicit = true;
-            snapshot.add_entity(lite::SqliteEntity::UniqueConstraint(unique));
+            snapshot.add_entity(lite::SQLiteEntity::UniqueConstraint(unique));
         }
 
         for (ck_key, ck) in sorted_objects(table.get("checkConstraints")) {
-            snapshot.add_entity(lite::SqliteEntity::CheckConstraint(
+            snapshot.add_entity(lite::SQLiteEntity::CheckConstraint(
                 lite::CheckConstraint::new(
                     table_name.clone(),
                     str_of(ck, "name").unwrap_or(ck_key).to_string(),
@@ -1002,7 +1002,7 @@ pub fn upgrade_sqlite_v6_to_v7(json: Value) -> Value {
             index.is_unique = bool_of(idx, "isUnique");
             index.where_clause = str_of(idx, "where").map(|s| Cow::Owned(s.to_string()));
             index.origin = lite::IndexOrigin::Manual;
-            snapshot.add_entity(lite::SqliteEntity::Index(index));
+            snapshot.add_entity(lite::SQLiteEntity::Index(index));
         }
     }
 
@@ -1011,7 +1011,7 @@ pub fn upgrade_sqlite_v6_to_v7(json: Value) -> Value {
         entity.definition = str_of(view, "definition").map(|s| Cow::Owned(s.to_string()));
         entity.is_existing = bool_of(view, "isExisting");
         entity.error = None;
-        snapshot.add_entity(lite::SqliteEntity::View(entity));
+        snapshot.add_entity(lite::SQLiteEntity::View(entity));
     }
 
     serde_json::to_value(&snapshot).unwrap_or(Value::Null)
@@ -1801,7 +1801,7 @@ mod tests {
             .ddl
             .iter()
             .find_map(|e| match e {
-                lite::SqliteEntity::PrimaryKey(pk) if pk.table == "user_roles" => Some(pk),
+                lite::SQLiteEntity::PrimaryKey(pk) if pk.table == "user_roles" => Some(pk),
                 _ => None,
             })
             .expect("composite pk entity");
@@ -1813,7 +1813,7 @@ mod tests {
             .ddl
             .iter()
             .find_map(|e| match e {
-                lite::SqliteEntity::PrimaryKey(pk) if pk.table == "users" => Some(pk),
+                lite::SQLiteEntity::PrimaryKey(pk) if pk.table == "users" => Some(pk),
                 _ => None,
             })
             .expect("flagged pk entity");
@@ -1825,7 +1825,7 @@ mod tests {
             .ddl
             .iter()
             .find_map(|e| match e {
-                lite::SqliteEntity::ForeignKey(fk) => Some(fk),
+                lite::SQLiteEntity::ForeignKey(fk) => Some(fk),
                 _ => None,
             })
             .expect("fk entity");
@@ -1838,7 +1838,7 @@ mod tests {
             .ddl
             .iter()
             .find_map(|e| match e {
-                lite::SqliteEntity::Column(c) if c.name == "id" => Some(c),
+                lite::SQLiteEntity::Column(c) if c.name == "id" => Some(c),
                 _ => None,
             })
             .expect("id column");
@@ -1852,7 +1852,7 @@ mod tests {
             .ddl
             .iter()
             .find_map(|e| match e {
-                lite::SqliteEntity::Column(c) if c.name == "email_upper" => Some(c),
+                lite::SQLiteEntity::Column(c) if c.name == "email_upper" => Some(c),
                 _ => None,
             })
             .expect("generated column");
@@ -1864,7 +1864,7 @@ mod tests {
             .ddl
             .iter()
             .find_map(|e| match e {
-                lite::SqliteEntity::Column(c) if c.name == "score" => Some(c),
+                lite::SQLiteEntity::Column(c) if c.name == "score" => Some(c),
                 _ => None,
             })
             .expect("score column");
@@ -1874,7 +1874,7 @@ mod tests {
             .ddl
             .iter()
             .find_map(|e| match e {
-                lite::SqliteEntity::Index(idx) => Some(idx),
+                lite::SQLiteEntity::Index(idx) => Some(idx),
                 _ => None,
             })
             .expect("index entity");
@@ -2558,7 +2558,7 @@ mod tests {
             .expect("view entity");
         assert_eq!(view.database.as_deref(), Some("app"));
         assert_eq!(view.algorithm, Some(mysql::ViewAlgorithm::Merge));
-        assert_eq!(view.sql_security, Some(mysql::ViewSqlSecurity::Invoker));
+        assert_eq!(view.sql_security, Some(mysql::ViewSQLSecurity::Invoker));
 
         let again = upgrade_mysql_v5_to_v6(v5);
         assert_eq!(

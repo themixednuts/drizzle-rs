@@ -491,7 +491,7 @@ mod cfg {
     use drizzle_migrations::parser::{ParseResult, SchemaParser};
     use drizzle_types::Dialect;
     use drizzle_types::postgres::ddl::PostgresEntity;
-    use drizzle_types::sqlite::ddl::SqliteEntity;
+    use drizzle_types::sqlite::ddl::SQLiteEntity;
 
     const USERS: &str = "#[SQLiteTable] pub struct Users { #[column(primary)] pub id: i64 }";
     const TEST: &str = "#[SQLiteTable] struct Users { other: i64 }
@@ -505,13 +505,13 @@ mod cfg {
     fn names(files: &[(&str, &str)]) -> (Vec<String>, String) {
         let result = parse(files);
         assert!(result.errors.is_empty(), "{:?}", result.errors);
-        let Snapshot::Sqlite(snapshot) = Snapshot::from_parse_result(&result, Dialect::SQLite)
+        let Snapshot::SQLite(snapshot) = Snapshot::from_parse_result(&result, Dialect::SQLite)
         else {
             unreachable!()
         };
         let names = snapshot.ddl.iter().filter_map(|entity| match entity {
-            SqliteEntity::Column(column) => Some(column.name.to_string()),
-            SqliteEntity::Index(index) => Some(index.name.to_string()),
+            SQLiteEntity::Column(column) => Some(column.name.to_string()),
+            SQLiteEntity::Index(index) => Some(index.name.to_string()),
             _ => None,
         });
         (names.collect(), result.warnings.join("\n"))

@@ -1,6 +1,6 @@
 //! Renders `PostgreSQL` DDL statements from the runtime schema types.
 //!
-//! [`TableSql`] renders `CREATE TABLE` and the statements that go with it
+//! [`TableSQL`] renders `CREATE TABLE` and the statements that go with it
 //! (indexes, comments, row-level security, policies). The entity types also
 //! get methods here for single statements and clauses (`add_column_sql`,
 //! `create_enum_sql`, `to_constraint_sql`, ...). Identifiers are
@@ -84,12 +84,12 @@ impl IndexColumn {
 /// A table and the entities that belong to it, for rendering
 /// `CREATE TABLE` and its related statements.
 ///
-/// Start with [`TableSql::new`] and add the rest with the builder methods.
+/// Start with [`TableSQL::new`] and add the rest with the builder methods.
 ///
 /// # Examples
 ///
 /// ```
-/// use drizzle_types::postgres::ddl::{ColumnDef, TableDef, TableSql};
+/// use drizzle_types::postgres::ddl::{ColumnDef, TableDef, TableSQL};
 ///
 /// let table = TableDef::new("public", "users").into_table();
 /// let columns = [
@@ -97,11 +97,11 @@ impl IndexColumn {
 ///     ColumnDef::new("public", "users", "name", "text").into_column(),
 /// ];
 ///
-/// let sql = TableSql::new(&table).columns(&columns).create_table_sql();
+/// let sql = TableSQL::new(&table).columns(&columns).create_table_sql();
 /// assert_eq!(sql, "CREATE TABLE \"users\" (\n\t\"id\" integer NOT NULL,\n\t\"name\" text\n);");
 /// ```
 #[derive(Clone, Debug)]
-pub struct TableSql<'a> {
+pub struct TableSQL<'a> {
     /// The table.
     pub table: &'a Table,
     /// Its columns, in order.
@@ -120,7 +120,7 @@ pub struct TableSql<'a> {
     pub policies: &'a [Policy],
 }
 
-impl<'a> TableSql<'a> {
+impl<'a> TableSQL<'a> {
     /// Starts with just the table: no columns, constraints, indexes or
     /// policies.
     #[must_use]
@@ -1089,7 +1089,7 @@ mod tests {
             .columns(PK_COLS)
             .into_primary_key();
 
-        let sql = TableSql::new(&table)
+        let sql = TableSQL::new(&table)
             .columns(&columns)
             .primary_key(Some(&pk))
             .create_table_sql();
@@ -1103,7 +1103,7 @@ mod tests {
     #[test]
     fn test_table_with_schema() {
         let table = TableDef::new("myschema", "users").into_table();
-        let sql = TableSql::new(&table).create_table_sql();
+        let sql = TableSQL::new(&table).create_table_sql();
         assert!(sql.contains("\"myschema\".\"users\""));
     }
 

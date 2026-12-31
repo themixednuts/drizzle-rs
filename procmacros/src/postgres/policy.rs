@@ -8,7 +8,7 @@ use syn::spanned::Spanned;
 use syn::{Data, DeriveInput, Error, Fields, Result, Type};
 
 use super::table::Postgres;
-use crate::common::const_sql::ConstSql;
+use crate::common::const_sql::ConstSQL;
 use crate::common::ddl::quoted;
 use crate::common::generators::{attr_markers, name_scope_in_table};
 use crate::common::names::table_name;
@@ -33,7 +33,7 @@ pub fn expand(attrs: PolicyAttributes, input: &DeriveInput) -> Result<TokenStrea
     let value = Postgres::value_type();
     let markers = attr_markers("POLICY_", ident, &Postgres::module(), &markers);
 
-    let mut sql = ConstSql::from(format!("CREATE POLICY {} ON ", quoted::<Postgres>(&name)));
+    let mut sql = ConstSQL::from(format!("CREATE POLICY {} ON ", quoted::<Postgres>(&name)));
     sql.append(table_name::<Postgres>(table, Postgres::QUOTE))
         .push(&format!(" AS {}", as_clause.unwrap_or("PERMISSIVE")));
     if let Some(command) = for_clause {

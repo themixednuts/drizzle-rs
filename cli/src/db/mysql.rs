@@ -18,7 +18,7 @@ const SESSION_INITIALIZATION_SQL: &str = "SET time_zone = '+00:00', sql_mode = R
 const LOCK_TIMEOUT_SECONDS: u32 = 30;
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
-type MySqlRow = ::mysql_common::Row;
+type MySQLRow = ::mysql_common::Row;
 
 /// Compares the local migrations with the tracking table. It takes the migration
 /// lock, so that it never sees a run halfway.
@@ -29,7 +29,7 @@ pub(super) fn plan_migrations(
 ) -> Result<MigrationPlan, CliError> {
     let _ = (creds, set);
     match driver {
-        Driver::MysqlSync => {
+        Driver::MySQLSync => {
             #[cfg(feature = "mysql-sync")]
             {
                 plan_sync(creds, set)
@@ -39,7 +39,7 @@ pub(super) fn plan_migrations(
                 Err(missing_sync_driver())
             }
         }
-        Driver::MysqlAsync => {
+        Driver::MySQLAsync => {
             #[cfg(feature = "mysql-async")]
             {
                 plan_async(creds, set)
@@ -63,7 +63,7 @@ pub(super) fn run_migrations(
 ) -> Result<MigrationResult, CliError> {
     let _ = (creds, set, repair);
     match driver {
-        Driver::MysqlSync => {
+        Driver::MySQLSync => {
             #[cfg(feature = "mysql-sync")]
             {
                 run_sync(creds, set, repair)
@@ -73,7 +73,7 @@ pub(super) fn run_migrations(
                 Err(missing_sync_driver())
             }
         }
-        Driver::MysqlAsync => {
+        Driver::MySQLAsync => {
             #[cfg(feature = "mysql-async")]
             {
                 run_async(creds, set, repair)
@@ -96,7 +96,7 @@ pub(super) fn execute_statements(
 ) -> Result<(), CliError> {
     let _ = (creds, statements);
     match driver {
-        Driver::MysqlSync => {
+        Driver::MySQLSync => {
             #[cfg(feature = "mysql-sync")]
             {
                 execute_sync_statements(creds, statements)
@@ -106,7 +106,7 @@ pub(super) fn execute_statements(
                 Err(missing_sync_driver())
             }
         }
-        Driver::MysqlAsync => {
+        Driver::MySQLAsync => {
             #[cfg(feature = "mysql-async")]
             {
                 execute_async_statements(creds, statements)
@@ -128,7 +128,7 @@ pub(super) fn query_counts(
 ) -> Result<Vec<i64>, CliError> {
     let _ = (creds, queries);
     match driver {
-        Driver::MysqlSync => {
+        Driver::MySQLSync => {
             #[cfg(feature = "mysql-sync")]
             {
                 let mut connection = connect_sync(creds)?;
@@ -142,7 +142,7 @@ pub(super) fn query_counts(
                 Err(missing_sync_driver())
             }
         }
-        Driver::MysqlAsync => {
+        Driver::MySQLAsync => {
             #[cfg(feature = "mysql-async")]
             {
                 new_async_runtime()?.block_on(async {
@@ -172,7 +172,7 @@ pub(super) fn init_metadata(
 ) -> Result<(), CliError> {
     let _ = (creds, set);
     match driver {
-        Driver::MysqlSync => {
+        Driver::MySQLSync => {
             #[cfg(feature = "mysql-sync")]
             {
                 init_sync(creds, set)
@@ -182,7 +182,7 @@ pub(super) fn init_metadata(
                 Err(missing_sync_driver())
             }
         }
-        Driver::MysqlAsync => {
+        Driver::MySQLAsync => {
             #[cfg(feature = "mysql-async")]
             {
                 init_async(creds, set)
@@ -203,7 +203,7 @@ pub(super) fn introspect(
 ) -> Result<super::IntrospectResult, CliError> {
     let _ = creds;
     match driver {
-        Driver::MysqlSync => {
+        Driver::MySQLSync => {
             #[cfg(feature = "mysql-sync")]
             {
                 introspect_sync(creds)
@@ -213,7 +213,7 @@ pub(super) fn introspect(
                 Err(missing_sync_driver())
             }
         }
-        Driver::MysqlAsync => {
+        Driver::MySQLAsync => {
             #[cfg(feature = "mysql-async")]
             {
                 introspect_async(creds)
@@ -344,9 +344,9 @@ pub(super) fn execute_sync(
 pub(super) fn query_sync_rows(
     connection: &mut impl ::mysql::prelude::Queryable,
     sql: &str,
-) -> Result<Vec<MySqlRow>, CliError> {
+) -> Result<Vec<MySQLRow>, CliError> {
     connection
-        .query::<MySqlRow, _>(sql)
+        .query::<MySQLRow, _>(sql)
         .map_err(|error| CliError::MigrationError(format!("MySQL query failed: {error}\n{sql}")))
 }
 
@@ -356,9 +356,9 @@ pub(super) fn query_sync_rows_with_params(
     connection: &mut impl ::mysql::prelude::Queryable,
     sql: &str,
     params: ::mysql::Params,
-) -> Result<Vec<MySqlRow>, CliError> {
+) -> Result<Vec<MySQLRow>, CliError> {
     connection
-        .exec::<MySqlRow, _, _>(sql, params)
+        .exec::<MySQLRow, _, _>(sql, params)
         .map_err(|error| CliError::MigrationError(format!("MySQL query failed: {error}\n{sql}")))
 }
 
@@ -779,12 +779,12 @@ where
 pub(super) async fn query_async_rows<C>(
     connection: &mut C,
     sql: &str,
-) -> Result<Vec<MySqlRow>, CliError>
+) -> Result<Vec<MySQLRow>, CliError>
 where
     C: ::mysql_async::prelude::Queryable + ?Sized,
 {
     connection
-        .query::<MySqlRow, _>(sql)
+        .query::<MySQLRow, _>(sql)
         .await
         .map_err(|error| CliError::MigrationError(format!("MySQL query failed: {error}\n{sql}")))
 }
@@ -794,12 +794,12 @@ pub(super) async fn query_async_rows_with_params<C>(
     connection: &mut C,
     sql: &str,
     params: ::mysql_async::Params,
-) -> Result<Vec<MySqlRow>, CliError>
+) -> Result<Vec<MySQLRow>, CliError>
 where
     C: ::mysql_async::prelude::Queryable + ?Sized,
 {
     connection
-        .exec::<MySqlRow, _, _>(sql, params)
+        .exec::<MySQLRow, _, _>(sql, params)
         .await
         .map_err(|error| CliError::MigrationError(format!("MySQL query failed: {error}\n{sql}")))
 }
@@ -1258,7 +1258,7 @@ fn legacy_metadata_sql(set: &Migrations, has_name: bool, has_applied_at: bool) -
 }
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
-fn row_value<T>(row: &MySqlRow, index: usize, field: &str) -> Result<T, CliError>
+fn row_value<T>(row: &MySQLRow, index: usize, field: &str) -> Result<T, CliError>
 where
     T: ::mysql_common::prelude::FromValue,
 {
@@ -1275,7 +1275,7 @@ where
 
 /// The integer a `SELECT COUNT(*)` query returned.
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
-fn decode_count(rows: Vec<MySqlRow>, query: &str) -> Result<i64, CliError> {
+fn decode_count(rows: Vec<MySQLRow>, query: &str) -> Result<i64, CliError> {
     let row = rows.into_iter().next().ok_or_else(|| {
         CliError::MigrationError(format!("MySQL count query returned no row\n{query}"))
     })?;
@@ -1283,7 +1283,7 @@ fn decode_count(rows: Vec<MySqlRow>, query: &str) -> Result<i64, CliError> {
 }
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
-fn decode_lock_result(rows: Vec<MySqlRow>, operation: &str) -> Result<Option<i64>, CliError> {
+fn decode_lock_result(rows: Vec<MySQLRow>, operation: &str) -> Result<Option<i64>, CliError> {
     let mut rows = rows.into_iter();
     let row = rows.next().ok_or_else(|| {
         CliError::MigrationError(format!("MySQL {operation} returned no result row"))
@@ -1297,19 +1297,19 @@ fn decode_lock_result(rows: Vec<MySqlRow>, operation: &str) -> Result<Option<i64
 }
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
-fn optional_string(row: &MySqlRow, index: usize, field: &str) -> Result<Option<String>, CliError> {
+fn optional_string(row: &MySQLRow, index: usize, field: &str) -> Result<Option<String>, CliError> {
     row_value(row, index, field)
 }
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
-fn required_string(row: &MySqlRow, index: usize, field: &str) -> Result<String, CliError> {
+fn required_string(row: &MySQLRow, index: usize, field: &str) -> Result<String, CliError> {
     optional_string(row, index, field)?.ok_or_else(|| {
         CliError::MigrationError(format!("MySQL returned NULL for required column {field}"))
     })
 }
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
-fn required_u32(row: &MySqlRow, index: usize, field: &str) -> Result<u32, CliError> {
+fn required_u32(row: &MySQLRow, index: usize, field: &str) -> Result<u32, CliError> {
     let value = row_value::<u64>(row, index, field)?;
     u32::try_from(value).map_err(|_| {
         CliError::MigrationError(format!(
@@ -1330,13 +1330,13 @@ fn catalog_boolean(value: &str, field: &str) -> Result<bool, CliError> {
 }
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
-fn required_catalog_boolean(row: &MySqlRow, index: usize, field: &str) -> Result<bool, CliError> {
+fn required_catalog_boolean(row: &MySQLRow, index: usize, field: &str) -> Result<bool, CliError> {
     catalog_boolean(&required_string(row, index, field)?, field)
 }
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 fn optional_catalog_boolean(
-    row: &MySqlRow,
+    row: &MySQLRow,
     index: usize,
     field: &str,
 ) -> Result<Option<bool>, CliError> {
@@ -1346,14 +1346,14 @@ fn optional_catalog_boolean(
 }
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
-fn decode_applied_names(rows: Vec<MySqlRow>) -> Result<Vec<String>, CliError> {
+fn decode_applied_names(rows: Vec<MySQLRow>) -> Result<Vec<String>, CliError> {
     rows.iter()
         .map(|row| required_string(row, 0, "name"))
         .collect()
 }
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
-fn decode_applied_records(rows: Vec<MySqlRow>) -> Result<Vec<AppliedMigrationRecord>, CliError> {
+fn decode_applied_records(rows: Vec<MySQLRow>) -> Result<Vec<AppliedMigrationRecord>, CliError> {
     rows.iter()
         .map(|row| {
             Ok(AppliedMigrationRecord {
@@ -1367,7 +1367,7 @@ fn decode_applied_records(rows: Vec<MySqlRow>) -> Result<Vec<AppliedMigrationRec
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 fn decode_legacy_metadata(
-    rows: Vec<MySqlRow>,
+    rows: Vec<MySQLRow>,
 ) -> Result<Vec<drizzle_migrations::AppliedMigrationMetadata>, CliError> {
     rows.iter()
         .map(|row| {
@@ -1382,7 +1382,7 @@ fn decode_legacy_metadata(
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 fn decode_database(
-    rows: Vec<MySqlRow>,
+    rows: Vec<MySQLRow>,
 ) -> Result<drizzle_migrations::mysql::introspect::RawDatabaseInfo, CliError> {
     let mut rows = rows.into_iter();
     let row = rows.next().ok_or_else(|| {
@@ -1402,7 +1402,7 @@ fn decode_database(
 }
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
-fn decode_selected_database(rows: Vec<MySqlRow>) -> Result<String, CliError> {
+fn decode_selected_database(rows: Vec<MySQLRow>) -> Result<String, CliError> {
     let mut rows = rows.into_iter();
     let row = rows.next().ok_or_else(|| {
         CliError::ConnectionError("MySQL connection has no selected database".into())
@@ -1417,7 +1417,7 @@ fn decode_selected_database(rows: Vec<MySqlRow>) -> Result<String, CliError> {
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 fn decode_tables(
-    rows: Vec<MySqlRow>,
+    rows: Vec<MySQLRow>,
 ) -> Result<Vec<drizzle_migrations::mysql::introspect::RawTableInfo>, CliError> {
     rows.iter()
         .map(|row| {
@@ -1435,7 +1435,7 @@ fn decode_tables(
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 fn decode_columns(
-    rows: Vec<MySqlRow>,
+    rows: Vec<MySQLRow>,
 ) -> Result<Vec<drizzle_migrations::mysql::introspect::RawColumnInfo>, CliError> {
     rows.iter()
         .map(|row| {
@@ -1459,7 +1459,7 @@ fn decode_columns(
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 fn decode_indexes(
-    rows: Vec<MySqlRow>,
+    rows: Vec<MySQLRow>,
 ) -> Result<Vec<drizzle_migrations::mysql::introspect::RawIndexPart>, CliError> {
     rows.iter()
         .map(|row| {
@@ -1491,7 +1491,7 @@ fn decode_indexes(
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 fn decode_primary_keys(
-    rows: Vec<MySqlRow>,
+    rows: Vec<MySQLRow>,
 ) -> Result<Vec<drizzle_migrations::mysql::introspect::RawPrimaryKeyPart>, CliError> {
     rows.iter()
         .map(|row| {
@@ -1508,7 +1508,7 @@ fn decode_primary_keys(
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 fn decode_foreign_keys(
-    rows: Vec<MySqlRow>,
+    rows: Vec<MySQLRow>,
 ) -> Result<Vec<drizzle_migrations::mysql::introspect::RawForeignKeyPart>, CliError> {
     rows.iter()
         .map(|row| {
@@ -1530,7 +1530,7 @@ fn decode_foreign_keys(
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 fn decode_checks(
-    rows: Vec<MySqlRow>,
+    rows: Vec<MySQLRow>,
 ) -> Result<Vec<drizzle_migrations::mysql::introspect::RawCheckInfo>, CliError> {
     rows.iter()
         .map(|row| {
@@ -1547,7 +1547,7 @@ fn decode_checks(
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 fn decode_views(
-    rows: Vec<MySqlRow>,
+    rows: Vec<MySQLRow>,
 ) -> Result<Vec<drizzle_migrations::mysql::introspect::RawViewInfo>, CliError> {
     rows.iter()
         .map(|row| {
@@ -1576,7 +1576,7 @@ fn show_create_view_sql(database: &str, view: &str) -> String {
 }
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
-fn decode_show_create_view(rows: Vec<MySqlRow>, view: &str) -> Result<String, CliError> {
+fn decode_show_create_view(rows: Vec<MySQLRow>, view: &str) -> Result<String, CliError> {
     let mut rows = rows.into_iter();
     let row = rows.next().ok_or_else(|| {
         CliError::MigrationError(format!("SHOW CREATE VIEW returned no row for `{view}`"))

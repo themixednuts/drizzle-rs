@@ -179,7 +179,7 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &PushOptions) -> Result
 /// Warns when `--schemaFilters` / `--extensionsFilters` are supplied
 /// against a non-postgres dialect (they'll be ignored).
 fn warn_unsupported_pg_filters(effective_dialect: Dialect, opts: &PushOptions) {
-    if effective_dialect == Dialect::Postgresql {
+    if effective_dialect == Dialect::PostgreSQL {
         return;
     }
     if opts

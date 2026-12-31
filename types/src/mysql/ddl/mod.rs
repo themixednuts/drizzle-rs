@@ -48,7 +48,7 @@ sql_keywords! {
     IndexAlgorithm { Default = "DEFAULT", Inplace = "INPLACE", Copy = "COPY" }
     IndexLock { Default = "DEFAULT", None = "NONE", Shared = "SHARED", Exclusive = "EXCLUSIVE" }
     ViewAlgorithm { Undefined = "UNDEFINED", Merge = "MERGE", Temptable = "TEMPTABLE" }
-    ViewSqlSecurity { Definer = "DEFINER", Invoker = "INVOKER" }
+    ViewSQLSecurity { Definer = "DEFINER", Invoker = "INVOKER" }
     ViewCheckOption { Cascaded = "CASCADED", Local = "LOCAL" }
     ReferentialAction { Cascade = "CASCADE", SetNull = "SET NULL", Restrict = "RESTRICT", NoAction = "NO ACTION" }
 }
@@ -785,7 +785,7 @@ pub enum ViewAlgorithm {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 /// View `SQL SECURITY`: whose privileges the view runs with.
-pub enum ViewSqlSecurity {
+pub enum ViewSQLSecurity {
     /// `DEFINER`.
     Definer,
     /// `INVOKER`.
@@ -851,7 +851,7 @@ pub struct View {
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
-    pub sql_security: Option<ViewSqlSecurity>,
+    pub sql_security: Option<ViewSQLSecurity>,
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")

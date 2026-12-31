@@ -10,7 +10,7 @@ use syn::{DeriveInput, ExprPath, Result};
 
 use super::table::MySQL;
 use super::variant;
-use crate::common::const_sql::ConstSql;
+use crate::common::const_sql::ConstSQL;
 use crate::common::ddl::quoted;
 use crate::common::generators::name_scope_in_table;
 use crate::common::index::{self, Index};
@@ -46,14 +46,14 @@ pub fn expand(attrs: IndexAttributes, input: &DeriveInput) -> Result<TokenStream
     let clause = |clause: &str, value: Option<&str>| {
         value.map_or_else(String::new, |value| format!(" {clause}{value}"))
     };
-    let mut sql = ConstSql::from(format!(
+    let mut sql = ConstSQL::from(format!(
         "CREATE {kind} {}{} ON ",
         quoted::<MySQL>(&name),
         clause("USING ", using.map(IndexMethod::sql)),
     ));
     sql.append(table_name::<MySQL>(&table, MySQL::QUOTE))
         .push(" (")
-        .append(ConstSql::join(parts.iter().map(KeyPart::sql), ", "))
+        .append(ConstSQL::join(parts.iter().map(KeyPart::sql), ", "))
         .push(")")
         .push(&clause("ALGORITHM=", algorithm.map(IndexAlgorithm::sql)))
         .push(&clause("LOCK=", lock.map(IndexLock::sql)))
@@ -109,9 +109,9 @@ struct KeyPart {
 }
 
 impl KeyPart {
-    fn sql(&self) -> ConstSql {
+    fn sql(&self) -> ConstSQL {
         let column = &self.column;
-        let mut sql = ConstSql::default();
+        let mut sql = ConstSQL::default();
         match (&self.attrs.expression, self.attrs.prefix) {
             (Some(expression), _) => {
                 sql.push(&format!("({expression})"));

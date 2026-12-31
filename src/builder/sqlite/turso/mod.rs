@@ -414,7 +414,7 @@ struct StatementRunError {
 /// Runs one migration's statements in an immediate transaction.
 async fn run_migration_statements(
     conn: &mut turso::Connection,
-    execution: drizzle_migrations::SqliteMigrationExecution<'_>,
+    execution: drizzle_migrations::SQLiteMigrationExecution<'_>,
 ) -> Result<(), StatementRunError> {
     let verify_foreign_keys = execution.suspends_foreign_keys();
     let tx = conn
@@ -469,7 +469,7 @@ async fn run_migration_statements(
 /// triggers its table rebuilds would lose. Counts what ran in `executed`.
 async fn run_sqlite_statements(
     conn: &turso::Connection,
-    execution: drizzle_migrations::SqliteMigrationExecution<'_>,
+    execution: drizzle_migrations::SQLiteMigrationExecution<'_>,
     executed: &mut usize,
 ) -> drizzle_core::error::Result<()> {
     let guard = execution.trigger_guard();
@@ -936,7 +936,7 @@ impl<Schema> common::Drizzle<Connection, Schema> {
             snapshot.add_entity(entity);
         }
 
-        Ok(drizzle_migrations::schema::Snapshot::Sqlite(snapshot))
+        Ok(drizzle_migrations::schema::Snapshot::SQLite(snapshot))
     }
 
     /// Changes the live database to match `schema`, without migration files.

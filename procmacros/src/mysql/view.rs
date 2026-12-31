@@ -53,7 +53,7 @@ impl ViewDialect for MySQL {
             check_option,
         } = &attrs.dialect;
         let algorithm = option(algorithm.map(|value| variant("ViewAlgorithm", &value)));
-        let sql_security = option(sql_security.map(|value| variant("ViewSqlSecurity", &value)));
+        let sql_security = option(sql_security.map(|value| variant("ViewSQLSecurity", &value)));
         let check_option = option(check_option.map(|value| variant("ViewCheckOption", &value)));
         quote! {
             impl drizzle::mysql::common::MySQLViewInfo for #ident {
@@ -62,7 +62,7 @@ impl ViewDialect for MySQL {
                 }
                 fn sql_security(
                     &self,
-                ) -> ::core::option::Option<drizzle::mysql::ViewSqlSecurity> {
+                ) -> ::core::option::Option<drizzle::mysql::ViewSQLSecurity> {
                     #sql_security
                 }
                 fn check_option(

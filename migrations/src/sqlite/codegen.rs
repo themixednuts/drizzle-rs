@@ -1036,7 +1036,7 @@ mod tests {
             generated.code,
             parsed.errors
         );
-        let Snapshot::Sqlite(snapshot) = Snapshot::from_parse_result(&parsed, Dialect::SQLite)
+        let Snapshot::SQLite(snapshot) = Snapshot::from_parse_result(&parsed, Dialect::SQLite)
         else {
             panic!("expected generated SQLite schema snapshot");
         };
@@ -1363,7 +1363,7 @@ pub struct AppSchema {
         assert!(result.warnings.is_empty(), "{:?}", result.warnings);
         let parsed = crate::parser::SchemaParser::parse(&result.code);
         assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
-        let crate::Snapshot::Sqlite(snapshot) =
+        let crate::Snapshot::SQLite(snapshot) =
             crate::Snapshot::from_parse_result(&parsed, drizzle_types::Dialect::SQLite)
         else {
             panic!("a SQLite schema");
@@ -1491,7 +1491,7 @@ pub struct AppSchema {
         assert!(generated.code.contains("pub userName: String"));
 
         let parsed = SchemaParser::parse(&generated.code);
-        let Snapshot::Sqlite(snapshot) = Snapshot::from_parse_result(&parsed, Dialect::SQLite)
+        let Snapshot::SQLite(snapshot) = Snapshot::from_parse_result(&parsed, Dialect::SQLite)
         else {
             panic!("expected generated SQLite schema snapshot");
         };

@@ -27,13 +27,13 @@ pub fn apply_snapshot_filters(
     }
 
     match (dialect, snapshot) {
-        (Dialect::Sqlite | Dialect::Turso, Snapshot::Sqlite(sqlite)) => {
+        (Dialect::SQLite | Dialect::Turso, Snapshot::SQLite(sqlite)) => {
             apply_sqlite_snapshot_filters(sqlite, filters)
         }
-        (Dialect::Postgresql, Snapshot::Postgres(postgres)) => {
+        (Dialect::PostgreSQL, Snapshot::Postgres(postgres)) => {
             apply_postgres_snapshot_filters(postgres, filters)
         }
-        (Dialect::Mysql, Snapshot::MySQL(mysql)) => apply_mysql_snapshot_filters(mysql, filters),
+        (Dialect::MySQL, Snapshot::MySQL(mysql)) => apply_mysql_snapshot_filters(mysql, filters),
         _ => Err(CliError::DialectMismatch),
     }
 }
@@ -95,7 +95,7 @@ fn apply_sqlite_snapshot_filters(
     snapshot: &mut drizzle_migrations::sqlite::SQLiteSnapshot,
     filters: &SnapshotFilters,
 ) -> Result<(), CliError> {
-    use drizzle_types::sqlite::ddl::SqliteEntity;
+    use drizzle_types::sqlite::ddl::SQLiteEntity;
 
     let table_patterns = compile_patterns(filters.tables.as_deref())?;
     if table_patterns.is_none() {
@@ -106,7 +106,7 @@ fn apply_sqlite_snapshot_filters(
         .ddl
         .iter()
         .filter_map(|entity| match entity {
-            SqliteEntity::Table(table)
+            SQLiteEntity::Table(table)
                 if matches_patterns(table.name.as_ref(), table_patterns.as_deref()) =>
             {
                 Some(table.name.to_string())
@@ -116,17 +116,17 @@ fn apply_sqlite_snapshot_filters(
         .collect::<HashSet<_>>();
 
     snapshot.ddl.retain(|entity| match entity {
-        SqliteEntity::Table(table) => keep_tables.contains(table.name.as_ref()),
-        SqliteEntity::Column(column) => keep_tables.contains(column.table.as_ref()),
-        SqliteEntity::Index(index) => keep_tables.contains(index.table.as_ref()),
-        SqliteEntity::ForeignKey(foreign_key) => {
+        SQLiteEntity::Table(table) => keep_tables.contains(table.name.as_ref()),
+        SQLiteEntity::Column(column) => keep_tables.contains(column.table.as_ref()),
+        SQLiteEntity::Index(index) => keep_tables.contains(index.table.as_ref()),
+        SQLiteEntity::ForeignKey(foreign_key) => {
             keep_tables.contains(foreign_key.table.as_ref())
                 && keep_tables.contains(foreign_key.table_to.as_ref())
         }
-        SqliteEntity::PrimaryKey(primary_key) => keep_tables.contains(primary_key.table.as_ref()),
-        SqliteEntity::UniqueConstraint(unique) => keep_tables.contains(unique.table.as_ref()),
-        SqliteEntity::CheckConstraint(check) => keep_tables.contains(check.table.as_ref()),
-        SqliteEntity::View(view) => matches_patterns(view.name.as_ref(), table_patterns.as_deref()),
+        SQLiteEntity::PrimaryKey(primary_key) => keep_tables.contains(primary_key.table.as_ref()),
+        SQLiteEntity::UniqueConstraint(unique) => keep_tables.contains(unique.table.as_ref()),
+        SQLiteEntity::CheckConstraint(check) => keep_tables.contains(check.table.as_ref()),
+        SQLiteEntity::View(view) => matches_patterns(view.name.as_ref(), table_patterns.as_deref()),
     });
 
     Ok(())
@@ -312,7 +312,7 @@ mod tests {
         let mut snapshot = Snapshot::MySQL(snapshot);
         apply_snapshot_filters(
             &mut snapshot,
-            Dialect::Mysql,
+            Dialect::MySQL,
             &SnapshotFilters {
                 tables: Some(vec!["posts".to_string(), "post_view".to_string()]),
                 schemas: None,
@@ -358,7 +358,7 @@ mod tests {
 
         apply_snapshot_filters(
             &mut snapshot,
-            Dialect::Postgresql,
+            Dialect::PostgreSQL,
             &SnapshotFilters {
                 tables: Some(vec!["new_table".to_string()]),
                 schemas: None,
@@ -401,7 +401,7 @@ mod tests {
             let mut snapshot = snapshot();
             apply_snapshot_filters(
                 &mut snapshot,
-                Dialect::Postgresql,
+                Dialect::PostgreSQL,
                 &SnapshotFilters {
                     tables: None,
                     schemas: None,

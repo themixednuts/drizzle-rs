@@ -81,11 +81,11 @@ pub use ddl::DdlEntity;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Dialect {
     #[cfg(feature = "sqlite")]
-    Sqlite,
+    SQLite,
     #[cfg(feature = "postgres")]
     Postgres,
     #[cfg(feature = "mysql")]
-    MySql,
+    MySQL,
 }
 
 /// A set of tables described at runtime, for
@@ -124,7 +124,7 @@ impl Schema {
     #[cfg(feature = "sqlite")]
     #[must_use]
     pub const fn sqlite() -> Self {
-        Self::new(Dialect::Sqlite)
+        Self::new(Dialect::SQLite)
     }
 
     /// Starts an empty PostgreSQL schema.
@@ -138,7 +138,7 @@ impl Schema {
     #[cfg(feature = "mysql")]
     #[must_use]
     pub const fn mysql() -> Self {
-        Self::new(Dialect::MySql)
+        Self::new(Dialect::MySQL)
     }
 
     /// Adds `table`.
@@ -639,7 +639,7 @@ impl Column {
 
         let (sql_type, dialect) = match dialect {
             #[cfg(feature = "sqlite")]
-            Dialect::Sqlite => (
+            Dialect::SQLite => (
                 leak_str(&self.sql_type),
                 ColumnDialect::SQLite {
                     autoincrement: self.auto_increment,
@@ -691,7 +691,7 @@ impl Column {
                 )
             }
             #[cfg(feature = "mysql")]
-            Dialect::MySql => {
+            Dialect::MySQL => {
                 // MySQL declares enum values in the type itself; write them
                 // there so the MySQL rules pick and check them.
                 let sql_type = match &self.enum_values {
@@ -763,7 +763,7 @@ fn is_mysql_enum_type(sql_type: &str) -> bool {
 const fn table_dialect(dialect: Dialect) -> TableDialect {
     match dialect {
         #[cfg(feature = "sqlite")]
-        Dialect::Sqlite => TableDialect::SQLite {
+        Dialect::SQLite => TableDialect::SQLite {
             without_rowid: false,
             strict: false,
         },
@@ -777,7 +777,7 @@ const fn table_dialect(dialect: Dialect) -> TableDialect {
             comment: None,
         },
         #[cfg(feature = "mysql")]
-        Dialect::MySql => TableDialect::MySQL {
+        Dialect::MySQL => TableDialect::MySQL {
             is_temporary: false,
             engine: None,
             charset: None,

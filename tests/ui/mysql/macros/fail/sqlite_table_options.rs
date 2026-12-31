@@ -1,7 +1,7 @@
 use drizzle::mysql::prelude::*;
 
 #[MySQLTable(STRICT)]
-struct InvalidSqliteTableOption {
+struct InvalidSQLiteTableOption {
     id: i32,
 }
 

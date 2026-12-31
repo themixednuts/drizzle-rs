@@ -11,7 +11,7 @@ use drizzle_types::Dialect;
 /// migration folder. [`diff`](crate::diff) compares two of them.
 #[derive(Clone, Debug)]
 pub enum Snapshot {
-    Sqlite(SQLiteSnapshot),
+    SQLite(SQLiteSnapshot),
     Postgres(PostgresSnapshot),
     MySQL(MySQLSnapshot),
 }
@@ -21,7 +21,7 @@ impl Snapshot {
     #[must_use]
     pub const fn dialect(&self) -> Dialect {
         match self {
-            Self::Sqlite(_) => Dialect::SQLite,
+            Self::SQLite(_) => Dialect::SQLite,
             Self::Postgres(_) => Dialect::PostgreSQL,
             Self::MySQL(_) => Dialect::MySQL,
         }
@@ -41,7 +41,7 @@ impl Snapshot {
     /// folder, or writing the file.
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
         match self {
-            Self::Sqlite(s) => s.save(path),
+            Self::SQLite(s) => s.save(path),
             Self::Postgres(s) => s.save(path),
             Self::MySQL(s) => s.save(path),
         }
@@ -62,7 +62,7 @@ impl Snapshot {
     /// parse (or, for MySQL, fail validation).
     pub fn load(path: &std::path::Path, dialect: Dialect) -> std::io::Result<Self> {
         match dialect {
-            Dialect::SQLite => Ok(Self::Sqlite(SQLiteSnapshot::load(path)?)),
+            Dialect::SQLite => Ok(Self::SQLite(SQLiteSnapshot::load(path)?)),
             Dialect::PostgreSQL => {
                 // drizzle-kit's format 9 and 10 snapshots store changes; the
                 // state needs the migrations folder that holds the snapshot.
@@ -97,7 +97,7 @@ impl Snapshot {
     #[must_use]
     pub fn empty(dialect: Dialect) -> Self {
         match dialect {
-            Dialect::SQLite => Self::Sqlite(SQLiteSnapshot::new()),
+            Dialect::SQLite => Self::SQLite(SQLiteSnapshot::new()),
             Dialect::PostgreSQL => Self::Postgres(PostgresSnapshot::new()),
             Dialect::MySQL => Self::MySQL(MySQLSnapshot::new()),
         }
@@ -107,7 +107,7 @@ impl Snapshot {
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         match self {
-            Self::Sqlite(s) => s.is_empty(),
+            Self::SQLite(s) => s.is_empty(),
             Self::Postgres(s) => s.ddl.is_empty(),
             Self::MySQL(s) => s.ddl.is_empty(),
         }
@@ -117,7 +117,7 @@ impl Snapshot {
     #[must_use]
     pub fn id(&self) -> &str {
         match self {
-            Self::Sqlite(s) => &s.id,
+            Self::SQLite(s) => &s.id,
             Self::Postgres(s) => &s.id,
             Self::MySQL(s) => &s.id,
         }
@@ -127,7 +127,7 @@ impl Snapshot {
     #[must_use]
     pub fn prev_ids(&self) -> &[String] {
         match self {
-            Self::Sqlite(s) => &s.prev_ids,
+            Self::SQLite(s) => &s.prev_ids,
             Self::Postgres(s) => &s.prev_ids,
             Self::MySQL(s) => &s.prev_ids,
         }
@@ -136,7 +136,7 @@ impl Snapshot {
     /// Replaces the IDs of the snapshots this one follows.
     pub fn set_prev_ids(&mut self, prev_ids: Vec<String>) {
         match self {
-            Self::Sqlite(s) => s.prev_ids = prev_ids,
+            Self::SQLite(s) => s.prev_ids = prev_ids,
             Self::Postgres(s) => s.prev_ids = prev_ids,
             Self::MySQL(s) => s.prev_ids = prev_ids,
         }
@@ -146,7 +146,7 @@ impl Snapshot {
     #[must_use]
     pub const fn as_sqlite(&self) -> Option<&SQLiteSnapshot> {
         match self {
-            Self::Sqlite(s) => Some(s),
+            Self::SQLite(s) => Some(s),
             Self::Postgres(_) => None,
             Self::MySQL(_) => None,
         }
@@ -157,7 +157,7 @@ impl Snapshot {
     pub const fn as_postgres(&self) -> Option<&PostgresSnapshot> {
         match self {
             Self::Postgres(s) => Some(s),
-            Self::Sqlite(_) | Self::MySQL(_) => None,
+            Self::SQLite(_) | Self::MySQL(_) => None,
         }
     }
 
@@ -166,7 +166,7 @@ impl Snapshot {
     pub const fn as_mysql(&self) -> Option<&MySQLSnapshot> {
         match self {
             Self::MySQL(snapshot) => Some(snapshot),
-            Self::Sqlite(_) | Self::Postgres(_) => None,
+            Self::SQLite(_) | Self::Postgres(_) => None,
         }
     }
 }

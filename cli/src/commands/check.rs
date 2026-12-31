@@ -167,7 +167,7 @@ fn count_migration_dirs(dir: &Path) -> Result<usize, CliError> {
 
 fn print_credentials(creds: &Credentials) {
     match creds {
-        Credentials::Sqlite { path } => {
+        Credentials::SQLite { path } => {
             println!("    {}: {path}", output::label("SQLite"));
         }
         Credentials::Turso { url, auth_token } => {

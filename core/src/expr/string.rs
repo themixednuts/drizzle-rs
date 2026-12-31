@@ -13,7 +13,7 @@ use crate::{MySQLDialect, PostgresDialect, SQLiteDialect};
 use drizzle_types::postgres::types::{
     Char as PgChar, Int4 as PgInt4, Text as PgText, Varchar as PgVarchar,
 };
-use drizzle_types::sqlite::types::{Integer as SqliteInteger, Text as SqliteText};
+use drizzle_types::sqlite::types::{Integer as SQLiteInteger, Text as SQLiteText};
 
 use super::ExprSources;
 use super::{AggregateKind, Expr, NonNull, Nullability, SQLExpr};
@@ -41,11 +41,11 @@ pub trait InstrPolicy {
     type Output: DataType;
 }
 
-impl LengthPolicy<SQLiteDialect> for SqliteText {
-    type Output = SqliteInteger;
+impl LengthPolicy<SQLiteDialect> for SQLiteText {
+    type Output = SQLiteInteger;
 }
 impl LengthPolicy<SQLiteDialect> for drizzle_types::sqlite::types::Any {
-    type Output = SqliteInteger;
+    type Output = SQLiteInteger;
 }
 
 impl LengthPolicy<PostgresDialect> for PgVarchar {
@@ -82,7 +82,7 @@ mysql_length_policy!(
 impl DialectSupports<feature::PostgresString> for PostgresDialect {}
 
 impl InstrPolicy for SQLiteDialect {
-    type Output = SqliteInteger;
+    type Output = SQLiteInteger;
 }
 impl InstrPolicy for MySQLDialect {
     type Output = drizzle_types::mysql::types::BigInt;
