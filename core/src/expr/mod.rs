@@ -291,15 +291,27 @@ impl<T: HasAggStatus + ?Sized> HasAggStatus for &T {
     type Status = T::Status;
 }
 
+impl<Only: HasAggStatus> HasAggStatus for crate::Cons<Only, crate::Nil> {
+    type Status = Only::Status;
+}
+
+impl<Head, Next, Rest> HasAggStatus for crate::Cons<Head, crate::Cons<Next, Rest>>
+where
+    Head: HasAggStatus,
+    crate::Cons<Next, Rest>: HasAggStatus,
+{
+    type Status =
+        <Head::Status as AggStatus>::Combine<<crate::Cons<Next, Rest> as HasAggStatus>::Status>;
+}
+
 macro_rules! impl_tuple_agg_status {
     ($($T:ident),+; $($i:tt),+) => {
-        impl<$($T: HasAggStatus),+> HasAggStatus for ($($T,)+) {
-            type Status = impl_tuple_agg_status!(@fold $($T),+);
+        impl<$($T),+> HasAggStatus for ($($T,)+)
+        where
+            cons_list!($($T),+): HasAggStatus,
+        {
+            type Status = <cons_list!($($T),+) as HasAggStatus>::Status;
         }
-    };
-    (@fold $T:ident) => { $T::Status };
-    (@fold $T:ident, $($rest:ident),+) => {
-        <$T::Status as AggStatus>::Combine<impl_tuple_agg_status!(@fold $($rest),+)>
     };
 }
 
@@ -335,17 +347,16 @@ impl ExprSources for () {
     type Sources = ();
 }
 
-// Tuples (condition lists, GROUP BY keys, ORDER BY terms) read the sources of
-// every element, nested as NULL-propagating pairs.
+// Tuples (condition lists, GROUP BY keys, ORDER BY terms) read what their list
+// does.
 macro_rules! impl_tuple_expr_sources {
     ($($T:ident),+; $($i:tt),+) => {
-        impl<$($T: ExprSources),+> ExprSources for ($($T,)+) {
-            type Sources = impl_tuple_expr_sources!(@nest $($T),+);
+        impl<$($T),+> ExprSources for ($($T,)+)
+        where
+            cons_list!($($T),+): ExprSources,
+        {
+            type Sources = <cons_list!($($T),+) as ExprSources>::Sources;
         }
-    };
-    (@nest $T:ident) => { <$T as ExprSources>::Sources };
-    (@nest $T:ident, $($rest:ident),+) => {
-        (<$T as ExprSources>::Sources, impl_tuple_expr_sources!(@nest $($rest),+))
     };
 }
 

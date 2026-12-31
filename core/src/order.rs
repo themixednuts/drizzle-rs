@@ -3,8 +3,9 @@
 use crate::derived::ProjectionOutput;
 use crate::expr::ExprSources;
 use crate::prelude::Vec;
-use crate::row::{FieldOfColumn, SelectAs, SelectCols, SelectStar, SelectedExpressionList};
+use crate::row::{FieldOfColumn, SelectAs, SelectCols, SelectStar};
 use crate::scope::{ListContains, ScopeHere, ScopeThere, Scoped, SourceColumns, WithoutColumns};
+use crate::traits::TupleList;
 use crate::traits::{ColumnOf, SQLParam};
 use crate::{Cons, SQL, ToSQL, Token};
 use core::marker::PhantomData;
@@ -489,8 +490,8 @@ impl<Column, Cols, Scope, Used, Proof>
     OutputColumn<Scoped<SelectCols<Cols>, Scope, Used>, Selected<Proof>> for Column
 where
     Column: ProjectionOutput,
-    Cols: SelectedExpressionList,
-    Cols::Expressions: ListContains<Column, Proof>,
+    Cols: TupleList,
+    Cols::List: ListContains<Column, Proof>,
 {
     fn name(&self) -> &'static str {
         Column::output_name()

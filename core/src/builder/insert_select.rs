@@ -2,7 +2,7 @@ use core::marker::PhantomData;
 
 use crate::{
     Cons, HasSelectModel, IntoSelectTarget, Nil, SQL, SQLChunk, SQLColumnInfo, SQLParam, Scoped,
-    SelectAs, SelectCols, SelectStar, SelectedExpressionList, Token, TypeEq, TypeSet, expr::Expr,
+    SelectAs, SelectCols, SelectStar, Token, TupleList, TypeEq, TypeSet, expr::Expr,
     scope::ListIncludes, types::Assignable,
 };
 
@@ -118,10 +118,10 @@ pub trait InsertTargetMarker<Table> {
 
 impl<Table, Selected> InsertTargetMarker<Table> for SelectCols<Selected>
 where
-    Selected: SelectedExpressionList,
-    Selected::Expressions: InsertTargetColumnList<Table>,
+    Selected: TupleList,
+    Selected::List: InsertTargetColumnList<Table>,
 {
-    type Columns = <Selected::Expressions as InsertTargetColumnList<Table>>::Columns;
+    type Columns = <Selected::List as InsertTargetColumnList<Table>>::Columns;
 }
 
 /// A type-level list of target columns that all belong to `Table`.
@@ -219,8 +219,8 @@ impl<'a, V, Targets, Selected> PartialInsertSelectCompatible<'a, V, Targets>
     for SelectCols<Selected>
 where
     V: SQLParam,
-    Selected: SelectedExpressionList,
-    Targets: InsertSelectColumns<'a, V, Selected::Expressions>,
+    Selected: TupleList,
+    Targets: InsertSelectColumns<'a, V, Selected::List>,
 {
 }
 
@@ -254,8 +254,8 @@ impl<'a, V, Target, Row, Selected> InsertSelectCompatible<'a, V, Target, Row>
 where
     V: SQLParam,
     Target: InsertSelectTable,
-    Selected: SelectedExpressionList,
-    Target::Columns: InsertSelectColumns<'a, V, Selected::Expressions>,
+    Selected: TupleList,
+    Target::Columns: InsertSelectColumns<'a, V, Selected::List>,
 {
 }
 

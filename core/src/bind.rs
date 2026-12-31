@@ -1,4 +1,5 @@
 use crate::dialect::{MySQLDialect, PostgresDialect, SQLiteDialect};
+use crate::expr::Null;
 use crate::traits::SQLParam;
 use crate::types::{Assignable, DataType};
 
@@ -13,31 +14,34 @@ pub trait ValueTypeForDialect<D> {
     type SQLType: DataType;
 }
 
-/// A Rust value that can be bound where SQL type `Expected` is wanted.
+/// A Rust value that can be bound to a placeholder of the SQL type `Expected`
+/// and the nullability `Nullable`.
 ///
 /// Implemented for every `T` that converts into `V` and whose
-/// [`ValueTypeForDialect`] type can be stored in `Expected`. Used by
+/// [`ValueTypeForDialect`] type can be stored in `Expected`. Where a value can
+/// be NULL, `Option<T>` is accepted too, and `None` binds NULL. Used by
 /// [`TypedPlaceholder::bind`](crate::TypedPlaceholder::bind).
+///
+/// `Kind` tells the two implementations apart; the compiler infers it.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot bind to a `{Expected}` placeholder",
     label = "bind a value of the placeholder column's type",
-    note = "`None` binds only to the placeholder of a nullable column"
+    note = "an `Option` binds only to the placeholder of a nullable column"
 )]
-pub trait BindValue<'a, V: SQLParam, Expected: DataType>: Sized {
+pub trait BindValue<'a, V: SQLParam, Expected: DataType, Nullable, Kind>: Sized {
     /// Converts the value into the dialect's value type.
     fn into_bind_value(self) -> V;
 }
 
-/// An `Option<T>` that can be bound where a nullable `Expected` is wanted.
-///
-/// Used by [`TypedPlaceholder::bind_opt`](crate::TypedPlaceholder::bind_opt).
-pub trait NullableBindValue<'a, V: SQLParam, Expected: DataType>: Sized {
-    /// Converts the value into the dialect's value type (`None` becomes
-    /// NULL).
-    fn into_nullable_bind_value(self) -> V;
-}
+/// The `Kind` of a [`BindValue`] that is there.
+#[doc(hidden)]
+pub struct BindSome;
 
-impl<V, Expected, T> BindValue<'_, V, Expected> for T
+/// The `Kind` of a [`BindValue`] that is an `Option`.
+#[doc(hidden)]
+pub struct BindOption;
+
+impl<V, Expected, Nullable, T> BindValue<'_, V, Expected, Nullable, BindSome> for T
 where
     V: SQLParam + From<T>,
     Expected: DataType + Assignable<<T as ValueTypeForDialect<V::DialectMarker>>::SQLType>,
@@ -48,13 +52,13 @@ where
     }
 }
 
-impl<V, Expected, T> NullableBindValue<'_, V, Expected> for Option<T>
+impl<V, Expected, T> BindValue<'_, V, Expected, Null, BindOption> for Option<T>
 where
     V: SQLParam + From<Self>,
     Expected: DataType + Assignable<<T as ValueTypeForDialect<V::DialectMarker>>::SQLType>,
     T: ValueTypeForDialect<V::DialectMarker>,
 {
-    fn into_nullable_bind_value(self) -> V {
+    fn into_bind_value(self) -> V {
         V::from(self)
     }
 }

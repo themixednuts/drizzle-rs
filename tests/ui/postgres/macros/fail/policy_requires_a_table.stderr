@@ -1,0 +1,107 @@
+error[E0277]: the trait bound `UsersIdIdx: drizzle::core::DrizzleTable` is not satisfied
+  --> tests/ui/postgres/macros/fail/policy_requires_a_table.rs:13:16
+   |
+13 | struct OnIndex(UsersIdIdx);
+   |                ^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `drizzle::core::DrizzleTable` is not implemented for `UsersIdIdx`
+  --> tests/ui/postgres/macros/fail/policy_requires_a_table.rs:9:1
+   |
+ 9 | #[PostgresIndex]
+   | ^^^^^^^^^^^^^^^^
+help: the trait `drizzle::core::DrizzleTable` is implemented for `Users`
+  --> tests/ui/postgres/macros/fail/policy_requires_a_table.rs:3:1
+   |
+ 3 | #[PostgresTable]
+   | ^^^^^^^^^^^^^^^^
+   = note: this error originates in the attribute macro `PostgresIndex` which comes from the expansion of the attribute macro `PostgresTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `Plain: drizzle::core::DrizzleTable` is not satisfied
+  --> tests/ui/postgres/macros/fail/policy_requires_a_table.rs:18:17
+   |
+18 | struct OnStruct(Plain);
+   |                 ^^^^^ unsatisfied trait bound
+   |
+help: the trait `drizzle::core::DrizzleTable` is not implemented for `Plain`
+  --> tests/ui/postgres/macros/fail/policy_requires_a_table.rs:15:1
+   |
+15 | struct Plain;
+   | ^^^^^^^^^^^^
+help: the trait `drizzle::core::DrizzleTable` is implemented for `Users`
+  --> tests/ui/postgres/macros/fail/policy_requires_a_table.rs:3:1
+   |
+ 3 | #[PostgresTable]
+   | ^^^^^^^^^^^^^^^^
+   = note: this error originates in the attribute macro `PostgresTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `UsersIdIdx` is not a SQL table for this dialect
+  --> tests/ui/postgres/macros/fail/policy_requires_a_table.rs:13:16
+   |
+13 | struct OnIndex(UsersIdIdx);
+   |                ^^^^^^^^^^ ensure this type was derived with #[SQLiteTable], #[PostgresTable], or #[MySQLTable]
+   |
+help: the trait `drizzle::core::SQLTable<'static, PostgresSchemaType, PostgresValue<'static>>` is not implemented for `UsersIdIdx`
+  --> tests/ui/postgres/macros/fail/policy_requires_a_table.rs:9:1
+   |
+ 9 | #[PostgresIndex]
+   | ^^^^^^^^^^^^^^^^
+help: the following other types implement trait `drizzle::core::SQLTable<'a, Type, Value>`
+  --> tests/ui/postgres/macros/fail/policy_requires_a_table.rs:3:1
+   |
+ 3 |   #[PostgresTable]
+   |   ^^^^^^^^^^^^^^^^
+   |   |
+   |   `Users` implements `drizzle::core::SQLTable<'a, PostgresSchemaType, PostgresValue<'a>>`
+   |   `UsersAlias<__Tag>` implements `drizzle::core::SQLTable<'a, PostgresSchemaType, PostgresValue<'a>>`
+   |
+  ::: core/src/traits/table.rs
+   |
+   | / impl<'a, Type, Value, T> SQLTable<'a, Type, Value> for &T
+   | | where
+   | |     Type: SQLSchemaType,
+   | |     Value: SQLParam + 'a,
+   | |     T: SQLTable<'a, Type, Value>,
+   | |     for<'r> &'r T: SQLSchema<'a, Type, Value> + SQLTableInfo + Default + Clone,
+   | |_______________________________________________________________________________^ `&T` implements `drizzle::core::SQLTable<'a, Type, Value>`
+note: required by a bound in `_::is_postgres_table`
+  --> tests/ui/postgres/macros/fail/policy_requires_a_table.rs:13:16
+   |
+13 | struct OnIndex(UsersIdIdx);
+   |                ^^^^^^^^^^ required by this bound in `is_postgres_table`
+   = note: this error originates in the attribute macro `PostgresIndex` which comes from the expansion of the attribute macro `PostgresTable` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Plain` is not a SQL table for this dialect
+  --> tests/ui/postgres/macros/fail/policy_requires_a_table.rs:18:17
+   |
+18 | struct OnStruct(Plain);
+   |                 ^^^^^ ensure this type was derived with #[SQLiteTable], #[PostgresTable], or #[MySQLTable]
+   |
+help: the trait `drizzle::core::SQLTable<'static, PostgresSchemaType, PostgresValue<'static>>` is not implemented for `Plain`
+  --> tests/ui/postgres/macros/fail/policy_requires_a_table.rs:15:1
+   |
+15 | struct Plain;
+   | ^^^^^^^^^^^^
+help: the following other types implement trait `drizzle::core::SQLTable<'a, Type, Value>`
+  --> tests/ui/postgres/macros/fail/policy_requires_a_table.rs:3:1
+   |
+ 3 |   #[PostgresTable]
+   |   ^^^^^^^^^^^^^^^^
+   |   |
+   |   `Users` implements `drizzle::core::SQLTable<'a, PostgresSchemaType, PostgresValue<'a>>`
+   |   `UsersAlias<__Tag>` implements `drizzle::core::SQLTable<'a, PostgresSchemaType, PostgresValue<'a>>`
+   |
+  ::: core/src/traits/table.rs
+   |
+   | / impl<'a, Type, Value, T> SQLTable<'a, Type, Value> for &T
+   | | where
+   | |     Type: SQLSchemaType,
+   | |     Value: SQLParam + 'a,
+   | |     T: SQLTable<'a, Type, Value>,
+   | |     for<'r> &'r T: SQLSchema<'a, Type, Value> + SQLTableInfo + Default + Clone,
+   | |_______________________________________________________________________________^ `&T` implements `drizzle::core::SQLTable<'a, Type, Value>`
+note: required by a bound in `_::is_postgres_table`
+  --> tests/ui/postgres/macros/fail/policy_requires_a_table.rs:18:17
+   |
+18 | struct OnStruct(Plain);
+   |                 ^^^^^ required by this bound in `is_postgres_table`
+   = note: this error originates in the attribute macro `PostgresTable` (in Nightly builds, run with -Z macro-backtrace for more info)

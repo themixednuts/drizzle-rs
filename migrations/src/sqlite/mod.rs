@@ -21,7 +21,7 @@ pub use rebuild_data::*;
 pub use snapshot::*;
 
 pub use crate::collection::EntityCollection;
-pub use crate::traits::{Entity, EntityKey, EntityKind};
+pub use crate::traits::EntityKind;
 
 pub use ddl::{
     CheckConstraint, Column, ForeignKey, Generated, GeneratedType, Index, IndexColumn, IndexOrigin,

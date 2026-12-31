@@ -260,7 +260,7 @@ fn repeated_named_placeholder_binds_one_value(db: &mut TestDb<SimpleSchema>) {
     // Builder path: bind the placeholder on the SQL itself.
     let bound = query
         .to_sql()
-        .bind([name.bind::<SQLiteValue<'_>, _>("bob")]);
+        .bind([name.bind::<SQLiteValue<'_>, _, _>("bob")]);
     let rows: Vec<SelectSimple> = result!(db.all(bound))?;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, 2);

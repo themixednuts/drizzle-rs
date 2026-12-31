@@ -6,9 +6,7 @@
 
 use crate::common::SQLiteSchemaType;
 use crate::values::SQLiteValue;
-use drizzle_core::builder::{
-    ConflictColumnsTarget, OnConflictBuilder as CoreOnConflictBuilder, OnConflictOutput,
-};
+use drizzle_core::builder::{OnConflictBuilder as CoreOnConflictBuilder, OnConflictOutput};
 use drizzle_core::{ConflictTarget, SQL, SQLChunk, SQLTable, Token};
 
 pub use drizzle_core::builder::{
@@ -21,14 +19,8 @@ pub use drizzle_core::builder::{
 /// Created by [`InsertBuilder::on_conflict()`].
 /// Call [`do_nothing()`](Self::do_nothing) or [`do_update()`](Self::do_update)
 /// to complete the clause.
-pub type OnConflictBuilder<'a, S, T> = CoreOnConflictBuilder<
-    'a,
-    SQLiteValue<'a>,
-    S,
-    T,
-    ConflictColumnsTarget<'a, SQLiteValue<'a>>,
-    SQLiteOnConflictOutput,
->;
+pub type OnConflictBuilder<'a, S, T> =
+    CoreOnConflictBuilder<'a, SQLiteValue<'a>, S, T, SQLiteOnConflictOutput>;
 
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default)]
@@ -154,13 +146,7 @@ impl<'a, S, T> InsertBuilder<'a, S, InsertValuesSet, T> {
     /// );
     /// ```
     pub fn on_conflict<C: ConflictTarget<T>>(self, target: C) -> OnConflictBuilder<'a, S, T> {
-        let target_where = target.conflict_where_clause().map(SQL::raw);
-        let target_sql = SQL::raw(target.conflict_keys());
-        OnConflictBuilder::new(
-            before_upsert(self.sql),
-            ConflictColumnsTarget::new(target_sql),
-        )
-        .with_target_where_sql(target_where)
+        OnConflictBuilder::on_columns(before_upsert(self.sql), &target)
     }
 
     /// Adds `ON CONFLICT DO NOTHING` with no target: rows that violate any

@@ -134,7 +134,7 @@ pub mod sql;
 pub mod tracing;
 pub mod types;
 
-pub use bind::{BindValue, NullableBindValue, ValueTypeForDialect};
+pub use bind::{BindValue, ValueTypeForDialect};
 pub use builder::{
     BuilderInit, ClauseAllowed, ExecutableState, IncludesRequired, InsertColumn, InsertColumnsSet,
     InsertSelectAllColumns, InsertSelectColumns, InsertSelectCompatible, InsertSelectTable,
@@ -170,7 +170,7 @@ pub use row::{
     IntoGroupBy, IntoSelectTarget, JoinedStarRow, LeftLateralSelection, MarkerAggValidFor,
     MarkerColumnCountValid, MarkerScopeValidFor, NullProbeRow, ResolveRow, RowColumnList,
     SQLTypeToRust, SelectAs, SelectAsFrom, SelectCols, SelectExpr, SelectStar, SelectTableFields,
-    SelectedExpressionList, TableFields, WrapNullable,
+    TableFields, WrapNullable,
 };
 #[doc(hidden)]
 pub use row::{FieldOfColumn, ProjectionIn};

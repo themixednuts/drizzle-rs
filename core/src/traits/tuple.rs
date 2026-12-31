@@ -1,15 +1,6 @@
 // These macros take a flat list of elements and call a macro once for each
 // prefix of it: the tuple of the first element, of the first two, and so on.
 
-/// Recursive accumulator for type-only callbacks.
-macro_rules! seq_types {
-    (@acc $callback:ident [$($acc:ident),*]) => {};
-    (@acc $callback:ident [$($acc:ident),*] $next:ident $($rest:ident)*) => {
-        $callback!($($acc,)* $next);
-        seq_types!(@acc $callback [$($acc,)* $next] $($rest)*);
-    };
-}
-
 /// Recursive accumulator for type+index callbacks.
 macro_rules! seq_tuples {
     (@acc $callback:ident [$($aT:ident),*] [$($ai:tt),*]) => {};
@@ -22,29 +13,6 @@ macro_rules! seq_tuples {
     };
     (@from $callback:ident [$($aT:ident),*] [$($ai:tt),*]; $($pairs:tt)+) => {
         seq_tuples!(@acc $callback [$($aT),*] [$($ai),*] $($pairs)+);
-    };
-}
-
-/// Calls `$callback!(T0)`, ..., `$callback!(T0, ..., T7)` for arities 1..8.
-macro_rules! with_type_sizes_8 {
-    ($callback:ident) => {
-        seq_types!(@acc $callback [] T0 T1 T2 T3 T4 T5 T6 T7);
-    };
-}
-
-/// Calls `$callback!` for arities 9..=16 (continuing from 8).
-#[allow(unused_macros)]
-macro_rules! with_type_sizes_16 {
-    ($callback:ident) => {
-        seq_types!(@acc $callback [T0,T1,T2,T3,T4,T5,T6,T7] T8 T9 T10 T11 T12 T13 T14 T15);
-    };
-}
-
-/// Calls `$callback!` for arities 17..=32 (continuing from 16).
-#[allow(unused_macros)]
-macro_rules! with_type_sizes_32 {
-    ($callback:ident) => {
-        seq_types!(@acc $callback [T0,T1,T2,T3,T4,T5,T6,T7,T8,T9,T10,T11,T12,T13,T14,T15] T16 T17 T18 T19 T20 T21 T22 T23 T24 T25 T26 T27 T28 T29 T30 T31);
     };
 }
 
@@ -258,3 +226,41 @@ macro_rules! with_col_sizes {
 }
 
 with_col_sizes!(impl_tosql_tuple);
+
+/// A tuple as a [`Cons`](crate::Cons) list.
+///
+/// Most traits that hold for a tuple when they hold for each element are
+/// implemented for lists, which takes two implementations and works for every
+/// length. A tuple then needs one bound on its list instead of one per
+/// element, which the compiler checks much faster.
+#[doc(hidden)]
+pub trait TupleList {
+    /// `Cons<T0, Cons<T1, ... Nil>>`.
+    type List: crate::TypeSet;
+}
+
+/// The [`Cons`](crate::Cons) list `Self` as a tuple.
+#[doc(hidden)]
+pub trait ListToTuple {
+    type Tuple;
+}
+
+/// The list type of the types `$T`.
+macro_rules! cons_list {
+    () => { crate::Nil };
+    ($T:ident $(, $rest:ident)*) => { crate::Cons<$T, cons_list!($($rest),*)> };
+}
+
+macro_rules! impl_tuple_list {
+    ($($T:ident),+; $($idx:tt),+) => {
+        impl<$($T),+> TupleList for ($($T,)+) {
+            type List = cons_list!($($T),+);
+        }
+
+        impl<$($T),+> ListToTuple for cons_list!($($T),+) {
+            type Tuple = ($($T,)+);
+        }
+    };
+}
+
+with_col_sizes!(impl_tuple_list);

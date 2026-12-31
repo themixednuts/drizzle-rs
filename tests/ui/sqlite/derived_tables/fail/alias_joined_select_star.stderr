@@ -39,9 +39,9 @@ help: the following other types implement trait `drizzle_core::DerivedSelection<
    | | where
    | |     V: SQLParam,
 ...  |
-   | |     Columns::Expressions: OutputsIn<Scope::Output, Proof>,
-   | |     <Columns::Expressions as OutputsIn<Scope::Output, Proof>>::Outputs: ListToTuple,
-   | |____________________________________________________________________________________^ `Scoped<SelectCols<Columns>, Scope, Used>` implements `drizzle_core::DerivedSelection<'_, V, Schema, Table, Proof>`
+   | |     Columns::List: OutputsIn<Scope::Output, Proof>,
+   | |     <Columns::List as OutputsIn<Scope::Output, Proof>>::Outputs: ListToTuple,
+   | |_____________________________________________________________________________^ `Scoped<SelectCols<Columns>, Scope, Used>` implements `drizzle_core::DerivedSelection<'_, V, Schema, Table, Proof>`
 note: required by a bound in `require_derived_selection`
   --> tests/ui/sqlite/derived_tables/fail/alias_joined_select_star.rs:22:16
    |

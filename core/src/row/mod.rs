@@ -41,9 +41,9 @@ pub use group::{
 #[doc(hidden)]
 pub use group::{
     AndGroupedBy, AnyOutput, ClauseGrouped, DistinctColumn, DistinctOutputs, FieldColumns,
-    FoundOrAllGrouped, FoundOrGrouped, GroupedColumn, GroupedExprs, GroupedKey, GroupedSources,
-    KnownOrListed, OneRow, OneRowStatus, Outputs, ReadsOnly, Search, SourceGrouped, StarGrouped,
-    TableFieldsGrouped, UngroupedList,
+    FoundOrGrouped, GroupedColumn, GroupedExprs, GroupedKey, GroupedSources, KnownOrListed, OneRow,
+    OneRowStatus, Outputs, ReadsOnly, Search, SourceGrouped, StarGrouped, TableFieldsGrouped,
+    UngroupedList,
 };
 
 // Driver-specific leaf FromDrizzleRow implementations
@@ -68,6 +68,7 @@ mod turso;
 use core::marker::PhantomData;
 
 use crate::error::DrizzleError;
+use crate::traits::{ListToTuple, TupleList};
 use crate::{Cons, Nil};
 
 // =============================================================================
@@ -201,8 +202,8 @@ impl<Cols, Scope, Used, UsedProof, ColsProof> MarkerScopeValidFor<(UsedProof, Co
     for Scoped<SelectCols<Cols>, Scope, Used>
 where
     Used: SourcesIn<Nil, UsedProof>,
-    Cols: SelectedExpressionList,
-    Cols::Expressions: ProjectionIn<Scope, ColsProof>,
+    Cols: TupleList,
+    Cols::List: ProjectionIn<Scope, ColsProof>,
 {
 }
 
@@ -313,20 +314,18 @@ pub trait RowColumnList<Row: ?Sized> {
     type Columns: crate::TypeSet;
 }
 
-/// The value types of a selected column tuple, as a type-level list.
-pub trait SelectedColumnList {
-    /// `Cons<T0, Cons<T1, ... Nil>>`.
-    type Columns: crate::TypeSet;
+/// The value types of the expressions in the list `Self`, as a list.
+#[doc(hidden)]
+pub trait ValueTypes {
+    type Values: crate::TypeSet;
 }
 
-/// Type-level expression list for an explicit SELECT projection.
-///
-/// Unlike [`SelectedColumnList`], this preserves each expression type so a
-/// dialect can validate SQL types and nullability at a later boundary such as
-/// `INSERT ... SELECT`.
-#[doc(hidden)]
-pub trait SelectedExpressionList {
-    type Expressions: crate::TypeSet;
+impl ValueTypes for Nil {
+    type Values = Self;
+}
+
+impl<Head: ExprValueType, Tail: ValueTypes> ValueTypes for Cons<Head, Tail> {
+    type Values = Cons<Head::ValueType, Tail::Values>;
 }
 
 trait SameType<T> {}
@@ -583,77 +582,37 @@ impl<Row: ?Sized, T> RowColumnList<Row> for Option<T> {
     type Columns = crate::Cons<Self, crate::Nil>;
 }
 
-/// Helper: split last element from a type list and generate `RowColumnList` impl.
-/// Called by `impl_rcl_tuple` after separating first from rest.
-macro_rules! impl_rcl_body {
-    // 1-tuple: just delegate
-    ([$A:ident] []) => {
-        impl<Row: ?Sized, $A: RowColumnList<Row>> RowColumnList<Row> for ($A,) {
-            type Columns = <$A as RowColumnList<Row>>::Columns;
-        }
-    };
-    // N-tuple: delegate to (N-1)-tuple, concat last
-    ([$($all:ident),+] [$($prev:ident),+; $last:ident]) => {
-        impl<Row: ?Sized, $($all),+> RowColumnList<Row> for ($($all,)+)
+/// The columns that the types in the list `Self` read, one after another.
+#[doc(hidden)]
+pub trait ConcatRowColumns<Row: ?Sized> {
+    type Columns: crate::TypeSet;
+}
+
+impl<Row: ?Sized> ConcatRowColumns<Row> for Nil {
+    type Columns = Self;
+}
+
+impl<Row: ?Sized, Head, Tail> ConcatRowColumns<Row> for Cons<Head, Tail>
+where
+    Head: RowColumnList<Row>,
+    Tail: ConcatRowColumns<Row>,
+    Head::Columns: crate::Concat<Tail::Columns>,
+{
+    type Columns = <Head::Columns as crate::Concat<Tail::Columns>>::Output;
+}
+
+macro_rules! impl_row_column_list_tuple {
+    ($($T:ident),+; $($idx:tt),+) => {
+        impl<Row: ?Sized, $($T),+> RowColumnList<Row> for ($($T,)+)
         where
-            $last: RowColumnList<Row>,
-            ($($prev,)+): RowColumnList<Row>,
-            <($($prev,)+) as RowColumnList<Row>>::Columns:
-                crate::Concat<<$last as RowColumnList<Row>>::Columns>,
+            cons_list!($($T),+): ConcatRowColumns<Row>,
         {
-            type Columns = <<($($prev,)+) as RowColumnList<Row>>::Columns as crate::Concat<
-                <$last as RowColumnList<Row>>::Columns,
-            >>::Output;
+            type Columns = <cons_list!($($T),+) as ConcatRowColumns<Row>>::Columns;
         }
     };
 }
 
-/// Callback for `with_type_sizes_*!`: receives all types, separates last via
-/// recursive accumulator, then delegates to `impl_rcl_body`.
-macro_rules! impl_rcl_tuple {
-    ($($T:ident),+) => {
-        impl_rcl_split!([$($T),+] [] $($T),+);
-    };
-}
-
-/// Recursive accumulator to split `[all] [prev...] remaining...`
-macro_rules! impl_rcl_split {
-    // 1-tuple: no prev, single element
-    ([$A:ident] [] $only:ident) => {
-        impl_rcl_body!([$A] []);
-    };
-    // Base: one element left in remaining = it's the last
-    ([$($all:ident),+] [$($prev:ident),+] $last:ident) => {
-        impl_rcl_body!([$($all),+] [$($prev),+; $last]);
-    };
-    // Recurse from empty prev
-    ([$($all:ident),+] [] $head:ident, $($rest:ident),+) => {
-        impl_rcl_split!([$($all),+] [$head] $($rest),+);
-    };
-    // Recurse with non-empty prev
-    ([$($all:ident),+] [$($prev:ident),+] $head:ident, $($rest:ident),+) => {
-        impl_rcl_split!([$($all),+] [$($prev),+, $head] $($rest),+);
-    };
-}
-
-with_type_sizes_8!(impl_rcl_tuple);
-
-#[cfg(any(
-    feature = "col16",
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_type_sizes_16!(impl_rcl_tuple);
-
-#[cfg(any(
-    feature = "col32",
-    feature = "col64",
-    feature = "col128",
-    feature = "col200"
-))]
-with_type_sizes_32!(impl_rcl_tuple);
+with_col_sizes!(impl_row_column_list_tuple);
 
 /// The decode target `Actual` matches what the query selects.
 ///
@@ -704,9 +663,9 @@ impl<Row: ?Sized, Inferred, Actual, Proof> MarkerColumnCountValid<Row, Inferred,
 impl<Row: ?Sized, Cols, Inferred, Actual, Proof>
     MarkerColumnCountValid<Row, Inferred, Actual, Proof> for SelectCols<Cols>
 where
-    Cols: SelectedColumnList,
+    Cols: TupleList<List: ValueTypes>,
     Actual: RowColumnList<Row>,
-    <Cols as SelectedColumnList>::Columns:
+    <Cols::List as ValueTypes>::Values:
         TypeListCompatible<Row, <Actual as RowColumnList<Row>>::Columns>,
 {
 }
@@ -744,10 +703,10 @@ impl<Row: ?Sized, Cols, Scope, Used, Inferred, Actual, UsedProof, ColsProof>
     MarkerColumnCountValid<Row, Inferred, Actual, (UsedProof, ColsProof)>
     for Scoped<SelectCols<Cols>, Scope, Used>
 where
-    Cols: SelectedExpressionList,
-    Cols::Expressions: ProjectionIn<Scope, ColsProof>,
+    Cols: TupleList,
+    Cols::List: ProjectionIn<Scope, ColsProof>,
     Actual: RowColumnList<Row>,
-    <Cols::Expressions as ProjectionIn<Scope, ColsProof>>::Columns:
+    <Cols::List as ProjectionIn<Scope, ColsProof>>::Columns:
         TypeListCompatible<Row, <Actual as RowColumnList<Row>>::Columns>,
 {
 }
@@ -1489,6 +1448,13 @@ impl<T> ResolveRow<T> for SelectExpr {
     type Row = ();
 }
 
+impl<T, Cols> ResolveRow<T> for SelectCols<Cols>
+where
+    Cols: TupleList<List: ValueTypes<Values: ListToTuple>>,
+{
+    type Row = <<Cols::List as ValueTypes>::Values as ListToTuple>::Tuple;
+}
+
 impl<R, T> ResolveRow<T> for SelectAs<R>
 where
     R: SelectAsFrom<T>,
@@ -1558,77 +1524,12 @@ impl<R, Scope, Used, Inferred, Proof> InferRow<Inferred, Proof>
 impl<Cols, Scope, Used, Inferred, UsedProof, ColsProof, AggProof>
     InferRow<Inferred, ((UsedProof, ColsProof), AggProof)> for Scoped<SelectCols<Cols>, Scope, Used>
 where
-    Cols: SelectedExpressionList,
-    Cols::Expressions: ProjectionIn<Scope, ColsProof>,
-    <Cols::Expressions as ProjectionIn<Scope, ColsProof>>::Columns: ListToTuple,
+    Cols: TupleList,
+    Cols::List: ProjectionIn<Scope, ColsProof>,
+    <Cols::List as ProjectionIn<Scope, ColsProof>>::Columns: ListToTuple,
 {
-    type Row =
-        <<Cols::Expressions as ProjectionIn<Scope, ColsProof>>::Columns as ListToTuple>::Tuple;
+    type Row = <<Cols::List as ProjectionIn<Scope, ColsProof>>::Columns as ListToTuple>::Tuple;
 }
-
-/// The `Cons` list `Self` as a tuple.
-#[doc(hidden)]
-pub trait ListToTuple {
-    type Tuple;
-}
-
-macro_rules! selected_expressions_cons {
-    () => {
-        crate::Nil
-    };
-    ($head:ident $(, $tail:ident)*) => {
-        crate::Cons<$head, selected_expressions_cons!($($tail),*)>
-    };
-}
-
-macro_rules! impl_list_to_tuple {
-    ($($T:ident),+; $($idx:tt),+) => {
-        impl<$($T),+> ListToTuple for selected_expressions_cons!($($T),+) {
-            type Tuple = ($($T,)+);
-        }
-    };
-}
-
-// -- SelectCols: column value types → row tuple --
-
-macro_rules! impl_resolve_row_cols {
-    ($($T:ident),+; $($idx:tt),+) => {
-        impl<__Table, $($T: ExprValueType),+> ResolveRow<__Table> for SelectCols<($($T,)+)> {
-            type Row = ($(<$T as ExprValueType>::ValueType,)+);
-        }
-    };
-}
-
-with_col_sizes!(impl_resolve_row_cols);
-
-macro_rules! selected_columns_cons {
-    () => {
-        crate::Nil
-    };
-    ($head:ident $(, $tail:ident)*) => {
-        crate::Cons<<$head as ExprValueType>::ValueType, selected_columns_cons!($($tail),*)>
-    };
-}
-
-macro_rules! impl_selected_column_list_tuple {
-    ($($T:ident),+; $($idx:tt),+) => {
-        impl<$($T: ExprValueType),+> SelectedColumnList for ($($T,)+) {
-            type Columns = selected_columns_cons!($($T),+);
-        }
-    };
-}
-
-macro_rules! impl_selected_expression_list_tuple {
-    ($($T:ident),+; $($idx:tt),+) => {
-        impl<$($T),+> SelectedExpressionList for ($($T,)+) {
-            type Expressions = selected_expressions_cons!($($T),+);
-        }
-    };
-}
-
-with_col_sizes!(impl_selected_column_list_tuple);
-with_col_sizes!(impl_selected_expression_list_tuple);
-with_col_sizes!(impl_list_to_tuple);
 
 // =============================================================================
 // JoinRow — how joins transform the row type
@@ -1668,8 +1569,8 @@ impl<Scope, Used> LeftLateralSelection for Scoped<SelectStar, Scope, Used> {}
 impl<Columns, Scope, Used, Proof> LeftLateralSelection<Proof>
     for Scoped<SelectCols<Columns>, Scope, Used>
 where
-    Columns: SelectedExpressionList,
-    Columns::Expressions: ProjectionIn<Scope, Proof>,
+    Columns: TupleList,
+    Columns::List: ProjectionIn<Scope, Proof>,
 {
 }
 

@@ -1,0 +1,11 @@
+error[E0599]: no method named `r#where` found for struct `drizzle_core::builder::conflict::OnConflictBuilder<'_, PostgresValue<'_>, Schema, Users, drizzle::postgres::builder::insert::PostgresOnConflictOutput, drizzle_core::builder::conflict::ConflictConstraint>` in the current scope
+  --> tests/ui/postgres/builder/fail/constraint_target_where.rs:25:10
+   |
+21 |     let _ = qb
+22 |         .insert(users)
+23 |         .values([InsertUsers::new(1, "a")])
+24 |         .on_conflict_on_constraint(users.name)
+25 |         .r#where(gt(users.id, 0))
+   |          ^^^^^^^ method not found in `drizzle_core::builder::conflict::OnConflictBuilder<'_, PostgresValue<'_>, Schema, Users, drizzle::postgres::builder::insert::PostgresOnConflictOutput, drizzle_core::builder::conflict::ConflictConstraint>`
+   |
+   = note: the method was found for `drizzle_core::builder::conflict::OnConflictBuilder<'a, V, Schema, Table, Output>`

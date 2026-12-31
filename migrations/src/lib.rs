@@ -155,16 +155,13 @@ pub use writer::{MigrationError, Writer};
 
 pub use version::{
     JOURNAL_VERSION, MYSQL_SNAPSHOT_VERSION, ORIGIN_UUID, POSTGRES_SNAPSHOT_VERSION,
-    SINGLESTORE_SNAPSHOT_VERSION, SQLITE_SNAPSHOT_VERSION, is_latest_version, is_supported_version,
-    needs_upgrade, snapshot_version,
+    SINGLESTORE_SNAPSHOT_VERSION, SQLITE_SNAPSHOT_VERSION, is_supported_version,
+    min_supported_version, needs_upgrade, snapshot_version,
 };
 
-pub use upgrade::{latest_version_for_dialect, needs_upgrade_for_dialect, upgrade_to_latest};
+pub use upgrade::upgrade_to_latest;
 
-pub use traits::{
-    CanUpgrade, Dialect as DialectTrait, DiffResult, DiffType, Entity, EntityKey, EntityKind,
-    Mysql, Postgres, Sqlite, Upgradable, V5, V6, V7, V8, Version, Versioned, assert_can_upgrade,
-};
+pub use traits::{DiffType, EntityKind};
 
 pub use collection::EntityCollection;
 

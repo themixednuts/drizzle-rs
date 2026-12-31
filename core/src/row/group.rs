@@ -25,6 +25,7 @@ use crate::scope::{
     NoAggregates, SameColumn, ScopeEntry, ScopeHere, ScopeThere, SourceColumns, Src, TableKey,
     True, Windowed,
 };
+use crate::traits::TupleList;
 use crate::types::DataType;
 use crate::{Concat, Cons, Nil, SQL, SQLParam, Tag, ToSQL};
 
@@ -323,25 +324,13 @@ macro_rules! grouped_key {
         where
             Inner: Concat<Tables>,
             Self: FoundIn<Inner::Output>,
-            <Self as FoundIn<Inner::Output>>::Out: FoundOrGrouped<Columns, Column, Proof>,
+            <Self as FoundIn<Inner::Output>>::Out: FoundOrGrouped<Cons<Column, Nil>, Columns, Proof>,
         {
         }
     )+};
 }
 
 grouped_key!(TableKey<Name, Table>, AliasKey<Name>);
-
-/// [`True`] accepts any column of the source; [`False`] needs `Column` to be
-/// grouped.
-#[doc(hidden)]
-pub trait FoundOrGrouped<Columns, Column, Proof> {}
-
-impl<Columns, Column> FoundOrGrouped<Columns, Column, ()> for True {}
-
-impl<Columns, Column, Witness> FoundOrGrouped<Columns, Column, Witness> for False where
-    Columns: GroupedColumn<Column, Witness>
-{
-}
 
 /// Whether the sources tree `Self` reads only the sources in `Known`:
 /// `Out` is [`True`] or [`False`].
@@ -508,37 +497,21 @@ where
 {
 }
 
-/// Every expression of the selected tuple `Self` has one value per group of
-/// `Grouped`.
+/// Every expression of the list `Self` has one value per group of `Grouped`.
 ///
 /// `Proof` is a witness type the compiler infers.
-#[diagnostic::on_unimplemented(
-    message = "non-aggregate column in SELECT is not in GROUP BY",
-    label = "this column must appear in .group_by(...) or be wrapped in an aggregate function",
-    note = "when using GROUP BY, every non-aggregate column in SELECT must be listed in GROUP BY, \
-            unless its table is grouped by its primary key (`.group_by(table.pk)`)"
-)]
+#[doc(hidden)]
 pub trait ScalarColumnsIn<Grouped, Proof> {}
 
-macro_rules! impl_scalar_columns_in {
-    ($T:ident; $idx:tt) => {
-        impl<$T, Grouped, Proof> ScalarColumnsIn<Grouped, (Proof,)> for ($T,) where
-            $T: SingleColGroupCheck<Grouped, Proof>
-        {
-        }
-    };
-    ($T:ident, $($rest:ident),+; $idx:tt, $($rest_idx:tt),+) => {
-        impl<$T, $($rest,)+ Grouped, HeadProof, TailProof>
-            ScalarColumnsIn<Grouped, (HeadProof, TailProof)> for ($T, $($rest,)+)
-        where
-            $T: SingleColGroupCheck<Grouped, HeadProof>,
-            ($($rest,)+): ScalarColumnsIn<Grouped, TailProof>,
-        {
-        }
-    };
-}
+impl<Grouped> ScalarColumnsIn<Grouped, ()> for Nil {}
 
-with_col_sizes!(impl_scalar_columns_in);
+impl<Head, Tail, Grouped, HeadProof, TailProof> ScalarColumnsIn<Grouped, (HeadProof, TailProof)>
+    for Cons<Head, Tail>
+where
+    Head: SingleColGroupCheck<Grouped, HeadProof>,
+    Tail: ScalarColumnsIn<Grouped, TailProof>,
+{
+}
 
 // =============================================================================
 // Whole sources: SELECT * and FromRow selectors
@@ -553,24 +526,24 @@ impl<Source, Selected, Tables, Columns, Proof> SourceGrouped<Selected, Tables, C
 where
     Source: ScopeEntry,
     Source::Key: FoundIn<Tables>,
-    <Source::Key as FoundIn<Tables>>::Out: FoundOrAllGrouped<Selected, Columns, Proof>,
+    <Source::Key as FoundIn<Tables>>::Out: FoundOrGrouped<Selected, Columns, Proof>,
 {
 }
 
 /// [`True`] accepts any columns; [`False`] needs all of `Selected` to be
 /// grouped.
 #[doc(hidden)]
-pub trait FoundOrAllGrouped<Selected, Columns, Proof> {}
+pub trait FoundOrGrouped<Selected, Columns, Proof> {}
 
-impl<Selected, Columns> FoundOrAllGrouped<Selected, Columns, ()> for True {}
+impl<Selected, Columns> FoundOrGrouped<Selected, Columns, ()> for True {}
 
-impl<Columns> FoundOrAllGrouped<Nil, Columns, ()> for False {}
+impl<Columns> FoundOrGrouped<Nil, Columns, ()> for False {}
 
 impl<Head, Tail, Columns, HeadProof, TailProof>
-    FoundOrAllGrouped<Cons<Head, Tail>, Columns, (HeadProof, TailProof)> for False
+    FoundOrGrouped<Cons<Head, Tail>, Columns, (HeadProof, TailProof)> for False
 where
     Columns: GroupedColumn<Head, HeadProof>,
-    Self: FoundOrAllGrouped<Tail, Columns, TailProof>,
+    Self: FoundOrGrouped<Tail, Columns, TailProof>,
 {
 }
 
@@ -664,7 +637,7 @@ impl<Tables, Columns, Exprs, Cols, Scope, Used, Proof>
     MarkerAggValidFor<GroupedBy<Tables, Columns, Exprs>, Proof>
     for Scoped<SelectCols<Cols>, Scope, Used>
 where
-    Cols: ScalarColumnsIn<GroupedBy<Tables, Columns, Exprs>, Proof>,
+    Cols: TupleList<List: ScalarColumnsIn<GroupedBy<Tables, Columns, Exprs>, Proof>>,
 {
 }
 
@@ -708,11 +681,13 @@ pub trait UngroupedList<Cols, Proof> {}
 impl<Cols> UngroupedList<Cols, ()> for AllScalar {}
 
 // One group, by nothing.
-impl<Cols, Proof> UngroupedList<Cols, Proof> for AllAgg where Cols: ScalarColumnsIn<GroupedBy, Proof>
-{}
+impl<Cols, Proof> UngroupedList<Cols, Proof> for AllAgg where
+    Cols: TupleList<List: ScalarColumnsIn<GroupedBy, Proof>>
+{
+}
 
 impl<Cols, Proof> UngroupedList<Cols, Proof> for MixedAgg where
-    Cols: ScalarColumnsIn<GroupedBy, Proof>
+    Cols: TupleList<List: ScalarColumnsIn<GroupedBy, Proof>>
 {
 }
 

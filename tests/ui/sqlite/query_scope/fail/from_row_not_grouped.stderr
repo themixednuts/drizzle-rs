@@ -23,9 +23,9 @@ help: the following other types implement trait `drizzle_core::row::group::Group
    | |     Search<False, Columns>: DistinctColumn<Column>
    | |__________________________________________________^ `drizzle_core::row::group::Outputs<Columns>` implements `drizzle_core::row::group::GroupedColumn<Column, ScopeHere>`
    = note: required for `Cons<users::Name, Nil>` to implement `drizzle_core::row::group::GroupedColumn<Email, ScopeThere<_>>`
-   = note: required for `False` to implement `drizzle_core::row::group::FoundOrAllGrouped<Cons<Email, Nil>, Cons<users::Name, Nil>, (ScopeThere<_>, ())>`
+   = note: required for `False` to implement `drizzle_core::row::group::FoundOrGrouped<Cons<Email, Nil>, Cons<users::Name, Nil>, (ScopeThere<_>, ())>`
    = note: 1 redundant requirement hidden
-   = note: required for `False` to implement `drizzle_core::row::group::FoundOrAllGrouped<Cons<users::Name, Cons<Email, Nil>>, Cons<users::Name, Nil>, (ScopeHere, (ScopeThere<_>, ()))>`
+   = note: required for `False` to implement `drizzle_core::row::group::FoundOrGrouped<Cons<users::Name, Cons<Email, Nil>>, Cons<users::Name, Nil>, (ScopeHere, (ScopeThere<_>, ()))>`
    = note: required for `Users` to implement `drizzle_core::row::group::SourceGrouped<Cons<users::Name, Cons<Email, Nil>>, Nil, Cons<users::Name, Nil>, (ScopeHere, (ScopeThere<_>, ()))>`
    = note: required for `Cons<TableFields<Users, Cons<std::string::String, Cons<std::option::Option<std::string::String>, Nil>>, Cons<users::Name, Cons<Email, Nil>>>, Nil>` to implement `drizzle_core::row::group::TableFieldsGrouped<Nil, Cons<users::Name, Nil>, ((ScopeHere, (ScopeThere<_>, ())), ())>`
    = note: required for `Scoped<SelectAs<Contact>, Cons<Users, Nil>, ((), At<Cons<Users, Nil>, Src<Users, users::Name>>)>` to implement `drizzle_core::row::group::MarkerAggValidFor<GroupedBy<Nil, Cons<users::Name, Nil>>, ((ScopeHere, (ScopeThere<_>, ())), ())>`

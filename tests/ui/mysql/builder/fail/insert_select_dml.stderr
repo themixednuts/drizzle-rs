@@ -73,9 +73,9 @@ help: the following other types implement trait `drizzle_core::builder::insert_s
    | | where
    | |     V: SQLParam,
    | |     Target: InsertSelectTable,
-   | |     Selected: SelectedExpressionList,
-   | |     Target::Columns: InsertSelectColumns<'a, V, Selected::Expressions>,
-   | |_______________________________________________________________________^ `SelectCols<Selected>`
+   | |     Selected: TupleList,
+   | |     Target::Columns: InsertSelectColumns<'a, V, Selected::List>,
+   | |________________________________________________________________^ `SelectCols<Selected>`
 ...
    | / impl<'a, V, Target, Row, Selected> InsertSelectCompatible<'a, V, Target, Row> for SelectAs<Selected>
    | | where
