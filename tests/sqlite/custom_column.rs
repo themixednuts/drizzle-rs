@@ -86,146 +86,50 @@ fn custom_sqlite_column_converts_from_borrowed_value_ref() {
     assert_eq!(value.convert::<U32Be>().unwrap(), U32Be(0x0102_0304));
 }
 
-#[SQLiteTable(NAME = "custom_u32_be_test")]
-struct CustomU32BeTest {
+crate::common::custom_columns::shared_custom_column_suite!(
+    sqlite,
+    SQLiteTable,
+    SQLiteSchema,
+    SQLiteFromRow,
+    "BLOB"
+);
+
+#[SQLiteTable(NAME = "custom_explicit_blob")]
+struct ExplicitBlob {
     #[column(PRIMARY)]
     id: i32,
-    payload: U32Be,
     #[column(blob)]
-    explicit_payload: Option<U32Be>,
-    optional_payload: Option<U32Be>,
+    payload: Option<U32Be>,
 }
 
 #[derive(SQLiteSchema)]
-struct CustomU32BeSchema {
-    custom_u32_be_test: CustomU32BeTest,
+struct ExplicitBlobSchema {
+    rows: ExplicitBlob,
 }
 
-tag!(CustomU32BeAlias, "custom_u32_alias");
-
 #[drizzle::test]
-fn custom_sqlite_column_roundtrip_and_metadata(db: &mut TestDb<CustomU32BeSchema>) {
-    let table = schema.custom_u32_be_test;
-
-    assert!(CustomU32BeTest::ddl_sql().contains("`payload` BLOB NOT NULL"));
-    assert_eq!(
-        <CustomU32BeTest as drizzle::core::DrizzleTable>::TABLE_REF.columns[1].sql_type,
-        "BLOB"
-    );
-
+fn an_explicit_blob_column_uses_the_same_codec(db: &mut TestDb<ExplicitBlobSchema>) {
+    let ExplicitBlobSchema { rows } = schema;
     let value = U32Be(0x0102_0304);
-    let row = InsertCustomU32BeTest::new(value).with_optional_payload(SQLiteInsertValue::Null);
-    db.insert(table).values([row]).execute();
-
-    let out: Vec<SelectCustomU32BeTest> = db
-        .select((
-            table.id,
-            table.payload,
-            table.explicit_payload,
-            table.optional_payload,
-        ))
-        .from(table)
-        .r#where(and(
-            and(eq(table.payload, value), eq(table.payload, &value)),
-            is_null(table.optional_payload),
-        ))
-        .all();
-
-    assert_eq!(out.len(), 1);
-    assert_eq!(out[0].payload, value);
-    assert_eq!(out[0].optional_payload, None);
-
-    let optional_matches: Vec<SelectCustomU32BeTest> = db
-        .select((
-            table.id,
-            table.payload,
-            table.explicit_payload,
-            table.optional_payload,
-        ))
-        .from(table)
-        .r#where(eq(table.optional_payload, value))
-        .all();
-
-    assert!(optional_matches.is_empty());
-
-    let alias = CustomU32BeTest::alias::<CustomU32BeAlias>();
-    let aliased: Vec<SelectCustomU32BeTest> = db
-        .select((
-            alias.id,
-            alias.payload,
-            alias.explicit_payload,
-            alias.optional_payload,
-        ))
-        .from(alias)
-        .r#where(eq(alias.payload, value))
-        .all();
-
-    assert_eq!(aliased.len(), 1);
-    assert_eq!(aliased[0].payload, value);
-
-    #[derive(SQLiteFromRow, Debug)]
-    struct Ty(String);
-    let ty: Ty = db
-        .select(r#typeof(table.payload).alias("payload_type"))
-        .from(table)
-        .r#where(eq(table.id, 1))
-        .get()
-        .expect("a row");
-
-    assert_eq!(ty.0, "blob");
-}
-
-#[cfg(feature = "query")]
-#[drizzle::test]
-fn marker_free_blob_query_uses_type_owned_codec(db: &mut TestDb<CustomU32BeSchema>) {
-    let table = schema.custom_u32_be_test;
-    let value = U32Be(0x0102_0304);
-    db.insert(table)
-        .values([InsertCustomU32BeTest::new(value).with_explicit_payload(value)])
+    db.insert(rows)
+        .value(InsertExplicitBlob::new().with_payload(value))
+        .execute();
+    db.insert(rows)
+        .value(InsertExplicitBlob::new().with_payload(SQLiteInsertValue::Null))
         .execute();
 
-    let rows = db.query(table).find_many();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].payload, value);
-    assert_eq!(rows[0].explicit_payload, Some(value));
-}
-
-#[derive(SQLiteFromRow, Debug)]
-struct CustomU32BeRow {
-    payload: U32Be,
-    optional_payload: Option<U32Be>,
-}
-
-#[drizzle::test]
-fn custom_sqlite_column_decodes_in_from_row(db: &mut TestDb<CustomU32BeSchema>) {
-    let table = schema.custom_u32_be_test;
-
-    db.insert(table)
-        .values([InsertCustomU32BeTest::new(U32Be(7)).with_optional_payload(U32Be(9))])
-        .execute();
-
-    let row: CustomU32BeRow = db
-        .select(CustomU32BeRow::Select)
-        .from(table)
-        .get()
-        .expect("a row");
-    assert_eq!(row.payload, U32Be(7));
-    assert_eq!(row.optional_payload, Some(U32Be(9)));
-}
-
-/// A type that is a row of one column can be the whole result or a part of it.
-#[drizzle::test]
-fn a_custom_column_is_selected_alone_and_in_a_tuple(db: &mut TestDb<CustomU32BeSchema>) {
-    let table = schema.custom_u32_be_test;
-    db.insert(table)
-        .values([InsertCustomU32BeTest::new(U32Be(7))])
-        .execute();
-
-    let alone: Vec<U32Be> = db.select(table.payload).from(table).all();
-    assert_eq!(alone, [U32Be(7)]);
-    let together: Vec<(U32Be, Option<U32Be>)> = db
-        .select((table.payload, table.optional_payload))
-        .from(table)
+    let classes: Vec<String> = db
+        .select(r#typeof(rows.payload))
+        .from(rows)
+        .order_by(rows.id)
         .all();
-    assert_eq!(together, [(U32Be(7), None)]);
+    assert_eq!(classes, ["blob", "null"]);
+    let models: Vec<SelectExplicitBlob> = db.select(()).from(rows).order_by(rows.id).all();
+    let payloads: Vec<_> = models.iter().map(|row| row.payload).collect();
+    assert_eq!(payloads, [Some(value), None]);
+    #[cfg(feature = "query")]
+    {
+        let row = db.query(rows).find_first().expect("a row");
+        assert_eq!(row.payload, Some(value));
+    }
 }

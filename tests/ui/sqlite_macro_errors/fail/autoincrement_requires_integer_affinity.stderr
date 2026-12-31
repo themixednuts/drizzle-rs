@@ -1,6 +1,0 @@
-error: column `id` cannot count its rows: `autoincrement` needs an INTEGER primary key: `#[column(primary, autoincrement)]` on an integer field.
-       See: https://sqlite.org/autoinc.html
- --> tests/ui/sqlite_macro_errors/fail/autoincrement_requires_integer_affinity.rs:6:5
-  |
-6 |     id: String,
-  |     ^^

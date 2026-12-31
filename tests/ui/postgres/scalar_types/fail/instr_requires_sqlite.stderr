@@ -1,0 +1,19 @@
+error[E0277]: INSTR is not available for this dialect
+ --> tests/ui/postgres/scalar_types/fail/instr_requires_sqlite.rs:5:13
+  |
+5 |       let _ = instr(
+  |  _____________^
+6 | |         raw_non_null::<PostgresValue, drizzle::postgres::types::Text>("'hello'"),
+7 | |         raw_non_null::<PostgresValue, drizzle::postgres::types::Text>("'ll'"),
+8 | |     );
+  | |_____^ use a dialect-specific substring-position function
+  |
+  = help: the trait `InstrPolicy` is not implemented for `PostgresDialect`
+help: the following other types implement trait `InstrPolicy`
+ --> core/src/expr/string.rs
+  |
+  | impl InstrPolicy for SQLiteDialect {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `SQLiteDialect`
+...
+  | impl InstrPolicy for MySQLDialect {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `MySQLDialect`

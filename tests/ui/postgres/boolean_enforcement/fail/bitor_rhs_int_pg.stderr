@@ -1,0 +1,22 @@
+error[E0277]: `Int4` is not a boolean SQL type
+  --> tests/ui/postgres/boolean_enforcement/fail/bitor_rhs_int_pg.rs:15:35
+   |
+15 |     let _ = eq(user.active, true) | user.age;
+   |                                   ^ logical operations require a boolean-typed expression
+   |
+   = help: the trait `BooleanLike` is not implemented for `Int4`
+help: the following other types implement trait `BooleanLike`
+  --> types/src/sql/mod.rs
+   |
+   | impl BooleanLike for Conjunction {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Conjunction`
+...
+   | impl BooleanLike for crate::sqlite::types::Integer {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle::ddl::sqlite::types::Integer`
+...
+   | impl BooleanLike for crate::postgres::types::Boolean {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle::postgres::types::Boolean`
+...
+   | impl BooleanLike for crate::mysql::types::Boolean {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `drizzle::ddl::mysql::types::Boolean`
+   = note: required for `SQLExpr<'_, PostgresValue<'_>, drizzle::postgres::types::Boolean, drizzle::core::types::NonNull, Scalar, ((drizzle::core::types::NonNull, Src<User, Active>), (drizzle::core::types::NonNull, ()))>` to implement `BitOr<Age>`

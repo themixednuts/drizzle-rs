@@ -192,6 +192,41 @@ macro_rules! shared_json_suite {
                 assert_eq!(order.extra, serde_json::json!(["wrapped", 1]));
             }
 
+            fn new_address() -> Address {
+                address("unknown", "nowhere")
+            }
+
+            #[$table(NAME = "shared_json_defaults")]
+            struct JsonDefault {
+                #[column(PRIMARY, DEFAULT = 0)]
+                id: i32,
+                #[column($json, DEFAULT_FN = new_address)]
+                address: Address,
+                #[column($json, DEFAULT_FN = || Some(new_address()))]
+                backup: Option<Address>,
+                #[column($json, DEFAULT_FN = || None)]
+                missing: Option<Address>,
+                #[column($json, DEFAULT_FN = || serde_json::json!([1]))]
+                extra: Value,
+            }
+
+            #[derive($schema)]
+            struct JsonDefaultSchema {
+                rows: JsonDefault,
+            }
+
+            /// `DEFAULT_FN` on a JSON column returns the declared type, as elsewhere.
+            #[drizzle::test($dialect)]
+            fn json_columns_take_application_defaults(db: &mut TestDb<JsonDefaultSchema>) {
+                let JsonDefaultSchema { rows } = schema;
+                db.insert(rows).value(InsertJsonDefault::new().with_id(1)).execute();
+                let row: SelectJsonDefault = db.select(()).from(rows).get().expect("a row");
+                assert_eq!(row.address, new_address());
+                assert_eq!(row.backup, Some(new_address()));
+                assert_eq!(row.missing, None);
+                assert_eq!(row.extra, serde_json::json!([1]));
+            }
+
             #[drizzle::test($dialect)]
             fn json_columns_compare_against_json_values(db: &mut TestDb<JsonSchema>) {
                 let JsonSchema { customers, orders } = schema;

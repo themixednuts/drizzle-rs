@@ -1,0 +1,5 @@
+error: `deferrable` belongs to a foreign key; add the column it references: `references = Table::column`
+ --> tests/ui/postgres/macros/fail/deferrable_requires_references.rs:8:14
+  |
+8 |     #[column(deferrable)]
+  |              ^^^^^^^^^^

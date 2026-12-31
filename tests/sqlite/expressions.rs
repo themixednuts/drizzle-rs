@@ -7,9 +7,12 @@
 #![cfg(any(feature = "rusqlite", feature = "turso", feature = "libsql"))]
 
 use drizzle::core::expr::{
-    date, datetime, eq, group_concat, ifnull, is_not_null, julianday, time, typeof_, unixepoch,
+    abs, alias, avg, cast, char_length, current_date, current_timestamp, date, datetime, eq,
+    group_concat, gt, ifnull, instr, is_not_null, julianday, length, octet_length, random, round,
+    sign, strftime, substr, sum, time, timediff, total, typeof_, unixepoch,
 };
 use drizzle::sqlite::prelude::*;
+use drizzle::sqlite::types::{Integer, Text};
 
 #[SQLiteTable(NAME = "expression_rows")]
 struct ExpressionRow {
@@ -154,6 +157,136 @@ fn date_functions_split_and_convert_timestamps(db: &mut TestDb<ExpressionSchema>
         .get()
         .expect("a row");
     assert_eq!(today.len(), 10);
+}
+
+#[drizzle::test]
+fn current_date_functions_return_text(db: &mut TestDb<ExpressionSchema>) {
+    let ExpressionSchema { rows } = schema;
+    db.insert(rows)
+        .value(InsertExpressionRow::new("alice", "2024-02-29 13:45:30"))
+        .execute();
+
+    let (today, now, year, difference): (String, String, String, String) = db
+        .select((
+            cast(current_date(), Text),
+            cast(current_timestamp(), Text),
+            strftime("%Y", current_date()),
+            timediff(cast("2024-01-02", Text), cast("2024-01-01", Text)),
+        ))
+        .from(rows)
+        .get()
+        .expect("a row");
+    assert_eq!((today.len(), now.len(), year.len()), (10, 19, 4));
+    assert!(now.starts_with(&today) || now > today, "{now}");
+    assert!(today.starts_with(&year));
+    assert_eq!(difference, "+0000-00-01 00:00:00.000");
+}
+
+/// The Rust types SQLite's functions decode as; other dialects differ.
+#[drizzle::test]
+fn result_types_of_integer_functions(db: &mut TestDb<ExpressionSchema>) {
+    let ExpressionSchema { rows } = schema;
+    for (id, name) in [(-10, "Hello World"), (0, ""), (35, "é")] {
+        db.insert(rows)
+            .value(InsertExpressionRow::new(name, "").with_id(id))
+            .execute();
+    }
+
+    let lengths: Vec<(i64, i64, i64, i64)> = db
+        .select((
+            length(rows.name),
+            char_length(rows.name),
+            octet_length(rows.name),
+            instr(rows.name, "World"),
+        ))
+        .from(rows)
+        .order_by(rows.id)
+        .all();
+    assert_eq!(lengths, [(11, 11, 11, 7), (0, 0, 0, 0), (1, 1, 2, 0)]);
+
+    let computed: Vec<(i32, i32, i32)> = db
+        .select((sign(rows.id), abs(rows.id), rows.id * 2))
+        .from(rows)
+        .order_by(rows.id)
+        .all();
+    assert_eq!(computed, [(-1, 10, -20), (0, 0, 0), (1, 35, 70)]);
+
+    let sums: (Option<i32>, Option<f64>, f64) = db
+        .select((sum(rows.id), avg(rows.quantity), total(rows.id)))
+        .from(rows)
+        .get();
+    assert_eq!(sums, (Some(25), None, 25.0));
+    let none: (Option<i32>, f64) = db
+        .select((sum(rows.id), total(rows.id)))
+        .from(rows)
+        .r#where(gt(rows.id, 99))
+        .get();
+    assert_eq!(none, (None, 0.0));
+
+    // Dividing by zero is NULL, so a quotient is optional.
+    let quotients: Vec<(Option<i32>, Option<i32>, Option<f64>)> = db
+        .select((rows.id / 0, rows.id % 0, round(rows.id / 10)))
+        .from(rows)
+        .order_by(rows.id)
+        .all();
+    assert_eq!(
+        quotients,
+        [
+            (None, None, Some(-1.0)),
+            (None, None, Some(0.0)),
+            (None, None, Some(3.0))
+        ]
+    );
+
+    let randoms: Vec<i64> = db.select(random()).from(rows).all();
+    assert_eq!(randoms.len(), 3);
+}
+
+#[drizzle::test]
+fn cast_and_substr_sql(db: &mut TestDb<ExpressionSchema>) {
+    let ExpressionSchema { rows } = schema;
+    assert_eq!(
+        db.select(alias(cast(rows.id, Integer), "id_int"))
+            .from(rows)
+            .to_sql()
+            .sql(),
+        r#"SELECT CAST("expression_rows"."id" AS INTEGER) AS "id_int" FROM "expression_rows""#
+    );
+    // Without a length, SUBSTR has two arguments.
+    assert_eq!(
+        db.select(substr(rows.name, 7, ()))
+            .from(rows)
+            .to_sql()
+            .sql(),
+        r#"SELECT SUBSTR("expression_rows"."name", ?) FROM "expression_rows""#
+    );
+}
+
+#[drizzle::test]
+fn row_id_selects_filters_and_orders(db: &mut TestDb<ExpressionSchema>) {
+    use drizzle::sqlite::expr::row_id;
+
+    let ExpressionSchema { rows } = schema;
+    for (id, name) in [(1, "zero"), (3, "first"), (9_007_199, "second")] {
+        db.insert(rows)
+            .value(InsertExpressionRow::new(name, "").with_id(id))
+            .execute();
+    }
+
+    let query = db
+        .select((row_id(), rows.name))
+        .from(rows)
+        .r#where(gt(row_id(), 1))
+        .order_by(desc(row_id()));
+    assert_eq!(
+        query.to_sql().sql(),
+        r#"SELECT rowid, "expression_rows"."name" FROM "expression_rows" WHERE rowid > ? ORDER BY rowid DESC"#
+    );
+    let found: Vec<(i64, String)> = query.all();
+    assert_eq!(
+        found,
+        [(9_007_199, "second".to_string()), (3, "first".to_string())]
+    );
 }
 
 /// `LOG2` and `PI` are also part of SQLite's optional math functions.

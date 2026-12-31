@@ -1,10 +1,5 @@
-/// Relational Query API coverage shared by every dialect.
-///
-/// The SQLite and PostgreSQL suites used to carry near-identical copies of
-/// these tests on their UUID-keyed `Complex`/`Post` fixtures; this suite runs
-/// the same scenarios on integer-keyed tables so the assertions can pin exact
-/// ids, and it runs on MySQL as well. Each dialect keeps a couple of
-/// UUID-keyed scenarios of its own.
+/// The relational query API on integer-keyed tables; UUID keys are in
+/// `query.rs`.
 macro_rules! shared_relational_api_suite {
     (
         $dialect:ident,

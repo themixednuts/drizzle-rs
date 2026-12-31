@@ -1,0 +1,22 @@
+error[E0277]: the trait bound `Cons<UserId, Cons<DerivedTitle, Nil>>: drizzle::core::ProjectionIn<Cons<Users, Nil>, Users>` is not satisfied
+  --> tests/ui/shared/derived_tables/fail/explicit_left_lateral_projection.rs:14:33
+   |
+14 |     require_safe_left_lateral::<ExplicitProjection>();
+   |                                 ^^^^^^^^^^^^^^^^^^ the trait `drizzle::core::ProjectionIn<Cons<Users, Nil>, Users>` is not implemented for `Cons<UserId, Cons<DerivedTitle, Nil>>`
+   |
+help: the trait `drizzle::core::ProjectionIn<Scope, (HeadProof, TailProof)>` is implemented for `Cons<Head, Tail>`
+  --> core/src/row/mod.rs
+   |
+   | / impl<Head, Tail, Scope, HeadProof, TailProof> ProjectionIn<Scope, (HeadProof, TailProof)>
+   | |     for Cons<Head, Tail>
+   | | where
+   | |     Head: crate::expr::ExprSources + ExprValueType,
+   | |     Head::Sources: SourcesIn<Scope, HeadProof>,
+   | |     Tail: ProjectionIn<Scope, TailProof>,
+   | |_________________________________________^
+   = note: required for `Scoped<SelectCols<(UserId, DerivedTitle)>, Cons<Users, Nil>>` to implement `drizzle::core::LeftLateralSelection<Users>`
+note: required by a bound in `require_safe_left_lateral`
+  --> tests/ui/shared/derived_tables/fail/explicit_left_lateral_projection.rs:11:41
+   |
+11 | fn require_safe_left_lateral<Selection: LeftLateralSelection<Users>>() {}
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `require_safe_left_lateral`

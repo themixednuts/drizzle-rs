@@ -1,0 +1,5 @@
+error: `blob` is a key of the column attribute: write `#[column(blob)]`
+ --> tests/ui/sqlite/macros/fail/legacy_json_storage.rs:5:5
+  |
+5 |     #[blob(JSON)]
+  |     ^^^^^^^^^^^^^

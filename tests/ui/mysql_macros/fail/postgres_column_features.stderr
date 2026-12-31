@@ -1,5 +1,0 @@
-error: `bigserial` is PostgreSQL's; MySQL uses `auto_increment`
- --> tests/ui/mysql_macros/fail/postgres_column_features.rs:5:23
-  |
-5 |     #[column(PRIMARY, BIGSERIAL)]
-  |                       ^^^^^^^^^

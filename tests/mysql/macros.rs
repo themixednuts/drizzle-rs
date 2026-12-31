@@ -47,14 +47,6 @@ struct SerialIds {
 }
 
 #[MySQLTable]
-struct DefaultMetadata {
-    #[column(DEFAULT = 7)]
-    database_value: i32,
-    #[column(DEFAULT_FN = || 7)]
-    application_value: i32,
-}
-
-#[MySQLTable]
 struct NumericDeclarations {
     #[column(DECIMAL(20, 8))]
     decimal_value: String,
@@ -140,25 +132,6 @@ struct ExternalAccounts {
     id: u64,
 }
 
-// The WHERE value is bound by the builder, but a view body cannot take
-// parameters: the DDL writes it as a literal.
-#[MySQLView(
-    NAME = "quoted_account_emails",
-    DEFINITION = {
-        let builder = drizzle::mysql::builder::QueryBuilder::new::<AccountsIndexSchema>();
-        let AccountsIndexSchema { accounts, .. } = AccountsIndexSchema::new();
-        builder
-            .select((accounts.id, accounts.email))
-            .from(accounts)
-            .r#where(drizzle::core::expr::eq(accounts.email, "C:\\tmp\\O'Brien"))
-    }
-)]
-struct QuotedAccountEmails {
-    id: u64,
-    #[column(VARCHAR(255))]
-    email: String,
-}
-
 #[derive(MySQLSchema)]
 struct ViewSchema {
     accounts: Accounts,
@@ -236,6 +209,7 @@ struct ExpressionDefaults {
     label: String,
     #[column(BLOB, DEFAULT = b"bytes")]
     payload: Vec<u8>,
+    #[cfg(feature = "serde")]
     #[column(JSON, DEFAULT = "{}")]
     metadata: String,
     #[column(VARCHAR(255), DEFAULT = lower("DRAFT"))]
@@ -488,14 +462,6 @@ fn mysql_views_use_the_standard_typed_table_api_and_render_mysql_ddl() {
     assert_eq!(
         EscapedPaths::ddl_sql(),
         "CREATE VIEW `escaped_paths` AS SELECT `odd``db`.`par``ents`.`pa``th` AS `path` FROM `odd``db`.`par``ents` WHERE `odd``db`.`par``ents`.`pa``th` = 'C:\\\\tmp\\\\O''Brien';"
-    );
-}
-
-#[test]
-fn mysql_view_definition_writes_bound_values_as_literals() {
-    assert_eq!(
-        QuotedAccountEmails::ddl_sql(),
-        "CREATE VIEW `quoted_account_emails` AS SELECT `accounts`.`id`, `accounts`.`email` FROM `app_db`.`accounts` WHERE `accounts`.`email` = 'C:\\\\tmp\\\\O''Brien';"
     );
 }
 
@@ -867,6 +833,7 @@ fn text_blob_and_json_defaults_are_rendered_as_mysql_expressions() {
     let sql = ExpressionDefaults::ddl_sql();
     assert!(sql.contains("`label` TEXT NOT NULL DEFAULT ('draft')"));
     assert!(sql.contains("`payload` BLOB NOT NULL DEFAULT (X'6279746573')"));
+    #[cfg(feature = "serde")]
     assert!(sql.contains("`metadata` JSON NOT NULL DEFAULT ('{}')"));
     assert!(sql.contains("`normalized_label` VARCHAR(255) NOT NULL DEFAULT (lower('DRAFT'))"));
 }
@@ -889,6 +856,7 @@ fn snapshot_defaults_use_the_rendered_mysql_expressions() {
         [
             ("label", "('draft')"),
             ("payload", "(X'6279746573')"),
+            #[cfg(feature = "serde")]
             ("metadata", "('{}')"),
             ("normalized_label", "(lower('DRAFT'))"),
         ]
@@ -946,13 +914,6 @@ fn numeric_metadata_preserves_arguments_unsigned_and_real() {
     assert!(sql.contains("`double_unsigned` DOUBLE UNSIGNED NOT NULL"));
     assert!(sql.contains("`real_value` REAL(10, 2) NOT NULL"));
     assert!(sql.contains("`real_unsigned` REAL(10, 2) UNSIGNED NOT NULL"));
-}
-
-#[test]
-fn column_metadata_distinguishes_database_and_application_defaults() {
-    let columns = <DefaultMetadata as DrizzleTable>::TABLE_REF.columns;
-    assert!(columns[0].has_default());
-    assert!(!columns[1].has_default());
 }
 
 #[test]

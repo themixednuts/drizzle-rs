@@ -12,15 +12,15 @@ macro_rules! shared_expression_suite {
         mod shared_expressions {
             use super::*;
             use drizzle::core::expr::{
-                FrameBound, abs, and, between, char_length, coalesce, coalesce_many, concat,
-                concat_ws, count, count_distinct, cume_dist, current_date, current_time,
-                current_timestamp, dense_rank, eq, exists, first_value, gt, gte, in_subquery,
-                is_distinct_from, is_false, is_not_distinct_from, is_not_null, is_null, lag,
-                lag_with_default, last_value, lead, lead_with_default, length, like, lower, ltrim,
-                max, min, mod_, ne, not_between, not_exists, not_in_array, not_in_subquery,
-                not_like, nth_value, ntile, nullif, octet_length, percent_rank, random, rank,
-                replace, round, round_to, row_number, rtrim, sign, string_concat, substr,
-                sum_distinct, trim, upper, window,
+                ExprExt as _, FrameBound, abs, and, avg, between, case, char_length, coalesce,
+                coalesce_many, concat, concat_ws, count, count_distinct, cume_dist, current_date,
+                current_time, current_timestamp, dense_rank, distinct, eq, exists, first_value, gt,
+                gte, in_array, in_subquery, is_distinct_from, is_false, is_not_distinct_from,
+                is_not_null, is_null, is_true, lag, lag_with_default, last_value, lead,
+                lead_with_default, length, like, lower, ltrim, max, min, mod_, ne, not_between,
+                not_exists, not_in_array, not_in_subquery, not_like, nth_value, ntile, nullif,
+                octet_length, percent_rank, random, rank, replace, round, round_to, row_number,
+                rtrim, sign, string_concat, substr, sum, sum_distinct, trim, upper, window,
             };
 
             #[$table(NAME = "shared_expression_rows")]
@@ -47,52 +47,38 @@ macro_rules! shared_expression_suite {
                 tags: SharedExpressionTag,
             }
 
-            /// The standard fixture: `id`, `name`, `score`, `quantity`, `active`.
-            ///
-            /// Row 2 (`bob`) leaves `quantity` NULL and is inserted separately
-            /// because an unset optional column is a different insert typestate.
-            type FixtureRow = InsertSharedExpressionRow<
-                'static,
-                (
-                    drizzle::core::ColumnSet<shared_expression_row::Id>,
-                    drizzle::core::ColumnSet<shared_expression_row::Name>,
-                    drizzle::core::ColumnSet<shared_expression_row::Score>,
-                    drizzle::core::ColumnSet<shared_expression_row::Quantity>,
-                    drizzle::core::ColumnSet<shared_expression_row::Active>,
-                ),
-            >;
-
-            fn fixture() -> [FixtureRow; 3] {
-                [
-                    (1, "  Alice  ", 2.5, 4, true),
-                    (3, "Carol", 9.0, 4, true),
-                    (4, "dave", 0.5, 10, false),
-                ]
-                .map(|(id, name, score, quantity, active)| {
-                    InsertSharedExpressionRow::new(name, score, active)
-                        .with_id(id)
-                        .with_quantity(quantity)
-                })
-            }
-
-            fn bob() -> InsertSharedExpressionRow<
-                'static,
-                (
-                    drizzle::core::ColumnSet<shared_expression_row::Id>,
-                    drizzle::core::ColumnSet<shared_expression_row::Name>,
-                    drizzle::core::ColumnSet<shared_expression_row::Score>,
-                    drizzle::core::ColumnNotSet<shared_expression_row::Quantity>,
-                    drizzle::core::ColumnSet<shared_expression_row::Active>,
-                ),
-            > {
-                InsertSharedExpressionRow::new("bob", -3.75, false).with_id(2)
+            /// Four rows of `id`, `name`, `score`, `quantity` and `active`. Row 2
+            /// has no quantity.
+            macro_rules! seed {
+                ($db:ident, $rows:ident) => {
+                    result!(
+                        $db.insert($rows)
+                            .values(
+                                [
+                                    (1, "  Alice  ", 2.5, 4, true),
+                                    (3, "Carol", 9.0, 4, true),
+                                    (4, "dave", 0.5, 10, false),
+                                ]
+                                .map(|(id, name, score, quantity, active)| {
+                                    InsertSharedExpressionRow::new(name, score, active)
+                                        .with_id(id)
+                                        .with_quantity(quantity)
+                                }),
+                            )
+                            .execute()
+                    )?;
+                    result!(
+                        $db.insert($rows)
+                            .value(InsertSharedExpressionRow::new("bob", -3.75, false).with_id(2))
+                            .execute()
+                    )?;
+                };
             }
 
             #[drizzle::test($dialect)]
             fn rounding_functions(db: &mut TestDb<SharedExpressionSchema>) {
                 let SharedExpressionSchema { rows, .. } = schema;
-                db.insert(rows).values(fixture()).execute();
-                db.insert(rows).value(bob()).execute();
+                seed!(db, rows);
 
                 let absolute: Vec<f64> = db
                     .select(abs(rows.score))
@@ -136,8 +122,7 @@ macro_rules! shared_expression_suite {
             #[drizzle::test($dialect)]
             fn arithmetic_operands_keep_their_grouping(db: &mut TestDb<SharedExpressionSchema>) {
                 let SharedExpressionSchema { rows, .. } = schema;
-                db.insert(rows).values(fixture()).execute();
-                db.insert(rows).value(bob()).execute();
+                seed!(db, rows);
 
                 // id * (id + 1) is 2, 6, 12, 20. Read without the parentheses
                 // it is id * id + 1: 2, 5, 10, 17.
@@ -197,10 +182,66 @@ macro_rules! shared_expression_suite {
             }
 
             #[drizzle::test($dialect)]
+            fn operators_and_column_methods(db: &mut TestDb<SharedExpressionSchema>) {
+                let SharedExpressionSchema { rows, .. } = schema;
+                seed!(db, rows);
+
+                macro_rules! ids {
+                    ($condition:expr) => {{
+                        let ids: Vec<i32> = result!(
+                            db.select(rows.id)
+                                .from(rows)
+                                .r#where($condition)
+                                .order_by(asc(rows.id))
+                                .all()
+                        )?;
+                        ids
+                    }};
+                }
+                assert_eq!(ids!(eq(rows.id % 3, 1)), [1, 4]);
+                assert_eq!(ids!(rows.id.between(2, 3)), [2, 3]);
+                assert_eq!(ids!(rows.id.not_between(2, 3)), [1, 4]);
+                assert_eq!(ids!(rows.id.in_array([1, 3, 9])), [1, 3]);
+                assert_eq!(ids!(rows.id.not_in_array([1, 3, 9])), [2, 4]);
+                assert_eq!(ids!(rows.name.in_array(["bob", "dave"])), [2, 4]);
+            }
+
+            #[drizzle::test($dialect)]
+            fn case_expressions(db: &mut TestDb<SharedExpressionSchema>) {
+                let SharedExpressionSchema { rows, .. } = schema;
+                seed!(db, rows);
+
+                // The first match wins; without ELSE the value can be NULL.
+                let labels: Vec<(String, Option<String>)> = db
+                    .select((
+                        case()
+                            .when(gt(rows.id, 3), "high")
+                            .when(gt(rows.id, 1), "middle")
+                            .r#else("low"),
+                        case().when(gt(rows.id, 3), "high").end(),
+                    ))
+                    .from(rows)
+                    .order_by(asc(rows.id))
+                    .all();
+                let labels: Vec<(&str, Option<&str>)> = labels
+                    .iter()
+                    .map(|(label, high)| (label.as_str(), high.as_deref()))
+                    .collect();
+                assert_eq!(
+                    labels,
+                    [
+                        ("low", None),
+                        ("middle", None),
+                        ("middle", None),
+                        ("high", Some("high"))
+                    ]
+                );
+            }
+
+            #[drizzle::test($dialect)]
             fn random_is_accepted(db: &mut TestDb<SharedExpressionSchema>) {
                 let SharedExpressionSchema { rows, .. } = schema;
-                db.insert(rows).values(fixture()).execute();
-                db.insert(rows).value(bob()).execute();
+                seed!(db, rows);
 
                 // `random()` differs per dialect in range and type; it only needs
                 // to be accepted and non-null.
@@ -215,8 +256,7 @@ macro_rules! shared_expression_suite {
             #[drizzle::test($dialect)]
             fn case_and_trim_functions(db: &mut TestDb<SharedExpressionSchema>) {
                 let SharedExpressionSchema { rows, .. } = schema;
-                db.insert(rows).values(fixture()).execute();
-                db.insert(rows).value(bob()).execute();
+                seed!(db, rows);
 
                 let shouted: Vec<String> = db
                     .select(upper(rows.name))
@@ -245,13 +285,21 @@ macro_rules! shared_expression_suite {
                         "  Alice".to_string()
                     )]
                 );
+
+                let nested: Vec<(String, String)> = db
+                    .select((upper(trim(rows.name)), lower(trim(rows.name))))
+                    .from(rows)
+                    .r#where(eq(length(trim(rows.name)), 5))
+                    .order_by(asc(rows.id))
+                    .all();
+                assert_eq!(nested.len(), 2);
+                assert_eq!(nested[0], ("ALICE".to_string(), "alice".to_string()));
             }
 
             #[drizzle::test($dialect)]
             fn length_functions(db: &mut TestDb<SharedExpressionSchema>) {
                 let SharedExpressionSchema { rows, .. } = schema;
-                db.insert(rows).values(fixture()).execute();
-                db.insert(rows).value(bob()).execute();
+                seed!(db, rows);
 
                 // The integer width of a length differs per dialect, so match
                 // through a filter instead of decoding it.
@@ -278,10 +326,38 @@ macro_rules! shared_expression_suite {
             }
 
             #[drizzle::test($dialect)]
+            fn an_empty_string_is_not_null(db: &mut TestDb<SharedExpressionSchema>) {
+                let SharedExpressionSchema { rows, .. } = schema;
+                seed!(db, rows);
+                db.insert(rows)
+                    .value(InsertSharedExpressionRow::new("", 0.0, true).with_id(5))
+                    .execute();
+
+                let empty: Vec<i32> = db
+                    .select(rows.id)
+                    .from(rows)
+                    .r#where(and(eq(length(rows.name), 0), eq(char_length(rows.name), 0)))
+                    .all();
+                assert_eq!(empty, [5]);
+                let kept: Vec<(String, String)> = db
+                    .select((upper(rows.name), coalesce(nullif(rows.name, "bob"), "none")))
+                    .from(rows)
+                    .r#where(in_array(rows.id, [2, 5]))
+                    .order_by(asc(rows.id))
+                    .all();
+                assert_eq!(
+                    kept,
+                    [
+                        ("BOB".to_string(), "none".to_string()),
+                        (String::new(), String::new())
+                    ]
+                );
+            }
+
+            #[drizzle::test($dialect)]
             fn substring_and_concatenation_functions(db: &mut TestDb<SharedExpressionSchema>) {
                 let SharedExpressionSchema { rows, .. } = schema;
-                db.insert(rows).values(fixture()).execute();
-                db.insert(rows).value(bob()).execute();
+                seed!(db, rows);
 
                 let prefixes: Vec<String> = db
                     .select(substr(rows.name, 1, 3))
@@ -303,6 +379,20 @@ macro_rules! shared_expression_suite {
                     .r#where(eq(rows.id, 2))
                     .all();
                 assert_eq!(replaced, ["b0b"]);
+
+                let unmatched: Vec<String> = db
+                    .select(replace(rows.name, "x", "y"))
+                    .from(rows)
+                    .r#where(eq(rows.id, 2))
+                    .all();
+                assert_eq!(unmatched, ["bob"]);
+
+                let nested: Vec<String> = db
+                    .select(concat(concat(rows.name, " "), "there"))
+                    .from(rows)
+                    .r#where(eq(rows.id, 2))
+                    .all();
+                assert_eq!(nested, ["bob there"]);
 
                 let joined: Vec<String> = db
                     .select(concat(rows.name, "!"))
@@ -329,8 +419,7 @@ macro_rules! shared_expression_suite {
             #[drizzle::test($dialect)]
             fn null_handling_functions(db: &mut TestDb<SharedExpressionSchema>) {
                 let SharedExpressionSchema { rows, .. } = schema;
-                db.insert(rows).values(fixture()).execute();
-                db.insert(rows).value(bob()).execute();
+                seed!(db, rows);
 
                 let defaulted: Vec<i32> = db
                     .select(coalesce(rows.quantity, 0))
@@ -345,6 +434,13 @@ macro_rules! shared_expression_suite {
                     .r#where(eq(rows.id, 2))
                     .all();
                 assert_eq!(chained, [2]);
+
+                let named: Vec<String> = db
+                    .select(coalesce_many(nullif(rows.name, "bob"), ["nobody"]))
+                    .from(rows)
+                    .r#where(eq(rows.id, 2))
+                    .all();
+                assert_eq!(named, ["nobody"]);
 
                 let nulled: Vec<Option<i32>> = db
                     .select(nullif(rows.quantity, 4))
@@ -375,13 +471,33 @@ macro_rules! shared_expression_suite {
                     .r#where(and(is_null(rows.quantity), is_false(rows.active)))
                     .get();
                 assert_eq!(nulls, 1);
+
+                // Selected, each of these is a boolean that is never NULL.
+                let answers: Vec<(bool, bool, bool, bool)> = db
+                    .select((
+                        is_distinct_from(rows.quantity, 4),
+                        is_not_distinct_from(rows.quantity, 4),
+                        is_true(gt(rows.quantity, 5)),
+                        is_false(gt(rows.quantity, 5)),
+                    ))
+                    .from(rows)
+                    .order_by(asc(rows.id))
+                    .all();
+                assert_eq!(
+                    answers,
+                    [
+                        (false, true, false, true),
+                        (true, false, false, false),
+                        (false, true, false, true),
+                        (true, false, true, false)
+                    ]
+                );
             }
 
             #[drizzle::test($dialect)]
             fn comparison_variants(db: &mut TestDb<SharedExpressionSchema>) {
                 let SharedExpressionSchema { rows, .. } = schema;
-                db.insert(rows).values(fixture()).execute();
-                db.insert(rows).value(bob()).execute();
+                seed!(db, rows);
 
                 let not_bob: Vec<i32> = db
                     .select(rows.id)
@@ -437,8 +553,7 @@ macro_rules! shared_expression_suite {
             #[drizzle::test($dialect)]
             fn subquery_predicates(db: &mut TestDb<SharedExpressionSchema>) {
                 let SharedExpressionSchema { rows, tags } = schema;
-                db.insert(rows).values(fixture()).execute();
-                db.insert(rows).value(bob()).execute();
+                seed!(db, rows);
                 db.insert(tags)
                     .values([
                         InsertSharedExpressionTag::new(1, "vip").with_id(1),
@@ -496,10 +611,47 @@ macro_rules! shared_expression_suite {
             }
 
             #[drizzle::test($dialect)]
+            fn aggregates_skip_nulls_and_empty_tables(db: &mut TestDb<SharedExpressionSchema>) {
+                let SharedExpressionSchema { rows, .. } = schema;
+
+                macro_rules! totals {
+                    () => {
+                        db.select((
+                            count(()),
+                            count(rows.quantity),
+                            sum(rows.score),
+                            avg(rows.score),
+                            coalesce(max(rows.quantity), 0),
+                            coalesce(avg(rows.score), 0.0),
+                        ))
+                        .from(rows)
+                    };
+                }
+                type Totals = (i64, i64, Option<f64>, Option<f64>, i32, f64);
+
+                let empty: Totals = totals!().get();
+                assert_eq!(empty, (0, 0, None, None, 0, 0.0));
+
+                seed!(db, rows);
+                let all: Totals = totals!().get();
+                assert_eq!(all, (4, 3, Some(8.25), Some(2.0625), 10, 2.0625));
+                let active: Totals = totals!().r#where(rows.active).get();
+                assert_eq!(active, (2, 2, Some(11.5), Some(5.75), 4, 5.75));
+                let extremes: (Option<f64>, Option<f64>) = db
+                    .select((min(rows.score), max(rows.score)))
+                    .from(rows)
+                    .get();
+                assert_eq!(extremes, (Some(-3.75), Some(9.0)));
+
+                let quantities: Vec<Option<i32>> =
+                    db.select(distinct(rows.quantity)).from(rows).all();
+                assert_eq!(quantities.len(), 3);
+            }
+
+            #[drizzle::test($dialect)]
             fn distinct_aggregates(db: &mut TestDb<SharedExpressionSchema>) {
                 let SharedExpressionSchema { rows, .. } = schema;
-                db.insert(rows).values(fixture()).execute();
-                db.insert(rows).value(bob()).execute();
+                seed!(db, rows);
 
                 let distinct_quantities: i64 =
                     db.select(count_distinct(rows.quantity)).from(rows).get();
@@ -526,8 +678,7 @@ macro_rules! shared_expression_suite {
             #[drizzle::test($dialect)]
             fn ranking_window_functions(db: &mut TestDb<SharedExpressionSchema>) {
                 let SharedExpressionSchema { rows, .. } = schema;
-                db.insert(rows).values(fixture()).execute();
-                db.insert(rows).value(bob()).execute();
+                seed!(db, rows);
 
                 // quantity ordering: NULL (bob) sorts first on SQLite/MySQL and
                 // last on PostgreSQL, so rank among the non-null rows only.
@@ -585,8 +736,7 @@ macro_rules! shared_expression_suite {
             #[drizzle::test($dialect)]
             fn value_window_functions(db: &mut TestDb<SharedExpressionSchema>) {
                 let SharedExpressionSchema { rows, .. } = schema;
-                db.insert(rows).values(fixture()).execute();
-                db.insert(rows).value(bob()).execute();
+                seed!(db, rows);
 
                 let neighbours: Vec<(i32, Option<i32>, Option<i32>)> = db
                     .select((
@@ -644,6 +794,20 @@ macro_rules! shared_expression_suite {
                     ]
                 );
 
+                let running: Vec<Option<f64>> = db
+                    .select(
+                        sum(rows.score).over(
+                            window().order_by(asc(rows.id)).rows_between(
+                                FrameBound::UnboundedPreceding,
+                                FrameBound::CurrentRow,
+                            ),
+                        ),
+                    )
+                    .from(rows)
+                    .order_by(asc(rows.id))
+                    .all();
+                assert_eq!(running, [Some(2.5), Some(-1.25), Some(7.75), Some(8.25)]);
+
                 let trailing: Vec<(i32, Option<i32>)> = db
                     .select((
                         rows.id,
@@ -665,8 +829,7 @@ macro_rules! shared_expression_suite {
             #[drizzle::test($dialect)]
             fn current_time_functions(db: &mut TestDb<SharedExpressionSchema>) {
                 let SharedExpressionSchema { rows, .. } = schema;
-                db.insert(rows).values(fixture()).execute();
-                db.insert(rows).value(bob()).execute();
+                seed!(db, rows);
 
                 // Each dialect returns its own temporal type; the contract here is
                 // that the expression is accepted and never NULL.

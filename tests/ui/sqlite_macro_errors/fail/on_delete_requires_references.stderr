@@ -1,5 +1,0 @@
-error: `on_delete` belongs to a foreign key; add the column it references: `references = Table::column`
- --> tests/ui/sqlite_macro_errors/fail/on_delete_requires_references.rs:8:22
-  |
-8 |     #[column(unique, on_delete = CASCADE)]
-  |                      ^^^^^^^^^

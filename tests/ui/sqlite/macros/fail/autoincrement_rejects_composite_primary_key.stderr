@@ -1,0 +1,5 @@
+error: column `user_id` has `autoincrement`, which a composite primary key cannot have
+ --> tests/ui/sqlite/macros/fail/autoincrement_rejects_composite_primary_key.rs:6:5
+  |
+6 |     user_id: i64,
+  |     ^^^^^^^

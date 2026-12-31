@@ -1,0 +1,5 @@
+error: a BIGINT UNSIGNED column needs an unsigned integer field
+ --> tests/ui/mysql/macros/fail/serial_requires_unsigned_rust_type.rs:6:9
+  |
+6 |     id: i64,
+  |         ^^^

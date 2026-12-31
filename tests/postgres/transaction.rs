@@ -42,7 +42,7 @@ fn transaction_config_reaches_the_server(db: &mut TestDb<SimpleSchema>) {
 // Static assertion: a stored prepared statement is Send + Sync
 #[cfg(feature = "tokio-postgres")]
 #[test]
-fn test_pg_owned_prepared_send_sync() {
+fn owned_prepared_statements_are_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<
         drizzle_core::prepared::PreparedStatement<
@@ -58,7 +58,7 @@ fn test_pg_owned_prepared_send_sync() {
 // across an `.await` `!Send`.
 #[cfg(feature = "tokio-postgres")]
 #[test]
-fn test_tokio_postgres_transaction_futures_are_send() {
+fn tokio_postgres_transaction_futures_are_send() {
     use drizzle::postgres::TransactionConfig;
 
     fn assert_send<T: Send>(_: T) {}

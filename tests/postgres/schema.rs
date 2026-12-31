@@ -6,59 +6,25 @@
 #![cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
 
 use crate::common::schema::postgres::*;
-use drizzle::core::expr::eq;
 use drizzle::ddl::postgres::ddl::ViewWithOptionDef;
 use drizzle::migrations::Schema as MigrationSchema;
 use drizzle::postgres::prelude::*;
 
-#[derive(Debug, PostgresFromRow)]
-#[from(SimpleView)]
-struct PgSimpleViewResult {
-    id: i32,
-    name: String,
-}
-
-#[derive(Debug, PostgresFromRow)]
-struct PgSimpleAliasResult {
-    id: i32,
-    name: String,
-}
-
 #[PostgresTable]
-struct DefaultMetadata {
-    #[column(DEFAULT = 7)]
-    database_value: i32,
+struct ExpressionDefaults {
     #[column(DEFAULT = current_user)]
     database_user: String,
     #[column(DEFAULT = lower("DRAFT"))]
     database_label: String,
-    #[column(DEFAULT_FN = || 7)]
-    application_value: i32,
 }
 
 #[test]
-fn column_metadata_distinguishes_database_and_application_defaults() {
-    let columns = <DefaultMetadata as DrizzleTable>::TABLE_REF.columns;
-    assert!(columns[0].has_default());
-    assert!(columns[1].has_default());
-    assert!(columns[2].has_default());
-    assert!(!columns[3].has_default());
-    let sql = DefaultMetadata::ddl_sql();
+fn defaults_may_be_expressions() {
+    let columns = <ExpressionDefaults as DrizzleTable>::TABLE_REF.columns;
+    assert!(columns.iter().all(|column| column.has_default()));
+    let sql = ExpressionDefaults::ddl_sql();
     assert!(sql.contains("DEFAULT current_user"));
     assert!(sql.contains("DEFAULT lower('DRAFT')"));
-}
-
-#[PostgresView(
-    NAME = "simple_view",
-    DEFINITION = {
-        let builder = drizzle::postgres::builder::QueryBuilder::new::<SimpleSchema>();
-        let SimpleSchema { simple } = SimpleSchema::new();
-        builder.select((simple.id, simple.name)).from(simple)
-    }
-)]
-struct SimpleView {
-    id: i32,
-    name: String,
 }
 
 #[PostgresView(
@@ -74,58 +40,6 @@ struct SimpleView {
 struct SimpleViewMat {
     id: i32,
     name: String,
-}
-
-// The WHERE value is bound by the builder, but a view body cannot take
-// parameters: the DDL writes it as a literal.
-#[PostgresView(
-    NAME = "quoted_simple_view",
-    DEFINITION = {
-        let builder = drizzle::postgres::builder::QueryBuilder::new::<SimpleSchema>();
-        let SimpleSchema { simple } = SimpleSchema::new();
-        builder
-            .select((simple.id, simple.name))
-            .from(simple)
-            .r#where(eq(simple.name, "It's"))
-    }
-)]
-struct QuotedSimpleView {
-    id: i32,
-    name: String,
-}
-
-#[derive(PostgresSchema)]
-struct BoundViewSchema {
-    simple: Simple,
-    quoted_simple_view: QuotedSimpleView,
-}
-
-#[drizzle::test]
-fn view_definition_writes_bound_values_as_literals(db: &mut TestDb<BoundViewSchema>) {
-    let BoundViewSchema {
-        simple,
-        quoted_simple_view,
-    } = schema;
-
-    let sql = QuotedSimpleView::ddl_sql();
-    assert!(
-        sql.ends_with(r#"FROM "simple" WHERE "simple"."name" = 'It''s';"#),
-        "{sql}"
-    );
-
-    db.insert(simple)
-        .values([InsertSimple::new("It's"), InsertSimple::new("Other")])
-        .execute();
-    let names: Vec<String> = db
-        .select(quoted_simple_view.name)
-        .from(quoted_simple_view)
-        .all();
-    assert_eq!(names, ["It's"]);
-}
-
-#[PostgresView(DEFINITION = "SELECT id FROM simple")]
-struct DefaultNameView {
-    id: i32,
 }
 
 #[PostgresTable]
@@ -176,13 +90,6 @@ struct PgMacroArrayComments {
 #[derive(PostgresSchema)]
 struct PgMacroArrayCommentSchema {
     table: PgMacroArrayComments,
-}
-
-#[derive(Debug, PostgresFromRow)]
-struct PgMacroArrayCommentResult {
-    id: i32,
-    numbers: Vec<i32>,
-    tags: Vec<String>,
 }
 
 #[PostgresTable(
@@ -410,11 +317,9 @@ fn postgres_macro_array_columns_roundtrip(db: &mut TestDb<PgMacroArrayCommentSch
         )])
         .execute();
 
-    let rows: Vec<PgMacroArrayCommentResult> = db.select(()).from(table).all();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].id, 1);
-    assert_eq!(rows[0].numbers, vec![1, 2, 3]);
-    assert_eq!(rows[0].tags, vec!["alpha".to_string(), "beta".to_string()]);
+    let row: SelectPgMacroArrayComments = db.select(()).from(table).get().expect("a row");
+    assert_eq!(row.numbers, [1, 2, 3]);
+    assert_eq!(row.tags, ["alpha", "beta"]);
 }
 
 #[test]
@@ -537,11 +442,6 @@ fn postgres_macro_feature_ddl_executes(db: &mut TestDb<PgMacroExecutableFeatureS
     );
 }
 
-#[PostgresView(EXISTING, NAME = "existing_simple_view")]
-struct ExistingSimpleView {
-    id: i32,
-}
-
 #[PostgresView(
     NAME = "simple_view_opts",
     DEFINITION = "SELECT id, name FROM simple",
@@ -559,85 +459,7 @@ struct SimpleViewWithOptions {
 #[derive(PostgresSchema)]
 struct ViewTestSchema {
     simple: Simple,
-    simple_view: SimpleView,
     simple_view_mat: SimpleViewMat,
-    default_name_view: DefaultNameView,
-    existing_simple_view: ExistingSimpleView,
-}
-
-#[cfg(feature = "uuid")]
-#[derive(Debug, PostgresFromRow)]
-struct PgComplexResult {
-    id: uuid::Uuid,
-    name: String,
-}
-
-#[drizzle::test]
-fn schema_simple_works(db: &mut TestDb<SimpleSchema>) {
-    let SimpleSchema { simple } = schema;
-
-    let stmt = db.insert(simple).values([InsertSimple::new("test")]);
-    stmt.execute();
-
-    let stmt = db.select((simple.id, simple.name)).from(simple);
-    let results: Vec<SelectSimple> = stmt.all();
-
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].name, "test");
-}
-
-#[drizzle::test]
-fn schema_with_view(db: &mut TestDb<ViewTestSchema>) {
-    let ViewTestSchema {
-        simple,
-        simple_view,
-        simple_view_mat: _,
-        default_name_view,
-        existing_simple_view: _,
-    } = schema;
-
-    let stmt = db
-        .insert(simple)
-        .values([InsertSimple::new("alpha"), InsertSimple::new("beta")]);
-    stmt.execute();
-
-    let stmt = db
-        .select(PgSimpleViewResult::Select)
-        .from(simple_view)
-        .order_by([asc(simple_view.id)]);
-    let results: Vec<PgSimpleViewResult> = stmt.all();
-
-    assert_eq!(results.len(), 2);
-    assert_eq!(results[0].id, 1);
-    assert_eq!(results[0].name, "alpha");
-    assert_eq!(results[1].id, 2);
-
-    assert_eq!(DefaultNameView::VIEW_NAME, "default_name_view");
-    assert_eq!(default_name_view.name(), "default_name_view");
-
-    let statements: Vec<_> = schema.create_statements().expect("create statements");
-    assert!(
-        statements.iter().any(|sql| sql.contains("CREATE VIEW")),
-        "Expected CREATE VIEW statement"
-    );
-    assert!(
-        statements
-            .iter()
-            .any(|sql| sql.contains("CREATE MATERIALIZED VIEW")),
-        "Expected CREATE MATERIALIZED VIEW statement"
-    );
-    assert!(
-        statements
-            .iter()
-            .any(|sql| sql.contains("default_name_view")),
-        "Expected default name view statement"
-    );
-    assert!(
-        !statements
-            .iter()
-            .any(|sql| sql.contains("existing_simple_view")),
-        "Existing view should not be created"
-    );
 }
 
 #[drizzle::test]
@@ -706,60 +528,6 @@ fn refresh_materialized_view_populates_and_empties(db: &mut TestDb<ViewTestSchem
     assert_eq!(repopulated, 3);
 }
 
-#[drizzle::test]
-fn view_alias_in_from_clause(db: &mut TestDb<ViewTestSchema>) {
-    let ViewTestSchema {
-        simple,
-        simple_view,
-        simple_view_mat: _,
-        default_name_view: _,
-        existing_simple_view: _,
-    } = schema;
-
-    let stmt = db
-        .insert(simple)
-        .values([InsertSimple::new("alpha"), InsertSimple::new("beta")]);
-    stmt.execute();
-
-    tag!(SvTag, "sv");
-
-    let sv = SimpleView::alias::<SvTag>();
-    let stmt = db
-        .select((sv.id, sv.name))
-        .from(sv)
-        .r#where(eq(sv.name, "alpha"))
-        .order_by([asc(sv.id)]);
-
-    let sql = stmt.to_sql().sql();
-    assert!(sql.contains("FROM \"simple_view\" AS \"sv\""));
-    assert!(sql.contains("\"sv\".\"name\""));
-
-    let sv2 = SimpleView::alias::<SvTag>();
-    let typed_stmt = db
-        .select(PgSimpleAliasResult::Select)
-        .from(sv2)
-        .r#where(eq(sv2.name, "alpha"))
-        .order_by([asc(sv2.id)]);
-
-    let results: Vec<PgSimpleAliasResult> = typed_stmt.all();
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].id, 1);
-    assert_eq!(results[0].name, "alpha");
-
-    // Keep schema value used in this test scope.
-    let _ = simple_view;
-}
-
-tag!(SimpleAliasTag, "s_alias");
-
-#[drizzle::test]
-fn tagged_alias_forwards_alias_metadata(db: &mut TestDb<SimpleSchema>) {
-    let tagged = Simple::alias::<SimpleAliasTag>();
-    let _base = Simple::new();
-
-    assert_eq!(tagged.name(), "s_alias");
-}
-
 #[test]
 fn postgres_casing_is_schema_definition_scoped() {
     let default = PgCasingDefault::new();
@@ -779,8 +547,8 @@ fn postgres_casing_is_schema_definition_scoped() {
     assert!(sql.contains(r#""pg_casing_default"."created_at""#));
 }
 
-#[drizzle::test]
-fn view_definition_with_options_sql(db: &mut TestDb<SimpleSchema>) {
+#[test]
+fn view_definition_with_options_sql() {
     let sql = SimpleViewWithOptions::ddl_sql();
     assert!(sql.contains("CREATE MATERIALIZED VIEW"));
     assert!(sql.contains("WITH ("));
@@ -790,63 +558,6 @@ fn view_definition_with_options_sql(db: &mut TestDb<SimpleSchema>) {
     assert!(sql.contains("heap"));
     assert!(sql.contains("TABLESPACE"));
     assert!(sql.contains("fast_storage"));
-}
-
-#[cfg(feature = "uuid")]
-#[drizzle::test]
-fn schema_complex_works(db: &mut TestDb<ComplexSchema>) {
-    let ComplexSchema { complex, .. } = schema;
-
-    let stmt = db
-        .insert(complex)
-        .values([InsertComplex::new("test", true, Role::User)]);
-    stmt.execute();
-
-    let stmt = db.select(()).from(complex);
-    let results: Vec<PgComplexResult> = stmt.all();
-
-    assert_eq!(results.len(), 1);
-    assert_ne!(results[0].id, uuid::Uuid::nil());
-    assert_eq!(results[0].name, "test");
-}
-
-#[cfg(feature = "uuid")]
-#[drizzle::test]
-fn schema_with_enum_works(db: &mut TestDb<ComplexSchema>) {
-    let ComplexSchema { complex, .. } = schema;
-
-    // Insert with different enum values to verify enum type was created
-    let stmt = db.insert(complex).values([
-        InsertComplex::new("Admin User", true, Role::Admin),
-        InsertComplex::new("Regular User", true, Role::User),
-        InsertComplex::new("Mod User", true, Role::Moderator),
-    ]);
-    stmt.execute();
-
-    let stmt = db.select(()).from(complex);
-    let results: Vec<PgComplexResult> = stmt.all();
-
-    assert_eq!(results.len(), 3);
-}
-
-#[drizzle::test]
-fn schema_multiple_inserts(db: &mut TestDb<SimpleSchema>) {
-    let SimpleSchema { simple } = schema;
-
-    // Multiple separate inserts should work
-    let stmt = db.insert(simple).values([InsertSimple::new("First")]);
-    stmt.execute();
-
-    let stmt = db.insert(simple).values([InsertSimple::new("Second")]);
-    stmt.execute();
-
-    let stmt = db.insert(simple).values([InsertSimple::new("Third")]);
-    stmt.execute();
-
-    let stmt = db.select((simple.id, simple.name)).from(simple);
-    let results: Vec<SelectSimple> = stmt.all();
-
-    assert_eq!(results.len(), 3);
 }
 
 #[PostgresTable(NAME = "cycle_a")]
@@ -894,209 +605,108 @@ fn tables_referencing_each_other_create(db: &mut TestDb<PgCycleSchema>) {
     );
 }
 
-// =============================================================================
-// View query DSL tests (PostgreSQL)
-// =============================================================================
+#[PostgresView(
+    query(
+        select(Simple::id, Simple::name),
+        from(Simple),
+        filter(eq(Simple::name, "alpha")),
+    ),
+    NAME = "queried_view_mat",
+    MATERIALIZED,
+    WITH_NO_DATA
+)]
+struct QueriedViewMat {
+    id: i32,
+    name: String,
+}
 
-#[cfg(feature = "uuid")]
-mod view_query {
+#[test]
+fn a_materialized_view_takes_a_query_definition() {
+    assert_eq!(
+        QueriedViewMat::ddl_sql(),
+        r#"CREATE MATERIALIZED VIEW "queried_view_mat" AS SELECT "simple"."id" AS "id", "simple"."name" AS "name" FROM "simple" WHERE "simple"."name" = 'alpha' WITH NO DATA;"#
+    );
+}
+
+/// In a schema of their own, tables come after it and name it, and so do the
+/// types and the tables they reference.
+mod in_another_schema {
     use super::*;
-    use crate::common::schema::postgres::{Complex, Post, Role};
-    use uuid::Uuid;
+    use drizzle::core::SQL;
 
-    #[PostgresView(
-        query(select(Complex::id, Complex::name), from(Complex)),
-        NAME = "vq_pg_simple_view"
-    )]
-    struct VqPgSimpleView {
-        id: Uuid,
-        name: String,
+    #[derive(PostgresEnum, Default, Clone, Copy, Debug, PartialEq)]
+    #[postgres_enum(schema = "macro_ddl_test")]
+    enum MixedCaseMood {
+        #[default]
+        Happy,
+        Sad,
     }
 
-    #[PostgresView(
-        query(
-            select(Complex::id, Complex::name, Complex::email),
-            from(Complex),
-            filter(eq(Complex::active, true)),
-        ),
-        NAME = "vq_pg_active_users"
+    #[PostgresTable(
+        name = "parent",
+        schema = "macro_ddl_test",
+        UNIQUE(columns(tenant, id), name = "parent_tenant_id_key")
     )]
-    struct VqPgActiveUsersView {
-        id: Uuid,
-        name: String,
-        email: Option<String>,
+    struct Parent {
+        #[column(primary)]
+        id: i32,
+        tenant: i32,
     }
 
-    #[PostgresView(
-        query(
-            select(Complex::id, Complex::name, Post::title),
-            from(Complex),
-            left_join(Post, eq(Complex::id, Post::author_id)),
-        ),
-        NAME = "vq_pg_user_posts"
+    #[PostgresTable(
+        name = "child",
+        schema = "macro_ddl_test",
+        FOREIGN_KEY(columns(tenant, parent_id), references(Parent, tenant, id))
     )]
-    struct VqPgUserPostsView {
-        id: Uuid,
-        name: String,
-        title: Option<String>,
-    }
-
-    #[PostgresView(
-        query(
-            select(Complex::name, count(Post::id)),
-            from(Complex),
-            left_join(Post, eq(Complex::id, Post::author_id)),
-            group_by(Complex::name),
-        ),
-        NAME = "vq_pg_post_counts"
-    )]
-    struct VqPgPostCountsView {
-        name: String,
-        post_count: i32,
-    }
-
-    #[PostgresView(
-        query(
-            select(Complex::id, Complex::name),
-            from(Complex),
-            order_by(asc(Complex::name)),
-            limit(10),
-            offset(5),
-        ),
-        NAME = "vq_pg_ordered_users"
-    )]
-    struct VqPgOrderedUsersView {
-        id: Uuid,
-        name: String,
-    }
-
-    #[PostgresView(
-        query(
-            select(Complex::id, Complex::name, Complex::email),
-            from(Complex),
-            filter(eq(Complex::active, true)),
-        ),
-        NAME = "vq_pg_mat_view",
-        MATERIALIZED,
-        WITH_NO_DATA
-    )]
-    struct VqPgMatView {
-        id: Uuid,
-        name: String,
-        email: Option<String>,
-    }
-
-    #[PostgresView(
-        query(
-            select(Complex::id, Complex::name),
-            from(Complex),
-            filter(and(
-                eq(Complex::active, true),
-                or(gt(Complex::age, 0), is_null(Complex::email)),
-            )),
-        ),
-        NAME = "vq_pg_complex_filter"
-    )]
-    struct VqPgComplexFilterView {
-        id: Uuid,
-        name: String,
-    }
-
-    #[PostgresView(
-        query(
-            select(Complex::name, count(Post::id)),
-            from(Complex),
-            left_join(Post, eq(Complex::id, Post::author_id)),
-            group_by(Complex::name),
-            having(gt(count(Post::id), 0)),
-        ),
-        NAME = "vq_pg_having_view"
-    )]
-    struct VqPgHavingView {
-        name: String,
-        post_count: i32,
+    struct Child {
+        #[column(primary)]
+        id: i32,
+        #[column(references = Parent::id)]
+        parent_id: i32,
+        tenant: i32,
+        #[column(enum)]
+        mood: MixedCaseMood,
     }
 
     #[derive(PostgresSchema)]
-    struct VqPgTestSchema {
-        role: Role,
-        complex: Complex,
-        post: Post,
-        vq_pg_simple_view: VqPgSimpleView,
-        vq_pg_active_users: VqPgActiveUsersView,
-        vq_pg_user_posts: VqPgUserPostsView,
-        vq_pg_post_counts: VqPgPostCountsView,
-        vq_pg_ordered_users: VqPgOrderedUsersView,
-        vq_pg_mat_view: VqPgMatView,
-        vq_pg_complex_filter: VqPgComplexFilterView,
-        vq_pg_having_view: VqPgHavingView,
+    struct Schema {
+        mood: MixedCaseMood,
+        parent: Parent,
+        child: Child,
     }
 
-    #[test]
-    fn pg_view_query_simple_const_sql() {
-        assert_eq!(
-            VqPgSimpleView::VIEW_DEFINITION_SQL,
-            r#"SELECT "complex"."id" AS "id", "complex"."name" AS "name" FROM "complex""#
-        );
-        assert_eq!(
-            VqPgSimpleView::ddl_sql(),
-            r#"CREATE VIEW "vq_pg_simple_view" AS SELECT "complex"."id" AS "id", "complex"."name" AS "name" FROM "complex";"#
-        );
-    }
+    #[derive(PostgresSchema)]
+    struct Empty {}
 
-    #[test]
-    fn pg_view_query_filter_const_sql() {
-        assert_eq!(
-            VqPgActiveUsersView::VIEW_DEFINITION_SQL,
-            r#"SELECT "complex"."id" AS "id", "complex"."name" AS "name", "complex"."email" AS "email" FROM "complex" WHERE "complex"."active" = TRUE"#
-        );
-    }
+    #[drizzle::test]
+    fn create_statements_name_the_schema(db: &mut TestDb<Empty>) {
+        db.database.claim("macro_ddl_test");
+        let statements = Schema::default().create_statements().expect("statements");
 
-    #[test]
-    fn pg_view_query_join_const_sql() {
+        assert_eq!(statements[0], r#"CREATE SCHEMA "macro_ddl_test";"#);
         assert_eq!(
-            VqPgUserPostsView::VIEW_DEFINITION_SQL,
-            r#"SELECT "complex"."id" AS "id", "complex"."name" AS "name", "post"."title" AS "title" FROM "complex" LEFT JOIN "post" ON "complex"."id" = "post"."author_id""#
+            statements[1],
+            r#"CREATE TYPE "macro_ddl_test"."MixedCaseMood" AS ENUM ('Happy', 'Sad');"#
         );
-    }
+        let child = statements
+            .iter()
+            .find(|sql| sql.contains(r#"TABLE "macro_ddl_test"."child""#))
+            .expect("the child table");
+        for expected in [
+            r#""mood" "macro_ddl_test"."MixedCaseMood" NOT NULL"#,
+            r#"REFERENCES "macro_ddl_test"."parent"("id")"#,
+            r#"REFERENCES "macro_ddl_test"."parent"("tenant", "id")"#,
+        ] {
+            assert!(child.contains(expected), "{expected} in {child}");
+        }
 
-    #[test]
-    fn pg_view_query_aggregate_const_sql() {
-        assert_eq!(
-            VqPgPostCountsView::VIEW_DEFINITION_SQL,
-            r#"SELECT "complex"."name" AS "name", COUNT("post"."id") AS "post_count" FROM "complex" LEFT JOIN "post" ON "complex"."id" = "post"."author_id" GROUP BY "complex"."name""#
-        );
-    }
-
-    #[test]
-    fn pg_view_query_order_limit_offset_const_sql() {
-        assert_eq!(
-            VqPgOrderedUsersView::VIEW_DEFINITION_SQL,
-            r#"SELECT "complex"."id" AS "id", "complex"."name" AS "name" FROM "complex" ORDER BY "complex"."name" ASC LIMIT 10 OFFSET 5"#
-        );
-    }
-
-    #[test]
-    fn pg_view_query_materialized_const_sql() {
-        assert_eq!(
-            VqPgMatView::ddl_sql(),
-            r#"CREATE MATERIALIZED VIEW "vq_pg_mat_view" AS SELECT "complex"."id" AS "id", "complex"."name" AS "name", "complex"."email" AS "email" FROM "complex" WHERE "complex"."active" = TRUE WITH NO DATA;"#
-        );
-    }
-
-    #[test]
-    fn pg_view_query_complex_filter_const_sql() {
-        assert_eq!(
-            VqPgComplexFilterView::VIEW_DEFINITION_SQL,
-            r#"SELECT "complex"."id" AS "id", "complex"."name" AS "name" FROM "complex" WHERE ("complex"."active" = TRUE AND ("complex"."age" > 0 OR "complex"."email" IS NULL))"#
-        );
-    }
-
-    #[test]
-    fn pg_view_query_having_const_sql() {
-        assert_eq!(
-            VqPgHavingView::VIEW_DEFINITION_SQL,
-            r#"SELECT "complex"."name" AS "name", COUNT("post"."id") AS "post_count" FROM "complex" LEFT JOIN "post" ON "complex"."id" = "post"."author_id" GROUP BY "complex"."name" HAVING COUNT("post"."id") > 0"#
-        );
+        for statement in statements {
+            db.execute(SQL::raw(statement));
+        }
+        let types: Option<i64> = db.get(SQL::raw(
+            "SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace \
+             WHERE n.nspname = 'macro_ddl_test' AND t.typname = 'MixedCaseMood'",
+        ));
+        assert_eq!(types, Some(1));
     }
 }

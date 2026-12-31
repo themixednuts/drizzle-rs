@@ -58,6 +58,8 @@ pub fn expand<D: SchemaDialect>(input: &DeriveInput) -> Result<TokenStream> {
                 Self::new()
             }
         }
+        // An empty schema has no items: the tuple is `()`.
+        #[allow(clippy::unused_unit)]
         impl ::core::convert::From<#ident> for (#(#types,)*) {
             fn from(schema: #ident) -> Self {
                 (#(schema.#names,)*)
@@ -72,6 +74,7 @@ pub fn expand<D: SchemaDialect>(input: &DeriveInput) -> Result<TokenStream> {
             }
 
             /// The schema's items in the order of the fields.
+            #[allow(clippy::unused_unit)]
             pub fn items(&self) -> (#(&#types,)*) {
                 (#(&self.#names,)*)
             }

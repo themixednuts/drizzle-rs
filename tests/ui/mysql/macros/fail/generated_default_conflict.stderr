@@ -1,0 +1,5 @@
+error: a column takes its value from one of `default` (a DEFAULT in the database), `default_fn` (a Rust function called on insert) or `generated`
+ --> tests/ui/mysql/macros/fail/generated_default_conflict.rs:7:43
+  |
+7 |     #[column(generated(STORED, "id + 1"), DEFAULT = 1)]
+  |                                           ^^^^^^^

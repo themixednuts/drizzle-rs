@@ -1,0 +1,47 @@
+error[E0277]: the SELECT does not provide one value of a matching type for each INSERT column
+  --> tests/ui/mysql/builder/fail/insert_select_shape_mismatch.rs:19:42
+   |
+19 |     let _ = builder.insert(users).select(ids);
+   |                                   ------ ^^^ its columns do not line up with the target columns
+   |                                   |
+   |                                   required by a bound introduced by this call
+   |
+   = note: select one value per target column, in the same order, each assignable to its column
+help: the trait `InsertSelectColumns<'_, MySQLValue<'_>, Nil>` is not implemented for `Cons<Name, Nil>`
+      but trait `InsertSelectColumns<'_, MySQLValue<'_>, Cons<_, Nil>>` is implemented for it
+  --> core/src/builder/insert_select.rs
+   |
+   | / impl<'a, V, TargetExpr, TargetTail, SourceExpr, SourceTail>
+   | |     InsertSelectColumns<'a, V, Cons<SourceExpr, SourceTail>> for Cons<TargetExpr, TargetTail>
+   | | where
+   | |     V: SQLParam,
+...  |
+   | |     TargetExpr::Nullable: crate::expr::AcceptsNullability<SourceExpr::Nullable>,
+   | |     TargetTail: InsertSelectColumns<'a, V, SourceTail>,
+   | |_______________________________________________________^
+   = help: for that trait implementation, expected `Cons<_, Nil>`, found `Nil`
+   = note: required for `Cons<Id, Cons<Name, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectColumns<'_, MySQLValue<'_>, Cons<Id, Nil>>`
+   = note: required for `SelectCols<(Id,)>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, MySQLValue<'_>, Users, (u64,)>`
+   = note: 1 redundant requirement hidden
+   = note: required for `Scoped<SelectCols<(Id,)>, Cons<Users, Nil>>` to implement `drizzle_core::builder::insert_select::InsertSelectCompatible<'_, MySQLValue<'_>, Users, (u64,)>`
+note: required by a bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
+  --> core/src/builder/change.rs
+   |
+   |           impl<$($g)*, S, T> $B<$($g)*, S, $crate::builder::$state, T>
+...
+   |               pub fn select<Q, Row, ScopeProof, AggProof>(
+...
+   |                   Q::Marker: $crate::InsertSelectCompatible<$a, $V, T, Row>
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `insert::<impl QueryBuilder<'a, S, InsertInitial, T>>::select`
+   |
+  ::: mysql/src/builder/insert.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (InsertBuilder query ['a] 'a MySQLValue<'a>; MySQLSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     insert_columns_rows;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `$crate::insert_rows_methods` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

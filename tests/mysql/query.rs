@@ -24,6 +24,8 @@ crate::common::relational::shared_relational_api_suite!(
     drizzle::mysql::TransactionConfig::default()
 );
 
+crate::common::query::shared_relation_key_suite!(mysql, MySQLTable, MySQLSchema);
+
 #[MySQLTable(NAME = "mysql_query_codec_values")]
 struct MySQLQueryCodecValue {
     #[column(PRIMARY, DEFAULT = 0)]

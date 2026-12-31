@@ -1,0 +1,5 @@
+error: MySQL cannot index a JSON column; index a generated column with one of its values instead
+ --> tests/ui/mysql/macros/fail/json_direct_index.rs:8:5
+  |
+8 |     payload: serde_json::Value,
+  |     ^^^^^^^

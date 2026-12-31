@@ -1,54 +1,15 @@
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 use crate::common::schema::mysql::TestSchema;
-use crate::common::seed::{
-    ConstantName, NameGenerator, Param, RelatedOptions, SeedContract, SimpleOptions, Statement,
-};
+use crate::common::seed::Param;
 use drizzle::mysql::prelude::*;
-use drizzle_seed::{Generator, GeneratorKind, RngCore, SeedConfig, SeedError, SeedValue};
-
-#[MySQLTable(NAME = "seed_simple")]
-struct ContractSimple {
-    #[column(PRIMARY)]
-    id: i32,
-    #[column(VARCHAR(255))]
-    name: String,
-}
-
-#[MySQLTable(NAME = "seed_parent")]
-struct ContractParent {
-    #[column(PRIMARY)]
-    id: i32,
-    #[column(VARCHAR(255))]
-    name: String,
-}
-
-#[MySQLTable(NAME = "seed_child")]
-struct ContractChild {
-    #[column(PRIMARY)]
-    id: i32,
-    #[column(REFERENCES = ContractParent::id)]
-    parent_id: i32,
-    #[column(VARCHAR(255))]
-    value: String,
-}
-
-#[MySQLTable(NAME = "seed_profile")]
-struct ContractProfile {
-    #[column(PRIMARY)]
-    id: i32,
-    #[column(VARCHAR(255))]
-    email: String,
-    #[column(VARCHAR(255))]
-    name: String,
-    #[column(TEXT)]
-    description: String,
-}
+use drizzle::mysql::values::MySQLValue;
+use drizzle_seed::{Generator, RngCore, SeedConfig, SeedError, SeedValue};
 
 #[MySQLTable(NAME = "seed_self_reference")]
-struct ContractSelfReference {
+struct SelfReference {
     #[column(PRIMARY)]
     id: i32,
-    #[column(REFERENCES = ContractSelfReference::id)]
+    #[column(REFERENCES = SelfReference::id)]
     parent_id: Option<i32>,
 }
 
@@ -103,32 +64,8 @@ struct QualifiedB {
 }
 
 #[derive(MySQLSchema)]
-struct ContractSimpleSchema {
-    simple: ContractSimple,
-}
-
-#[derive(MySQLSchema)]
-struct ContractRelatedSchema {
-    parent: ContractParent,
-    child: ContractChild,
-}
-
-#[derive(MySQLSchema)]
-struct ContractProfileSchema {
-    profile: ContractProfile,
-}
-
-#[derive(MySQLSchema)]
-struct ContractAllSchema {
-    simple: ContractSimple,
-    parent: ContractParent,
-    child: ContractChild,
-    profile: ContractProfile,
-}
-
-#[derive(MySQLSchema)]
-struct ContractSelfReferenceSchema {
-    nodes: ContractSelfReference,
+struct SelfReferenceSchema {
+    nodes: SelfReference,
 }
 
 #[derive(MySQLSchema)]
@@ -147,8 +84,6 @@ struct QualifiedSchema {
     second: QualifiedB,
 }
 
-struct MySQLSeedContract;
-
 struct FixedYear;
 
 impl Generator for FixedYear {
@@ -161,137 +96,22 @@ impl Generator for FixedYear {
     }
 }
 
-impl SeedContract for MySQLSeedContract {
-    fn simple(options: SimpleOptions) -> Vec<Statement> {
-        let schema = ContractSimpleSchema::new();
-        let mut config = SeedConfig::mysql(&schema).seed(options.seed);
-        if let Some(count) = options.count {
-            config = config.count(&schema.simple, count);
-        }
-        if let Some(count) = options.default_count {
-            config = config.default_count(count);
-        }
-        if let Some(max_params) = options.max_params {
-            config = config.max_params(max_params);
-        }
-        config = match options.name_generator {
-            NameGenerator::Inferred => config,
-            NameGenerator::Email => config.kind(&ContractSimple::name, GeneratorKind::Email),
-            NameGenerator::Constant => config.generator(&ContractSimple::name, ConstantName),
-            NameGenerator::Column => config.generator(&ContractSimple::name, &ContractSimple::name),
-        };
-        config.generate().map(normalize).collect()
-    }
-
-    fn related(options: RelatedOptions) -> Vec<Statement> {
-        let schema = ContractRelatedSchema::new();
-        let mut config = SeedConfig::mysql(&schema).seed(options.seed);
-        if let Some(count) = options.parent_count {
-            config = config.count(&schema.parent, count);
-        }
-        if let Some(count) = options.child_count {
-            config = config.count(&schema.child, count);
-        }
-        if let Some(count) = options.children_per_parent {
-            config = config.relation(&schema.parent, &schema.child, count);
-        }
-        if options.skip_parent {
-            config = config.skip(&schema.parent);
-        }
-        if options.skip_child {
-            config = config.skip(&schema.child);
-        }
-        config.generate().map(normalize).collect()
-    }
-
-    fn reset_related() -> Vec<String> {
-        let schema = ContractRelatedSchema::new();
-        SeedConfig::mysql(&schema)
-            .reset_plan()
-            .unwrap()
-            .into_iter()
-            .map(|statement| statement.sql())
-            .collect()
-    }
-
-    fn reset_self_referential() -> Vec<String> {
-        let schema = ContractSelfReferenceSchema::new();
-        SeedConfig::mysql(&schema)
-            .reset_plan()
-            .unwrap()
-            .into_iter()
-            .map(|statement| statement.sql())
-            .collect()
-    }
-
-    fn parameter_limit_error() -> SeedError {
-        let schema = ContractSimpleSchema::new();
-        SeedConfig::mysql(&schema)
-            .count(&schema.simple, 1)
-            .max_params(1)
-            .try_generate()
-            .find_map(Result::err)
-            .unwrap()
-    }
-
-    fn unsafe_reset_error() -> SeedError {
-        let schema = ContractRelatedSchema::new();
-        SeedConfig::mysql(&schema)
-            .skip(&schema.child)
-            .reset_plan()
-            .unwrap_err()
-    }
-
-    fn all_tables(seed: u64, count: usize) -> Vec<Statement> {
-        let schema = ContractAllSchema::new();
-        SeedConfig::mysql(&schema)
-            .seed(seed)
-            .default_count(count)
-            .generate()
-            .map(normalize)
-            .collect()
-    }
-
-    fn profiles(seed: u64, count: usize) -> Vec<Statement> {
-        let schema = ContractProfileSchema::new();
-        SeedConfig::mysql(&schema)
-            .seed(seed)
-            .count(&schema.profile, count)
-            .generate()
-            .map(normalize)
-            .collect()
+fn param(value: MySQLValue<'static>) -> Param {
+    match value {
+        MySQLValue::Int(value) => Param::Integer(i128::from(value)),
+        MySQLValue::UInt(value) => Param::Integer(i128::from(value)),
+        MySQLValue::Bytes(value) => String::from_utf8(value.into_owned()).map_or_else(
+            |error| Param::Other(format!("Bytes({:?})", error.into_bytes())),
+            Param::Text,
+        ),
+        other => Param::Other(format!("{other:?}")),
     }
 }
 
-fn normalize(statement: drizzle_seed::MySQLSeedStatement) -> Statement {
-    let (sql, params) = statement.build();
-    Statement {
-        sql,
-        params: params
-            .into_iter()
-            .map(|param| match param {
-                drizzle::mysql::values::MySQLValue::Int(value) => Param::Integer(i128::from(value)),
-                drizzle::mysql::values::MySQLValue::UInt(value) => {
-                    Param::Integer(i128::from(value))
-                }
-                drizzle::mysql::values::MySQLValue::Bytes(value) => {
-                    String::from_utf8(value.into_owned()).map_or_else(
-                        |error| Param::Other(format!("Bytes({:?})", error.into_bytes())),
-                        Param::Text,
-                    )
-                }
-                other => Param::Other(format!("{other:?}")),
-            })
-            .collect(),
-    }
-}
-
-crate::common::seed::seed_contract_tests!(MySQLSeedContract);
+crate::common::seed::shared_seed_suite!(mysql, MySQLTable, MySQLSchema, param);
 
 #[test]
 fn mysql_seed_uses_native_rendering_and_values() {
-    use drizzle::mysql::values::MySQLValue;
-
     let schema = MySQLSpecificSchema::new();
     let statements = SeedConfig::mysql(&schema)
         .seed(42)
@@ -354,8 +174,6 @@ fn mysql_seed_uses_native_rendering_and_values() {
 
 #[test]
 fn mysql_seed_binds_temporal_fsp_columns_as_native_values() {
-    use drizzle::mysql::values::MySQLValue;
-
     let schema = MySQLTemporalSchema::new();
     let params = SeedConfig::mysql(&schema)
         .seed(42)
@@ -493,17 +311,15 @@ fn mysql_reset_plan_executes_with_foreign_keys_enabled(db: &mut TestDb<TestSchem
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 #[drizzle::test]
-fn mysql_reset_plan_clears_live_nullable_self_references(
-    db: &mut TestDb<ContractSelfReferenceSchema>,
-) {
+fn mysql_reset_plan_clears_live_nullable_self_references(db: &mut TestDb<SelfReferenceSchema>) {
     use drizzle::core::expr::count;
 
-    let ContractSelfReferenceSchema { nodes } = schema;
+    let SelfReferenceSchema { nodes } = schema;
     db.insert(nodes)
-        .value(InsertContractSelfReference::new(1).with_parent_id(None::<i32>))
+        .value(InsertSelfReference::new(1).with_parent_id(None::<i32>))
         .execute();
     db.insert(nodes)
-        .value(InsertContractSelfReference::new(2).with_parent_id(1))
+        .value(InsertSelfReference::new(2).with_parent_id(1))
         .execute();
 
     for statement in SeedConfig::mysql(&schema).reset_plan().unwrap() {
@@ -578,24 +394,22 @@ fn runtime_specific_schema() -> drizzle_seed::schema::Schema {
 #[test]
 fn mysql_runtime_schema_and_names_match_the_macro_schema() {
     let schema = MySQLSpecificSchema::new();
-    let typed: Vec<(String, Vec<drizzle::mysql::values::MySQLValue<'static>>)> =
-        SeedConfig::mysql(&schema)
-            .seed(6)
-            .count(&schema.specific, 12)
-            .generator(&MySQLSpecific::founded_year, FixedYear)
-            .generate()
-            .map(|statement| statement.build())
-            .collect();
+    let typed: Vec<(String, Vec<MySQLValue<'static>>)> = SeedConfig::mysql(&schema)
+        .seed(6)
+        .count(&schema.specific, 12)
+        .generator(&MySQLSpecific::founded_year, FixedYear)
+        .generate()
+        .map(|statement| statement.build())
+        .collect();
 
     let runtime = runtime_specific_schema();
-    let named: Vec<(String, Vec<drizzle::mysql::values::MySQLValue<'static>>)> =
-        SeedConfig::mysql(&runtime)
-            .seed(6)
-            .count_by_name("seed_specific", 12)
-            .generator_by_name("seed_specific", "founded_year", FixedYear)
-            .generate()
-            .map(|statement| statement.build())
-            .collect();
+    let named: Vec<(String, Vec<MySQLValue<'static>>)> = SeedConfig::mysql(&runtime)
+        .seed(6)
+        .count_by_name("seed_specific", 12)
+        .generator_by_name("seed_specific", "founded_year", FixedYear)
+        .generate()
+        .map(|statement| statement.build())
+        .collect();
 
     assert!(!typed.is_empty());
     assert_eq!(typed, named);

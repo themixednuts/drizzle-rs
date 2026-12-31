@@ -1,0 +1,5 @@
+error: a SMALLSERIAL column needs a field of type `i16`
+ --> tests/ui/postgres/macros/fail/smallserial_requires_i16.rs:6:9
+  |
+6 |     id: i32,
+  |         ^^^

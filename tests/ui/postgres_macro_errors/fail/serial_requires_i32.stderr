@@ -1,5 +1,0 @@
-error: a SERIAL column needs a field of type `i32`
- --> tests/ui/postgres_macro_errors/fail/serial_requires_i32.rs:6:9
-  |
-6 |     id: i64,
-  |         ^^^

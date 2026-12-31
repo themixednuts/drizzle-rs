@@ -9,8 +9,6 @@ pub mod crud;
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 pub mod custom_column;
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
-pub mod datetime_crates;
-#[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 pub mod expressions;
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 pub mod migration_regressions;

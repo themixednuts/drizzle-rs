@@ -2,13 +2,14 @@
 /// nested subqueries, `IN (SELECT ...)` with single columns and row values,
 /// correlated `EXISTS`, and the parenthesization every dialect must render.
 ///
-/// Dialect-specific quirks (SQLite reading the first row of a multi-row scalar
-/// subquery, CTE-backed subqueries on PostgreSQL) stay in the dialect modules.
+/// SQLite reading the first row of a multi-row scalar subquery stays in its
+/// module.
 macro_rules! shared_subquery_suite {
     ($dialect:ident, $table:ident, $schema:ident, $from_row:ident) => {
         mod shared_subquery {
             use super::*;
             use crate::common::helpers::sql_shape;
+            use drizzle_core::tag;
             use drizzle::core::expr::{
                 count, eq, exists, gt, in_subquery, lt, max, min, not_exists, not_in_subquery,
             };
@@ -343,6 +344,48 @@ macro_rules! shared_subquery_suite {
                     existence.contains("WHEREEXISTS(SELECTshared_subquery_tags.idFROMshared_subquery_tagsWHEREshared_subquery_tags.row_id=shared_subquery_rows.id)"),
                     "{existence}"
                 );
+            }
+
+            tag!(SecondId, "second_id");
+
+            #[drizzle::test($dialect)]
+            fn a_with_query_is_parenthesized_as_an_operand(
+                db: &mut TestDb<SharedSubquerySchema>,
+            ) {
+                let SharedSubquerySchema { rows, .. } = schema;
+                db.insert(rows).values(row_seed()).execute();
+                let qb = drizzle::$dialect::builder::QueryBuilder::new::<SharedSubquerySchema>();
+                let second = qb
+                    .select(rows.id)
+                    .from(rows)
+                    .r#where(eq(rows.id, 2))
+                    .into_cte(SecondId);
+                let with = || qb.with(&second).select(second.fields()).from(&second);
+
+                let greater = db
+                    .select(rows.id)
+                    .from(rows)
+                    .r#where(gt(rows.id, with()))
+                    .order_by(rows.id);
+                let sql = sql_shape(&greater.to_sql().sql());
+                assert!(sql.contains("shared_subquery_rows.id>(WITHsecond_idAS(SELECT"), "{sql}");
+                let ids: Vec<i32> = greater.all();
+                assert_eq!(ids, [3, 4]);
+
+                let within = db
+                    .select(rows.id)
+                    .from(rows)
+                    .r#where(in_subquery(rows.id, with()));
+                let sql = sql_shape(&within.to_sql().sql());
+                assert!(sql.contains("shared_subquery_rows.idIN(WITHsecond_idAS(SELECT"), "{sql}");
+                let ids: Vec<i32> = within.all();
+                assert_eq!(ids, [2]);
+
+                let largest = db.select(max(with())).from(rows);
+                let sql = sql_shape(&largest.to_sql().sql());
+                assert!(sql.contains("MAX((WITHsecond_idAS(SELECT"), "{sql}");
+                let largest: Option<i32> = largest.get();
+                assert_eq!(largest, Some(2));
             }
         }
     };

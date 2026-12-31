@@ -1,0 +1,46 @@
+error[E0277]: this query does not select the columns needed here
+  --> tests/ui/mysql/builder/fail/set_shape_mismatch.rs:20:23
+   |
+20 |     let _ = ids.union(names);
+   |                 ----- ^^^^^ it is not a complete SELECT of matching columns
+   |                 |
+   |                 required by a bound introduced by this call
+   |
+   = note: a set operand (UNION, INTERSECT, EXCEPT) and an INSERT ... SELECT source select the same number of columns, of matching types, in the same order
+   = note: an INSERT, UPDATE or DELETE cannot be used here, even with RETURNING
+help: the trait `IntoSelectQuery<'_, MySQLValue<'_>, Schema, (u64,)>` is not implemented for `QueryBuilder<'_, Schema, SelectFromSet, Users, Scoped<SelectCols<(Name,)>, Cons<Users, Nil>>, (std::string::String,)>`
+      but trait `IntoSelectQuery<'_, MySQLValue<'_>, Schema, (std::string::String,)>` is implemented for it
+  --> core/src/builder/select.rs
+   |
+   | /         impl<'a, S, State, T, M, R, G> $crate::builder::IntoSelectQuery<'a, $Value<'a>, S, R>
+   | |             for $Builder<'a, S, State, T, M, R, G>
+   | |         where
+   | |             State: $crate::ClauseAllowed<$crate::clause::Source>,
+   | |_________________________________________________________________^
+   |
+  ::: mysql/src/builder/select.rs
+   |
+   |   drizzle_core::select_query_traits!(QueryBuilder, MySQLValue);
+   |   ------------------------------------------------------------ in this macro invocation
+   = help: for that trait implementation, expected `std::string::String`, found `u64`
+note: required by a bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::union`
+  --> core/src/builder/select.rs
+   |
+   |           impl<$($g)*, S, State, T, M, R, G> $B<$($g)*, S, State, T, M, R, G>
+...
+   |                   $B $mode [$($g)*] $a $V; union,
+...
+   |               O: $crate::builder::IntoSelectQuery<$a, $V, S, R>,
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `select::<impl QueryBuilder<'a, S, State, T, M, R, G>>::union`
+   |
+  ::: mysql/src/builder/select.rs
+   |
+   | / drizzle_core::builder_methods! {
+   | |     (SelectBuilder query ['a] 'a MySQLValue<'a>; MySQLSchemaType)
+   | |     ///
+   | |     /// # Examples
+...  |
+   | |     alias;
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `drizzle_core::select_query_traits` which comes from the expansion of the macro `drizzle_core::builder_methods` (in Nightly builds, run with -Z macro-backtrace for more info)

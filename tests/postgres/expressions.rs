@@ -645,3 +645,52 @@ fn integer_averages_and_bigint_sums(db: &mut TestDb<ExpressionSchema>) {
         assert_eq!(total, [Some(3.into()); 2]);
     }
 }
+
+/// The Rust types PostgreSQL's functions decode as; other dialects differ.
+#[drizzle::test]
+fn result_types_of_integer_functions(db: &mut TestDb<ExpressionSchema>) {
+    use drizzle::core::expr::{abs, length, round, sign, strpos, substr, sum};
+
+    let ExpressionSchema { rows } = schema;
+    let empty: Option<i64> = db.select(sum(rows.id)).from(rows).get();
+    assert_eq!(empty, None);
+
+    db.insert(rows)
+        .values([
+            InsertExpressionRow::new("Hello World", true),
+            InsertExpressionRow::new("", true),
+            InsertExpressionRow::new("x", true),
+        ])
+        .execute();
+    let found: Vec<(i32, i32, f64, f64)> = db
+        .select((
+            length(rows.name),
+            strpos(rows.name, "World"),
+            sign(rows.id - 2),
+            round(rows.id),
+        ))
+        .from(rows)
+        .order_by(rows.id)
+        .all();
+    assert_eq!(
+        found,
+        [(11, 7, -1.0, 1.0), (0, 0, 0.0, 2.0), (1, 0, 1.0, 3.0)]
+    );
+    let computed: Vec<(i32, i32)> = db
+        .select((abs(rows.id - 2), rows.id * 10))
+        .from(rows)
+        .order_by(rows.id)
+        .all();
+    assert_eq!(computed, [(1, 10), (0, 20), (1, 30)]);
+    let total: Option<i64> = db.select(sum(rows.id)).from(rows).get();
+    assert_eq!(total, Some(6));
+
+    // Without a length, SUBSTR has two arguments.
+    assert_eq!(
+        db.select(substr(rows.name, 7, ()))
+            .from(rows)
+            .to_sql()
+            .sql(),
+        r#"SELECT SUBSTR("pg_expression_rows"."name", $1) FROM "pg_expression_rows""#
+    );
+}

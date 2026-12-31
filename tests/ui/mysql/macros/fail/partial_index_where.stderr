@@ -1,0 +1,5 @@
+error: MySQL has no partial indexes
+  --> tests/ui/mysql/macros/fail/partial_index_where.rs:11:22
+   |
+11 | #[MySQLIndex(unique, where = "email <> ''")]
+   |                      ^^^^^

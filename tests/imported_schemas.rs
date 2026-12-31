@@ -57,7 +57,17 @@ mod beta_mysql;
 #[path = "../cli/tests/fixtures/import/expected/stable_mysql.rs"]
 mod stable_mysql;
 
-#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
+#[cfg(any(
+    feature = "sqlite",
+    all(feature = "mysql", feature = "serde"),
+    all(
+        feature = "postgres",
+        feature = "serde",
+        feature = "uuid",
+        feature = "cidr",
+        any(feature = "chrono", feature = "jiff")
+    )
+))]
 mod support {
     use drizzle::migrations::schema::Snapshot;
     use drizzle::migrations::serde_json::{self, Value};

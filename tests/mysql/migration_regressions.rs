@@ -19,6 +19,7 @@ pub struct RegressDefaults {
     pub id: u64,
     #[column(TEXT, DEFAULT = "hello")]
     pub body: String,
+    #[cfg(feature = "serde")]
     #[column(JSON, DEFAULT = "[]")]
     pub payload: String,
     #[column(VARCHAR(36), DEFAULT = UUID())]
@@ -200,7 +201,7 @@ const DROP_REGRESSION_SCHEMA: [&str; 9] = [
 #[cfg(feature = "mysql-sync")]
 mod sync {
     use super::*;
-    use crate::common::helpers::mysql_sync_setup;
+    use crate::common::helpers::mysql_sync_setup::{connect, drop_all, empty_database};
     use drizzle::Dialect;
     use drizzle::migrations::parser::SchemaParser;
     use drizzle::mysql::mysql_sync::Drizzle;
@@ -223,27 +224,6 @@ mod sync {
     pub struct TicketSchema {
         pub tickets: RegressTickets,
         pub tickets_id: MysqlRegressTicketsId,
-    }
-
-    fn connect() -> mysql::Conn {
-        mysql::Conn::new(mysql_sync_setup::options()).expect("connect to MySQL")
-    }
-
-    fn drop_all(connection: &mut mysql::Conn, tables: &[&str]) {
-        connection
-            .query_drop("SET FOREIGN_KEY_CHECKS = 0")
-            .expect("disable FK checks");
-        connection
-            .query_drop("DROP VIEW IF EXISTS mysql_regress_positive_lows")
-            .expect("drop view");
-        for table in tables {
-            connection
-                .query_drop(format!("DROP TABLE IF EXISTS `{table}`"))
-                .expect("drop table");
-        }
-        connection
-            .query_drop("SET FOREIGN_KEY_CHECKS = 1")
-            .expect("enable FK checks");
     }
 
     fn apply(connection: &mut mysql::Conn, statements: &[String]) {
@@ -274,21 +254,9 @@ mod sync {
         push_plan(live, desired, defaults)
     }
 
-    const REGRESSION_TABLES: [&str; 7] = [
-        "mysql_regress_code_pairs",
-        "mysql_regress_codes",
-        "mysql_regress_organization_membership_invitations",
-        "mysql_regress_latin",
-        "mysql_regress_defaults",
-        "mysql_regress_parents",
-        "mysql_regress_tickets",
-    ];
-
     fn generate_apply_and_push<S: MigrationSchema + Default>() {
         let schema = S::default();
         let mut connection = connect();
-        drop_all(&mut connection, &REGRESSION_TABLES);
-
         let create =
             drizzle::migrations::diff(&Snapshot::empty(Dialect::MySQL), &schema.to_snapshot())
                 .expect("generate the initial migration");
@@ -299,19 +267,19 @@ mod sync {
             "push after the generated migration: {after_generate:#?}"
         );
 
-        drop_all(&mut connection, &REGRESSION_TABLES);
+        drop_all(&mut connection);
         let (mut db, ()) = Drizzle::<mysql::Conn, ()>::new(connect());
         db.push(&schema).expect("push");
         let after_push = pending(&schema);
         assert!(after_push.is_empty(), "second push: {after_push:#?}");
         db.push(&schema).expect("repeated push");
-        drop_all(&mut connection, &REGRESSION_TABLES);
     }
 
     #[test]
     fn generated_migrations_apply_and_push_has_nothing_left_to_do() {
-        let _guard = mysql_sync_setup::acquire_lock();
+        let _guard = empty_database();
         generate_apply_and_push::<RegressionSchema>();
+        drop_all(&mut connect());
         generate_apply_and_push::<TicketSchema>();
     }
 
@@ -346,12 +314,11 @@ mod sync {
             pub by_tenant: RegressOrdersTenant,
         }
 
+        let _guard = empty_database();
         let mut connection = connect();
-        drop_all(&mut connection, &["mysql_regress_orders"]);
         let statements = WithIndex::new().create_statements().unwrap();
         assert_eq!(statements.len(), 2, "{statements:?}");
         apply(&mut connection, &statements);
-        drop_all(&mut connection, &["mysql_regress_orders"]);
 
         let error = WithoutIndex::new().create_statements().unwrap_err();
         assert!(
@@ -399,9 +366,8 @@ mod sync {
     /// key, which comes and goes with other keys.
     #[test]
     fn a_foreign_key_that_indexes_an_auto_increment_column_can_change() {
-        let _guard = mysql_sync_setup::acquire_lock();
+        let _guard = empty_database();
         let mut connection = connect();
-        let tables = ["mysql_regress_seats", "mysql_regress_seat_users"];
 
         let users = "#[MySQLTable(NAME = \"mysql_regress_seat_users\")]
              pub struct Users { #[column(PRIMARY)] pub id: u64 }";
@@ -436,22 +402,19 @@ mod sync {
             &[&with_key, &without, &with_key, &gone, &with_key],
             &[&with_index, &with_key, &moved, &with_both, &gone],
         ] {
-            drop_all(&mut connection, &tables);
+            drop_all(&mut connection);
             let versions: Vec<_> = versions
                 .iter()
                 .map(|source| (source.as_str(), DiffOptions::new()))
                 .collect();
             migrate(&mut connection, Snapshot::empty(Dialect::MySQL), &versions);
         }
-        drop_all(&mut connection, &tables);
     }
 
     #[test]
     fn generated_alterations_run_on_mysql() {
-        let _guard = mysql_sync_setup::acquire_lock();
+        let _guard = empty_database();
         let mut connection = connect();
-        let tables = ["mysql_regress_alter", "mysql_regress_alter_parent"];
-        drop_all(&mut connection, &tables);
 
         let none = DiffOptions::new;
         let current = migrate(
@@ -555,17 +518,14 @@ pub struct Alter {
             )],
         );
         assert_eq!(index_count(&mut connection, "mysql_regress_alter"), 1);
-        drop_all(&mut connection, &tables);
     }
 
     #[test]
     fn foreign_key_to_a_table_outside_the_schema_runs_on_mysql() {
         // drizzle-orm#6534: the referenced table exists in the database but
         // not in the schema.
-        let _guard = mysql_sync_setup::acquire_lock();
+        let _guard = empty_database();
         let mut connection = connect();
-        let tables = ["mysql_regress_wallets", "mysql_regress_accounts"];
-        drop_all(&mut connection, &tables);
         connection
             .query_drop("CREATE TABLE mysql_regress_accounts (id bigint unsigned PRIMARY KEY)")
             .expect("create the referenced table");
@@ -596,14 +556,12 @@ pub struct Wallets {
             )
             .expect("read the foreign key");
         assert_eq!(referenced.as_deref(), Some("mysql_regress_accounts"));
-        drop_all(&mut connection, &tables);
     }
 
     #[test]
     fn key_and_generated_column_transitions_run_on_mysql() {
-        let _guard = mysql_sync_setup::acquire_lock();
+        let _guard = empty_database();
         let mut connection = connect();
-        let tables = ["mysql_regress_keys"];
         let versions = [
             // Composite key containing the AUTO_INCREMENT column.
             r#"#[MySQLTable(NAME = "mysql_regress_keys")]
@@ -629,7 +587,6 @@ pub struct Keys {
             r#"#[MySQLTable(NAME = "mysql_regress_keys")]
 pub struct Keys { #[column(PRIMARY, AUTO_INCREMENT)] pub serial: u64, pub id: u64, pub tenant: u64 }"#,
         ];
-        drop_all(&mut connection, &tables);
         let mut previous = Snapshot::empty(Dialect::MySQL);
         for source in versions {
             let next = snapshot(source);
@@ -637,15 +594,12 @@ pub struct Keys { #[column(PRIMARY, AUTO_INCREMENT)] pub serial: u64, pub id: u6
             apply(&mut connection, &plan.statements);
             previous = next;
         }
-        drop_all(&mut connection, &tables);
     }
 
     #[test]
     fn table_character_set_changes_reach_inheriting_columns() {
-        let _guard = mysql_sync_setup::acquire_lock();
+        let _guard = empty_database();
         let mut connection = connect();
-        let tables = ["mysql_regress_charset"];
-        drop_all(&mut connection, &tables);
         migrate(
             &mut connection,
             Snapshot::empty(Dialect::MySQL),
@@ -694,7 +648,6 @@ pub struct Charset { #[column(PRIMARY)] pub id: u64, #[column(VARCHAR(20))] pub 
         let live = db.introspect().expect("introspect");
         let remaining = plan_against(live, &desired, defaults);
         assert!(remaining.is_empty(), "{remaining:#?}");
-        drop_all(&mut connection, &tables);
     }
 
     fn plan_against(live: Snapshot, desired: &Snapshot, defaults: [String; 4]) -> Vec<String> {

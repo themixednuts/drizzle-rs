@@ -1,0 +1,5 @@
+error: `algorithm` must be one of "default", "inplace", "copy"
+ --> tests/ui/mysql/macros/fail/invalid_index_algorithm.rs:8:26
+  |
+8 | #[MySQLIndex(algorithm = "concurrently")]
+  |                          ^^^^^^^^^^^^^^
