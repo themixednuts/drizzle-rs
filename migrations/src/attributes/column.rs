@@ -185,18 +185,10 @@ impl<D: ColumnKeys> ColumnAttributes<D> {
             }
             "CHECK" => key.set(&mut self.check, key.string(input)?)?,
             "COLLATE" => {
-                let (mut name, ident) = key.ident_or_string(input)?;
-                // The collations SQLite has have a constant; another name is
-                // one the application registers, kept as it is written.
-                if let Some(ident) = ident
-                    && D::DIALECT == Dialect::SQLite
-                    && let Some(built_in) = ["BINARY", "NOCASE", "RTRIM"]
-                        .into_iter()
-                        .find(|built_in| built_in.eq_ignore_ascii_case(&name))
-                {
-                    key.mark(&ident, built_in);
-                    built_in.clone_into(&mut name);
-                }
+                let name = match D::DIALECT {
+                    Dialect::SQLite => key.collation(input)?,
+                    _ => key.ident_or_string(input)?.0,
+                };
                 key.set(&mut self.collate, name)?;
             }
             "REFERENCES" => key.set(&mut self.reference, Reference::new(key.expr(input)?)?)?,

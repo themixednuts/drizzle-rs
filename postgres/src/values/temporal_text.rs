@@ -16,6 +16,7 @@
 //! Values are written back in the same forms, so a parameter outside years
 //! 1 to 9999 reaches the server as the value it is.
 
+use super::FromPostgresText;
 use crate::prelude::*;
 #[cfg(feature = "aws-data-api")]
 use core::fmt::Write as _;
@@ -340,37 +341,174 @@ pub(crate) fn to_utc(date: Ymd, time: Hms, offset: i32) -> (Ymd, Hms) {
     )
 }
 
-/// A date or time type read from `PostgreSQL`'s text.
+/// Parses an `interval` into `(seconds, nanoseconds)`, both with its sign.
 ///
-/// Used by generated relational query decoders and the AWS Data API row
-/// decoders; not meant to be implemented outside drizzle.
-#[doc(hidden)]
-pub trait FromTemporalText: Sized {
-    /// Reads `Self` from `text`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DrizzleError::ConversionError`] when `text` is not a value
-    /// of the type's `PostgreSQL` text form, or is outside the range `Self`
-    /// can hold.
-    fn from_temporal_text(text: &str) -> Result<Self, DrizzleError>;
+/// Reads what [`format_interval`] writes and each `IntervalStyle` of the
+/// server: `1 day 02:03:04.5`, `@ 1 day 2 hours ago`, `P1DT2H`, `1 2:03:04`.
+/// Years and months are an error, because their length varies.
+#[cfg(any(feature = "chrono", feature = "time"))]
+pub(crate) fn parse_interval(text: &str) -> Result<(i64, i32), DrizzleError> {
+    if matches!(text, "infinity" | "-infinity") {
+        return Err(DrizzleError::ConversionError(
+            "an infinite interval has no length; read it as `String`".into(),
+        ));
+    }
+    let parsed = match text.strip_prefix('P') {
+        Some(iso) => iso_interval(iso),
+        None => interval_words(text),
+    };
+    let Interval { months, nanos } = parsed.ok_or_else(|| invalid(text, "interval"))?;
+    if months {
+        return Err(DrizzleError::ConversionError(
+            "an interval of months or years has no fixed length; read it as `String`".into(),
+        ));
+    }
+    let seconds = i64::try_from(nanos / NANOS).map_err(|_| invalid(text, "interval"))?;
+    let nanos = i32::try_from(nanos % NANOS).map_err(|_| invalid(text, "interval"))?;
+    Ok((seconds, nanos))
 }
 
-/// Decodes a date or time field of a relational query's JSON.
-///
-/// # Errors
-///
-/// Returns [`DrizzleError::ConversionError`] when the value is not a JSON
-/// string or the string is not a value of `T`.
-#[cfg(feature = "query")]
-#[doc(hidden)]
-pub fn decode_projected_temporal<T: FromTemporalText>(
-    projected: &serde_json::Value,
-) -> Result<T, DrizzleError> {
-    let text = projected.as_str().ok_or_else(|| {
-        DrizzleError::ConversionError("a date or time value is not a JSON string".into())
-    })?;
-    T::from_temporal_text(text)
+/// The nanoseconds in a second.
+#[cfg(any(feature = "chrono", feature = "time"))]
+const NANOS: i128 = 1_000_000_000;
+
+#[cfg(any(feature = "chrono", feature = "time"))]
+#[derive(Default)]
+struct Interval {
+    /// Whether it has years or months.
+    months: bool,
+    nanos: i128,
+}
+
+#[cfg(any(feature = "chrono", feature = "time"))]
+impl Interval {
+    /// Adds `count` of `unit`, the count in billionths.
+    fn add(&mut self, count: i128, unit: &str) -> Option<()> {
+        let seconds = match unit.strip_suffix('s').unwrap_or(unit) {
+            "year" | "mon" => {
+                self.months |= count != 0;
+                0
+            }
+            "day" => 86_400,
+            "hour" => 3600,
+            "min" => 60,
+            "sec" | "second" => 1,
+            _ => return None,
+        };
+        self.nanos += count * seconds;
+        Some(())
+    }
+}
+
+/// `1 day 02:03:04.5`, `@ 1 day 2 hours ago`, `1 2:03:04` or `+1-2 -3
+/// +4:05:06`.
+#[cfg(any(feature = "chrono", feature = "time"))]
+fn interval_words(text: &str) -> Option<Interval> {
+    let mut interval = Interval::default();
+    let mut words = text.split_ascii_whitespace().peekable();
+    let is_verbose = words.next_if_eq(&"@").is_some();
+    // The sign of `-1 2:03:04` is that of the time too.
+    let mut is_time_negative = false;
+    while let Some(word) = words.next() {
+        if is_verbose && word == "ago" {
+            interval.nanos = -interval.nanos;
+        } else if word.contains(':') {
+            let (is_negative, clock) = strip_sign(word);
+            let mut clock = clock.split(':');
+            let mut nanos = 0;
+            for unit in [3600, 60, 1] {
+                nanos += decimal(clock.next()?)? * unit;
+            }
+            if clock.next().is_some() {
+                return None;
+            }
+            let is_negative = is_negative || (is_time_negative && !word.starts_with('+'));
+            interval.nanos += if is_negative { -nanos } else { nanos };
+        } else if let Some((years, months)) = strip_sign(word).1.split_once('-') {
+            interval.add(decimal(years)? + decimal(months)?, "mon")?;
+        } else if let Some(unit) =
+            words.next_if(|next| next.starts_with(|c: char| c.is_ascii_lowercase()))
+        {
+            interval.add(signed_decimal(word)?, unit)?;
+        } else if words.peek().is_some() {
+            is_time_negative = word.starts_with('-');
+            interval.add(signed_decimal(word)?, "day")?;
+        } else {
+            interval.add(signed_decimal(word)?, "sec")?;
+        }
+    }
+    (!text.is_empty()).then_some(interval)
+}
+
+/// `P1DT2H3M4.5S`, without the `P`. Each count has its own sign.
+#[cfg(any(feature = "chrono", feature = "time"))]
+fn iso_interval(text: &str) -> Option<Interval> {
+    let mut interval = Interval::default();
+    let (date, time) = text.split_once('T').unwrap_or((text, ""));
+    for (mut rest, units) in [
+        (date, &[('Y', "year"), ('M', "mon"), ('D', "day")]),
+        (time, &[('H', "hour"), ('M', "min"), ('S', "sec")]),
+    ] {
+        while let Some(at) = rest.find(|c: char| c.is_ascii_uppercase()) {
+            let (count, after) = rest.split_at(at);
+            let designator = after.chars().next()?;
+            let (_, unit) = units.iter().find(|(unit, _)| *unit == designator)?;
+            interval.add(signed_decimal(count)?, unit)?;
+            rest = &after[1..];
+        }
+        if !rest.is_empty() {
+            return None;
+        }
+    }
+    (!text.is_empty()).then_some(interval)
+}
+
+/// Whether a number is negative, and the number without its sign.
+#[cfg(any(feature = "chrono", feature = "time"))]
+fn strip_sign(text: &str) -> (bool, &str) {
+    text.strip_prefix('-').map_or_else(
+        || (false, text.strip_prefix('+').unwrap_or(text)),
+        |text| (true, text),
+    )
+}
+
+#[cfg(any(feature = "chrono", feature = "time"))]
+fn signed_decimal(text: &str) -> Option<i128> {
+    let (is_negative, text) = strip_sign(text);
+    decimal(text).map(|value| if is_negative { -value } else { value })
+}
+
+/// `4.5` in billionths, without further digits.
+#[cfg(any(feature = "chrono", feature = "time"))]
+fn decimal(text: &str) -> Option<i128> {
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+    let is_digits = |digits: &str| digits.bytes().all(|b| b.is_ascii_digit());
+    if whole.is_empty() || !is_digits(whole) || !is_digits(fraction) {
+        return None;
+    }
+    let mut value = i128::from(whole.parse::<u64>().ok()?);
+    for place in 0..9 {
+        let digit = fraction
+            .as_bytes()
+            .get(place)
+            .map_or(0, |digit| digit - b'0');
+        value = value * 10 + i128::from(digit);
+    }
+    Some(value)
+}
+
+/// Formats `(seconds, nanoseconds)` (same sign) as the `{n}[.fffffffff]
+/// seconds` text [`parse_interval`] reads back.
+#[cfg(any(feature = "chrono", feature = "time"))]
+pub(crate) fn format_interval(secs: i64, nanos: i32) -> String {
+    let negative = secs < 0 || nanos < 0;
+    let sign = if negative { "-" } else { "" };
+    let (secs, nanos) = (secs.unsigned_abs(), nanos.unsigned_abs());
+    if nanos == 0 {
+        format!("{sign}{secs} seconds")
+    } else {
+        format!("{sign}{secs}.{nanos:09} seconds")
+    }
 }
 
 fn out_of_range(text: &str, target: &str) -> DrizzleError {
@@ -390,7 +528,7 @@ fn reject_offset(text: &str, offset: Option<i32>, target: &str) -> Result<(), Dr
 #[cfg(feature = "chrono")]
 mod chrono_impls {
     use super::{
-        DrizzleError, FromTemporalText, Hms, Timestamp, Ymd, out_of_range, parse_date, parse_time,
+        DrizzleError, FromPostgresText, Hms, Timestamp, Ymd, out_of_range, parse_date, parse_time,
         parse_timestamp, reject_offset,
     };
     use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, Utc};
@@ -438,38 +576,46 @@ mod chrono_impls {
             .ok_or_else(|| out_of_range(text, "chrono::DateTime"))
     }
 
-    impl FromTemporalText for NaiveDate {
-        fn from_temporal_text(text: &str) -> Result<Self, DrizzleError> {
+    impl FromPostgresText for NaiveDate {
+        fn from_postgres_text(text: &str) -> Result<Self, DrizzleError> {
             date(text, parse_date(text)?)
         }
     }
 
-    impl FromTemporalText for NaiveTime {
-        fn from_temporal_text(text: &str) -> Result<Self, DrizzleError> {
+    impl FromPostgresText for NaiveTime {
+        fn from_postgres_text(text: &str) -> Result<Self, DrizzleError> {
             let (value, offset) = parse_time(text)?;
             reject_offset(text, offset, "chrono::NaiveTime")?;
             time(text, value)
         }
     }
 
-    impl FromTemporalText for NaiveDateTime {
-        fn from_temporal_text(text: &str) -> Result<Self, DrizzleError> {
+    impl FromPostgresText for NaiveDateTime {
+        fn from_postgres_text(text: &str) -> Result<Self, DrizzleError> {
             let value = parse_timestamp(text)?;
             reject_offset(text, value.offset, "chrono::NaiveDateTime")?;
             Ok(Self::new(date(text, value.date)?, time(text, value.time)?))
         }
     }
 
-    /// Text without an offset is UTC.
-    impl FromTemporalText for DateTime<FixedOffset> {
-        fn from_temporal_text(text: &str) -> Result<Self, DrizzleError> {
+    impl FromPostgresText for chrono::Duration {
+        fn from_postgres_text(text: &str) -> Result<Self, DrizzleError> {
+            let (seconds, nanoseconds) = super::parse_interval(text)?;
+            Self::try_seconds(seconds)
+                .and_then(|whole| whole.checked_add(&Self::nanoseconds(nanoseconds.into())))
+                .ok_or_else(|| out_of_range(text, "chrono::Duration"))
+        }
+    }
+
+    impl FromPostgresText for DateTime<FixedOffset> {
+        fn from_postgres_text(text: &str) -> Result<Self, DrizzleError> {
             zoned(text, parse_timestamp(text)?)
         }
     }
 
     /// Text without an offset is UTC.
-    impl FromTemporalText for DateTime<Utc> {
-        fn from_temporal_text(text: &str) -> Result<Self, DrizzleError> {
+    impl FromPostgresText for DateTime<Utc> {
+        fn from_postgres_text(text: &str) -> Result<Self, DrizzleError> {
             zoned(text, parse_timestamp(text)?).map(|value| value.with_timezone(&Utc))
         }
     }
@@ -481,7 +627,7 @@ pub(crate) use chrono_impls::{hms as chrono_hms, ymd as chrono_ymd};
 #[cfg(feature = "time")]
 mod time_impls {
     use super::{
-        DrizzleError, FromTemporalText, Hms, Timestamp, Ymd, out_of_range, parse_date, parse_time,
+        DrizzleError, FromPostgresText, Hms, Timestamp, Ymd, out_of_range, parse_date, parse_time,
         parse_timestamp, reject_offset,
     };
     use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
@@ -524,31 +670,36 @@ mod time_impls {
         ))
     }
 
-    impl FromTemporalText for Date {
-        fn from_temporal_text(text: &str) -> Result<Self, DrizzleError> {
+    impl FromPostgresText for Date {
+        fn from_postgres_text(text: &str) -> Result<Self, DrizzleError> {
             date(text, parse_date(text)?)
         }
     }
 
-    impl FromTemporalText for Time {
-        fn from_temporal_text(text: &str) -> Result<Self, DrizzleError> {
+    impl FromPostgresText for Time {
+        fn from_postgres_text(text: &str) -> Result<Self, DrizzleError> {
             let (value, offset) = parse_time(text)?;
             reject_offset(text, offset, "time::Time")?;
             time(text, value)
         }
     }
 
-    impl FromTemporalText for PrimitiveDateTime {
-        fn from_temporal_text(text: &str) -> Result<Self, DrizzleError> {
+    impl FromPostgresText for PrimitiveDateTime {
+        fn from_postgres_text(text: &str) -> Result<Self, DrizzleError> {
             let value = parse_timestamp(text)?;
             reject_offset(text, value.offset, "time::PrimitiveDateTime")?;
             primitive(text, value)
         }
     }
 
-    /// Text without an offset is UTC.
-    impl FromTemporalText for OffsetDateTime {
-        fn from_temporal_text(text: &str) -> Result<Self, DrizzleError> {
+    impl FromPostgresText for time::Duration {
+        fn from_postgres_text(text: &str) -> Result<Self, DrizzleError> {
+            super::parse_interval(text).map(|(seconds, nanos)| Self::new(seconds, nanos))
+        }
+    }
+
+    impl FromPostgresText for OffsetDateTime {
+        fn from_postgres_text(text: &str) -> Result<Self, DrizzleError> {
             let value = parse_timestamp(text)?;
             let offset = UtcOffset::from_whole_seconds(value.offset.unwrap_or(0))
                 .map_err(|_| out_of_range(text, "time::OffsetDateTime"))?;
@@ -563,7 +714,7 @@ pub(crate) use time_impls::{hms as time_hms, ymd as time_ymd};
 #[cfg(feature = "jiff")]
 mod jiff_impls {
     use super::{
-        DrizzleError, FromTemporalText, Hms, Ymd, out_of_range, parse_date, parse_time,
+        DrizzleError, FromPostgresText, Hms, Ymd, out_of_range, parse_date, parse_time,
         parse_timestamp, reject_offset,
     };
     use jiff::civil::{Date, DateTime, Time};
@@ -605,22 +756,22 @@ mod jiff_impls {
         .map_err(|_| out_of_range(text, "jiff::civil::Time"))
     }
 
-    impl FromTemporalText for Date {
-        fn from_temporal_text(text: &str) -> Result<Self, DrizzleError> {
+    impl FromPostgresText for Date {
+        fn from_postgres_text(text: &str) -> Result<Self, DrizzleError> {
             date(text, parse_date(text)?)
         }
     }
 
-    impl FromTemporalText for Time {
-        fn from_temporal_text(text: &str) -> Result<Self, DrizzleError> {
+    impl FromPostgresText for Time {
+        fn from_postgres_text(text: &str) -> Result<Self, DrizzleError> {
             let (value, offset) = parse_time(text)?;
             reject_offset(text, offset, "jiff::civil::Time")?;
             time(text, value)
         }
     }
 
-    impl FromTemporalText for DateTime {
-        fn from_temporal_text(text: &str) -> Result<Self, DrizzleError> {
+    impl FromPostgresText for DateTime {
+        fn from_postgres_text(text: &str) -> Result<Self, DrizzleError> {
             let value = parse_timestamp(text)?;
             reject_offset(text, value.offset, "jiff::civil::DateTime")?;
             Ok(Self::from_parts(
@@ -631,8 +782,8 @@ mod jiff_impls {
     }
 
     /// Text without an offset is UTC.
-    impl FromTemporalText for jiff::Timestamp {
-        fn from_temporal_text(text: &str) -> Result<Self, DrizzleError> {
+    impl FromPostgresText for jiff::Timestamp {
+        fn from_postgres_text(text: &str) -> Result<Self, DrizzleError> {
             let value = parse_timestamp(text)?;
             let civil = DateTime::from_parts(date(text, value.date)?, time(text, value.time)?);
             Offset::from_seconds(value.offset.unwrap_or(0))
@@ -660,6 +811,103 @@ mod tests {
             second,
             nanosecond,
         }
+    }
+
+    #[cfg(any(feature = "chrono", feature = "time"))]
+    #[test]
+    fn intervals_of_every_style() {
+        const DAY: i64 = 86_400;
+        let half = 500_000_000;
+        for (texts, expected) in [
+            (
+                &[
+                    "1 day 02:00:00.5",
+                    "@ 1 day 2 hours 0.5 secs",
+                    "P1DT2H0.5S",
+                    "1 2:00:00.5",
+                ][..],
+                (DAY + 7200, half),
+            ),
+            (&["00:00:00", "@ 0", "PT0S", "0", "0 seconds"], (0, 0)),
+            (
+                &[
+                    "-1 days -02:00:00",
+                    "@ 1 day 2 hours ago",
+                    "P-1DT-2H",
+                    "-1 2:00:00",
+                ],
+                (-DAY - 7200, 0),
+            ),
+            (
+                &[
+                    "1 day -02:00:00",
+                    "@ 1 day -2 hours",
+                    "P1DT-2H",
+                    "+0-0 +1 -2:00:00",
+                ],
+                (DAY - 7200, 0),
+            ),
+            (
+                &[
+                    "-1 days +02:00:00",
+                    "@ 1 day -2 hours ago",
+                    "P-1DT2H",
+                    "+0-0 -1 +2:00:00",
+                ],
+                (7200 - DAY, 0),
+            ),
+            (
+                &[
+                    "-00:00:00.5",
+                    "@ 0.5 secs ago",
+                    "PT-0.5S",
+                    "-0:00:00.5",
+                    "-0.5 seconds",
+                ],
+                (0, -half),
+            ),
+            (
+                &["-3 days", "@ 3 days ago", "P-3D", "-3 0:00:00"],
+                (-3 * DAY, 0),
+            ),
+            (&["1 day -00:00:00.5"], (DAY - 1, half)),
+            (
+                &[
+                    "00:01:00",
+                    "@ 1 min",
+                    "PT1M",
+                    "0:01:00",
+                    "60.0000000009 seconds",
+                ],
+                (60, 0),
+            ),
+        ] {
+            for text in texts {
+                assert_eq!(parse_interval(text).unwrap(), expected, "{text}");
+            }
+        }
+        for text in [
+            "1 mon",
+            "@ 1 year -3 days ago",
+            "P1M",
+            "0-1",
+            "-1-0 -3 +0:00:00",
+        ] {
+            let error = parse_interval(text).unwrap_err().to_string();
+            assert!(error.contains("months"), "{text}: {error}");
+        }
+        for text in ["infinity", "-infinity"] {
+            let error = parse_interval(text).unwrap_err().to_string();
+            assert!(error.contains("infinite"), "{text}: {error}");
+        }
+        for text in [
+            "", "P", "ago", "1:2", "1:2:3:4", "P1H", "P1", "1 week", "1.5.5", "é",
+        ] {
+            assert!(parse_interval(text).is_err(), "{text}");
+        }
+        assert_eq!(format_interval(-1, -500_000_000), "-1.500000000 seconds");
+        assert_eq!(format_interval(0, -250_000_000), "-0.250000000 seconds");
+        assert_eq!(format_interval(3, 0), "3 seconds");
     }
 
     #[test]
@@ -767,38 +1015,38 @@ mod tests {
         use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 
         assert_eq!(
-            NaiveDate::from_temporal_text("10000-01-01").unwrap(),
+            NaiveDate::from_postgres_text("10000-01-01").unwrap(),
             NaiveDate::from_ymd_opt(10000, 1, 1).unwrap()
         );
         assert_eq!(
-            NaiveDate::from_temporal_text("0001-01-01 BC").unwrap(),
+            NaiveDate::from_postgres_text("0001-01-01 BC").unwrap(),
             NaiveDate::from_ymd_opt(0, 1, 1).unwrap()
         );
         assert_eq!(
-            NaiveDate::from_temporal_text("0099-12-31").unwrap(),
+            NaiveDate::from_postgres_text("0099-12-31").unwrap(),
             NaiveDate::from_ymd_opt(99, 12, 31).unwrap()
         );
         assert_eq!(
-            NaiveDateTime::from_temporal_text("0001-01-01T00:00:00.25 BC").unwrap(),
+            NaiveDateTime::from_postgres_text("0001-01-01T00:00:00.25 BC").unwrap(),
             NaiveDate::from_ymd_opt(0, 1, 1)
                 .unwrap()
                 .and_hms_milli_opt(0, 0, 0, 250)
                 .unwrap()
         );
         let lmt =
-            DateTime::<FixedOffset>::from_temporal_text("1800-01-01T05:53:28+05:53:28").unwrap();
+            DateTime::<FixedOffset>::from_postgres_text("1800-01-01T05:53:28+05:53:28").unwrap();
         assert_eq!(lmt.offset().local_minus_utc(), 5 * 3600 + 53 * 60 + 28);
         assert_eq!(
-            DateTime::<Utc>::from_temporal_text("1800-01-01T05:53:28+05:53:28").unwrap(),
+            DateTime::<Utc>::from_postgres_text("1800-01-01T05:53:28+05:53:28").unwrap(),
             "1800-01-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap()
         );
         assert_eq!(
-            DateTime::<Utc>::from_temporal_text("2020-01-01 00:00:00").unwrap(),
+            DateTime::<Utc>::from_postgres_text("2020-01-01 00:00:00").unwrap(),
             "2020-01-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap()
         );
-        assert!(NaiveTime::from_temporal_text("12:34:56+05").is_err());
-        assert!(NaiveDateTime::from_temporal_text("2020-01-01T00:00:00+05").is_err());
-        assert!(NaiveDate::from_temporal_text("2020-02-30").is_err());
+        assert!(NaiveTime::from_postgres_text("12:34:56+05").is_err());
+        assert!(NaiveDateTime::from_postgres_text("2020-01-01T00:00:00+05").is_err());
+        assert!(NaiveDate::from_postgres_text("2020-02-30").is_err());
     }
 
     #[cfg(feature = "time")]
@@ -808,22 +1056,22 @@ mod tests {
         use time::{Date, OffsetDateTime, PrimitiveDateTime, Time};
 
         assert_eq!(
-            Date::from_temporal_text("0001-01-01 BC").unwrap(),
+            Date::from_postgres_text("0001-01-01 BC").unwrap(),
             date!(0000 - 01 - 01)
         );
         assert_eq!(
-            PrimitiveDateTime::from_temporal_text("0099-06-01T12:00:00").unwrap(),
+            PrimitiveDateTime::from_postgres_text("0099-06-01T12:00:00").unwrap(),
             datetime!(0099-06-01 12:00)
         );
         assert_eq!(
-            OffsetDateTime::from_temporal_text("1800-01-01T05:53:28+05:53:28").unwrap(),
+            OffsetDateTime::from_postgres_text("1800-01-01T05:53:28+05:53:28").unwrap(),
             datetime!(1800-01-01 0:00 UTC)
         );
         assert_eq!(
-            Time::from_temporal_text("01:02:03.000004").unwrap(),
+            Time::from_postgres_text("01:02:03.000004").unwrap(),
             time!(1:02:03.000004)
         );
-        assert!(Time::from_temporal_text("12:34:56+05").is_err());
+        assert!(Time::from_postgres_text("12:34:56+05").is_err());
     }
 
     #[cfg(feature = "jiff")]
@@ -832,20 +1080,20 @@ mod tests {
         use jiff::civil::{Date, DateTime, Time, date};
 
         assert_eq!(
-            Date::from_temporal_text("0001-01-01 BC").unwrap(),
+            Date::from_postgres_text("0001-01-01 BC").unwrap(),
             date(0, 1, 1)
         );
         assert_eq!(
-            DateTime::from_temporal_text("0099-12-31T23:59:59.5").unwrap(),
+            DateTime::from_postgres_text("0099-12-31T23:59:59.5").unwrap(),
             date(99, 12, 31).at(23, 59, 59, 500_000_000)
         );
         assert_eq!(
-            jiff::Timestamp::from_temporal_text("1800-01-01T05:53:28+05:53:28").unwrap(),
+            jiff::Timestamp::from_postgres_text("1800-01-01T05:53:28+05:53:28").unwrap(),
             "1800-01-01T00:00:00Z".parse::<jiff::Timestamp>().unwrap()
         );
         // jiff holds years -9999 to 9999.
-        assert!(Date::from_temporal_text("10000-01-01").is_err());
+        assert!(Date::from_postgres_text("10000-01-01").is_err());
         // A `timetz` read as a time of day would drop its offset.
-        assert!(Time::from_temporal_text("12:34:56+05").is_err());
+        assert!(Time::from_postgres_text("12:34:56+05").is_err());
     }
 }

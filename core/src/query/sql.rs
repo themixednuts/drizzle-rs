@@ -1031,9 +1031,6 @@ fn write_junction_join(
 ///
 /// SQL NULL remains JSON null rather than a tagged object so nullable field
 /// decoding retains its ordinary `None` representation.
-///
-/// `PostgreSQL` handles all types natively in `json_build_object()`, so no
-/// wrapping is needed regardless of column type.
 fn write_json_column(
     alias: &str,
     column: &str,
@@ -1042,58 +1039,49 @@ fn write_json_column(
     dialect: Dialect,
     sql: &mut String,
 ) {
-    let is_blob = blob_columns.contains(&column);
-    if dialect == Dialect::SQLite && is_blob {
-        sql.push_str("json(CASE WHEN ");
-        write_qualified_column(dialect, alias, column, sql);
-        sql.push_str(" IS NULL THEN NULL ELSE json_object('$drizzle_storage', typeof(");
-        write_qualified_column(dialect, alias, column, sql);
-        sql.push_str("), '$drizzle_value', CASE WHEN typeof(");
-        write_qualified_column(dialect, alias, column, sql);
-        sql.push_str(") = 'blob' THEN hex(");
-        write_qualified_column(dialect, alias, column, sql);
-        sql.push_str(") ELSE ");
-        write_qualified_column(dialect, alias, column, sql);
-        sql.push_str(" END) END)");
-        return;
-    }
+    let mut value = String::new();
+    write_qualified_column(dialect, alias, column, &mut value);
+    let projection = json_projections
+        .iter()
+        .find(|projection| projection.column == column)
+        .map_or(JsonProjectionKind::Native, |projection| projection.kind);
 
-    if dialect == Dialect::MySQL
-        && let Some(projection) = json_projections
-            .iter()
-            .find(|projection| projection.column == column)
-    {
-        match projection.kind {
-            JsonProjectionKind::Native => {
-                write_qualified_column(dialect, alias, column, sql);
+    // Writing to a `String` cannot fail.
+    let _ = if dialect == Dialect::SQLite && blob_columns.contains(&column) {
+        write!(
+            sql,
+            "json(CASE WHEN {value} IS NULL THEN NULL ELSE json_object('$drizzle_storage', \
+             typeof({value}), '$drizzle_value', CASE typeof({value}) WHEN 'blob' THEN \
+             hex({value}) WHEN 'real' THEN {SQLITE_REAL_TEXT}{value}) ELSE {value} END) END)"
+        )
+    } else {
+        match (projection, dialect) {
+            (JsonProjectionKind::Native, _) => {
+                sql.push_str(&value);
+                Ok(())
             }
-            JsonProjectionKind::TaggedHex => {
-                // MySQL JSON constructors reject binary-character-set strings.
-                // Tag and hex-encode them for lossless driver-side decoding.
-                sql.push_str("CASE WHEN ");
-                write_qualified_column(dialect, alias, column, sql);
-                sql.push_str(
-                    " IS NULL THEN NULL ELSE JSON_OBJECT('$drizzle_storage', 'blob', '$drizzle_value', HEX(",
-                );
-                write_qualified_column(dialect, alias, column, sql);
-                sql.push_str(")) END");
-            }
-            JsonProjectionKind::Text => {
-                sql.push_str("CAST(");
-                write_qualified_column(dialect, alias, column, sql);
-                sql.push_str(" AS CHAR)");
-            }
-            JsonProjectionKind::Unsigned => {
-                sql.push_str("CAST(");
-                write_qualified_column(dialect, alias, column, sql);
-                sql.push_str(" AS UNSIGNED)");
-            }
+            // MySQL JSON constructors reject binary-character-set strings.
+            // Tag and hex-encode them for lossless driver-side decoding.
+            (JsonProjectionKind::TaggedHex, _) => write!(
+                sql,
+                "CASE WHEN {value} IS NULL THEN NULL ELSE JSON_OBJECT('$drizzle_storage', \
+                 'blob', '$drizzle_value', HEX({value})) END"
+            ),
+            (JsonProjectionKind::Text, Dialect::MySQL) => write!(sql, "CAST({value} AS CHAR)"),
+            (JsonProjectionKind::Text, _) => write!(sql, "CAST({value} AS TEXT)"),
+            (JsonProjectionKind::TextArray, _) => write!(sql, "CAST({value} AS TEXT[])"),
+            (JsonProjectionKind::Real, _) => write!(
+                sql,
+                "CASE typeof({value}) WHEN 'real' THEN {SQLITE_REAL_TEXT}{value}) ELSE {value} END"
+            ),
+            (JsonProjectionKind::Unsigned, _) => write!(sql, "CAST({value} AS UNSIGNED)"),
         }
-        return;
-    }
-
-    write_qualified_column(dialect, alias, column, sql);
+    };
 }
+
+/// The start of a call that writes a real with the 17 digits that tell any two
+/// apart. `!` lifts the default limit of 16.
+const SQLITE_REAL_TEXT: &str = "printf('%!.17g', ";
 
 /// The most key/value pairs one `PostgreSQL` `json_build_object` call takes:
 /// a function takes at most 100 arguments.

@@ -649,7 +649,7 @@ pub mod sqlite {
         };
         pub use drizzle_sqlite::TransactionConfig;
         pub use drizzle_sqlite::attrs::*;
-        pub use drizzle_sqlite::common::SQLiteSchemaType;
+        pub use drizzle_sqlite::common::{SQLiteIndexInfo, SQLiteSchemaType};
         pub use drizzle_sqlite::traits::{DrizzleSQLiteColumn, SQLiteColumn, SQLiteTable};
         pub use drizzle_sqlite::values::{
             SQLiteInsertValue, SQLiteUpdateValue, SQLiteValue, SQLiteValueRef,

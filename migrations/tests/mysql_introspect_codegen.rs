@@ -382,7 +382,7 @@ fn mysql_codegen_round_trips_expression_prefix_and_direction_key_parts() {
             .contains("#[index(prefix = 24, desc)] Accounts::email")
     );
     assert!(generated.code.contains(
-        r#"#[index(expr = "concat(email, 'quoted \"value\"', 'path\\segment')", asc)] Accounts::id"#
+        r#"#[index(expr = "concat(email, 'quoted \"value\"', 'path\\segment')", asc)] Accounts::email"#
     ));
     assert!(
         generated

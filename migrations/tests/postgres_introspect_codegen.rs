@@ -497,7 +497,10 @@ fn test_postgres_codegen_new_macro_surfaces() {
         table: "accounts".into(),
         name: "accounts_email_lower_idx".into(),
         name_explicit: true,
-        columns: vec![IndexColumn::expression(r#"lower(("Email")::text)"#)],
+        columns: vec![
+            IndexColumn::expression(r#"lower(("email")::text)"#).nulls_first(),
+            IndexColumn::new("score").desc().nulls_last(),
+        ],
         is_unique: false,
         where_clause: None,
         method: None,
@@ -518,7 +521,7 @@ fn test_postgres_codegen_new_macro_surfaces() {
     assert!(
         generated
             .code
-            .contains(r#"struct AccountsEmailLowerIdx("lower((\"Email\")::text)");"#),
+            .contains(r#"struct AccountsEmailLowerIdx(#[index(expr = "lower((\"email\")::text)", nulls_first)] Accounts::email, #[index(desc, nulls_last)] Accounts::score);"#),
         "{}",
         generated.code
     );
@@ -1740,26 +1743,22 @@ fn test_schema_struct_generation() {
 fn test_process_roles() {
     use drizzle_migrations::postgres::introspect::{RawRoleInfo, process_roles};
 
-    let raw = vec![
-        RawRoleInfo {
-            name: "app_user".into(),
-            create_db: false,
-            create_role: false,
-            inherit: true,
-        },
-        RawRoleInfo {
-            name: "admin".into(),
-            create_db: true,
-            create_role: true,
-            inherit: true,
-        },
-        // System roles should be filtered
-        RawRoleInfo {
-            name: "postgres".into(),
-            create_db: true,
-            create_role: true,
-            inherit: true,
-        },
+    let role = |name: &str, admin: bool, conn_limit: i32| RawRoleInfo {
+        name: name.into(),
+        superuser: admin,
+        create_db: admin,
+        create_role: admin,
+        inherit: true,
+        can_login: true,
+        replication: admin,
+        bypass_rls: admin,
+        conn_limit,
+    };
+    let raw = [
+        role("app_user", false, 5),
+        role("admin", true, -1),
+        // A system role is left out.
+        role("postgres", true, -1),
     ];
 
     let roles = process_roles(&raw);
@@ -1768,9 +1767,14 @@ fn test_process_roles() {
     let app_user = roles.iter().find(|r| r.name == "app_user").unwrap();
     assert_eq!(app_user.create_db, Some(false));
     assert_eq!(app_user.inherit, Some(true));
+    assert_eq!(app_user.can_login, Some(true));
+    assert_eq!(app_user.superuser, Some(false));
+    assert_eq!(app_user.conn_limit, Some(5));
 
     let admin = roles.iter().find(|r| r.name == "admin").unwrap();
     assert_eq!(admin.create_role, Some(true));
+    assert_eq!(admin.replication, Some(true));
+    assert_eq!(admin.conn_limit, None);
 }
 
 // =============================================================================

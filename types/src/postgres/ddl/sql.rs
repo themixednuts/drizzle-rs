@@ -12,8 +12,7 @@ use core::fmt::Write;
 
 use super::{
     CheckConstraint, Column, Enum, ForeignKey, Generated, GeneratedType, Identity, IdentityType,
-    Index, IndexColumn, IndexColumnDef, Policy, PrimaryKey, Sequence, Table, UniqueConstraint,
-    View,
+    Index, IndexColumn, Policy, PrimaryKey, Sequence, Table, UniqueConstraint, View,
 };
 
 fn quote_ident(ident: &str) -> String {
@@ -58,30 +57,27 @@ fn type_name_needs_quoting(base: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
-fn index_column_sql(column: &IndexColumn) -> String {
-    let mut sql = if column.is_expression {
-        format!("({})", column.value)
-    } else {
-        quote_ident(&column.value)
-    };
-
-    if let Some(op) = column.opclass.as_ref() {
-        let _ = write!(sql, " {op}");
-    }
-
-    sql.push_str(nulls_order_sql(column.asc, column.nulls_first));
-
-    sql
-}
-
-/// `DESC` and the NULLS order when it differs from the direction's default
-/// (`ASC NULLS LAST`, `DESC NULLS FIRST`).
-const fn nulls_order_sql(asc: bool, nulls_first: bool) -> &'static str {
-    match (asc, nulls_first) {
-        (true, false) => "",
-        (true, true) => " NULLS FIRST",
-        (false, true) => " DESC",
-        (false, false) => " DESC NULLS LAST",
+impl IndexColumn {
+    /// Renders the key part: the quoted column name or the parenthesized
+    /// expression, then the operator class, `DESC` and the NULLS order if it
+    /// is not the direction's default (`ASC NULLS LAST`, `DESC NULLS FIRST`).
+    #[must_use]
+    pub fn to_sql(&self) -> String {
+        let mut sql = if self.is_expression {
+            format!("({})", self.value)
+        } else {
+            quote_ident(&self.value)
+        };
+        if let Some(op) = self.opclass.as_ref() {
+            let _ = write!(sql, " {op}");
+        }
+        sql.push_str(match (self.asc, self.nulls_first) {
+            (true, false) => "",
+            (true, true) => " NULLS FIRST",
+            (false, true) => " DESC",
+            (false, false) => " DESC NULLS LAST",
+        });
+        sql
     }
 }
 
@@ -570,7 +566,7 @@ impl Index {
         let columns = self
             .columns
             .iter()
-            .map(index_column_sql)
+            .map(IndexColumn::to_sql)
             .collect::<Vec<_>>()
             .join(", ");
 
@@ -606,27 +602,6 @@ impl Index {
     #[must_use]
     pub fn drop_index_sql(&self) -> String {
         format!("DROP INDEX {};", qualified_name(self.schema(), self.name()))
-    }
-}
-
-impl IndexColumnDef {
-    /// Renders the key part: the quoted column name or the parenthesized
-    /// expression, then the operator class, `DESC` and `NULLS FIRST` if set.
-    #[must_use]
-    pub fn to_sql(&self) -> String {
-        let mut sql = if self.is_expression {
-            format!("({})", self.value)
-        } else {
-            quote_ident(self.value)
-        };
-
-        if let Some(op) = self.opclass.as_ref() {
-            let _ = write!(sql, " {op}");
-        }
-
-        sql.push_str(nulls_order_sql(self.asc, self.nulls_first));
-
-        sql
     }
 }
 

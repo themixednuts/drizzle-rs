@@ -1,147 +1,3 @@
-#[cfg(feature = "postgres-sync")]
-pub const fn postgres_sync_param_type(
-    value: &drizzle_postgres::values::PostgresValue<'_>,
-) -> Option<postgres::types::Type> {
-    use drizzle_postgres::values::PostgresValue;
-    use postgres::types::Type;
-
-    match value {
-        PostgresValue::Smallint(_) => Some(Type::INT2),
-        PostgresValue::Integer(_) => Some(Type::INT4),
-        PostgresValue::Bigint(_) => Some(Type::INT8),
-        PostgresValue::Real(_) => Some(Type::FLOAT4),
-        PostgresValue::DoublePrecision(_) => Some(Type::FLOAT8),
-        #[cfg(feature = "rust-decimal")]
-        PostgresValue::Numeric(_) => Some(Type::NUMERIC),
-        PostgresValue::Text(_) => Some(Type::TEXT),
-        PostgresValue::Bytea(_) => Some(Type::BYTEA),
-        PostgresValue::Boolean(_) => Some(Type::BOOL),
-        #[cfg(feature = "uuid")]
-        PostgresValue::Uuid(_) => Some(Type::UUID),
-        #[cfg(feature = "serde")]
-        PostgresValue::Json(_) => Some(Type::JSON),
-        #[cfg(feature = "serde")]
-        PostgresValue::Jsonb(_) => Some(Type::JSONB),
-        #[cfg(feature = "chrono")]
-        PostgresValue::Date(_) => Some(Type::DATE),
-        #[cfg(feature = "chrono")]
-        PostgresValue::Time(_) => Some(Type::TIME),
-        #[cfg(feature = "chrono")]
-        PostgresValue::Timestamp(_) => Some(Type::TIMESTAMP),
-        #[cfg(feature = "chrono")]
-        PostgresValue::TimestampTz(_) => Some(Type::TIMESTAMPTZ),
-        #[cfg(feature = "chrono")]
-        PostgresValue::Interval(_) => Some(Type::INTERVAL),
-        #[cfg(feature = "cidr")]
-        PostgresValue::Inet(_) => Some(Type::INET),
-        #[cfg(feature = "cidr")]
-        PostgresValue::Cidr(_) => Some(Type::CIDR),
-        #[cfg(feature = "cidr")]
-        PostgresValue::MacAddr(_) => Some(Type::MACADDR),
-        #[cfg(feature = "cidr")]
-        PostgresValue::MacAddr8(_) => Some(Type::MACADDR8),
-        #[cfg(feature = "geo-types")]
-        PostgresValue::Point(_) => Some(Type::POINT),
-        #[cfg(feature = "geo-types")]
-        PostgresValue::LineString(_) => Some(Type::PATH),
-        #[cfg(feature = "geo-types")]
-        PostgresValue::Rect(_) => Some(Type::BOX),
-        #[cfg(feature = "bit-vec")]
-        PostgresValue::BitVec(_) => Some(Type::VARBIT),
-        #[cfg(feature = "time")]
-        PostgresValue::TimeDate(_) => Some(Type::DATE),
-        #[cfg(feature = "time")]
-        PostgresValue::TimeTime(_) => Some(Type::TIME),
-        #[cfg(feature = "time")]
-        PostgresValue::TimeTimestamp(_) => Some(Type::TIMESTAMP),
-        #[cfg(feature = "time")]
-        PostgresValue::TimeTimestampTz(_) => Some(Type::TIMESTAMPTZ),
-        #[cfg(feature = "time")]
-        PostgresValue::TimeInterval(_) => Some(Type::INTERVAL),
-        #[cfg(feature = "jiff")]
-        PostgresValue::JiffDate(_) => Some(Type::DATE),
-        #[cfg(feature = "jiff")]
-        PostgresValue::JiffTime(_) => Some(Type::TIME),
-        #[cfg(feature = "jiff")]
-        PostgresValue::JiffDateTime(_) => Some(Type::TIMESTAMP),
-        #[cfg(feature = "jiff")]
-        PostgresValue::JiffTimestamp(_) => Some(Type::TIMESTAMPTZ),
-        PostgresValue::Null | PostgresValue::Enum(_) | PostgresValue::Array(_) => None,
-    }
-}
-
-#[cfg(any(feature = "tokio-postgres", feature = "hyperdrive"))]
-pub const fn tokio_postgres_param_type(
-    value: &drizzle_postgres::values::PostgresValue<'_>,
-) -> Option<tokio_postgres::types::Type> {
-    use drizzle_postgres::values::PostgresValue;
-    use tokio_postgres::types::Type;
-
-    match value {
-        PostgresValue::Smallint(_) => Some(Type::INT2),
-        PostgresValue::Integer(_) => Some(Type::INT4),
-        PostgresValue::Bigint(_) => Some(Type::INT8),
-        PostgresValue::Real(_) => Some(Type::FLOAT4),
-        PostgresValue::DoublePrecision(_) => Some(Type::FLOAT8),
-        #[cfg(feature = "rust-decimal")]
-        PostgresValue::Numeric(_) => Some(Type::NUMERIC),
-        PostgresValue::Text(_) => Some(Type::TEXT),
-        PostgresValue::Bytea(_) => Some(Type::BYTEA),
-        PostgresValue::Boolean(_) => Some(Type::BOOL),
-        #[cfg(feature = "uuid")]
-        PostgresValue::Uuid(_) => Some(Type::UUID),
-        #[cfg(feature = "serde")]
-        PostgresValue::Json(_) => Some(Type::JSON),
-        #[cfg(feature = "serde")]
-        PostgresValue::Jsonb(_) => Some(Type::JSONB),
-        #[cfg(feature = "chrono")]
-        PostgresValue::Date(_) => Some(Type::DATE),
-        #[cfg(feature = "chrono")]
-        PostgresValue::Time(_) => Some(Type::TIME),
-        #[cfg(feature = "chrono")]
-        PostgresValue::Timestamp(_) => Some(Type::TIMESTAMP),
-        #[cfg(feature = "chrono")]
-        PostgresValue::TimestampTz(_) => Some(Type::TIMESTAMPTZ),
-        #[cfg(feature = "chrono")]
-        PostgresValue::Interval(_) => Some(Type::INTERVAL),
-        #[cfg(feature = "cidr")]
-        PostgresValue::Inet(_) => Some(Type::INET),
-        #[cfg(feature = "cidr")]
-        PostgresValue::Cidr(_) => Some(Type::CIDR),
-        #[cfg(feature = "cidr")]
-        PostgresValue::MacAddr(_) => Some(Type::MACADDR),
-        #[cfg(feature = "cidr")]
-        PostgresValue::MacAddr8(_) => Some(Type::MACADDR8),
-        #[cfg(feature = "geo-types")]
-        PostgresValue::Point(_) => Some(Type::POINT),
-        #[cfg(feature = "geo-types")]
-        PostgresValue::LineString(_) => Some(Type::PATH),
-        #[cfg(feature = "geo-types")]
-        PostgresValue::Rect(_) => Some(Type::BOX),
-        #[cfg(feature = "bit-vec")]
-        PostgresValue::BitVec(_) => Some(Type::VARBIT),
-        #[cfg(feature = "time")]
-        PostgresValue::TimeDate(_) => Some(Type::DATE),
-        #[cfg(feature = "time")]
-        PostgresValue::TimeTime(_) => Some(Type::TIME),
-        #[cfg(feature = "time")]
-        PostgresValue::TimeTimestamp(_) => Some(Type::TIMESTAMP),
-        #[cfg(feature = "time")]
-        PostgresValue::TimeTimestampTz(_) => Some(Type::TIMESTAMPTZ),
-        #[cfg(feature = "time")]
-        PostgresValue::TimeInterval(_) => Some(Type::INTERVAL),
-        #[cfg(feature = "jiff")]
-        PostgresValue::JiffDate(_) => Some(Type::DATE),
-        #[cfg(feature = "jiff")]
-        PostgresValue::JiffTime(_) => Some(Type::TIME),
-        #[cfg(feature = "jiff")]
-        PostgresValue::JiffDateTime(_) => Some(Type::TIMESTAMP),
-        #[cfg(feature = "jiff")]
-        PostgresValue::JiffTimestamp(_) => Some(Type::TIMESTAMPTZ),
-        PostgresValue::Null | PostgresValue::Enum(_) | PostgresValue::Array(_) => None,
-    }
-}
-
 /// Parameters of unnamed statements, which a handle in pooler mode runs.
 ///
 /// An unnamed statement is parsed, bound and run in one round trip, so the
@@ -157,38 +13,8 @@ pub const fn tokio_postgres_param_type(
 ))]
 pub(crate) mod unnamed {
     use drizzle_postgres::values::PostgresValue;
+    use drizzle_postgres::values::wire::{Kind, ToSql, Type, array_type_of, type_of};
     use smallvec::SmallVec;
-
-    #[cfg(feature = "postgres-sync")]
-    use super::postgres_sync_param_type as param_type;
-    #[cfg(not(feature = "postgres-sync"))]
-    use super::tokio_postgres_param_type as param_type;
-    #[cfg(feature = "postgres-sync")]
-    use postgres::types::{Kind, ToSql, Type};
-    #[cfg(not(feature = "postgres-sync"))]
-    use tokio_postgres::types::{Kind, ToSql, Type};
-
-    /// Element types whose arrays `PostgresValue` encodes in binary.
-    const ARRAY_TYPES: [(Type, Type); 18] = [
-        (Type::INT2, Type::INT2_ARRAY),
-        (Type::INT4, Type::INT4_ARRAY),
-        (Type::INT8, Type::INT8_ARRAY),
-        (Type::FLOAT4, Type::FLOAT4_ARRAY),
-        (Type::FLOAT8, Type::FLOAT8_ARRAY),
-        (Type::NUMERIC, Type::NUMERIC_ARRAY),
-        (Type::BYTEA, Type::BYTEA_ARRAY),
-        (Type::BOOL, Type::BOOL_ARRAY),
-        (Type::UUID, Type::UUID_ARRAY),
-        (Type::JSON, Type::JSON_ARRAY),
-        (Type::JSONB, Type::JSONB_ARRAY),
-        (Type::DATE, Type::DATE_ARRAY),
-        (Type::TIME, Type::TIME_ARRAY),
-        (Type::TIMESTAMP, Type::TIMESTAMP_ARRAY),
-        (Type::TIMESTAMPTZ, Type::TIMESTAMPTZ_ARRAY),
-        (Type::INET, Type::INET_ARRAY),
-        (Type::CIDR, Type::CIDR_ARRAY),
-        (Type::VARBIT, Type::VARBIT_ARRAY),
-    ];
 
     /// Pairs each value with the type its unnamed statement declares.
     pub(crate) fn params<'p>(
@@ -203,7 +29,7 @@ pub(crate) mod unnamed {
     fn declared_type(value: &PostgresValue<'_>) -> Type {
         match value {
             PostgresValue::Array(elements) => array_type(elements),
-            other => param_type(other),
+            other => type_of(other),
         }
         .unwrap_or_else(|| Type::new("unspecified".into(), 0, Kind::Pseudo, "pg_catalog".into()))
     }
@@ -214,13 +40,7 @@ pub(crate) mod unnamed {
     fn array_type(elements: &[PostgresValue<'_>]) -> Option<Type> {
         match elements.iter().find(|element| !element.is_null())? {
             PostgresValue::Array(inner) => array_type(inner),
-            element => {
-                let element = param_type(element)?;
-                ARRAY_TYPES
-                    .iter()
-                    .find(|(scalar, _)| *scalar == element)
-                    .map(|(_, array)| array.clone())
-            }
+            element => array_type_of(&type_of(element)?),
         }
     }
 }
@@ -239,16 +59,8 @@ pub(crate) mod named {
     use std::sync::LazyLock;
 
     use drizzle_postgres::values::PostgresValue;
+    use drizzle_postgres::values::wire::{Kind, ToSql, Type, type_of};
     use smallvec::SmallVec;
-
-    #[cfg(feature = "postgres-sync")]
-    use super::postgres_sync_param_type as param_type;
-    #[cfg(not(feature = "postgres-sync"))]
-    use super::tokio_postgres_param_type as param_type;
-    #[cfg(feature = "postgres-sync")]
-    use postgres::types::{Kind, ToSql, Type};
-    #[cfg(not(feature = "postgres-sync"))]
-    use tokio_postgres::types::{Kind, ToSql, Type};
 
     /// Declared for a `NULL`. The server infers this type (OID 0) exactly as
     /// it does `UNKNOWN`; keeping them apart tells [`serves`] that the
@@ -264,13 +76,13 @@ pub(crate) mod named {
     pub(crate) fn params<'p>(
         params: &[&'p PostgresValue<'_>],
     ) -> (SmallVec<[Type; 8]>, SmallVec<[&'p (dyn ToSql + Sync); 8]>) {
-        let any_inferred = params.iter().any(|value| param_type(value).is_none());
+        let any_inferred = params.iter().any(|value| type_of(value).is_none());
         let types = params
             .iter()
             .map(|value| match value {
                 PostgresValue::Null => NULL.clone(),
                 PostgresValue::Text(_) if any_inferred => Type::UNKNOWN,
-                value => param_type(value).unwrap_or(Type::UNKNOWN),
+                value => type_of(value).unwrap_or(Type::UNKNOWN),
             })
             .collect();
         let values = params

@@ -145,7 +145,7 @@ pub struct Schema {
 
 Each table also gets a module of column types named after it: `users::Name` is the type of `Users::name`, should you need to name it. The module keeps these types apart from your own, so a `User` table can have a `role: UserRole` column.
 
-If you already have a database, run `drizzle introspect` to reverse-engineer the schema instead of writing it by hand. PostgreSQL date and time columns come out as `chrono` types; to get `jiff` types (`jiff::civil::Date`, `jiff::civil::Time`, `jiff::civil::DateTime`, `jiff::Timestamp`) instead, set `datetime = "jiff"` under `[introspect]` in `drizzle.config.toml` or pass `--datetime jiff` (`drizzle import` and `drizzle new` take the same choice), and enable the matching `drizzle` feature. Arrays of jiff types have no mapping yet and are flagged in the output.
+If you already have a database, run `drizzle introspect` to reverse-engineer the schema instead of writing it by hand. PostgreSQL date and time columns come out as `chrono` types; to get `jiff` types (`jiff::civil::Date`, `jiff::civil::Time`, `jiff::civil::DateTime`, `jiff::Timestamp`) instead, set `datetime = "jiff"` under `[introspect]` in `drizzle.config.toml` or pass `--datetime jiff` (`drizzle import` and `drizzle new` take the same choice), and enable the matching `drizzle` feature.
 
 ### 4. Connect & Query
 
@@ -429,10 +429,9 @@ Snapshots describe the database, not the TypeScript around it:
   Use `#[column(default_fn = path)]` or set them in code.
 - `customType()`: the column keeps its SQL type; give it a Rust type that
   implements the dialect's column trait (`DrizzlePostgresColumn` and friends).
-- PostgreSQL sequences, `interval` columns, and the ordering (`.desc()`,
-  `.nullsFirst()`) and operator classes of index columns have no Rust schema
-  equivalent. The import warns about each one, and `drizzle generate` would drop
-  or change them.
+- PostgreSQL sequences have no Rust schema equivalent. The import warns about
+  each one, and `drizzle generate` would drop it. It also flags `interval`
+  columns with fields or a precision, and all of them with `--datetime jiff`.
 
 ### Schema Cheat Sheet
 
@@ -453,6 +452,7 @@ Snapshots describe the database, not the TypeScript around it:
 | `.references(() => users.id, { onDelete: 'cascade' })` | `#[column(references = Users::id, on_delete = CASCADE)]`; `fk_name = "..."` names the constraint |
 | `foreignKey({ columns, foreignColumns, name })` | `#[...Table(foreign_key(columns(a, b), references(Parent, x, y), on_delete = CASCADE))]`; `name = "..."` names the constraint |
 | `index('name').on(t.a)`, `uniqueIndex(...)` | `#[SQLiteIndex] pub struct UsersEmailIdx(Users::email);` and `#[PostgresIndex(unique)]`, `#[MySQLIndex(unique)]`; `where = "..."` for partial indexes |
+| `.on(t.a.desc().nullsLast().op('text_pattern_ops'))`, `` .on(sql`lower(${t.a})`) `` | `#[index(desc, nulls_last, opclass = "text_pattern_ops")]` (PostgreSQL) or `#[index(collate = NOCASE, desc)]` (SQLite) before the column; PostgreSQL also takes `collate = "..."`; `#[index(expr = "lower(a)")]` for an expression |
 | ``check('name', sql`...`)`` | `#[...Table(check(name = "name", expr = "..."))]` or `#[column(check = "...")]` |
 | ``.generatedAlwaysAs(sql`...`)`` | `#[column(generated(stored, "expr"))]` or `generated(virtual, "expr")` |
 | `pgEnum('role', ['admin', 'member'])` | `#[derive(PostgresEnum)]` on an enum whose name and variants are the SQL type and values, and `#[column(enum)]` on the field; `#[postgres_enum(schema = "auth")]` for another schema |

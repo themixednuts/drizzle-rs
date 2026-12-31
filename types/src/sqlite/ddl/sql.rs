@@ -11,8 +11,8 @@ use crate::{Dialect, parens::parenthesize};
 use core::fmt::Write;
 
 use super::{
-    CheckConstraint, Column, ForeignKey, Generated, GeneratedType, Index, IndexColumnDef,
-    PrimaryKey, Table, UniqueConstraint, View,
+    CheckConstraint, Column, ForeignKey, Generated, GeneratedType, Index, PrimaryKey, Table,
+    UniqueConstraint, View, collation_sql,
 };
 
 /// `` `a`, `b` ``
@@ -281,7 +281,7 @@ impl Column {
         // COLLATE applies to comparisons on this column. SQLite parses it as a
         // column-constraint, so it follows other inline constraints.
         if let Some(collate) = self.collate.as_ref() {
-            let _ = write!(sql, " COLLATE {collate}");
+            let _ = write!(sql, " COLLATE {}", collation_sql(collate));
         }
 
         sql
@@ -419,19 +419,6 @@ impl Index {
     #[must_use]
     pub fn drop_index_sql(&self) -> String {
         format!("DROP INDEX {};", quote_ident(self.name()))
-    }
-}
-
-impl IndexColumnDef {
-    /// Renders the key part: the quoted column name, or the expression as
-    /// written.
-    #[must_use]
-    pub fn to_sql(&self) -> String {
-        if self.is_expression {
-            self.value.to_string()
-        } else {
-            quote_ident(self.value)
-        }
     }
 }
 

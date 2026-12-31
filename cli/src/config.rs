@@ -105,9 +105,10 @@ impl std::str::FromStr for DateTimeCrate {
 /// The `[introspect]` config section.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 pub struct IntrospectConfig {
-    /// Casing of the generated Rust identifiers (default `camel`).
+    /// Casing of the generated field names. By default, `drizzle introspect`
+    /// writes `camel` and `drizzle import` `snake_case`.
     #[serde(default)]
-    pub casing: IntrospectCasing,
+    pub casing: Option<IntrospectCasing>,
     /// Crate for PostgreSQL date and time column types (default `chrono`)
     #[serde(default)]
     pub datetime: DateTimeCrate,
@@ -1349,7 +1350,7 @@ impl DatabaseConfig {
     pub fn effective_introspect_casing(&self) -> IntrospectCasing {
         self.introspect
             .as_ref()
-            .map(|i| i.casing)
+            .and_then(|i| i.casing)
             .unwrap_or_default()
     }
 

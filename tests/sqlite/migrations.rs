@@ -543,14 +543,24 @@ struct PushChild {
     parent: i64,
 }
 
+#[SQLiteIndex(unique, where = "age > 3")]
+struct PushChildIdx(
+    #[index(collate = RTRIM, desc)] PushChild::name,
+    #[index(desc)] PushChild::age,
+    #[index(expr = "a + b", desc)] PushChild::a,
+    PushChild::c,
+);
+
 #[derive(SQLiteSchema)]
 struct PushConstraintSchema {
     parent: PushParent,
     child: PushChild,
+    child_idx: PushChildIdx,
 }
 
 /// Introspection reads back CHECK constraints, collations, generated
-/// columns and constraint names, so a second push has nothing to do.
+/// columns, constraint names and index columns, so a second push has nothing
+/// to do.
 #[drizzle::test]
 fn push_converges_on_constraints_collations_and_generated_columns(db: &mut TestDb<Empty>) {
     let schema = PushConstraintSchema::default();

@@ -10,8 +10,8 @@ use super::ddl::{
     Table, UniqueConstraint, View,
 };
 use crate::utils::{
-    ViewSelectItem, default_expression_with, escape_for_rust_literal, unsupported_default_comment,
-    view_select_columns,
+    ViewSelectItem, default_expression_with, escape_for_rust_literal, index_field, index_witness,
+    unsupported_default_comment, view_select_columns,
 };
 use drizzle_types::mysql::{MySQLType, MySQLTypeCategory};
 use drizzle_types::{Dialect, parens::strip_parentheses};
@@ -161,11 +161,10 @@ impl NameMaps {
             .copied()
     }
 
-    fn first_column(&self, database: Option<&str>, table: &str) -> Option<&str> {
+    fn columns(&self, database: Option<&str>, table: &str) -> &[String] {
         self.table_columns
             .get(&table_key(database, table))
-            .and_then(|columns| columns.first())
-            .map(String::as_str)
+            .map_or(&[], Vec::as_slice)
     }
 }
 
@@ -789,7 +788,9 @@ fn generate_index_struct(
                 "expr = \"{}\"",
                 rust_literal(&index_column.expression)
             ));
-            let Some(field) = maps.first_column(index.database.as_deref(), &index.table) else {
+            let columns = maps.columns(index.database.as_deref(), &index.table);
+            let columns = columns.iter().map(String::as_str);
+            let Some(field) = index_witness(&index_column.expression, columns) else {
                 warnings.push(format!(
                     "functional index {} belongs to a table with no witness column; index was not generated",
                     index.name
@@ -844,12 +845,7 @@ fn generate_index_struct(
         if let Some(ascending) = index_column.ascending {
             key_attrs.push(if ascending { "asc" } else { "desc" }.to_string());
         }
-        let column = format!("{table_type}::{field}");
-        columns.push(if key_attrs.is_empty() {
-            column
-        } else {
-            format!("#[index({})] {column}", key_attrs.join(", "))
-        });
+        columns.push(index_field(&key_attrs, table_type, field));
     }
 
     let type_name = type_names.allocate(&candidate, "GeneratedIndex");

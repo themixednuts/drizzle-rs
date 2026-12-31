@@ -893,7 +893,7 @@ fn detect_and_apply_renames(
     }
 }
 
-fn apply_table_rename(ddl: &mut SQLiteDDL, from: &str, to: &str) {
+pub(crate) fn apply_table_rename(ddl: &mut SQLiteDDL, from: &str, to: &str) {
     let to = to.to_string();
     if let Some(t) = ddl
         .tables
@@ -953,7 +953,7 @@ fn apply_table_rename(ddl: &mut SQLiteDDL, from: &str, to: &str) {
     }
 }
 
-fn apply_column_rename(ddl: &mut SQLiteDDL, table: &str, from: &str, to: &str) {
+pub(crate) fn apply_column_rename(ddl: &mut SQLiteDDL, table: &str, from: &str, to: &str) {
     let to = to.to_string();
     if let Some(c) = ddl
         .columns
@@ -1010,8 +1010,11 @@ fn apply_column_rename(ddl: &mut SQLiteDDL, table: &str, from: &str, to: &str) {
         .filter(|i| i.table.as_ref() == table)
     {
         for col in &mut idx.columns {
-            if !col.is_expression && col.value.as_ref() == from {
-                col.value = to.clone().into();
+            if let Some(mut key) = col.key_column()
+                && key.name == *from
+            {
+                to.clone_into(&mut key.name);
+                *col = key.into();
             }
         }
     }

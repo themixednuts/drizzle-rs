@@ -12,7 +12,7 @@ use crate::serde_helpers::{cow_from_string, cow_option_from_string};
 pub struct RoleDef {
     /// Role name
     pub name: &'static str,
-    /// `SUPERUSER`. Kept in snapshots; the migration generator does not emit it
+    /// `SUPERUSER`
     pub superuser: Option<bool>,
     /// `CREATEDB`
     pub create_db: Option<bool>,
@@ -22,16 +22,15 @@ pub struct RoleDef {
     pub inherit: Option<bool>,
     /// `LOGIN`
     pub can_login: Option<bool>,
-    /// `REPLICATION`. Kept in snapshots; the migration generator does not emit it
+    /// `REPLICATION`
     pub replication: Option<bool>,
     /// `BYPASSRLS`: row-level security policies do not apply to the role
     pub bypass_rls: Option<bool>,
     /// `CONNECTION LIMIT`; `-1` means no limit
     pub conn_limit: Option<i32>,
-    /// Password. Kept in snapshots; the migration generator does not emit it
+    /// The password, in snapshots and migrations as it is written here
     pub password: Option<&'static str>,
-    /// `VALID UNTIL`: when the password expires. The migration generator does not
-    /// emit it
+    /// `VALID UNTIL`: when the password expires
     pub valid_until: Option<&'static str>,
 }
 
@@ -184,7 +183,7 @@ pub struct Role {
     #[cfg_attr(feature = "serde", serde(deserialize_with = "cow_from_string"))]
     pub name: Cow<'static, str>,
 
-    /// `SUPERUSER`. Kept in snapshots; the migration generator does not emit it
+    /// `SUPERUSER`
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -219,7 +218,7 @@ pub struct Role {
     )]
     pub can_login: Option<bool>,
 
-    /// `REPLICATION`. Kept in snapshots; the migration generator does not emit it
+    /// `REPLICATION`
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -240,7 +239,7 @@ pub struct Role {
     )]
     pub conn_limit: Option<i32>,
 
-    /// Password. Kept in snapshots; the migration generator does not emit it
+    /// The password, in snapshots and migrations as it is written here
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -251,8 +250,7 @@ pub struct Role {
     )]
     pub password: Option<Cow<'static, str>>,
 
-    /// `VALID UNTIL`: when the password expires. The migration generator does not
-    /// emit it
+    /// `VALID UNTIL`: when the password expires
     #[cfg_attr(
         feature = "serde",
         serde(

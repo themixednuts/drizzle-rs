@@ -6,6 +6,7 @@
 
 use drizzle_migrations::attributes::ForeignKey;
 use drizzle_types::sqlite::SQLiteType;
+use drizzle_types::sqlite::ddl::collation_sql;
 
 use super::{Info, SQLite, generated_expression};
 use crate::common::const_sql::ConstSql;
@@ -46,7 +47,7 @@ pub fn column(table: &Table<SQLite>, field: &Info) -> ConstSql {
         sql.push(" UNIQUE");
     }
     if let Some(collation) = &field.attrs.collate {
-        sql.push(&format!(" COLLATE {collation}"));
+        sql.push(&format!(" COLLATE {}", collation_sql(collation)));
     }
     sql
 }

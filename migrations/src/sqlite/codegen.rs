@@ -6,8 +6,8 @@
 use super::collection::SQLiteDDL;
 use super::ddl::{CheckConstraint, Column, ForeignKey, Index, Table, UniqueConstraint, View};
 use crate::utils::{
-    ViewSelectItem, default_expression, escape_for_rust_literal, macro_default_name_matches,
-    rust_ident, unsupported_default_comment, view_select_columns,
+    ViewSelectItem, default_expression, escape_for_rust_literal, index_field, index_witness,
+    macro_default_name_matches, rust_ident, unsupported_default_comment, view_select_columns,
 };
 use drizzle_types::sqlite::SQLTypeCategory;
 use heck::{ToLowerCamelCase, ToPascalCase, ToSnakeCase};
@@ -236,30 +236,11 @@ pub fn generate_rust_schema(ddl: &SQLiteDDL, options: &CodegenOptions) -> Genera
     }
 
     for index in ddl.indexes.list() {
-        if index.columns.iter().any(|c| c.is_expression) {
-            // #[SQLiteIndex] takes only `Table::column` paths, so an index on an
-            // expression becomes a TODO comment.
-            // One line each, so a multi-line expression stays in the comment.
-            let expressions: Vec<String> = index
-                .columns
-                .iter()
-                .filter(|c| c.is_expression)
-                .map(|c| c.value.split_whitespace().collect::<Vec<_>>().join(" "))
-                .collect();
-            let _ = writeln!(
-                code,
-                "// TODO: index `{}` on `{}` uses expression column(s) ({}) which\n// #[SQLiteIndex] cannot express yet; recreate it manually.\n",
-                index.name,
-                index.table,
-                expressions.join(", ")
-            );
-            result.warnings.push(format!(
-                "index `{}` uses expression columns and was emitted as a TODO comment",
-                index.name
-            ));
-            continue;
-        }
-        let index_code = generate_index_struct(index, options.use_pub, options.field_casing);
+        let fields = table_columns
+            .get(index.table.as_ref())
+            .map_or(&[][..], std::vec::Vec::as_slice);
+        let index_code =
+            generate_index_struct(index, fields, options.use_pub, options.field_casing);
         code.push_str(&index_code);
         code.push('\n');
         result.indexes.push(index.name.to_string());
@@ -852,7 +833,13 @@ fn sql_type_to_rust_type(sql_type: &str, not_null: bool) -> String {
     }
 }
 
-fn generate_index_struct(index: &Index, use_pub: bool, field_casing: FieldCasing) -> String {
+/// `fields` are the columns of the index's table.
+fn generate_index_struct(
+    index: &Index,
+    fields: &[&Column],
+    use_pub: bool,
+    field_casing: FieldCasing,
+) -> String {
     let mut code = String::new();
     let vis = if use_pub { "pub " } else { "" };
 
@@ -862,13 +849,35 @@ fn generate_index_struct(index: &Index, use_pub: bool, field_casing: FieldCasing
     let columns: Vec<String> = index
         .columns
         .iter()
-        .map(|c| format!("{}::{}", table_struct, c.value))
-        .map(|s| {
-            if let Some((table, col)) = s.split_once("::") {
-                format!("{}::{}", table, apply_field_casing(col, field_casing))
+        .map(|column| {
+            let mut options = Vec::new();
+            let field = if let Some(key) = column.key_column() {
+                if let Some(collate) = key.collate {
+                    options.push(format!(
+                        "collate = \"{}\"",
+                        escape_for_rust_literal(&collate)
+                    ));
+                }
+                if key.descending {
+                    options.push("desc".to_string());
+                }
+                key.name
             } else {
-                s
-            }
+                options.push(format!(
+                    "expr = \"{}\"",
+                    escape_for_rust_literal(&column.value)
+                ));
+                let names = fields.iter().map(|field| field.name.as_ref());
+                // An index is on a table with columns.
+                index_witness(&column.value, names)
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            index_field(
+                &options,
+                &table_struct,
+                &apply_field_casing(&field, field_casing),
+            )
         })
         .collect();
 
@@ -1324,43 +1333,48 @@ pub struct AppSchema {
     }
 
     #[test]
-    fn test_expression_index_emits_todo_not_invalid_rust() {
+    fn index_columns_with_options_round_trip() {
         let mut ddl = SQLiteDDL::new();
         ddl.tables.push(Table::new("users"));
-        ddl.columns
-            .push(Column::new("users", "email", "text").not_null());
-        ddl.indexes.push(Index::new(
-            "users",
-            "users_email_lower_idx",
-            vec![IndexColumn {
-                value: "lower(\n    email\n)".into(),
-                is_expression: true,
-            }],
-        ));
+        for name in ["id", "email", "display\"Name"] {
+            ddl.columns
+                .push(Column::new("users", name, "text").not_null());
+        }
+        let columns = [
+            // As `drizzle-kit` writes the order.
+            IndexColumn::expression("\"display\"\"Name\" COLLATE nocase desc"),
+            IndexColumn::expression("email COLLATE \"my order\""),
+            IndexColumn::expression("lower(email)"),
+            IndexColumn::expression("1 DESC"),
+            IndexColumn::new("id"),
+        ];
+        ddl.indexes
+            .push(Index::new("users", "users_idx", columns.to_vec()));
 
         let result = generate_rust_schema(&ddl, &CodegenOptions::default());
 
-        // A multi-line expression stays inside the comment.
-        assert!(result.code.contains("(lower( email ))"), "{}", result.code);
-
         assert!(
-            result
-                .code
-                .contains("// TODO: index `users_email_lower_idx`"),
-            "expected TODO comment for expression index, got:\n{}",
+            result.code.contains(
+                r##"struct UsersIdx(#[index(collate = "NOCASE", desc)] Users::display_name, #[index(collate = "my order")] Users::email, #[index(expr = "lower(email)")] Users::email, #[index(expr = "1 DESC")] Users::id, Users::id);"##
+            ),
+            "{}",
             result.code
         );
+        assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+        let parsed = crate::parser::SchemaParser::parse(&result.code);
+        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+        let crate::Snapshot::Sqlite(snapshot) =
+            crate::Snapshot::from_parse_result(&parsed, drizzle_types::Dialect::SQLite)
+        else {
+            panic!("a SQLite schema");
+        };
+        let reparsed = SQLiteDDL::from_entities(snapshot.ddl);
+        let migration = crate::sqlite::diff::compute_migration(&ddl, &reparsed);
         assert!(
-            !result.code.contains("Users::lower(email)"),
-            "must not emit invalid Rust for expression columns:\n{}",
-            result.code
-        );
-        assert!(
-            result
-                .warnings
-                .iter()
-                .any(|w| w.contains("users_email_lower_idx")),
-            "expected a warning for the skipped index"
+            migration.sql_statements.is_empty(),
+            "{}\n{:#?}",
+            result.code,
+            migration.sql_statements
         );
     }
 

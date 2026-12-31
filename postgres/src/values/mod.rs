@@ -5,25 +5,27 @@
 //! the generated insert and update models.
 
 mod conversions;
+#[cfg(feature = "cidr")]
+pub(crate) use conversions::host;
 mod drivers;
 #[cfg(feature = "serde")]
 mod json;
 mod model;
+mod postgres_text;
 #[cfg(any(feature = "chrono", feature = "time", feature = "jiff"))]
 pub(crate) mod temporal_text;
+#[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
+#[doc(hidden)]
+pub mod wire;
 
 #[cfg(feature = "serde")]
 pub use json::PostgresJsonType;
 pub use model::*;
-#[cfg(any(feature = "chrono", feature = "time", feature = "jiff"))]
 #[doc(hidden)]
-pub use temporal_text::FromTemporalText;
-#[cfg(all(
-    feature = "query",
-    any(feature = "chrono", feature = "time", feature = "jiff")
-))]
+pub use postgres_text::FromPostgresText;
+#[cfg(feature = "query")]
 #[doc(hidden)]
-pub use temporal_text::decode_projected_temporal;
+pub use postgres_text::FromProjectedText;
 
 use drizzle_core::{
     error::DrizzleError,
@@ -234,7 +236,9 @@ impl core::fmt::Display for PostgresValue<'_> {
             #[cfg(feature = "chrono")]
             PostgresValue::TimestampTz(ts) => ts.to_string(),
             #[cfg(feature = "chrono")]
-            PostgresValue::Interval(dur) => format!("{} seconds", dur.num_seconds()),
+            PostgresValue::Interval(dur) => {
+                temporal_text::format_interval(dur.num_seconds(), dur.subsec_nanos())
+            }
 
             #[cfg(feature = "time")]
             PostgresValue::TimeDate(date) => date.to_string(),
@@ -245,7 +249,9 @@ impl core::fmt::Display for PostgresValue<'_> {
             #[cfg(feature = "time")]
             PostgresValue::TimeTimestampTz(ts) => ts.to_string(),
             #[cfg(feature = "time")]
-            PostgresValue::TimeInterval(dur) => format!("{} seconds", dur.whole_seconds()),
+            PostgresValue::TimeInterval(dur) => {
+                temporal_text::format_interval(dur.whole_seconds(), dur.subsec_nanoseconds())
+            }
             #[cfg(feature = "jiff")]
             PostgresValue::JiffDate(date) => date.to_string(),
             #[cfg(feature = "jiff")]

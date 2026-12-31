@@ -7,27 +7,13 @@ use super::PostgresValue;
 mod postgres_tosql_impl {
     use super::PostgresValue;
 
+    use super::super::wire::{Kind, ToSql, Type, array_type_of, type_of};
     #[cfg(feature = "postgres-sync")]
-    use postgres::types::{Format, IsNull, Kind, ToSql, Type};
-
-    #[cfg(all(feature = "tokio-postgres", not(feature = "postgres-sync")))]
-    use tokio_postgres::types::{Format, IsNull, Kind, ToSql, Type};
+    use postgres::types::{Format, IsNull};
+    #[cfg(not(feature = "postgres-sync"))]
+    use tokio_postgres::types::{Format, IsNull};
 
     use bytes::BytesMut;
-
-    macro_rules! encode_array {
-        ($arr:expr, $ty:expr, $out:expr, $variant:ident, $rust_ty:ty, $convert:expr) => {{
-            let mut values: Vec<Option<$rust_ty>> = Vec::with_capacity($arr.len());
-            for value in $arr {
-                match value {
-                    PostgresValue::Null => values.push(None),
-                    PostgresValue::$variant(inner) => values.push(Some($convert(inner))),
-                    other => return Err(array_encode_error($ty, other)),
-                }
-            }
-            values.to_sql($ty, $out)
-        }};
-    }
 
     fn array_encode_error(
         ty: &Type,
@@ -52,229 +38,34 @@ mod postgres_tosql_impl {
             write_array_literal(arr, out)?;
             return Ok(IsNull::No);
         }
-        if !matches!(ty.kind(), Kind::Array(_)) {
+        let Kind::Array(member) = ty.kind() else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 format!("cannot encode PostgreSQL array value as {}", ty.name()),
             )
             .into());
-        }
+        };
 
-        if *ty == Type::INT2_ARRAY {
-            return encode_array!(arr, ty, out, Smallint, i16, |v: &i16| *v);
+        if let Some(other) = arr.iter().find(|value| !is_element(value, member)) {
+            return Err(array_encode_error(ty, other));
         }
-        if *ty == Type::INT4_ARRAY {
-            return encode_array!(arr, ty, out, Integer, i32, |v: &i32| *v);
-        }
-        if *ty == Type::INT8_ARRAY {
-            return encode_array!(arr, ty, out, Bigint, i64, |v: &i64| *v);
-        }
-        if *ty == Type::FLOAT4_ARRAY {
-            return encode_array!(arr, ty, out, Real, f32, |v: &f32| *v);
-        }
-        if *ty == Type::FLOAT8_ARRAY {
-            return encode_array!(arr, ty, out, DoublePrecision, f64, |v: &f64| *v);
-        }
-        #[cfg(feature = "rust-decimal")]
-        if *ty == Type::NUMERIC_ARRAY {
-            return encode_array!(
-                arr,
-                ty,
-                out,
-                Numeric,
-                rust_decimal::Decimal,
-                |v: &rust_decimal::Decimal| *v
-            );
-        }
-        if *ty == Type::TEXT_ARRAY || *ty == Type::VARCHAR_ARRAY || *ty == Type::BPCHAR_ARRAY {
-            return encode_array!(arr, ty, out, Text, String, |v: &std::borrow::Cow<
-                '_,
-                str,
-            >| v.to_string());
-        }
-        if *ty == Type::BYTEA_ARRAY {
-            return encode_array!(arr, ty, out, Bytea, Vec<u8>, |v: &std::borrow::Cow<
-                '_,
-                [u8],
-            >| v.to_vec());
-        }
-        if *ty == Type::BOOL_ARRAY {
-            return encode_array!(arr, ty, out, Boolean, bool, |v: &bool| *v);
-        }
-        #[cfg(feature = "uuid")]
-        if *ty == Type::UUID_ARRAY {
-            return encode_array!(arr, ty, out, Uuid, uuid::Uuid, |v: &uuid::Uuid| *v);
-        }
-        #[cfg(feature = "serde")]
-        if *ty == Type::JSON_ARRAY {
-            return encode_array!(
-                arr,
-                ty,
-                out,
-                Json,
-                serde_json::Value,
-                |v: &serde_json::Value| v.clone()
-            );
-        }
-        #[cfg(feature = "serde")]
-        if *ty == Type::JSONB_ARRAY {
-            return encode_array!(
-                arr,
-                ty,
-                out,
-                Jsonb,
-                serde_json::Value,
-                |v: &serde_json::Value| v.clone()
-            );
-        }
-        #[cfg(feature = "chrono")]
-        if *ty == Type::DATE_ARRAY {
-            return encode_array!(
-                arr,
-                ty,
-                out,
-                Date,
-                chrono::NaiveDate,
-                |v: &chrono::NaiveDate| *v
-            );
-        }
-        #[cfg(feature = "chrono")]
-        if *ty == Type::TIME_ARRAY {
-            return encode_array!(
-                arr,
-                ty,
-                out,
-                Time,
-                chrono::NaiveTime,
-                |v: &chrono::NaiveTime| *v
-            );
-        }
-        #[cfg(feature = "chrono")]
-        if *ty == Type::TIMESTAMP_ARRAY {
-            return encode_array!(
-                arr,
-                ty,
-                out,
-                Timestamp,
-                chrono::NaiveDateTime,
-                |v: &chrono::NaiveDateTime| *v
-            );
-        }
-        #[cfg(feature = "chrono")]
-        if *ty == Type::TIMESTAMPTZ_ARRAY {
-            return encode_array!(
-                arr,
-                ty,
-                out,
-                TimestampTz,
-                chrono::DateTime<chrono::FixedOffset>,
-                |v: &chrono::DateTime<chrono::FixedOffset>| *v
-            );
-        }
-        #[cfg(feature = "time")]
-        if *ty == Type::DATE_ARRAY {
-            return encode_array!(arr, ty, out, TimeDate, time::Date, |v: &time::Date| *v);
-        }
-        #[cfg(feature = "time")]
-        if *ty == Type::TIME_ARRAY {
-            return encode_array!(arr, ty, out, TimeTime, time::Time, |v: &time::Time| *v);
-        }
-        #[cfg(feature = "time")]
-        if *ty == Type::TIMESTAMP_ARRAY {
-            return encode_array!(
-                arr,
-                ty,
-                out,
-                TimeTimestamp,
-                time::PrimitiveDateTime,
-                |v: &time::PrimitiveDateTime| *v
-            );
-        }
-        #[cfg(feature = "time")]
-        if *ty == Type::TIMESTAMPTZ_ARRAY {
-            return encode_array!(
-                arr,
-                ty,
-                out,
-                TimeTimestampTz,
-                time::OffsetDateTime,
-                |v: &time::OffsetDateTime| *v
-            );
-        }
-        #[cfg(feature = "jiff")]
-        if *ty == Type::DATE_ARRAY {
-            return encode_array!(
-                arr,
-                ty,
-                out,
-                JiffDate,
-                jiff::civil::Date,
-                |v: &jiff::civil::Date| *v
-            );
-        }
-        #[cfg(feature = "jiff")]
-        if *ty == Type::TIME_ARRAY {
-            return encode_array!(
-                arr,
-                ty,
-                out,
-                JiffTime,
-                jiff::civil::Time,
-                |v: &jiff::civil::Time| *v
-            );
-        }
-        #[cfg(feature = "jiff")]
-        if *ty == Type::TIMESTAMP_ARRAY {
-            return encode_array!(
-                arr,
-                ty,
-                out,
-                JiffDateTime,
-                jiff::civil::DateTime,
-                |v: &jiff::civil::DateTime| *v
-            );
-        }
-        #[cfg(feature = "jiff")]
-        if *ty == Type::TIMESTAMPTZ_ARRAY {
-            return encode_array!(
-                arr,
-                ty,
-                out,
-                JiffTimestamp,
-                jiff::Timestamp,
-                |v: &jiff::Timestamp| *v
-            );
-        }
-        #[cfg(feature = "cidr")]
-        if *ty == Type::INET_ARRAY {
-            return encode_array!(arr, ty, out, Inet, cidr::IpInet, |v: &cidr::IpInet| *v);
-        }
-        #[cfg(feature = "cidr")]
-        if *ty == Type::CIDR_ARRAY {
-            return encode_array!(arr, ty, out, Cidr, cidr::IpCidr, |v: &cidr::IpCidr| *v);
-        }
-        #[cfg(feature = "bit-vec")]
-        if *ty == Type::VARBIT_ARRAY || *ty == Type::BIT_ARRAY {
-            return encode_array!(
-                arr,
-                ty,
-                out,
-                BitVec,
-                bit_vec::BitVec,
-                |v: &bit_vec::BitVec| v.clone()
-            );
-        }
+        arr.to_sql(ty, out)
+    }
 
-        let mut values: Vec<Option<String>> = Vec::with_capacity(arr.len());
-        for value in arr {
-            match value {
-                PostgresValue::Null => values.push(None),
-                PostgresValue::Text(value) => values.push(Some(value.to_string())),
-                PostgresValue::Enum(value) => values.push(Some(value.variant_name().to_owned())),
-                other => return Err(array_encode_error(ty, other)),
+    /// Whether a value is written as an element of type `member` expects.
+    /// Text and enum labels fit every type but those that other values have.
+    fn is_element(value: &PostgresValue<'_>, member: &Type) -> bool {
+        match value {
+            PostgresValue::Null => true,
+            PostgresValue::Text(_) | PostgresValue::Enum(_) => array_type_of(member).is_none(),
+            #[cfg(feature = "serde")]
+            PostgresValue::Json(_) | PostgresValue::Jsonb(_) => {
+                matches!(*member, Type::JSON | Type::JSONB)
             }
+            #[cfg(feature = "bit-vec")]
+            PostgresValue::BitVec(_) => matches!(*member, Type::BIT | Type::VARBIT),
+            other => type_of(other).as_ref() == Some(member),
         }
-        values.to_sql(ty, out)
     }
 
     /// The OID of a parameter whose type the server infers, which an unnamed
@@ -346,6 +137,29 @@ mod postgres_tosql_impl {
         Ok(IsNull::No)
     }
 
+    /// An INTERVAL parameter takes microseconds, days and months; a text
+    /// parameter takes `1.5 seconds`.
+    #[cfg(any(feature = "chrono", feature = "time"))]
+    fn interval_to_sql(
+        seconds: i64,
+        nanoseconds: i32,
+        ty: &Type,
+        out: &mut BytesMut,
+    ) -> Result<IsNull, Box<dyn std::error::Error + Sync + Send>> {
+        if *ty != Type::INTERVAL {
+            return super::super::temporal_text::format_interval(seconds, nanoseconds)
+                .to_sql(ty, out);
+        }
+        let micros = seconds
+            .checked_mul(1_000_000)
+            .and_then(|micros| micros.checked_add(i64::from(nanoseconds / 1000)))
+            .ok_or("the interval does not fit in 64 bits of microseconds")?;
+        out.extend_from_slice(&micros.to_be_bytes());
+        // No days and no months.
+        out.extend_from_slice(&[0; 8]);
+        Ok(IsNull::No)
+    }
+
     #[cfg(feature = "cidr")]
     fn mac_to_sql(
         mac: &[u8],
@@ -396,7 +210,9 @@ mod postgres_tosql_impl {
                 #[cfg(feature = "chrono")]
                 PostgresValue::TimestampTz(ts) => ts.to_sql(ty, out),
                 #[cfg(feature = "chrono")]
-                PostgresValue::Interval(dur) => dur.to_string().to_sql(ty, out),
+                PostgresValue::Interval(dur) => {
+                    interval_to_sql(dur.num_seconds(), dur.subsec_nanos(), ty, out)
+                }
                 #[cfg(feature = "time")]
                 PostgresValue::TimeDate(date) => date.to_sql(ty, out),
                 #[cfg(feature = "time")]
@@ -406,7 +222,9 @@ mod postgres_tosql_impl {
                 #[cfg(feature = "time")]
                 PostgresValue::TimeTimestampTz(ts) => ts.to_sql(ty, out),
                 #[cfg(feature = "time")]
-                PostgresValue::TimeInterval(dur) => dur.to_string().to_sql(ty, out),
+                PostgresValue::TimeInterval(dur) => {
+                    interval_to_sql(dur.whole_seconds(), dur.subsec_nanoseconds(), ty, out)
+                }
                 #[cfg(feature = "jiff")]
                 PostgresValue::JiffDate(date) => date.to_sql(ty, out),
                 #[cfg(feature = "jiff")]

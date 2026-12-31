@@ -9,12 +9,12 @@ use drizzle_types::mysql::default::current_timestamp_precision;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::token::Paren;
-use syn::{Error, Expr, ExprLit, Field, Lit, LitInt, LitStr, Result, Token, Type};
+use syn::{Error, Expr, ExprLit, Lit, LitInt, LitStr, Result, Token, Type};
 
 use super::default::{ColumnDefault, Literal, NumberRange, digits_max, number};
 use super::{
-    ColumnAttributes, ColumnDeclaration, ColumnKeys, Errors, Key, RustType, TableDeclaration,
-    TableKeys, ViewKeys, capacity, parse_keys,
+    ColumnAttributes, ColumnDeclaration, ColumnKeys, Errors, IndexColumnKeys, Key, RustType,
+    TableDeclaration, TableKeys, ViewKeys, capacity, parse_keys,
 };
 
 /// MySQL's keys in `#[column(...)]`.
@@ -803,51 +803,31 @@ pub struct IndexColumnAttributes {
 /// The bytes an InnoDB index can cover of a column.
 const MAX_PREFIX: u32 = 3072;
 
-impl IndexColumnAttributes {
-    /// Reads every `#[index(...)]` attribute of `field`.
-    ///
-    /// # Errors
-    ///
-    /// When a key is unknown, has a wrong value or conflicts with another.
-    pub fn from_field(field: &Field) -> Result<Self> {
-        let mut attrs = Self::default();
-        for attr in &field.attrs {
-            if attr.path().is_ident("index") {
-                attr.parse_args_with(|input: ParseStream<'_>| attrs.parse(input))?;
-            }
-        }
-        Ok(attrs)
-    }
+impl IndexColumnKeys for IndexColumnAttributes {
+    const KEYS: &'static [&'static str] = &["asc", "desc", "prefix", "expr"];
 
-    fn parse(&mut self, input: ParseStream<'_>) -> Result<()> {
-        let keys = ["asc", "desc", "prefix", "expr"];
-        parse_keys(input, "indexed column option", &keys, |key, input| {
-            match key.name() {
-                "ASC" => key.set(&mut self.ascending, true)?,
-                "DESC" => key.set(&mut self.ascending, false)?,
-                "PREFIX" => {
-                    let length = key.value::<LitInt>(input)?;
-                    let prefix = key.number(&length, MAX_PREFIX)?;
-                    if prefix == 0 {
-                        return Err(Error::new(
-                            length.span(),
-                            "the length of a prefix must be greater than zero",
-                        ));
-                    }
-                    key.set(&mut self.prefix, prefix)?;
+    fn key(&mut self, key: &mut Key, input: ParseStream<'_>) -> Result<bool> {
+        match key.name() {
+            "ASC" => key.set(&mut self.ascending, true)?,
+            "DESC" => key.set(&mut self.ascending, false)?,
+            "PREFIX" => {
+                let length = key.value::<LitInt>(input)?;
+                let prefix = key.number(&length, MAX_PREFIX)?;
+                if prefix == 0 {
+                    return Err(Error::new(
+                        length.span(),
+                        "the length of a prefix must be greater than zero",
+                    ));
                 }
-                "EXPR" => {
-                    let expression = key.string(input)?.trim().to_owned();
-                    key.set(&mut self.expression, expression)?;
-                }
-                _ => return Ok(false),
+                key.set(&mut self.prefix, prefix)?;
             }
-            if self.expression.is_some() && self.prefix.is_some() {
-                return Err(key.error("an indexed expression has no `prefix`"));
-            }
-            Ok(true)
-        })?;
-        Ok(())
+            "EXPR" => key.set(&mut self.expression, key.string(input)?.trim().to_owned())?,
+            _ => return Ok(false),
+        }
+        if self.expression.is_some() && self.prefix.is_some() {
+            return Err(key.error("an indexed expression has no `prefix`"));
+        }
+        Ok(true)
     }
 }
 

@@ -6,12 +6,12 @@
 use super::collection::PostgresDDL;
 use super::ddl::{
     CheckConstraint, Column, Enum, ForeignKey, Index, Policy, PrimaryKey, Table, UniqueConstraint,
-    View,
+    View, split_collation,
 };
 use super::grammar::{extract_nextval_sequence, is_serial_expression};
 use crate::utils::{
-    ViewSelectItem, default_expression, escape_for_rust_literal, macro_default_name_matches,
-    rust_ident, unsupported_default_comment, view_select_columns,
+    ViewSelectItem, default_expression, escape_for_rust_literal, index_field, index_witness,
+    macro_default_name_matches, rust_ident, unsupported_default_comment, view_select_columns,
 };
 use heck::{ToLowerCamelCase, ToPascalCase, ToSnakeCase};
 use std::borrow::Cow;
@@ -46,16 +46,16 @@ pub struct CodegenOptions {
 }
 
 /// The crate whose types generated fields use for `date`, `time`,
-/// `timestamp` and `timestamptz` columns. The matching `drizzle` feature
+/// `timestamp`, `timestamptz` and `interval` columns. The matching `drizzle` feature
 /// (`chrono` or `jiff`) must be enabled for the generated schema to build.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DateTimeCrate {
-    /// `chrono::NaiveDate`, `chrono::NaiveTime`, `chrono::NaiveDateTime`
-    /// and `chrono::DateTime<chrono::Utc>` (default)
+    /// `chrono::NaiveDate`, `chrono::NaiveTime`, `chrono::NaiveDateTime`,
+    /// `chrono::DateTime<chrono::Utc>` and `chrono::Duration` (default)
     #[default]
     Chrono,
     /// `jiff::civil::Date`, `jiff::civil::Time`, `jiff::civil::DateTime`
-    /// and `jiff::Timestamp`
+    /// and `jiff::Timestamp`. An `interval` has no jiff field type.
     Jiff,
 }
 
@@ -89,6 +89,15 @@ impl DateTimeCrate {
         match self {
             Self::Chrono => "chrono::DateTime<chrono::Utc>",
             Self::Jiff => "jiff::Timestamp",
+        }
+    }
+
+    /// The Rust type for an `interval` column, if a field of the crate can
+    /// have it.
+    const fn interval(self) -> Option<&'static str> {
+        match self {
+            Self::Chrono => Some("chrono::Duration"),
+            Self::Jiff => None,
         }
     }
 }
@@ -411,11 +420,15 @@ pub fn generate_rust_schema(ddl: &PostgresDDL, options: &CodegenOptions) -> Gene
     }
 
     for index in ddl.indexes.list() {
+        let fields = maps
+            .table_columns
+            .get(&(index.schema.to_string(), index.table.to_string()))
+            .map_or(&[][..], std::vec::Vec::as_slice);
         code.push_str(&generate_index_struct(
             index,
+            fields,
             options.use_pub,
             options.field_casing,
-            &mut result.warnings,
         ));
         code.push('\n');
         result.indexes.push(index.name.to_string());
@@ -1163,19 +1176,8 @@ fn unsupported_type_note(column: &Column, date_time: DateTimeCrate) -> Option<St
         _ => base.to_string(),
     };
     let base_name = base_name.trim();
-    let is_array = base.len() != normalized.len() || column.dimensions.is_some_and(|d| d > 0);
     let field_type =
         || rust_type_with_dimensions(&column.sql_type, column.dimensions, true, date_time);
-    if is_array
-        && date_time == DateTimeCrate::Jiff
-        && rust_type(base, true, date_time).starts_with("jiff::")
-    {
-        return Some(format!(
-            "`{}` has no jiff mapping in #[PostgresTable], which takes arrays of chrono date and time types only; the field type `{}` maps to a different SQL type, so `drizzle generate` would change the column.",
-            column.sql_type,
-            field_type()
-        ));
-    }
     let supported = matches!(
         base_name,
         "smallint"
@@ -1199,7 +1201,8 @@ fn unsupported_type_note(column: &Column, date_time: DateTimeCrate) -> Option<St
             | "cidr"
             | "numeric"
     ) || (matches!(base_name, "character varying" | "character")
-        && physical_type_attr(column).is_some());
+        && physical_type_attr(column).is_some())
+        || (base == "interval" && date_time.interval().is_some());
     if supported && has_unkept_precision(column) {
         return Some(format!(
             "`{}` keeps its precision only on a field that is not an array (#[column(TIMESTAMP(p))]); the field type `{}` maps to the default precision, so `drizzle generate` would change the column.",
@@ -1385,7 +1388,7 @@ pub fn sql_type_to_rust_type(sql_type: &str, not_null: bool) -> String {
 fn rust_type(sql_type: &str, not_null: bool, date_time: DateTimeCrate) -> String {
     // Handle PostgreSQL array types, which are often represented as "_typename" (udt_name).
     if let Some(elem) = sql_type.strip_prefix('_') {
-        let elem_ty = array_element_type(elem, date_time);
+        let elem_ty = rust_type(elem, true, date_time);
         let base = format!("Vec<{elem_ty}>");
         return if not_null {
             base
@@ -1396,7 +1399,7 @@ fn rust_type(sql_type: &str, not_null: bool, date_time: DateTimeCrate) -> String
 
     // drizzle-kit snapshots spell arrays `text[]`.
     if let Some(elem) = sql_type.trim().strip_suffix("[]") {
-        let elem_ty = array_element_type(elem, date_time);
+        let elem_ty = rust_type(elem, true, date_time);
         let base = format!("Vec<{elem_ty}>");
         return if not_null {
             base
@@ -1420,6 +1423,7 @@ fn rust_type(sql_type: &str, not_null: bool, date_time: DateTimeCrate) -> String
         "timestamp with time zone" => date_time.timestamptz(),
         "timestamp without time zone" => date_time.timestamp(),
         "time without time zone" => date_time.time(),
+        "interval" => date_time.interval().unwrap_or("String"),
         "character varying" | "character" => "String",
         "inet" => "cidr::IpInet",
         "cidr" => "cidr::IpCidr",
@@ -1487,18 +1491,6 @@ pub fn sql_type_to_rust_type_with_dimensions(
     rust_type_with_dimensions(sql_type, dimensions, not_null, DateTimeCrate::Chrono)
 }
 
-/// The Rust element type of an array column. `#[PostgresTable]` maps arrays
-/// of chrono's date and time types but not of jiff's, which stay `String`
-/// (flagged by [`unsupported_type_note`]).
-fn array_element_type(sql_type: &str, date_time: DateTimeCrate) -> String {
-    let element = rust_type(sql_type, true, date_time);
-    if element.starts_with("jiff::") {
-        "String".to_string()
-    } else {
-        element
-    }
-}
-
 /// [`sql_type_to_rust_type_with_dimensions`] with the date and time types of
 /// `date_time`.
 fn rust_type_with_dimensions(
@@ -1511,7 +1503,7 @@ fn rust_type_with_dimensions(
         return rust_type(sql_type, not_null, date_time);
     };
 
-    let mut base = array_element_type(sql_type.trim_start_matches('_'), date_time);
+    let mut base = rust_type(sql_type.trim_start_matches('_'), true, date_time);
     for _ in 0..dimensions {
         base = format!("Vec<{base}>");
     }
@@ -1535,22 +1527,12 @@ fn write_doc_comment(code: &mut String, indent: &str, comment: &str) {
 
 fn generate_index_struct(
     index: &Index,
+    fields: &[&Column],
     use_pub: bool,
     field_casing: FieldCasing,
-    warnings: &mut Vec<String>,
 ) -> String {
     let struct_name = struct_ident(&index.name);
     let table_name = struct_ident(&index.table);
-    if let Some(column) = index
-        .columns
-        .iter()
-        .find(|c| !c.asc || c.nulls_first || c.opclass.is_some())
-    {
-        warnings.push(format!(
-            "index `{}`: the ordering or operator class of `{}` (DESC, NULLS FIRST, opclass) cannot be expressed in #[PostgresIndex] and was dropped",
-            index.name, column.value
-        ));
-    }
     let vis = if use_pub { "pub " } else { "" };
 
     let mut code = String::new();
@@ -1594,17 +1576,44 @@ fn generate_index_struct(
     let columns: Vec<String> = index
         .columns
         .iter()
-        .map(|c| {
-            if c.is_expression {
-                // Expression indexes use string literals.
-                format!("\"{}\"", escape_for_rust_literal(&c.value))
+        .map(|column| {
+            let mut options = Vec::new();
+            let option =
+                |key: &str, value: &str| format!("{key} = \"{}\"", escape_for_rust_literal(value));
+            let (field, collate) = if let Some(key) = column.key_column() {
+                (key.name, key.collate)
             } else {
-                format!(
-                    "{}::{}",
-                    table_name,
-                    apply_field_casing(c.value.as_ref(), field_casing)
-                )
+                let (expression, collate) = split_collation(&column.value)
+                    .map_or((&*column.value, None), |(key, name)| (key, Some(name)));
+                options.push(option("expr", expression));
+                let names = fields.iter().map(|field| field.name.as_ref());
+                // An index is on a table with columns.
+                let witness = index_witness(expression, names).unwrap_or_default();
+                (witness.to_string(), collate)
+            };
+            if let Some(collate) = collate {
+                options.push(option("collate", &collate));
             }
+            if let Some(opclass) = column.opclass.as_ref().filter(|opclass| !opclass.default) {
+                options.push(option("opclass", opclass.name()));
+            }
+            if !column.asc {
+                options.push("desc".to_string());
+            }
+            // A descending column has NULLs first by default.
+            if column.nulls_first == column.asc {
+                let order = if column.nulls_first {
+                    "nulls_first"
+                } else {
+                    "nulls_last"
+                };
+                options.push(order.to_string());
+            }
+            index_field(
+                &options,
+                &table_name,
+                &apply_field_casing(&field, field_casing),
+            )
         })
         .collect();
 
@@ -2057,20 +2066,19 @@ mod tests {
         assert!(!generated.code.contains("chrono"), "{}", generated.code);
         assert_round_trips(&ddl, &generated);
 
-        // The macros take no arrays of jiff types.
         let mut days = Column::new("public", "events", "days", "date");
         days.dimensions = Some(1);
         ddl.columns.push(days);
         let generated = generate_rust_schema(&ddl, &options);
         assert!(
-            generated.code.contains(
-                "// TODO: `date` has no jiff mapping in #[PostgresTable], which takes arrays of chrono date and time types only; the field type `Vec<String>`"
-            ),
+            generated
+                .code
+                .contains("days: Option<Vec<jiff::civil::Date>>,"),
             "{}",
             generated.code
         );
-        assert!(generated.code.contains("days: Option<Vec<String>>,"));
-        assert_eq!(generated.warnings.len(), 1, "{:?}", generated.warnings);
+        assert!(generated.warnings.is_empty(), "{:?}", generated.warnings);
+        assert_round_trips(&ddl, &generated);
     }
 
     #[test]

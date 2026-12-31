@@ -117,6 +117,7 @@ pub mod driver_types {
         use core::marker::PhantomData;
         use drizzle_core::AnyNullProbe;
         use drizzle_core::error::DrizzleError;
+        use drizzle_core::row::column_error;
 
         /// Whether the cell at `idx` is NULL.
         ///
@@ -126,7 +127,7 @@ pub mod driver_types {
         pub fn is_null(row: &crate::Row, idx: usize) -> Result<bool, DrizzleError> {
             row.try_get::<_, Option<AnyNullProbe>>(idx)
                 .map(|value| value.is_none())
-                .map_err(|error| DrizzleError::ConversionError(error.to_string().into()))
+                .map_err(|error| column_error(&error))
         }
 
         /// Reads the cell at `idx` with `read` unless it is NULL.
@@ -188,7 +189,7 @@ pub mod driver_types {
         impl<T: for<'a> super::FromSql<'a>> ViaFromSql<T> for FieldDecode<T> {
             fn decode_field(&self, row: &crate::Row, idx: usize) -> Result<T, DrizzleError> {
                 row.try_get::<_, T>(idx)
-                    .map_err(|e| DrizzleError::ConversionError(e.to_string().into()))
+                    .map_err(|error| column_error(&error))
             }
         }
     }

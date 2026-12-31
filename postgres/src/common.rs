@@ -5,6 +5,7 @@ use drizzle_core::schema::SQLEnumInfo;
 use drizzle_core::traits::SQLViewInfo;
 use drizzle_core::{SQLIndexInfo, SQLPolicyInfo, SQLSchemaType};
 use drizzle_types::postgres::ddl::ViewWithOptionDef;
+pub use drizzle_types::postgres::ddl::{IndexColumnDef, OpclassDef};
 
 /// A schema object that a `PostgreSQL` schema can contain.
 ///
@@ -56,6 +57,8 @@ pub trait MaterializedView: SQLViewInfo {}
 
 /// `PostgreSQL`-specific options of a generated index.
 pub trait PostgresIndexInfo: SQLIndexInfo + core::fmt::Debug {
+    /// The columns and expressions the index covers, in order.
+    fn key_parts(&self) -> &'static [IndexColumnDef];
     /// The access method after `USING`, if set.
     fn method(&self) -> Option<&'static str>;
     /// Whether the index is created with `CONCURRENTLY`.

@@ -310,13 +310,14 @@ pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
         &mut diffs,
     );
 
-    diff_entity_type(
+    diff_entity_type_with(
         left.indexes.list(),
         right.indexes.list(),
         |i| i.name.to_string(),
         |i| SqliteEntity::Index(i.clone()),
         Some(&|i: &Index| i.table.to_string()),
         EntityKind::Index,
+        indexes_equivalent,
         &mut diffs,
     );
 
@@ -679,6 +680,20 @@ fn fk_structural_key(fk: &ForeignKey) -> String {
         fk.table_to,
         cols_to.join(",")
     )
+}
+
+/// `drizzle-kit` writes `"age" desc` for the column that is `"age" DESC` here.
+fn indexes_equivalent(left: &Index, right: &Index) -> bool {
+    let normalize = |index: &Index| {
+        let mut index = index.clone();
+        for column in &mut index.columns {
+            if let Some(key) = column.key_column() {
+                *column = key.into();
+            }
+        }
+        index
+    };
+    normalize(left) == normalize(right)
 }
 
 fn foreign_keys_equivalent(left: &ForeignKey, right: &ForeignKey) -> bool {

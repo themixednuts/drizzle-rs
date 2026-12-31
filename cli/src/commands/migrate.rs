@@ -302,8 +302,8 @@ fn print_migration_result(result: &crate::db::MigrationResult, safe: bool) {
             output::success("Applied"),
             result.applied_count
         );
-        for hash in &result.applied_migrations {
-            println!("    {} {}", output::label("->"), hash);
+        for tag in &result.applied_migrations {
+            println!("    {} {}", output::label("->"), tag);
         }
     }
 

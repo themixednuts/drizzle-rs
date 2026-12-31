@@ -2818,6 +2818,15 @@ impl FromPostgresValue for cidr::IpInet {
 }
 
 #[cfg(feature = "cidr")]
+impl FromPostgresValue for core::net::IpAddr {
+    impl_from_postgres_value_errors!("IpAddr");
+
+    fn from_postgres_inet(value: cidr::IpInet) -> Result<Self, DrizzleError> {
+        crate::values::host(value)
+    }
+}
+
+#[cfg(feature = "cidr")]
 impl FromPostgresValue for cidr::IpCidr {
     impl_from_postgres_value_errors!("IpCidr");
 

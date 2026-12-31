@@ -12,6 +12,7 @@ use std::fmt::Display;
 use std::str::FromStr;
 
 use drizzle_types::Dialect;
+use drizzle_types::sqlite::ddl::built_in_collation;
 use heck::ToSnakeCase;
 use proc_macro2::{Ident, Span};
 use syn::ext::IdentExt;
@@ -35,7 +36,7 @@ pub use check::{ColumnDeclaration, Errors, TableDeclaration, check_columns};
 pub use column::{ColumnAttributes, ColumnKeys, GeneratedColumn};
 pub use default::ColumnDefault;
 pub use foreign_key::{ForeignKey, ForeignKeyOptions, Reference, RelationNames};
-pub use index::{index_columns, index_name};
+pub use index::{IndexColumnKeys, index_columns, index_name};
 pub use rust_type::{RustType, capacity, option_inner, vec_inner};
 pub use table::{CheckConstraint, TableAttributes, TableKeys, UniqueConstraint};
 pub use view::{ViewAttributes, ViewKeys, ViewSelect};
@@ -238,6 +239,18 @@ impl Key {
                 ),
             )),
         }
+    }
+
+    /// Reads the name of a SQLite collation. The built-in ones have a
+    /// constant; another name is one the application registers, kept as it is
+    /// written.
+    fn collation(&mut self, input: ParseStream<'_>) -> Result<String> {
+        let (name, ident) = self.ident_or_string(input)?;
+        let (Some(built_in), Some(ident)) = (built_in_collation(&name), ident) else {
+            return Ok(name);
+        };
+        self.mark(&ident, built_in);
+        Ok(built_in.to_owned())
     }
 
     /// Reads the name of a generated method, so it must be a Rust identifier.

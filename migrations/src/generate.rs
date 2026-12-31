@@ -1290,7 +1290,7 @@ pub(crate) fn apply_sqlite_rename_hints(
             hint.from.replace('`', "``"),
             hint.to.replace('`', "``")
         ));
-        apply_sqlite_table_rename(prev, &hint.from, &hint.to);
+        crate::sqlite::diff::apply_table_rename(prev, &hint.from, &hint.to);
     }
 
     for hint in &options.renames.column_renames {
@@ -1337,7 +1337,7 @@ pub(crate) fn apply_sqlite_rename_hints(
             hint.from.replace('`', "``"),
             hint.to.replace('`', "``")
         ));
-        apply_sqlite_column_rename(prev, &hint.table, &hint.from, &hint.to);
+        crate::sqlite::diff::apply_column_rename(prev, &hint.table, &hint.from, &hint.to);
     }
 
     for hint in &options.renames.view_renames {
@@ -1451,7 +1451,7 @@ pub(crate) fn apply_postgres_rename_hints(
             &[&hint.from],
             &hint.to,
         );
-        apply_postgres_schema_rename(prev, &hint.from, &hint.to);
+        crate::postgres::diff::apply_schema_rename(prev, &hint.from, &hint.to);
     }
 
     for hint in &options.renames.enum_renames {
@@ -1536,7 +1536,7 @@ pub(crate) fn apply_postgres_rename_hints(
             &[schema, &hint.from],
             &hint.to,
         );
-        apply_postgres_table_rename(prev, schema, &hint.from, &hint.to);
+        crate::postgres::diff::apply_table_rename(prev, schema, &hint.from, &hint.to);
     }
 
     for hint in &options.renames.column_renames {
@@ -1587,7 +1587,7 @@ pub(crate) fn apply_postgres_rename_hints(
             &[schema, &hint.table, &hint.from],
             &hint.to,
         );
-        apply_postgres_column_rename(prev, schema, &hint.table, &hint.from, &hint.to);
+        crate::postgres::diff::apply_column_rename(prev, schema, &hint.table, &hint.from, &hint.to);
     }
 
     for hint in &options.renames.constraint_renames {
@@ -1811,378 +1811,6 @@ fn postgres_constraint_columns(
                 })
                 .unwrap_or_default(),
         ),
-    }
-}
-
-fn apply_sqlite_table_rename(ddl: &mut SQLiteDDL, from: &str, to: &str) {
-    let to = to.to_string();
-
-    if let Some(t) = ddl
-        .tables
-        .list_mut()
-        .iter_mut()
-        .find(|t| t.name.as_ref() == from)
-    {
-        t.name = to.clone().into();
-    }
-
-    for c in ddl
-        .columns
-        .list_mut()
-        .iter_mut()
-        .filter(|c| c.table.as_ref() == from)
-    {
-        c.table = to.clone().into();
-    }
-
-    for pk in ddl
-        .pks
-        .list_mut()
-        .iter_mut()
-        .filter(|pk| pk.table.as_ref() == from)
-    {
-        pk.table = to.clone().into();
-    }
-
-    for u in ddl
-        .uniques
-        .list_mut()
-        .iter_mut()
-        .filter(|u| u.table.as_ref() == from)
-    {
-        u.table = to.clone().into();
-    }
-
-    for fk in ddl.fks.list_mut().iter_mut() {
-        if fk.table.as_ref() == from {
-            fk.table = to.clone().into();
-        }
-        if fk.table_to.as_ref() == from {
-            fk.table_to = to.clone().into();
-        }
-    }
-
-    for idx in ddl
-        .indexes
-        .list_mut()
-        .iter_mut()
-        .filter(|i| i.table.as_ref() == from)
-    {
-        idx.table = to.clone().into();
-    }
-
-    for chk in ddl
-        .checks
-        .list_mut()
-        .iter_mut()
-        .filter(|c| c.table.as_ref() == from)
-    {
-        chk.table = to.clone().into();
-    }
-}
-
-fn apply_sqlite_column_rename(ddl: &mut SQLiteDDL, table: &str, from: &str, to: &str) {
-    let to = to.to_string();
-
-    if let Some(c) = ddl
-        .columns
-        .list_mut()
-        .iter_mut()
-        .find(|c| c.table.as_ref() == table && c.name.as_ref() == from)
-    {
-        c.name = to.clone().into();
-    }
-
-    for pk in ddl
-        .pks
-        .list_mut()
-        .iter_mut()
-        .filter(|pk| pk.table.as_ref() == table)
-    {
-        for col in pk.columns.to_mut().iter_mut() {
-            if col.as_ref() == from {
-                *col = to.clone().into();
-            }
-        }
-    }
-
-    for u in ddl
-        .uniques
-        .list_mut()
-        .iter_mut()
-        .filter(|u| u.table.as_ref() == table)
-    {
-        for col in u.columns.to_mut().iter_mut() {
-            if col.as_ref() == from {
-                *col = to.clone().into();
-            }
-        }
-    }
-
-    for fk in ddl.fks.list_mut().iter_mut() {
-        if fk.table.as_ref() == table {
-            for col in fk.columns.to_mut().iter_mut() {
-                if col.as_ref() == from {
-                    *col = to.clone().into();
-                }
-            }
-        }
-        if fk.table_to.as_ref() == table {
-            for col in fk.columns_to.to_mut().iter_mut() {
-                if col.as_ref() == from {
-                    *col = to.clone().into();
-                }
-            }
-        }
-    }
-
-    for idx in ddl
-        .indexes
-        .list_mut()
-        .iter_mut()
-        .filter(|i| i.table.as_ref() == table)
-    {
-        for col in &mut idx.columns {
-            if !col.is_expression && col.value.as_ref() == from {
-                col.value = to.clone().into();
-            }
-        }
-    }
-}
-
-fn rewrite_cow(value: &mut Cow<'static, str>, from: &str, to: &str) {
-    if value.as_ref() == from {
-        *value = to.to_string().into();
-    }
-}
-
-fn rewrite_optional_cow(value: &mut Option<Cow<'static, str>>, from: &str, to: &str) {
-    if value.as_deref() == Some(from) {
-        *value = Some(to.to_string().into());
-    }
-}
-
-fn rewrite_schema_qualified_value(value: &mut Option<Cow<'static, str>>, from: &str, to: &str) {
-    let Some(current) = value.as_deref() else {
-        return;
-    };
-    let Some(rest) = current
-        .strip_prefix(from)
-        .and_then(|rest| rest.strip_prefix('.'))
-    else {
-        return;
-    };
-    *value = Some(format!("{to}.{rest}").into());
-}
-
-fn apply_postgres_schema_rename(ddl: &mut PostgresDDL, from: &str, to: &str) {
-    for schema in ddl.schemas.list_mut() {
-        rewrite_cow(&mut schema.name, from, to);
-    }
-
-    for table in ddl.tables.list_mut() {
-        rewrite_cow(&mut table.schema, from, to);
-        rewrite_schema_qualified_value(&mut table.inherits, from, to);
-    }
-
-    for column in ddl.columns.list_mut() {
-        rewrite_cow(&mut column.schema, from, to);
-        rewrite_optional_cow(&mut column.type_schema, from, to);
-        if let Some(identity) = &mut column.identity {
-            rewrite_optional_cow(&mut identity.schema, from, to);
-        }
-    }
-
-    for index in ddl.indexes.list_mut() {
-        rewrite_cow(&mut index.schema, from, to);
-    }
-
-    for fk in ddl.fks.list_mut() {
-        rewrite_cow(&mut fk.schema, from, to);
-        rewrite_cow(&mut fk.schema_to, from, to);
-    }
-
-    for pk in ddl.pks.list_mut() {
-        rewrite_cow(&mut pk.schema, from, to);
-    }
-
-    for unique in ddl.uniques.list_mut() {
-        rewrite_cow(&mut unique.schema, from, to);
-    }
-
-    for check in ddl.checks.list_mut() {
-        rewrite_cow(&mut check.schema, from, to);
-    }
-
-    for policy in ddl.policies.list_mut() {
-        rewrite_cow(&mut policy.schema, from, to);
-    }
-
-    for enum_ in ddl.enums.list_mut() {
-        rewrite_cow(&mut enum_.schema, from, to);
-    }
-
-    for sequence in ddl.sequences.list_mut() {
-        rewrite_cow(&mut sequence.schema, from, to);
-    }
-
-    for view in ddl.views.list_mut() {
-        rewrite_cow(&mut view.schema, from, to);
-    }
-}
-
-fn apply_postgres_table_rename(ddl: &mut PostgresDDL, schema: &str, from: &str, to: &str) {
-    let to = to.to_string();
-
-    for table in ddl.tables.list_mut() {
-        if table.schema.as_ref() == schema && table.name.as_ref() == from {
-            table.name = to.clone().into();
-        }
-
-        if table.schema.as_ref() == schema
-            && let Some(inherits) = &mut table.inherits
-        {
-            if inherits.as_ref() == from {
-                *inherits = to.clone().into();
-            } else if inherits.as_ref() == format!("{schema}.{from}") {
-                *inherits = format!("{schema}.{to}").into();
-            }
-        }
-    }
-
-    for c in ddl
-        .columns
-        .list_mut()
-        .iter_mut()
-        .filter(|c| c.schema.as_ref() == schema && c.table.as_ref() == from)
-    {
-        c.table = to.clone().into();
-    }
-
-    for pk in ddl
-        .pks
-        .list_mut()
-        .iter_mut()
-        .filter(|pk| pk.schema.as_ref() == schema && pk.table.as_ref() == from)
-    {
-        pk.table = to.clone().into();
-    }
-
-    for u in ddl
-        .uniques
-        .list_mut()
-        .iter_mut()
-        .filter(|u| u.schema.as_ref() == schema && u.table.as_ref() == from)
-    {
-        u.table = to.clone().into();
-    }
-
-    for fk in ddl.fks.list_mut().iter_mut() {
-        if fk.schema.as_ref() == schema && fk.table.as_ref() == from {
-            fk.table = to.clone().into();
-        }
-        if fk.schema_to.as_ref() == schema && fk.table_to.as_ref() == from {
-            fk.table_to = to.clone().into();
-        }
-    }
-
-    for idx in ddl
-        .indexes
-        .list_mut()
-        .iter_mut()
-        .filter(|i| i.schema.as_ref() == schema && i.table.as_ref() == from)
-    {
-        idx.table = to.clone().into();
-    }
-
-    for chk in ddl
-        .checks
-        .list_mut()
-        .iter_mut()
-        .filter(|c| c.schema.as_ref() == schema && c.table.as_ref() == from)
-    {
-        chk.table = to.clone().into();
-    }
-
-    for policy in ddl
-        .policies
-        .list_mut()
-        .iter_mut()
-        .filter(|p| p.schema.as_ref() == schema && p.table.as_ref() == from)
-    {
-        policy.table = to.clone().into();
-    }
-}
-
-fn apply_postgres_column_rename(
-    ddl: &mut PostgresDDL,
-    schema: &str,
-    table: &str,
-    from: &str,
-    to: &str,
-) {
-    let to = to.to_string();
-
-    for c in ddl.columns.list_mut().iter_mut() {
-        if c.schema.as_ref() == schema && c.table.as_ref() == table && c.name.as_ref() == from {
-            c.name = to.clone().into();
-        }
-    }
-
-    for pk in ddl
-        .pks
-        .list_mut()
-        .iter_mut()
-        .filter(|p| p.schema.as_ref() == schema && p.table.as_ref() == table)
-    {
-        for col in pk.columns.to_mut().iter_mut() {
-            if col.as_ref() == from {
-                *col = to.clone().into();
-            }
-        }
-    }
-
-    for u in ddl
-        .uniques
-        .list_mut()
-        .iter_mut()
-        .filter(|u| u.schema.as_ref() == schema && u.table.as_ref() == table)
-    {
-        for col in u.columns.to_mut().iter_mut() {
-            if col.as_ref() == from {
-                *col = to.clone().into();
-            }
-        }
-    }
-
-    for fk in ddl.fks.list_mut().iter_mut() {
-        if fk.schema.as_ref() == schema && fk.table.as_ref() == table {
-            for col in fk.columns.to_mut().iter_mut() {
-                if col.as_ref() == from {
-                    *col = to.clone().into();
-                }
-            }
-        }
-        if fk.schema_to.as_ref() == schema && fk.table_to.as_ref() == table {
-            for col in fk.columns_to.to_mut().iter_mut() {
-                if col.as_ref() == from {
-                    *col = to.clone().into();
-                }
-            }
-        }
-    }
-
-    for idx in ddl
-        .indexes
-        .list_mut()
-        .iter_mut()
-        .filter(|i| i.schema.as_ref() == schema && i.table.as_ref() == table)
-    {
-        for col in &mut idx.columns {
-            if !col.is_expression && col.value.as_ref() == from {
-                col.value = to.clone().into();
-            }
-        }
     }
 }
 

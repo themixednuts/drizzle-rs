@@ -2,12 +2,12 @@
 //!
 //! Public only for code emitted by `drizzle-macros`.
 
-use crate::common::SQLiteSchemaType;
+use crate::common::{SQLiteIndexInfo, SQLiteSchemaType};
 use crate::prelude::*;
 
 use drizzle_core::{
-    ColumnDialect, ColumnRef, ConstraintRef, ForeignKeyRef, SQLConstraintKind, SQLIndexInfo,
-    TableDialect, TableRef,
+    ColumnDialect, ColumnRef, ConstraintRef, ForeignKeyRef, SQLConstraintKind, TableDialect,
+    TableRef,
 };
 use drizzle_types::sqlite::ddl::{
     CheckConstraint, Column, ForeignKey, Generated, GeneratedType, Index, IndexColumn, PrimaryKey,
@@ -34,8 +34,8 @@ pub fn entities(items: &[SQLiteSchemaType]) -> Vec<SqliteEntity> {
     entities
 }
 
-fn entity(info: &dyn SQLIndexInfo) -> Index {
-    let columns = info.columns().iter().copied().map(IndexColumn::new);
+fn entity(info: &dyn SQLiteIndexInfo) -> Index {
+    let columns = info.key_parts().iter().copied().map(IndexColumn::from);
     let mut index = Index::new(info.table().name, info.name(), columns.collect());
     index.is_unique = info.is_unique();
     index.where_clause = info.where_clause().map(Cow::Borrowed);

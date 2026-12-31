@@ -4,7 +4,7 @@
 //! Mirrors drizzle-kit's [`ddl.ts`](https://github.com/drizzle-team/drizzle-orm/blob/beta/drizzle-kit/src/dialects/postgres/ddl.ts).
 
 use crate::alloc_prelude::*;
-use core::fmt::Write;
+use crate::{Dialect, parens::strip_parentheses};
 
 #[cfg(feature = "serde")]
 use crate::serde_helpers::{cow_from_string, cow_option_from_string};
@@ -169,27 +169,122 @@ impl IndexColumn {
 }
 
 impl IndexColumn {
-    /// Renders the key part as SQL.
+    /// The column that is this key part. `None` for an expression.
     #[must_use]
-    pub fn to_sql(&self) -> String {
-        let mut sql = if self.is_expression {
-            format!("({})", self.value)
-        } else {
-            format!("\"{}\"", self.value)
-        };
-
-        if let Some(ref op) = self.opclass {
-            let _ = write!(sql, " {op}");
+    pub fn key_column(&self) -> Option<KeyColumn> {
+        if !self.is_expression {
+            return Some(KeyColumn {
+                name: self.value.to_string(),
+                collate: None,
+            });
         }
-        sql.push_str(match (self.asc, self.nulls_first) {
-            (true, false) => "",
-            (true, true) => " NULLS FIRST",
-            (false, true) => " DESC",
-            (false, false) => " DESC NULLS LAST",
-        });
-
-        sql
+        let mut key = self.value.trim();
+        let mut collate = None;
+        if let Some((collated, name)) = split_collation(key) {
+            (key, collate) = (collated, Some(name));
+        }
+        while let Some(inner) = strip_parentheses(Dialect::PostgreSQL, key) {
+            key = inner;
+        }
+        let name = identifier(key)?;
+        Some(KeyColumn { name, collate })
     }
+}
+
+/// A column of an index, with its own collation.
+///
+/// An [`IndexColumn`] with a collation is an expression, which `PostgreSQL`
+/// takes for the column.
+///
+/// # Examples
+///
+/// ```
+/// use drizzle_types::postgres::ddl::{IndexColumn, KeyColumn};
+///
+/// let part = IndexColumn::expression(r#"email COLLATE "C""#);
+/// let key = part.key_column().unwrap();
+/// assert_eq!((&*key.name, key.collate.as_deref()), ("email", Some("C")));
+///
+/// assert_eq!(IndexColumn::expression("lower(email)").key_column(), None);
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyColumn {
+    /// Column name
+    pub name: String,
+    /// Collation, if it is not the column's own
+    pub collate: Option<String>,
+}
+
+impl From<KeyColumn> for IndexColumn {
+    fn from(column: KeyColumn) -> Self {
+        let quote = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
+        match column.collate {
+            None => Self::new(column.name),
+            Some(collate) => Self::expression(format!(
+                "{} COLLATE {}",
+                quote(&column.name),
+                quote(&collate)
+            )),
+        }
+    }
+}
+
+/// Splits `key COLLATE name` into the key and the collation's name.
+///
+/// `None` if there is no `COLLATE` at the end, if it belongs to a part of the
+/// key only (`a || b COLLATE "C"`), or if the name has a schema.
+///
+/// # Examples
+///
+/// ```
+/// use drizzle_types::postgres::ddl::split_collation;
+///
+/// let split = split_collation(r#"lower(email) COLLATE "C""#);
+/// assert_eq!(split, Some(("lower(email)", "C".to_string())));
+/// assert_eq!(split_collation(r#"a || b COLLATE "C""#), None);
+/// ```
+#[must_use]
+pub fn split_collation(sql: &str) -> Option<(&str, String)> {
+    let sql = sql.trim();
+    let is_name = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let name_start = match sql.strip_suffix('"') {
+        // The opening quote is the first that is not half of a doubled one.
+        Some(mut rest) => loop {
+            let quote = rest.rfind('"')?;
+            match rest[..quote].strip_suffix('"') {
+                Some(before) => rest = before,
+                None => break quote,
+            }
+        },
+        None => sql.rfind(|c| !is_name(c)).map(|at| at + 1)?,
+    };
+    let name = identifier(&sql[name_start..])?;
+    let before = sql[..name_start].trim_end();
+    let at = before.len().checked_sub("collate".len())?;
+    let (key, keyword) = before.split_at_checked(at)?;
+    if !keyword.eq_ignore_ascii_case("collate") || key.ends_with(is_name) {
+        return None;
+    }
+    let key = key.trim_end();
+    // `f(a)` is one operand, and so is `(a || b)`.
+    let arguments = key.trim_start_matches(|c| is_name(c) || c == '.');
+    let is_operand =
+        identifier(key).is_some() || strip_parentheses(Dialect::PostgreSQL, arguments).is_some();
+    is_operand.then_some((key, name))
+}
+
+/// The name that `sql` is, bare or in double quotes. `None` for other SQL.
+fn identifier(sql: &str) -> Option<String> {
+    if let Some(quoted) = sql.strip_prefix('"') {
+        let name = quoted.strip_suffix('"')?;
+        return (!name.replace("\"\"", "").contains('"')).then(|| name.replace("\"\"", "\""));
+    }
+    let is_bare = sql.starts_with(|c: char| c.is_alphabetic() || c == '_')
+        && sql
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '$');
+    // PostgreSQL folds a bare name to lower case.
+    is_bare.then(|| sql.to_ascii_lowercase())
 }
 
 impl From<IndexColumnDef> for IndexColumn {
@@ -610,5 +705,40 @@ mod tests {
 
         assert_eq!(idx.name, Cow::Borrowed("idx_email"));
         assert!(idx.is_unique);
+    }
+
+    #[test]
+    fn a_collation_is_of_the_whole_key() {
+        for (sql, key, collation) in [
+            (r#"email COLLATE "C""#, "email", "C"),
+            (r#""a b" collate "x""y""#, r#""a b""#, "x\"y"),
+            ("(a || b) COLLATE posix", "(a || b)", "posix"),
+            (r#"app.f(a, (b)) COLLATE "C""#, "app.f(a, (b))", "C"),
+        ] {
+            assert_eq!(split_collation(sql), Some((key, collation.into())), "{sql}");
+        }
+        for sql in [
+            "",
+            "email",
+            r#"a || b COLLATE "C""#,
+            r#"(a) || (b) COLLATE "C""#,
+            r#"email COLLATE pg_catalog."C""#,
+            r#"xcollate "C""#,
+        ] {
+            assert_eq!(split_collation(sql), None, "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_a_column() {
+        for (sql, name) in [("id", "id"), ("(ID)", "id"), (r#""Id""#, "Id")] {
+            let column = IndexColumn::expression(sql).key_column().expect(sql);
+            assert_eq!(
+                IndexColumn::from(column),
+                IndexColumn::new(name.to_string())
+            );
+        }
+        assert_eq!(IndexColumn::expression("id + 1").key_column(), None);
+        assert_eq!(IndexColumn::expression("'id'").key_column(), None);
     }
 }

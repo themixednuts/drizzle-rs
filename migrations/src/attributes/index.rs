@@ -2,10 +2,11 @@
 
 use drizzle_types::Dialect;
 use proc_macro2::Ident;
+use syn::parse::ParseStream;
 use syn::{Error, ExprPath, Field, Fields, Path, Result, Type};
 
-use super::default_name;
 use super::foreign_key::split_column;
+use super::{Key, default_name, parse_keys};
 
 /// The name of an index that has no explicit one: its struct's in snake case.
 /// PostgreSQL's ends with `_idx`, unless it already ends like the name of an
@@ -31,7 +32,6 @@ pub fn index_name(ident: &Ident, dialect: Dialect) -> String {
 pub fn index_columns<'a>(
     ident: &Ident,
     fields: Option<&'a Fields>,
-    dialect: Dialect,
 ) -> Result<(Path, Vec<(&'a Field, ExprPath)>)> {
     let Some(Fields::Unnamed(fields)) = fields else {
         return Err(Error::new_spanned(
@@ -43,7 +43,7 @@ pub fn index_columns<'a>(
     let mut table: Option<Path> = None;
     let mut columns = Vec::new();
     for field in &fields.unnamed {
-        check_attributes(field, dialect)?;
+        check_attributes(field)?;
         let (column_table, column) = table_column(&field.ty)?;
         match &table {
             None => table = Some(column_table),
@@ -64,18 +64,47 @@ pub fn index_columns<'a>(
 }
 
 /// Rejects attributes that would have no effect.
-fn check_attributes(field: &Field, dialect: Dialect) -> Result<()> {
+fn check_attributes(field: &Field) -> Result<()> {
     for attr in &field.attrs {
-        let message = if attr.path().is_ident("column") {
-            "`#[column(...)]` belongs on the table's field, not on the column of an index"
-        } else if attr.path().is_ident("index") && dialect != Dialect::MySQL {
-            "only the columns of a MySQL index have options"
-        } else {
-            continue;
-        };
-        return Err(Error::new_spanned(attr, message));
+        if attr.path().is_ident("column") {
+            return Err(Error::new_spanned(
+                attr,
+                "`#[column(...)]` belongs on the table's field, not on the column of an index",
+            ));
+        }
     }
     Ok(())
+}
+
+/// A dialect's `#[index(...)]` on a column of an index.
+pub trait IndexColumnKeys: Default {
+    const KEYS: &'static [&'static str];
+
+    /// Reads one key. Returns `false` for a key that the dialect lacks.
+    ///
+    /// # Errors
+    ///
+    /// When its value is wrong or it conflicts with another key.
+    fn key(&mut self, key: &mut Key, input: ParseStream<'_>) -> Result<bool>;
+
+    /// Reads every `#[index(...)]` attribute of `field`.
+    ///
+    /// # Errors
+    ///
+    /// When a key is unknown, has a wrong value or conflicts with another.
+    fn from_field(field: &Field) -> Result<Self> {
+        let mut attrs = Self::default();
+        for attr in &field.attrs {
+            if attr.path().is_ident("index") {
+                attr.parse_args_with(|input: ParseStream<'_>| {
+                    parse_keys(input, "indexed column option", Self::KEYS, |key, input| {
+                        attrs.key(key, input)
+                    })
+                })?;
+            }
+        }
+        Ok(attrs)
+    }
 }
 
 /// The table and the path of an index's column. The table is every segment
@@ -131,7 +160,7 @@ mod tests {
     #[test]
     fn columns_belong_to_one_table() {
         let columns = |item: syn::ItemStruct| {
-            index_columns(&item.ident, Some(&item.fields), Dialect::SQLite)
+            index_columns(&item.ident, Some(&item.fields))
                 .map(|(_, columns)| columns.len())
                 .map_err(|error| error.to_string())
         };
@@ -150,9 +179,6 @@ mod tests {
             ),
             parse_quote!(
                 struct A();
-            ),
-            parse_quote!(
-                struct A(#[index(desc)] Users::id);
             ),
             parse_quote!(
                 struct A(#[column(unique)] Users::id);

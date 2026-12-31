@@ -175,7 +175,7 @@ pub fn run(
 
     let casing = opts.casing.or_else(|| {
         db.and_then(|db| db.introspect.as_ref())
-            .map(|introspect| introspect.casing)
+            .and_then(|introspect| introspect.casing)
     });
     let datetime = opts.datetime.unwrap_or_else(|| {
         db.map(crate::config::DatabaseConfig::effective_introspect_datetime)

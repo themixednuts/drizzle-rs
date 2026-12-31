@@ -187,18 +187,9 @@ fn strings<S: AsRef<str>>(values: &[S]) -> Vec<String> {
         .collect()
 }
 
-/// The column names of a unique index, or `None` when one of its keys is an
-/// expression (its uniqueness then does not map onto single columns).
-fn index_columns<'c>(columns: impl IntoIterator<Item = (&'c str, bool)>) -> Option<Vec<String>> {
-    columns
-        .into_iter()
-        .map(|(value, is_expression)| (!is_expression).then(|| value.to_owned()))
-        .collect()
-}
-
 #[cfg(feature = "sqlite")]
 mod sqlite {
-    use super::{DdlEntity, Parts, Schema, index_columns, sealed, strings};
+    use super::{DdlEntity, Parts, Schema, sealed, strings};
     use crate::schema::Column;
     use drizzle_types::sqlite::ddl::SqliteEntity;
 
@@ -246,12 +237,11 @@ mod sqlite {
                     }
                     SqliteEntity::Index(index) if index.is_unique => {
                         if let Some(table) = parts.table(None, &index.table)
-                            && let Some(columns) = index_columns(
-                                index
-                                    .columns
-                                    .iter()
-                                    .map(|column| (&*column.value, column.is_expression)),
-                            )
+                            && let Some(columns) = index
+                                .columns
+                                .iter()
+                                .map(|column| column.key_column().map(|key| key.name))
+                                .collect()
                         {
                             table.add_unique(columns);
                         }
@@ -282,7 +272,7 @@ mod sqlite {
 
 #[cfg(feature = "postgres")]
 mod postgres {
-    use super::{DdlEntity, Parts, Schema, index_columns, sealed, strings};
+    use super::{DdlEntity, Parts, Schema, sealed, strings};
     use crate::schema::Column;
     use drizzle_types::postgres::ddl::{IdentityType, PostgresEntity};
     use std::collections::HashMap;
@@ -359,12 +349,11 @@ mod postgres {
                     }
                     PostgresEntity::Index(index) if index.is_unique => {
                         if let Some(table) = parts.table(Some(&index.schema), &index.table)
-                            && let Some(columns) = index_columns(
-                                index
-                                    .columns
-                                    .iter()
-                                    .map(|column| (&*column.value, column.is_expression)),
-                            )
+                            && let Some(columns) = index
+                                .columns
+                                .iter()
+                                .map(|column| column.key_column().map(|key| key.name))
+                                .collect()
                         {
                             table.add_unique(columns);
                         }
@@ -394,7 +383,7 @@ mod postgres {
 
 #[cfg(feature = "mysql")]
 mod mysql {
-    use super::{DdlEntity, Parts, Schema, index_columns, sealed, strings};
+    use super::{DdlEntity, Parts, Schema, sealed, strings};
     use crate::schema::Column;
     use drizzle_types::mysql::ddl::MySQLEntity;
 
@@ -444,16 +433,17 @@ mod mysql {
                     }
                     MySQLEntity::Index(index) if index.unique => {
                         if let Some(table) = parts.table(index.database.as_deref(), &index.table)
-                            && let Some(columns) =
-                                index_columns(index.columns.iter().map(|column| {
-                                    // A prefix key (`name(10)`) is unique on
-                                    // the prefix only, which the whole value
-                                    // does not track.
-                                    (
-                                        &*column.expression,
-                                        column.is_expression || column.length.is_some(),
-                                    )
-                                }))
+                            // A prefix key (`name(10)`) is unique on the
+                            // prefix only, which the whole value does not
+                            // track.
+                            && let Some(columns) = index
+                                .columns
+                                .iter()
+                                .map(|column| {
+                                    (!column.is_expression && column.length.is_none())
+                                        .then(|| column.expression.to_string())
+                                })
+                                .collect()
                         {
                             table.add_unique(columns);
                         }

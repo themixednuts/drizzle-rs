@@ -73,6 +73,16 @@ struct PushRoundtripLabelIdx(PushRoundtripItem::label);
 #[PostgresIndex(concurrent)]
 struct PushRoundtripCodeIdx(PushRoundtripItem::code);
 
+#[PostgresIndex]
+struct PushRoundtripSearchIdx(
+    #[index(expr = "lower(label)", opclass = "text_pattern_ops")] PushRoundtripItem::label,
+    #[index(collate = "POSIX", desc)] PushRoundtripItem::code,
+    #[index(expr = "code || label", collate = "C")] PushRoundtripItem::code,
+    #[index(expr = "id")] PushRoundtripItem::id,
+    #[index(expr = "(balance + parent_id)", nulls_first)] PushRoundtripItem::balance,
+    #[index(desc, nulls_last)] PushRoundtripItem::score,
+);
+
 #[PostgresPolicy(
     NAME = "items_visible",
     FOR = "SELECT",
@@ -88,6 +98,7 @@ struct PushRoundtripSchema {
     items: PushRoundtripItem,
     label_idx: PushRoundtripLabelIdx,
     code_idx: PushRoundtripCodeIdx,
+    search_idx: PushRoundtripSearchIdx,
     policy: PushRoundtripPolicy,
 }
 

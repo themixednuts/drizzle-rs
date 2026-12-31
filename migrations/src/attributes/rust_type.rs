@@ -10,7 +10,8 @@ use syn::{Expr, GenericArgument, PathArguments, PathSegment, Type};
 
 /// A field type with an SQL type in at least one dialect.
 ///
-/// It is recognized by its name, which may be qualified by any path.
+/// It is recognized by its name, which may be qualified by any path, so a
+/// type of the application cannot have one of these names.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RustType {
     Bool,
@@ -61,8 +62,8 @@ pub enum RustType {
     IpAddr,
     /// `cidr::IpCidr`.
     IpCidr,
-    /// `eui48::MacAddress`.
-    MacAddress,
+    /// The signed duration of chrono or time.
+    Duration,
     /// `geo_types::Point`.
     Point,
     /// `geo_types::Rect`.
@@ -133,7 +134,8 @@ impl RustType {
             "OffsetDateTime" | "Timestamp" => Self::Timestamp,
             "IpAddr" | "IpInet" => Self::IpAddr,
             "IpCidr" => Self::IpCidr,
-            "MacAddress" => Self::MacAddress,
+            "Duration" if !has_segment(ty, "std") && !has_segment(ty, "core") => Self::Duration,
+            "TimeDelta" => Self::Duration,
             "Point" => Self::Point,
             "Rect" => Self::Rect,
             "LineString" => Self::LineString,
@@ -200,7 +202,7 @@ impl RustType {
             Self::Timestamp => PostgreSQLType::Timestamptz,
             Self::IpAddr => PostgreSQLType::Inet,
             Self::IpCidr => PostgreSQLType::Cidr,
-            Self::MacAddress => PostgreSQLType::MacAddr,
+            Self::Duration => PostgreSQLType::Interval,
             Self::Point => PostgreSQLType::Point,
             Self::Rect => PostgreSQLType::Box,
             Self::LineString => PostgreSQLType::Path,

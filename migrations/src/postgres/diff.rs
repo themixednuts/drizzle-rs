@@ -2,7 +2,7 @@
 
 use super::collection::{DiffType, EntityDiff, PostgresDDL, diff_ddl};
 use super::statements::{Generator, JsonStatement};
-use crate::postgres::ddl::PostgresEntity;
+use crate::postgres::ddl::{IndexColumn, PostgresEntity};
 use crate::postgres::snapshot::PostgresSnapshot;
 use crate::traits::EntityKind;
 use std::borrow::Cow;
@@ -907,7 +907,7 @@ fn rewrite_schema_qualified_value(value: &mut Option<Cow<'static, str>>, from: &
     *value = Some(format!("{to}.{rest}").into());
 }
 
-fn apply_schema_rename(ddl: &mut PostgresDDL, from: &str, to: &str) {
+pub(crate) fn apply_schema_rename(ddl: &mut PostgresDDL, from: &str, to: &str) {
     for schema in ddl.schemas.list_mut() {
         rewrite_cow(&mut schema.name, from, to);
     }
@@ -963,7 +963,7 @@ fn apply_schema_rename(ddl: &mut PostgresDDL, from: &str, to: &str) {
     }
 }
 
-fn apply_table_rename(ddl: &mut PostgresDDL, schema: &str, from: &str, to: &str) {
+pub(crate) fn apply_table_rename(ddl: &mut PostgresDDL, schema: &str, from: &str, to: &str) {
     for table in ddl.tables.list_mut() {
         if table.schema.as_ref() == schema && table.name.as_ref() == from {
             table.name = to.to_string().into();
@@ -1044,7 +1044,13 @@ fn apply_table_rename(ddl: &mut PostgresDDL, schema: &str, from: &str, to: &str)
     }
 }
 
-fn apply_column_rename(ddl: &mut PostgresDDL, schema: &str, table: &str, from: &str, to: &str) {
+pub(crate) fn apply_column_rename(
+    ddl: &mut PostgresDDL,
+    schema: &str,
+    table: &str,
+    from: &str,
+    to: &str,
+) {
     let to = to.to_string();
     for c in ddl.columns.list_mut().iter_mut() {
         if c.schema.as_ref() == schema && c.table.as_ref() == table && c.name.as_ref() == from {
@@ -1102,8 +1108,12 @@ fn apply_column_rename(ddl: &mut PostgresDDL, schema: &str, table: &str, from: &
         .filter(|i| i.schema.as_ref() == schema && i.table.as_ref() == table)
     {
         for col in &mut idx.columns {
-            if !col.is_expression && col.value.as_ref() == from {
-                col.value = to.clone().into();
+            if let Some(mut key) = col.key_column()
+                && key.name == from
+            {
+                key.name = to.clone();
+                let renamed = IndexColumn::from(key);
+                (col.value, col.is_expression) = (renamed.value, renamed.is_expression);
             }
         }
     }

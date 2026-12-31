@@ -53,7 +53,7 @@ mod libsql;
 mod postgres;
 #[cfg(any(feature = "tokio-postgres", feature = "postgres-sync"))]
 #[doc(hidden)]
-pub use postgres::AnyNullProbe;
+pub use postgres::{AnyNullProbe, column_error};
 #[cfg(feature = "rusqlite")]
 mod rusqlite;
 // Shared impls for SQLite rows. The driver files above only implement
@@ -514,6 +514,11 @@ impl<Row: ?Sized> RowColumnList<Row> for jiff::Timestamp {
 
 #[cfg(feature = "cidr")]
 impl<Row: ?Sized> RowColumnList<Row> for cidr::IpInet {
+    type Columns = crate::Cons<Self, crate::Nil>;
+}
+
+#[cfg(feature = "cidr")]
+impl<Row: ?Sized> RowColumnList<Row> for core::net::IpAddr {
     type Columns = crate::Cons<Self, crate::Nil>;
 }
 
@@ -1202,9 +1207,9 @@ impl SQLTypeToRust<PostgresDialect> for drizzle_types::postgres::types::Time {
     type RustType = chrono::NaiveTime;
 }
 
-#[cfg(feature = "chrono")]
+// A time of day alone would lose the offset.
 impl SQLTypeToRust<PostgresDialect> for drizzle_types::postgres::types::Timetz {
-    type RustType = chrono::NaiveTime;
+    type RustType = crate::prelude::String;
 }
 
 #[cfg(all(not(feature = "chrono"), feature = "time"))]
@@ -1269,7 +1274,12 @@ impl SQLTypeToRust<PostgresDialect> for drizzle_types::postgres::types::Interval
     type RustType = chrono::Duration;
 }
 
-#[cfg(not(feature = "chrono"))]
+#[cfg(all(not(feature = "chrono"), feature = "time"))]
+impl SQLTypeToRust<PostgresDialect> for drizzle_types::postgres::types::Interval {
+    type RustType = time::Duration;
+}
+
+#[cfg(not(any(feature = "chrono", feature = "time")))]
 impl SQLTypeToRust<PostgresDialect> for drizzle_types::postgres::types::Interval {
     type RustType = crate::prelude::String;
 }

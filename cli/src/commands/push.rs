@@ -91,11 +91,8 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &PushOptions) -> Result
 
     let parse_result = crate::snapshot::parse_schema_files(db, opts.schema.as_deref())?;
 
-    if parse_result.tables.is_empty() && parse_result.indexes.is_empty() {
-        println!(
-            "{}",
-            output::warning("No tables or indexes found in schema files.")
-        );
+    if parse_result.is_empty() {
+        println!("{}", output::warning("The schema files declare nothing."));
         return Ok(());
     }
 

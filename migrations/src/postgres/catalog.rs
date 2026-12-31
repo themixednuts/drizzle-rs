@@ -252,9 +252,14 @@ pub const QUERIES: [CatalogQuery; 12] = [
         read: |row, raw| {
             raw.roles.push(RawRoleInfo {
                 name: row.try_get(0)?,
-                create_db: row.try_get(1)?,
-                create_role: row.try_get(2)?,
-                inherit: row.try_get(3)?,
+                superuser: row.try_get(1)?,
+                create_db: row.try_get(2)?,
+                create_role: row.try_get(3)?,
+                inherit: row.try_get(4)?,
+                can_login: row.try_get(5)?,
+                replication: row.try_get(6)?,
+                bypass_rls: row.try_get(7)?,
+                conn_limit: row.try_get(8)?,
             });
             Ok(())
         },

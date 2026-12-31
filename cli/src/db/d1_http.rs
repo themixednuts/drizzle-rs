@@ -260,7 +260,7 @@ pub(super) fn run_migrations(
 
         // One request per migration, with its tracking row, so a failure keeps the
         // migrations before it.
-        let mut applied_hashes = Vec::new();
+        let mut applied = Vec::new();
         for migration in &pending {
             let mut stmts: Vec<&str> = migration
                 .statements()
@@ -274,18 +274,18 @@ pub(super) fn run_migrations(
             c.batch(&stmts).await.map_err(|e| match e {
                 CliError::MigrationError(inner) => CliError::MigrationError(format!(
                     "Migration '{}' failed: {}",
-                    migration.hash(),
+                    migration.tag(),
                     inner
                 )),
                 other => other,
             })?;
 
-            applied_hashes.push(migration.hash().to_string());
+            applied.push(migration.tag().to_string());
         }
 
         Ok(MigrationResult {
-            applied_count: applied_hashes.len(),
-            applied_migrations: applied_hashes,
+            applied_count: applied.len(),
+            applied_migrations: applied,
             repaired_migrations: repaired,
         })
     })

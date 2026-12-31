@@ -3,16 +3,20 @@
 use std::ops::RangeInclusive;
 
 use drizzle_types::Dialect;
+use drizzle_types::parens::parenthesize;
 use drizzle_types::postgres::PostgreSQLType;
-use syn::parse::{Parse, ParseStream};
+use drizzle_types::postgres::ddl::{IndexColumn, KeyColumn, Opclass};
+use syn::parse::{Parse, ParseStream, Parser as _};
 use syn::punctuated::Punctuated;
 use syn::token::Paren;
-use syn::{Error, Expr, Ident, LitInt, LitStr, Result, Token, Type, ext::IdentExt};
+use syn::{
+    Attribute, Error, Expr, Ident, LitInt, LitStr, Meta, Result, Token, Type, ext::IdentExt,
+};
 
 use super::default::{Literal, NumberRange, digits_max};
 use super::{
-    ColumnAttributes, ColumnDeclaration, ColumnKeys, Errors, Key, RustType, TableDeclaration,
-    TableKeys, ViewKeys, option_inner, parse_keys, vec_inner,
+    ColumnAttributes, ColumnDeclaration, ColumnKeys, Errors, IndexColumnKeys, Key, RustType,
+    TableDeclaration, TableKeys, ViewKeys, option_inner, parse_keys, vec_inner,
 };
 
 /// PostgreSQL's keys in `#[column(...)]`.
@@ -420,7 +424,14 @@ fn array_element(ty: &Type, rust_type: impl Fn(&Type) -> RustType) -> Option<Pos
         | RustType::Time
         | RustType::DateTime
         | RustType::Timestamp
-        | RustType::Decimal) => element.postgres_type(),
+        | RustType::Duration
+        | RustType::Decimal
+        | RustType::IpAddr
+        | RustType::IpCidr
+        | RustType::Point
+        | RustType::Rect
+        | RustType::LineString
+        | RustType::BitVec) => element.postgres_type(),
         _ => None,
     }
 }
@@ -743,6 +754,71 @@ impl ViewKeys for View {
         }
         Ok(true)
     }
+
+    fn check(&self, keys: &[Ident]) -> Result<()> {
+        let of_materialized = |key: &&Ident| {
+            ["USING", "TABLESPACE", "WITH_NO_DATA"]
+                .iter()
+                .any(|name| *key == name)
+        };
+        match keys.iter().find(of_materialized) {
+            Some(key) if !self.materialized => Err(Error::new(
+                key.span(),
+                format!(
+                    "`{}` is for a `materialized` view",
+                    key.to_string().to_ascii_lowercase()
+                ),
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// `#[postgres_enum(...)]`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EnumAttributes {
+    /// Where the native type is created. `None` is the `public` schema.
+    pub schema: Option<String>,
+    /// Whether the column holds the variant's name as `text`.
+    pub text: bool,
+}
+
+impl EnumAttributes {
+    /// Reads the options of an enum. A bare `#[postgres_enum]` has none; it
+    /// marks an enum that also derives `MySQLEnum`.
+    ///
+    /// # Errors
+    ///
+    /// When a key is unknown, set twice or has a wrong value.
+    pub fn from_attributes(attributes: &[Attribute]) -> Result<Self> {
+        let mut attrs = Self::default();
+        for attribute in attributes {
+            let Meta::List(list) = &attribute.meta else {
+                continue;
+            };
+            if !list.path.is_ident("postgres_enum") {
+                continue;
+            }
+            let read = |key: &mut Key, input: ParseStream<'_>| {
+                match key.name() {
+                    "SCHEMA" => key.set(&mut attrs.schema, key.string(input)?)?,
+                    "TEXT" => key.flag(&mut attrs.text)?,
+                    _ => return Ok(false),
+                }
+                Ok(true)
+            };
+            let keys = |input: ParseStream<'_>| {
+                parse_keys(
+                    input,
+                    "PostgreSQL enum attribute",
+                    &["schema", "text"],
+                    read,
+                )
+            };
+            keys.parse2(list.tokens.clone())?;
+        }
+        Ok(attrs)
+    }
 }
 
 /// `#[PostgresIndex(...)]`.
@@ -785,6 +861,73 @@ impl Parse for IndexAttributes {
             Ok(true)
         })?;
         Ok(attrs)
+    }
+}
+
+/// `#[index(...)]` on a column of a PostgreSQL index.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IndexColumnAttributes {
+    pub ascending: Option<bool>,
+    /// Whether NULLs sort first. PostgreSQL has them last, and first in a
+    /// descending index.
+    pub nulls_first: Option<bool>,
+    pub collate: Option<String>,
+    pub opclass: Option<String>,
+    /// The expression the index has in place of the column.
+    pub expression: Option<String>,
+}
+
+impl IndexColumnAttributes {
+    /// The part of the index, whose column has the name `column`.
+    #[must_use]
+    pub fn key_part(&self, column: String) -> IndexColumn {
+        let collate = self.collate.clone();
+        let mut part = match &self.expression {
+            None => KeyColumn {
+                name: column,
+                collate,
+            }
+            .into(),
+            Some(sql) => IndexColumn::expression(match collate {
+                // `a || b COLLATE "C"` is the collation of `b`.
+                Some(collate) => format!(
+                    "{} COLLATE \"{}\"",
+                    parenthesize(Dialect::PostgreSQL, sql),
+                    collate.replace('"', "\"\"")
+                ),
+                None => sql.clone(),
+            }),
+        };
+        part.asc = self.ascending.unwrap_or(true);
+        part.nulls_first = self.nulls_first.unwrap_or(!part.asc);
+        part.opclass = self.opclass.clone().map(Opclass::new);
+        part
+    }
+}
+
+impl IndexColumnKeys for IndexColumnAttributes {
+    const KEYS: &'static [&'static str] = &[
+        "asc",
+        "desc",
+        "nulls_first",
+        "nulls_last",
+        "collate",
+        "opclass",
+        "expr",
+    ];
+
+    fn key(&mut self, key: &mut Key, input: ParseStream<'_>) -> Result<bool> {
+        match key.name() {
+            "ASC" => key.set(&mut self.ascending, true)?,
+            "DESC" => key.set(&mut self.ascending, false)?,
+            "NULLS_FIRST" => key.set(&mut self.nulls_first, true)?,
+            "NULLS_LAST" => key.set(&mut self.nulls_first, false)?,
+            "COLLATE" => key.set(&mut self.collate, key.string(input)?)?,
+            "OPCLASS" => key.set(&mut self.opclass, key.string(input)?)?,
+            "EXPR" => key.set(&mut self.expression, key.string(input)?.trim().to_owned())?,
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 }
 

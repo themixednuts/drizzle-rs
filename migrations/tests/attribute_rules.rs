@@ -406,8 +406,24 @@ fn mysql_timestamps_have_the_precision_of_the_column() {
 #[test]
 fn columns_of_an_index() {
     for (index, column, expected) in [
-        ("SQLiteIndex", "#[index(desc)]", "MySQL index"),
-        ("PostgresIndex", "#[index(desc)]", "MySQL index"),
+        ("SQLiteIndex", "#[index(prefix = 3)]", "expected one of"),
+        ("SQLiteIndex", "#[index(asc, desc)]", "set twice"),
+        ("SQLiteIndex", "#[index(expr = 3)]", "string"),
+        (
+            "PostgresIndex",
+            "#[index(collate = \"C\", collate = \"POSIX\")]",
+            "set twice",
+        ),
+        (
+            "PostgresIndex",
+            "#[index(nulls_first, nulls_last)]",
+            "set twice",
+        ),
+        (
+            "SQLiteIndex",
+            "#[column(unique)]",
+            "belongs on the table's field",
+        ),
         (
             "MySQLIndex",
             "#[column(unique)]",
@@ -850,4 +866,36 @@ fn a_reference_to_self_names_the_table() {
         .table("Nodes", drizzle_types::Dialect::SQLite)
         .unwrap();
     assert_eq!(nodes.foreign_keys().next().unwrap().target, "Nodes");
+}
+
+#[test]
+fn keys_of_a_materialized_view() {
+    for key in ["using = \"heap\"", "tablespace = \"fast\"", "with_no_data"] {
+        let view = |kind: &str| {
+            errors(&format!(
+                "#[PostgresView({kind}definition = \"SELECT 1 AS id\", {key})]\nstruct V {{ id: i32 }}"
+            ))
+        };
+        assert_eq!(view("materialized, "), "", "{key}");
+        assert!(view("").contains("is for a `materialized` view"), "{key}");
+    }
+}
+
+#[test]
+fn options_of_a_postgres_enum() {
+    let options = |options: &str| {
+        errors(&format!(
+            "#[derive(PostgresEnum)]\n#[postgres_enum({options})]\nenum E {{ A }}"
+        ))
+    };
+    assert_eq!(options("TEXT"), "");
+    assert_eq!(options("Schema = \"app\""), "");
+    for (keys, expected) in [
+        ("txt", "did you mean `text`"),
+        ("text, text", "set twice"),
+        ("schema = \"\"", "cannot be empty"),
+    ] {
+        let errors = options(keys);
+        assert!(errors.contains(expected), "{keys}: {errors}");
+    }
 }

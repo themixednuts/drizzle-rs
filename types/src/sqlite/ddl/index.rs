@@ -3,6 +3,8 @@
 
 use crate::alloc_prelude::*;
 
+use super::collation::{built_in_collation, collation_sql};
+
 #[cfg(feature = "serde")]
 use crate::serde_helpers::{cow_from_string, cow_option_from_string};
 
@@ -40,7 +42,8 @@ impl IndexColumnDef {
         }
     }
 
-    /// Creates a key part for a SQL expression.
+    /// Creates a key part for a SQL expression, which can end in `COLLATE`
+    /// and `DESC`.
     #[must_use]
     pub const fn expression(value: &'static str) -> Self {
         Self {
@@ -82,7 +85,8 @@ impl IndexColumn {
         }
     }
 
-    /// Creates a key part for a SQL expression.
+    /// Creates a key part for a SQL expression, which can end in `COLLATE`
+    /// and `DESC`.
     #[must_use]
     pub fn expression(value: impl Into<Cow<'static, str>>) -> Self {
         Self {
@@ -94,14 +98,128 @@ impl IndexColumn {
 
 impl IndexColumn {
     /// Renders the key part: the column name in backticks, or the
-    /// expression in parentheses.
+    /// expression as written.
     #[must_use]
     pub fn to_sql(&self) -> String {
         if self.is_expression {
-            format!("({})", self.value)
+            self.value.to_string()
         } else {
             format!("`{}`", self.value.replace('`', "``"))
         }
+    }
+}
+
+impl IndexColumn {
+    /// The column that is this key part. `None` for an expression.
+    #[must_use]
+    pub fn key_column(&self) -> Option<KeyColumn> {
+        if self.is_expression {
+            return KeyColumn::parse(&self.value);
+        }
+        Some(KeyColumn {
+            name: self.value.to_string(),
+            collate: None,
+            descending: false,
+        })
+    }
+}
+
+/// A column of an index, with its own collation or order.
+///
+/// An [`IndexColumn`] with either is an expression, as `drizzle-kit` writes
+/// one.
+///
+/// # Examples
+///
+/// ```
+/// use drizzle_types::sqlite::ddl::{IndexColumn, KeyColumn};
+///
+/// let key = KeyColumn::parse("email collate nocase DESC").unwrap();
+/// assert_eq!(key.name, "email");
+/// assert_eq!(IndexColumn::from(key).to_sql(), r#""email" COLLATE NOCASE DESC"#);
+///
+/// assert_eq!(KeyColumn::parse("lower(email)"), None);
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyColumn {
+    /// Column name
+    pub name: String,
+    /// Collation, if it is not the column's own
+    pub collate: Option<String>,
+    /// `DESC`
+    pub descending: bool,
+}
+
+impl KeyColumn {
+    /// Reads an item of an index's column list: a name, `COLLATE` and the
+    /// order. `None` for an expression.
+    #[must_use]
+    pub fn parse(item: &str) -> Option<Self> {
+        let (name, mut rest) = take_identifier(item)?;
+        let mut collate = None;
+        if let Some((keyword, after)) = take_identifier(rest)
+            && keyword.eq_ignore_ascii_case("collate")
+        {
+            let (name, after) = take_identifier(after)?;
+            collate = Some(built_in_collation(&name).map_or(name, ToOwned::to_owned));
+            rest = after;
+        }
+        let descending = rest.eq_ignore_ascii_case("desc");
+        if !descending && !rest.is_empty() && !rest.eq_ignore_ascii_case("asc") {
+            return None;
+        }
+        Some(Self {
+            name,
+            collate,
+            descending,
+        })
+    }
+}
+
+/// The bare or quoted identifier that `sql` starts with, and what is after it.
+fn take_identifier(sql: &str) -> Option<(String, &str)> {
+    let sql = sql.trim();
+    let first = sql.chars().next()?;
+    let close = match first {
+        '"' | '`' => first,
+        '[' => ']',
+        _ => {
+            let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$' || !c.is_ascii();
+            if first.is_ascii_digit() || !is_word(first) {
+                return None;
+            }
+            let end = sql.find(|c| !is_word(c)).unwrap_or(sql.len());
+            return Some((sql[..end].to_owned(), sql[end..].trim_start()));
+        }
+    };
+    let mut name = String::new();
+    let mut chars = sql[1..].char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        if c == close {
+            let is_doubled = close != ']' && chars.next_if(|(_, next)| *next == close).is_some();
+            if !is_doubled {
+                return Some((name, sql[at + 2..].trim_start()));
+            }
+        }
+        name.push(c);
+    }
+    None
+}
+
+impl From<KeyColumn> for IndexColumn {
+    fn from(column: KeyColumn) -> Self {
+        if column.collate.is_none() && !column.descending {
+            return Self::new(column.name);
+        }
+        let mut sql = format!("\"{}\"", column.name.replace('"', "\"\""));
+        if let Some(collate) = column.collate {
+            sql.push_str(" COLLATE ");
+            sql.push_str(&collation_sql(&collate));
+        }
+        if column.descending {
+            sql.push_str(" DESC");
+        }
+        Self::expression(sql)
     }
 }
 

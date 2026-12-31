@@ -50,6 +50,7 @@ pub use types::*;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+use crate::attributes::postgres::EnumAttributes;
 use crate::attributes::{
     ViewAttributes, ViewSelect, default_name, mysql, postgres, sqlite, variant_label,
 };
@@ -1247,7 +1248,11 @@ impl Walker<'_> {
                 // INTEGER column whatever the repr.
                 (None, postgres_enum_storage(item, true))
             } else if dialect == Dialect::PostgreSQL {
-                let (schema, text) = postgres_enum_attr(&item.attrs);
+                let EnumAttributes { schema, text } = EnumAttributes::from_attributes(&item.attrs)
+                    .unwrap_or_else(|error| {
+                        self.diags.errors.push(format!("enum `{name}`: {error}"));
+                        EnumAttributes::default()
+                    });
                 let storage = postgres_enum_storage(item, text);
                 if text && storage != PgEnumStorage::Text {
                     self.diags.errors.push(format!(
@@ -1284,33 +1289,6 @@ impl Walker<'_> {
 
 fn last_segment(path: &syn::Path) -> Option<&syn::Ident> {
     path.segments.last().map(|segment| &segment.ident)
-}
-
-/// `#[postgres_enum(schema = "...", text)]` helper-attribute values on an
-/// enum item, matching the derive's own parsing.
-fn postgres_enum_attr(attrs: &[syn::Attribute]) -> (Option<String>, bool) {
-    let mut schema = None;
-    let mut text = false;
-    for attr in attrs {
-        if !attr.path().is_ident("postgres_enum") || matches!(attr.meta, syn::Meta::Path(_)) {
-            continue;
-        }
-        let _ = attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("schema")
-                && let Ok(value) = meta.value()
-                && let Ok(lit) = value.parse::<syn::LitStr>()
-            {
-                let name = lit.value();
-                if !name.is_empty() {
-                    schema = Some(name);
-                }
-            } else if meta.path.is_ident("text") {
-                text = true;
-            }
-            Ok(())
-        });
-    }
-    (schema, text)
 }
 
 /// Each variant's discriminant, resolved like the derives: an explicit

@@ -1,53 +1,12 @@
 use crate::common::enum_utils::{
     has_explicit_discriminants, has_helper_attribute, integer_repr, resolve_discriminants,
 };
+use drizzle_migrations::attributes::postgres::EnumAttributes;
 use drizzle_migrations::attributes::variant_label;
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::ext::IdentExt;
 use syn::{Attribute, DataEnum, Ident};
-
-/// `#[postgres_enum(...)]`.
-#[derive(Default)]
-struct EnumOptions {
-    /// `schema = "..."`: where the native type is created. `None` is the
-    /// default `public` schema.
-    schema: Option<String>,
-    /// `text`: store the variant name in a TEXT column instead of a native
-    /// enum type.
-    text: bool,
-}
-
-/// Reads `#[postgres_enum(...)]`, if there is one. A bare
-/// `#[postgres_enum]` sets no option; it marks an enum that also derives
-/// `MySQLEnum` (see `has_helper_attribute`).
-fn parse_enum_options(attrs: &[Attribute]) -> syn::Result<EnumOptions> {
-    let mut options = EnumOptions::default();
-    for attr in attrs {
-        if !attr.path().is_ident("postgres_enum") || matches!(attr.meta, syn::Meta::Path(_)) {
-            continue;
-        }
-        attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("schema") {
-                let lit: syn::LitStr = meta.value()?.parse()?;
-                let value = lit.value();
-                if value.is_empty() {
-                    return Err(meta.error("schema name must not be empty"));
-                }
-                options.schema = Some(value);
-                Ok(())
-            } else if meta.path.is_ident("text") {
-                options.text = true;
-                Ok(())
-            } else {
-                Err(meta.error(
-                    "unrecognized #[postgres_enum(...)] attribute; supported: schema = \"...\", text",
-                ))
-            }
-        })?;
-    }
-    Ok(options)
-}
 
 /// Column of an integer-stored enum: sized by its `#[repr(...)]`, `integer`
 /// for an enum with explicit discriminants and no repr.
@@ -138,7 +97,7 @@ pub fn generate_enum_impl(
     let labels: Vec<_> = labels.collect();
     let type_name = name.unraw().to_string();
 
-    let options = parse_enum_options(attrs)?;
+    let options = EnumAttributes::from_attributes(attrs)?;
     let enum_schema = options.schema;
     let is_text_storage = options.text;
     // `#[sqlite_enum]`: `SQLiteEnum` also sits on this enum and emits the
