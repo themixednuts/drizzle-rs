@@ -12,8 +12,8 @@ use crate::config::PostgresCreds;
 use crate::config::{Credentials, DateTimeCrate, Dialect, Driver, Extension, IntrospectCasing};
 use crate::error::CliError;
 use crate::output;
-use drizzle_migrations::Migrations;
 use drizzle_migrations::schema::Snapshot;
+use drizzle_migrations::{Migrations, RenameHints};
 
 #[cfg(feature = "d1-http")]
 mod d1_http;
@@ -377,7 +377,7 @@ pub fn plan_push_with_renames(
     // sequence.
     if let (Snapshot::Postgres(live), Snapshot::Postgres(wanted)) = (&mut current, desired) {
         live.normalize_columns_for_push();
-        live.align_push_insensitive_fields(wanted);
+        live.align_push_insensitive_fields(wanted, &RenameHints::new());
     }
     let mut options = drizzle_migrations::DiffOptions::new();
     if let Some(defaults) = introspected.mysql_catalog_defaults {
@@ -385,6 +385,9 @@ pub fn plan_push_with_renames(
     }
     // Ask about renames on exactly the snapshots the diff compares.
     let options = resolve_renames(&current, desired, options)?;
+    if let (Snapshot::Postgres(live), Snapshot::Postgres(wanted)) = (&mut current, desired) {
+        live.align_push_insensitive_fields(wanted, &options.renames);
+    }
     let drizzle_migrations::Plan {
         statements: sql_statements,
         mut warnings,
@@ -1299,14 +1302,40 @@ fn has_current_tracking_columns(columns: &[String]) -> bool {
         && columns.iter().any(|column| column == "applied_at")
 }
 
-/// A PostgreSQL error with the server's message: the client error alone
-/// only displays `db error`.
+/// A PostgreSQL error with the server's message and SQLSTATE: the client error
+/// alone only displays `db error`. The DETAIL line is left out, because it can
+/// hold the values of a row, except where it names the objects that are in the
+/// way of a statement.
 #[cfg(feature = "tokio-postgres")]
-fn postgres_error_text(error: &(dyn std::error::Error + 'static)) -> String {
-    match error.source() {
-        Some(source) => format!("{error}: {source}"),
-        None => error.to_string(),
+fn postgres_error_text(error: &tokio_postgres::Error) -> String {
+    use tokio_postgres::error::SqlState;
+
+    let Some(db) = error.as_db_error() else {
+        return match std::error::Error::source(error) {
+            Some(source) => format!("{error}: {source}"),
+            None => error.to_string(),
+        };
+    };
+    let (message, code) = (db.message(), db.code().code());
+    let names_objects = [
+        SqlState::DEPENDENT_OBJECTS_STILL_EXIST,
+        SqlState::FEATURE_NOT_SUPPORTED,
+    ];
+    match db.detail() {
+        Some(detail) if names_objects.contains(db.code()) => {
+            format!("{message}: {detail} ({code})")
+        }
+        _ => format!("{message} ({code})"),
     }
+}
+
+/// Error for a failed statement of a push, with the server's message.
+#[cfg(feature = "tokio-postgres")]
+fn statement_error(statement: &str, error: &tokio_postgres::Error) -> CliError {
+    CliError::MigrationError(format!(
+        "Statement failed: {}\n{statement}",
+        postgres_error_text(error)
+    ))
 }
 
 /// Error for a failed migration statement, naming the migration, the
@@ -1315,7 +1344,7 @@ fn postgres_error_text(error: &(dyn std::error::Error + 'static)) -> String {
 fn migration_statement_error(
     migration: &drizzle_migrations::Migration,
     statement: &str,
-    error: &(dyn std::error::Error + 'static),
+    error: &tokio_postgres::Error,
 ) -> CliError {
     CliError::MigrationError(format!(
         "Migration '{}' failed: {}\n  statement: {}",
@@ -1487,18 +1516,6 @@ fn count_data_loss(
             .collect(),
         None => data_loss.into_iter().map(|drop| (drop, None)).collect(),
     })
-}
-
-#[cfg(feature = "tokio-postgres")]
-fn is_postgres_concurrent_index_statement(sql: &str) -> bool {
-    drizzle_migrations::is_postgres_concurrent_index_statement(sql)
-}
-
-#[cfg(feature = "tokio-postgres")]
-fn has_postgres_concurrent_index(statements: &[String]) -> bool {
-    statements
-        .iter()
-        .any(|stmt| is_postgres_concurrent_index_statement(stmt))
 }
 
 fn confirm_destructive() -> Result<bool, CliError> {
@@ -2014,19 +2031,17 @@ async fn execute_postgres_statements(
 ) -> Result<(), CliError> {
     let mut client = connect_postgres_async(creds).await?;
 
-    if has_postgres_concurrent_index(statements) {
-        // CREATE/DROP INDEX CONCURRENTLY cannot run inside a transaction block.
-        for stmt in statements {
-            let s = stmt.trim();
-            if s.is_empty() {
-                continue;
+    for statements in drizzle_migrations::postgres_transactions(statements) {
+        if let [statement] = statements {
+            let statement = statement.trim();
+            if !statement.is_empty() {
+                client
+                    .execute(statement, &[])
+                    .await
+                    .map_err(|e| statement_error(statement, &e))?;
             }
-            client
-                .execute(s, &[])
-                .await
-                .map_err(|e| CliError::MigrationError(format!("Statement failed: {}\n{}", e, s)))?;
+            continue;
         }
-    } else {
         let tx = client
             .transaction()
             .await
@@ -2039,7 +2054,7 @@ async fn execute_postgres_statements(
             }
             tx.execute(s, &[])
                 .await
-                .map_err(|e| CliError::MigrationError(format!("Statement failed: {}\n{}", e, s)))?;
+                .map_err(|e| statement_error(s, &e))?;
         }
 
         tx.commit()
@@ -4369,39 +4384,6 @@ mod tests {
         assert_eq!(plan.pending_statements, 1);
         assert_eq!(plan.pending_migrations, vec!["20230331150000_second"]);
         assert!(plan.findings.is_empty());
-    }
-
-    #[cfg(feature = "tokio-postgres")]
-    #[test]
-    fn postgres_concurrent_index_detection_is_case_insensitive() {
-        assert!(is_postgres_concurrent_index_statement(
-            "CREATE INDEX CONCURRENTLY users_email_idx ON users (email);"
-        ));
-        assert!(is_postgres_concurrent_index_statement(
-            "CREATE UNIQUE INDEX CONCURRENTLY users_email_idx ON users (email);"
-        ));
-        assert!(is_postgres_concurrent_index_statement(
-            "drop index concurrently users_email_idx;"
-        ));
-        assert!(!is_postgres_concurrent_index_statement(
-            "CREATE INDEX users_email_idx ON users (email);"
-        ));
-    }
-
-    #[cfg(feature = "tokio-postgres")]
-    #[test]
-    fn postgres_concurrent_index_detection_over_statement_list() {
-        let with_concurrent = vec![
-            "CREATE TABLE users(id integer);".to_string(),
-            "CREATE INDEX CONCURRENTLY users_email_idx ON users (id);".to_string(),
-        ];
-        let without_concurrent = vec![
-            "CREATE TABLE users(id integer);".to_string(),
-            "CREATE INDEX users_email_idx ON users (id);".to_string(),
-        ];
-
-        assert!(has_postgres_concurrent_index(&with_concurrent));
-        assert!(!has_postgres_concurrent_index(&without_concurrent));
     }
 
     #[test]

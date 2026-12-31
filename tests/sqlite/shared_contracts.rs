@@ -51,6 +51,7 @@ crate::common::writes::shared_upsert_suite!(
     SQLiteFromRow
 );
 crate::common::foreign_keys::shared_set_default_suite!(sqlite, SQLiteTable, SQLiteSchema);
+crate::common::column_order::shared_column_order_suite!(sqlite, SQLiteTable, SQLiteSchema, returning: {});
 crate::common::columns::shared_column_suite!(
     sqlite,
     SQLiteTable,

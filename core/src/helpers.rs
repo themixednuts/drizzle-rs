@@ -51,7 +51,8 @@ pub const MYSQL_UNBOUNDED_LIMIT: &str = "9223372036854775807";
 /// Renders `SELECT <columns>`.
 ///
 /// When `columns` is empty and a table follows in `FROM`, rendering expands
-/// the projection into that table's columns.
+/// the projection into that table's columns. A table as `columns` is written as
+/// its columns too.
 pub fn select<'a, Value, T>(columns: T) -> SQL<'a, Value>
 where
     Value: SQLParam,
@@ -60,7 +61,7 @@ where
     SQL::from(Token::SELECT).append(columns.into_sql())
 }
 
-/// Renders `SELECT DISTINCT <columns>`.
+/// Renders `SELECT DISTINCT <columns>`, like [`select`].
 pub fn select_distinct<'a, Value, T>(columns: T) -> SQL<'a, Value>
 where
     Value: SQLParam,
@@ -524,20 +525,87 @@ where
         .append(value.into_pagination_sql())
 }
 
-/// Appends `RETURNING <columns>`, or `RETURNING *` for an empty list.
+/// Appends `RETURNING <columns>`. An empty list, like the table itself, is
+/// every column of the changed table, by name.
 #[must_use]
 pub fn returning<'a, V, T>(statement: SQL<'a, V>, columns: T) -> SQL<'a, V>
 where
     V: SQLParam,
     T: ToSQL<'a, V>,
 {
-    let columns = columns.into_sql();
-    let statement = statement.push(Token::RETURNING);
+    let mut columns = columns.into_sql();
     if columns.chunks.is_empty() {
-        statement.push(Token::STAR)
-    } else {
-        statement.append(columns)
+        columns = changed_table(&statement).unwrap_or_else(|| SQL::token(Token::STAR));
     }
+    if V::DIALECT == crate::Dialect::SQLite {
+        forget_alias(&statement, &mut columns);
+    }
+    statement.push(Token::RETURNING).append(columns)
+}
+
+/// Writes `columns` without the alias of the table that `statement` changes,
+/// which SQLite does not know in `RETURNING`.
+fn forget_alias<V: SQLParam>(statement: &SQL<'_, V>, columns: &mut SQL<'_, V>) {
+    let table = changed_table(statement);
+    let Some(
+        [
+            SQLChunk::Table(table),
+            SQLChunk::Token(_),
+            SQLChunk::Ident(alias),
+        ],
+    ) = table.as_ref().map(|table| table.chunks.as_slice())
+    else {
+        return;
+    };
+    if let [
+        SQLChunk::Table(_),
+        SQLChunk::Token(Token::AS),
+        SQLChunk::Ident(name),
+    ] = columns.chunks.as_slice()
+        && name == alias
+    {
+        columns.chunks.truncate(1);
+        return;
+    }
+    let chunks = core::mem::take(&mut columns.chunks);
+    for chunk in chunks {
+        match chunk {
+            SQLChunk::Column(column) if column.table == alias => {
+                columns.push_mut(SQLChunk::ident(table.name));
+                columns.push_mut(Token::DOT);
+                columns.push_mut(SQLChunk::ident(column.name));
+            }
+            chunk => columns.push_mut(chunk),
+        }
+    }
+}
+
+/// The table an INSERT, UPDATE or DELETE changes, with its alias: the first
+/// one after that keyword, outside of the WITH clause's parentheses.
+fn changed_table<'a, V: SQLParam>(statement: &SQL<'a, V>) -> Option<SQL<'a, V>> {
+    let mut depth = 0usize;
+    let mut changes = false;
+    for (index, chunk) in statement.chunks.iter().enumerate() {
+        match chunk {
+            SQLChunk::Token(Token::LPAREN) => depth += 1,
+            SQLChunk::Token(Token::RPAREN) => depth = depth.saturating_sub(1),
+            SQLChunk::Token(Token::INSERT | Token::UPDATE | Token::DELETE) if depth == 0 => {
+                changes = true;
+            }
+            SQLChunk::Table(_) if depth == 0 && changes => {
+                let len = match statement.chunks.get(index + 1..index + 3) {
+                    Some([SQLChunk::Token(Token::AS), SQLChunk::Ident(_)]) => 3,
+                    _ => 1,
+                };
+                let table = statement.chunks[index..index + len].iter().cloned();
+                return Some(SQL {
+                    chunks: table.collect(),
+                });
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Renders `UPDATE <table>`.

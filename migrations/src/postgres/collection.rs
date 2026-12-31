@@ -316,6 +316,34 @@ impl PostgresDDL {
         entities
     }
 
+    /// Removes a table and everything on it.
+    pub(crate) fn remove_table(&mut self, schema: &str, table: &str) {
+        self.retain_places(|s, t| s != schema || t != table);
+    }
+
+    /// Removes a schema and everything in it.
+    pub(crate) fn remove_schema(&mut self, name: &str) {
+        self.schemas.list_mut().retain(|schema| schema.name != name);
+        self.enums.list_mut().retain(|e| e.schema != name);
+        self.sequences.list_mut().retain(|s| s.schema != name);
+        self.views.list_mut().retain(|v| v.schema != name);
+        self.retain_places(|schema, _| schema != name);
+    }
+
+    /// Keeps the tables, and what is on a table, whose schema and table `keep`
+    /// accepts.
+    fn retain_places(&mut self, keep: impl Fn(&str, &str) -> bool) {
+        macro_rules! retain {
+            ($($list:ident)+) => {
+                $(self.$list.list_mut().retain(|e| keep(&e.schema, &e.table));)+
+            };
+        }
+        self.tables
+            .list_mut()
+            .retain(|table| keep(&table.schema, &table.name));
+        retain!(columns indexes fks pks uniques checks policies);
+    }
+
     /// Returns `true` if there are no tables, enums, or views. Schemas,
     /// sequences, and roles are not counted.
     #[must_use]
@@ -424,7 +452,7 @@ fn diff_table_entities(left: &PostgresDDL, right: &PostgresDDL, diffs: &mut Vec<
     diff_entity_type_with(
         left.indexes.list(),
         right.indexes.list(),
-        |e| format!("{}.{}", e.schema, e.name),
+        |e| format!("{}.{}.{}", e.schema, e.table, e.name),
         |e| PostgresEntity::Index(e.clone()),
         EntityKind::Index,
         diffs,
@@ -433,7 +461,7 @@ fn diff_table_entities(left: &PostgresDDL, right: &PostgresDDL, diffs: &mut Vec<
     diff_entity_type_with(
         left.fks.list(),
         right.fks.list(),
-        |e| format!("{}.{}", e.schema, e.name),
+        |e| format!("{}.{}.{}", e.schema, e.table, e.name),
         |e| PostgresEntity::ForeignKey(e.clone()),
         EntityKind::ForeignKey,
         diffs,
@@ -442,7 +470,7 @@ fn diff_table_entities(left: &PostgresDDL, right: &PostgresDDL, diffs: &mut Vec<
     diff_entity_type_with(
         left.pks.list(),
         right.pks.list(),
-        |e| format!("{}.{}", e.schema, e.name),
+        |e| format!("{}.{}.{}", e.schema, e.table, e.name),
         |e| PostgresEntity::PrimaryKey(e.clone()),
         EntityKind::PrimaryKey,
         diffs,
@@ -451,7 +479,7 @@ fn diff_table_entities(left: &PostgresDDL, right: &PostgresDDL, diffs: &mut Vec<
     diff_entity_type_with(
         left.uniques.list(),
         right.uniques.list(),
-        |e| format!("{}.{}", e.schema, e.name),
+        |e| format!("{}.{}.{}", e.schema, e.table, e.name),
         |e| PostgresEntity::UniqueConstraint(e.clone()),
         EntityKind::UniqueConstraint,
         diffs,
@@ -460,7 +488,7 @@ fn diff_table_entities(left: &PostgresDDL, right: &PostgresDDL, diffs: &mut Vec<
     diff_entity_type_with(
         left.checks.list(),
         right.checks.list(),
-        |e| format!("{}.{}", e.schema, e.name),
+        |e| format!("{}.{}.{}", e.schema, e.table, e.name),
         |e| PostgresEntity::CheckConstraint(e.clone()),
         EntityKind::CheckConstraint,
         diffs,
@@ -590,6 +618,19 @@ pub(crate) fn columns_equivalent(left: &Column, right: &Column) -> bool {
     left == right
 }
 
+/// Whether two columns have the same type and collation.
+pub(crate) fn same_type_and_collation(left: &Column, right: &Column) -> bool {
+    let type_of = |column: &Column| {
+        let mut column = column.clone();
+        normalize_type_schema_for_compare(&mut column);
+        (
+            normalize_column_type_for_compare(&column),
+            column.type_schema,
+        )
+    };
+    left.collate == right.collate && type_of(left) == type_of(right)
+}
+
 fn normalize_type_schema_for_compare(column: &mut Column) {
     if column
         .type_schema
@@ -703,7 +744,7 @@ fn is_numeric_literal(value: &str) -> bool {
 
 /// Compare check constraints with normalized expressions, so the introspected
 /// `CHECK ((age > 18))` form compares equal to the schema's `age > 18`.
-fn checks_equivalent(left: &CheckConstraint, right: &CheckConstraint) -> bool {
+pub(crate) fn checks_equivalent(left: &CheckConstraint, right: &CheckConstraint) -> bool {
     left.schema == right.schema
         && left.table == right.table
         && left.name == right.name

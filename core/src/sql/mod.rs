@@ -519,6 +519,9 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     /// Placeholders follow the dialect of `V`: `$1, $2, ...` for PostgreSQL,
     /// `:name` (named) or `?` for SQLite, and `?` for MySQL. Use
     /// [`SQL::build`] to get the parameters in the same pass.
+    ///
+    /// An empty projection, and a table that is all a `SELECT` or `RETURNING`
+    /// lists, are written as the columns, in their declared order.
     pub fn sql(&self) -> String {
         #[cfg(feature = "profiling")]
         profile_sql!("sql");
@@ -656,36 +659,78 @@ impl<'a, V: SQLParam> SQL<'a, V> {
         buf: &mut W,
         mut write_param: impl FnMut(&mut W, &'s Param<'a, V>) -> bool,
     ) -> bool {
-        for (index, chunk) in self.chunks.iter().enumerate() {
+        let mut index = 0;
+        while let Some(chunk) = self.chunks.get(index) {
+            // The last chunk this step wrote: a table written as its columns
+            // also takes the `AS alias` after it.
+            let mut last = index;
             match chunk {
                 SQLChunk::Param(param) => {
                     if !write_param(buf, param) {
                         return false;
                     }
                 }
+                SQLChunk::Table(table) => last = self.write_table(buf, index, table),
                 _ => chunk.write(buf),
             }
 
-            let Some(next) = self.chunks.get(index + 1) else {
+            let Some(next) = self.chunks.get(last + 1) else {
                 break;
             };
-            if matches!(next, SQLChunk::Token(Token::FROM)) && self.ends_select_head(index) {
-                self.write_select_columns(buf, index);
+            if matches!(next, SQLChunk::Token(Token::FROM)) && self.ends_select_head(last) {
+                self.write_select_columns(buf, last);
             }
-            if chunk_needs_space(chunk, next) {
+            if chunk_needs_space(&self.chunks[last], next) {
                 let _ = buf.write_char(' ');
             }
+            index = last + 1;
         }
         true
     }
 
-    /// Whether the chunk at `index` ends a `SELECT` head with no projection,
-    /// so the projection must be expanded before the `FROM` that follows.
+    /// Writes the table at `index` and returns the index of the last chunk it
+    /// wrote.
     ///
-    /// The head is `SELECT`, `SELECT DISTINCT`, or `PostgreSQL`'s
+    /// Where the table is all that a `SELECT` or `RETURNING` lists, alone or
+    /// as `table AS alias`, that is its columns: rows are read by position in
+    /// the declared order, which `*` does not give once the database has the
+    /// columns in another one. Anywhere else it is the table's name.
+    fn write_table(
+        &self,
+        buf: &mut impl core::fmt::Write,
+        index: usize,
+        table: &TableSqlRef,
+    ) -> usize {
+        let alias = self.alias_after(index);
+        let last = if alias.is_some() { index + 2 } else { index };
+        let is_list = index.checked_sub(1).is_some_and(|head| {
+            // Most tables follow FROM or JOIN: what comes next rules them out
+            // before the search for the head, which may go far back.
+            matches!(self.chunks[head], SQLChunk::Token(Token::RETURNING))
+                || matches!(
+                    self.chunks.get(last + 1),
+                    None | Some(SQLChunk::Token(Token::FROM))
+                ) && self.ends_select_head(head)
+        });
+        if !is_list {
+            self.chunks[index].write(buf);
+            return index;
+        }
+        Self::write_qualified_columns_as(buf, table, alias);
+        last
+    }
+
+    /// The alias of the table at `index`, when `AS "alias"` follows it.
+    fn alias_after(&self, index: usize) -> Option<&str> {
+        match self.chunks.get(index + 1..index + 3) {
+            Some([SQLChunk::Token(Token::AS), SQLChunk::Ident(alias)]) => Some(alias.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// Whether the chunk at `index` ends a `SELECT` head, so that the
+    /// projection comes next: `SELECT`, `SELECT DISTINCT`, or PostgreSQL's
     /// `SELECT DISTINCT ON (...)`.
-    ///
-    /// Only meaningful when the next chunk is `FROM`.
     fn ends_select_head(&self, index: usize) -> bool {
         let token_at = |position: Option<usize>| match position.and_then(|p| self.chunks.get(p)) {
             Some(SQLChunk::Token(token)) => Some(*token),
@@ -763,13 +808,7 @@ impl<'a, V: SQLParam> SQL<'a, V> {
                             if !first {
                                 let _ = buf.write_str(", ");
                             }
-                            let alias = match self.chunks.get(index + 1..index + 3) {
-                                Some([SQLChunk::Token(Token::AS), SQLChunk::Ident(alias)]) => {
-                                    Some(alias.as_ref())
-                                }
-                                _ => None,
-                            };
-                            Self::write_qualified_columns_as(buf, table, alias);
+                            Self::write_qualified_columns_as(buf, table, self.alias_after(index));
                             first = false;
                         }
                         _ => {}
@@ -841,10 +880,23 @@ impl<'a, V: SQLParam> SQL<'a, V> {
         let mut sql_cap = 0usize;
         let mut param_cap = 0usize;
 
+        let mut previous: Option<&SQLChunk<'a, V>> = None;
         for chunk in &self.chunks {
             sql_cap = sql_cap.saturating_add(match chunk {
                 SQLChunk::Ident(_) | SQLChunk::Raw(_) => 20,
                 SQLChunk::Column(_) => 30,
+                // A table after a SELECT head or RETURNING may be written as
+                // its columns (see `write_table`).
+                SQLChunk::Table(table)
+                    if matches!(
+                        previous,
+                        Some(SQLChunk::Token(
+                            Token::SELECT | Token::DISTINCT | Token::RPAREN | Token::RETURNING
+                        ))
+                    ) =>
+                {
+                    15 + 24 * table.column_names.len()
+                }
                 SQLChunk::Table(_) => 15,
                 SQLChunk::Token(_) => 8,
                 SQLChunk::Number(_) | SQLChunk::Param(_) => 4,
@@ -852,6 +904,7 @@ impl<'a, V: SQLParam> SQL<'a, V> {
             if matches!(chunk, SQLChunk::Param(_)) {
                 param_cap = param_cap.saturating_add(1);
             }
+            previous = Some(chunk);
         }
 
         (sql_cap.max(128), param_cap)

@@ -76,6 +76,7 @@ use crate::sqlite::collection::SQLiteDDL;
 use crate::version::ORIGIN_UUID;
 use crate::writer::MigrationError;
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 
 /// The result of a diff: SQL statements, warnings, and the new snapshot.
@@ -134,7 +135,8 @@ impl Plan {
     }
 }
 
-/// A table or column a [`Plan`] drops.
+/// A table or column a [`Plan`] drops, under the name it has before the plan
+/// runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataLoss {
     /// PostgreSQL schema or MySQL database; `None` for SQLite and an
@@ -190,122 +192,93 @@ impl std::fmt::Display for DataLoss {
     }
 }
 
-/// The tables and columns of `prev` that `current` no longer has, once the
-/// rename hints are applied.
-fn data_loss(prev: &Snapshot, current: &Snapshot, renames: &RenameHints) -> Vec<DataLoss> {
-    type Table = (Option<String>, String);
-    fn shape(snapshot: &Snapshot) -> (Vec<Table>, Vec<(Table, String)>) {
-        let mut tables = Vec::new();
-        let mut columns = Vec::new();
-        match snapshot {
-            Snapshot::Sqlite(snapshot) => {
-                for entity in &snapshot.ddl {
-                    match entity {
-                        crate::sqlite::SqliteEntity::Table(table) => {
-                            tables.push((None, table.name.to_string()));
-                        }
-                        crate::sqlite::SqliteEntity::Column(column) => columns
-                            .push(((None, column.table.to_string()), column.name.to_string())),
-                        _ => {}
-                    }
-                }
-            }
-            Snapshot::Postgres(snapshot) => {
-                for entity in &snapshot.ddl {
-                    match entity {
-                        crate::postgres::PostgresEntity::Table(table) => {
-                            tables.push((Some(table.schema.to_string()), table.name.to_string()));
-                        }
-                        crate::postgres::PostgresEntity::Column(column) => columns.push((
-                            (Some(column.schema.to_string()), column.table.to_string()),
-                            column.name.to_string(),
-                        )),
-                        _ => {}
-                    }
-                }
-            }
-            Snapshot::MySQL(snapshot) => {
-                for entity in &snapshot.ddl {
-                    match entity {
-                        crate::mysql::MySQLEntity::Table(table) => tables.push((
-                            table.database.as_ref().map(ToString::to_string),
-                            table.name.to_string(),
-                        )),
-                        crate::mysql::MySQLEntity::Column(column) => columns.push((
-                            (
-                                column.database.as_ref().map(ToString::to_string),
-                                column.table.to_string(),
-                            ),
-                            column.name.to_string(),
-                        )),
-                        _ => {}
-                    }
-                }
-            }
-        }
-        (tables, columns)
-    }
-    // A hint without a schema names the default one: `public`, or none.
-    let in_schema = |hint: Option<&String>, schema: &Option<String>| match hint {
-        Some(hint) => schema.as_ref() == Some(hint),
-        None => {
-            schema.as_deref().is_none_or(|schema| schema == "public")
-                || matches!(prev, Snapshot::MySQL(_))
-        }
-    };
-    let rename_table = |table: &mut Table| {
-        if let Some(hint) = renames
-            .schema_renames
-            .iter()
-            .find(|hint| table.0.as_ref() == Some(&hint.from))
-        {
-            table.0 = Some(hint.to.clone());
-        }
-        if let Some(hint) = renames
-            .table_renames
-            .iter()
-            .find(|hint| hint.from == table.1 && in_schema(hint.schema.as_ref(), &table.0))
-        {
-            table.1.clone_from(&hint.to);
-        }
-    };
+/// The schema or database of a table, and its name.
+type TableName = (Option<String>, String);
 
-    let (mut prev_tables, mut prev_columns) = shape(prev);
-    let (tables, columns) = shape(current);
-    prev_tables.iter_mut().for_each(rename_table);
-    for (table, column) in &mut prev_columns {
-        rename_table(table);
-        if let Some(hint) = renames.column_renames.iter().find(|hint| {
-            hint.from == *column
-                && hint.table == table.1
-                && in_schema(hint.schema.as_ref(), &table.0)
-        }) {
-            column.clone_from(&hint.to);
+/// The tables of a snapshot, and the columns that hold its data: all but the
+/// generated ones, whose values follow from the others.
+struct DataShape {
+    tables: Vec<TableName>,
+    columns: Vec<(TableName, String)>,
+}
+
+impl From<&SQLiteDDL> for DataShape {
+    fn from(ddl: &SQLiteDDL) -> Self {
+        let tables = ddl.tables.list().iter();
+        let columns = ddl.columns.list().iter().filter(|c| c.generated.is_none());
+        Self {
+            tables: tables.map(|t| (None, t.name.to_string())).collect(),
+            columns: columns
+                .map(|c| ((None, c.table.to_string()), c.name.to_string()))
+                .collect(),
         }
     }
+}
 
-    let dropped_tables = prev_tables
-        .into_iter()
-        .filter(|table| !tables.contains(table))
-        .map(|(schema, table)| DataLoss {
-            schema,
-            table,
-            column: None,
-        });
-    let dropped_columns = prev_columns
-        .into_iter()
-        .filter(|(table, column)| {
-            tables.contains(table)
-                && !columns
-                    .iter()
-                    .any(|kept| kept.0 == *table && kept.1 == *column)
-        })
-        .map(|((schema, table), column)| DataLoss {
-            schema,
-            table,
-            column: Some(column),
-        });
-    dropped_tables.chain(dropped_columns).collect()
+impl From<&PostgresDDL> for DataShape {
+    fn from(ddl: &PostgresDDL) -> Self {
+        let table = |schema: &str, name: &str| (Some(schema.to_string()), name.to_string());
+        let tables = ddl.tables.list().iter();
+        let columns = ddl.columns.list().iter().filter(|c| c.generated.is_none());
+        Self {
+            tables: tables.map(|t| table(&t.schema, &t.name)).collect(),
+            columns: columns
+                .map(|c| (table(&c.schema, &c.table), c.name.to_string()))
+                .collect(),
+        }
+    }
+}
+
+impl From<&MySQLDDL> for DataShape {
+    fn from(ddl: &MySQLDDL) -> Self {
+        let table = |database: Option<&Cow<'static, str>>, name: &str| {
+            (database.map(ToString::to_string), name.to_string())
+        };
+        let tables = ddl.tables.list().iter();
+        let columns = ddl.columns.list().iter().filter(|c| c.generated.is_none());
+        Self {
+            tables: tables
+                .map(|t| table(t.database.as_ref(), &t.name))
+                .collect(),
+            columns: columns
+                .map(|c| (table(c.database.as_ref(), &c.table), c.name.to_string()))
+                .collect(),
+        }
+    }
+}
+
+impl DataShape {
+    /// What `current` no longer has. `renamed` is `self` after the renames of
+    /// the diff, with everything in the same order.
+    fn lost_in(self, renamed: &Self, current: &Self) -> Vec<DataLoss> {
+        debug_assert_eq!(self.tables.len(), renamed.tables.len());
+        debug_assert_eq!(self.columns.len(), renamed.columns.len());
+        let current_tables: HashSet<_> = current.tables.iter().collect();
+        let current_columns: HashSet<_> = current.columns.iter().collect();
+        let tables = self
+            .tables
+            .into_iter()
+            .zip(&renamed.tables)
+            .filter(|(_, table)| !current_tables.contains(table))
+            .map(|((schema, table), _)| DataLoss {
+                schema,
+                table,
+                column: None,
+            });
+        let columns = self
+            .columns
+            .into_iter()
+            .zip(&renamed.columns)
+            .filter(|(_, column)| {
+                current_tables.contains(&column.0) && !current_columns.contains(column)
+            })
+            .map(|(((schema, table), column), _)| DataLoss {
+                schema,
+                table,
+                column: Some(column),
+            });
+        tables.chain(columns).collect()
+    }
 }
 
 impl Plan {
@@ -342,8 +315,9 @@ impl Plan {
 /// A diff never guesses a rename. A dropped schema, enum, table or column with
 /// a created one of the same kind beside it is an error until a hint here says
 /// which it is (see [`diff_with`]). An index, constraint or view without a hint
-/// is dropped and created. Usually built through [`DiffOptions`]'s `rename_*`
-/// methods.
+/// is dropped and created. The exception is a PostgreSQL index, unique
+/// constraint or primary key whose name goes to another table, which is
+/// renamed. Usually built through [`DiffOptions`]'s `rename_*` methods.
 ///
 /// [`RenameQuestion::answer`](crate::RenameQuestion::answer) records an answer
 /// to a [`rename_questions`](crate::rename_questions) question here: a rename as
@@ -966,7 +940,7 @@ pub fn diff_with(
     }
     let mut preserved_names = Vec::new();
     let mut kit = KitChange::default();
-    let (statements, warnings) = match (prev, current) {
+    let (statements, warnings, data_loss) = match (prev, current) {
         (Snapshot::Sqlite(p), Snapshot::Sqlite(c)) => {
             if options.mysql_catalog_defaults.is_some() {
                 return Err(MigrationError::ConfigError(
@@ -975,7 +949,9 @@ pub fn diff_with(
             }
             let mut prev_ddl = SQLiteDDL::from_entities(p.ddl.clone());
             let cur_ddl = crate::sqlite::collection::SQLiteDDL::from_entities(c.ddl.clone());
+            let live = DataShape::from(&prev_ddl);
             let mut statements = apply_sqlite_rename_hints(&mut prev_ddl, &cur_ddl, options)?;
+            let data_loss = live.lost_in(&(&prev_ddl).into(), &(&cur_ddl).into());
             let mut diff =
                 crate::sqlite::diff::compute_migration_with_inference(&prev_ddl, &cur_ddl, false);
             crate::sqlite::rebuild_data::apply_rebuild_data_plan(
@@ -989,7 +965,7 @@ pub fn diff_with(
             diff.sql_statements =
                 crate::sqlite::statements::from_json(diff.statements.clone()).sql_statements;
             statements.extend(diff.sql_statements);
-            (statements, diff.warnings)
+            (statements, diff.warnings, data_loss)
         }
         (Snapshot::Postgres(p), Snapshot::Postgres(c)) => {
             if options.mysql_catalog_defaults.is_some() {
@@ -1005,16 +981,21 @@ pub fn diff_with(
             }
             let mut prev_ddl = PostgresDDL::from_entities(p.ddl.clone());
             let cur_ddl = PostgresDDL::from_entities(c.ddl.clone());
+            let live = DataShape::from(&prev_ddl);
             let renames = apply_postgres_rename_hints(&mut prev_ddl, &cur_ddl, options)?;
-            let diff =
-                crate::postgres::diff::compute_migration_with_inference(&prev_ddl, &cur_ddl, false);
+            let data_loss = live.lost_in(&(&prev_ddl).into(), &(&cur_ddl).into());
+            let diff = crate::postgres::diff::compute_migration_after(
+                &prev_ddl,
+                &cur_ddl,
+                renames.applied,
+            );
             let mut statements = renames.statements;
             statements.extend(diff.sql_statements);
             preserved_names = diff.preserved_names;
             kit.renames = renames.deltas;
             kit.footprints = renames.footprints;
             kit.footprints.extend(diff.footprints);
-            (statements, diff.warnings)
+            (statements, diff.warnings, data_loss)
         }
         (Snapshot::MySQL(p), Snapshot::MySQL(c)) => {
             if options.sqlite_rebuild_data.is_some() {
@@ -1036,7 +1017,15 @@ pub fn diff_with(
             let diff =
                 crate::mysql::diff::compute_migration_with(&prev_ddl, &cur_ddl, &mysql_options)
                     .map_err(|error| MigrationError::ConfigError(error.to_string()))?;
-            (diff.sql_statements, diff.warnings)
+            let (renamed, cur_ddl) = crate::mysql::diff::apply_rename_hints_for_questions(
+                &prev_ddl,
+                &cur_ddl,
+                &mysql_options,
+            )
+            .map_err(|error| MigrationError::ConfigError(error.to_string()))?;
+            let data_loss =
+                DataShape::from(&prev_ddl).lost_in(&(&renamed).into(), &(&cur_ddl).into());
+            (diff.sql_statements, diff.warnings, data_loss)
         }
         _ => return Err(MigrationError::DialectMismatch),
     };
@@ -1062,7 +1051,7 @@ pub fn diff_with(
         statements,
         warnings,
         snapshot,
-        data_loss: data_loss(prev, current, &options.renames),
+        data_loss,
         kit,
     })
 }
@@ -1389,6 +1378,8 @@ pub(crate) struct PostgresRenames {
     pub(crate) statements: Vec<String>,
     pub(crate) deltas: Vec<serde_json::Value>,
     pub(crate) footprints: Vec<Footprint>,
+    /// The hints that apply to the two snapshots.
+    applied: RenameHints,
 }
 
 impl PostgresRenames {
@@ -1441,6 +1432,7 @@ pub(crate) fn apply_postgres_rename_hints(
             continue;
         }
 
+        renames.applied.schema_renames.push(hint.clone());
         renames.push(
             format!("ALTER SCHEMA \"{}\" RENAME TO \"{}\";", hint.from, hint.to),
             &KitStatement::RenameSchema {
@@ -1473,6 +1465,7 @@ pub(crate) fn apply_postgres_rename_hints(
             continue;
         }
 
+        renames.applied.enum_renames.push(hint.clone());
         renames.push(
             format!(
                 "ALTER TYPE {} RENAME TO {};",
@@ -1491,6 +1484,16 @@ pub(crate) fn apply_postgres_rename_hints(
         apply_postgres_enum_rename(prev, schema, &hint.from, &hint.to);
     }
 
+    // Tables and views share their names. A view that hands its own to a table
+    // goes first.
+    let is_name_reused = |view: &ViewRenameHint| {
+        let mut tables = options.renames.table_renames.iter();
+        tables.any(|table| {
+            let schema_of = |schema: &'_ Option<String>| schema.clone().unwrap_or("public".into());
+            table.to == view.from && schema_of(&table.schema) == schema_of(&view.schema)
+        })
+    };
+    apply_view_renames(prev, cur, options, &mut renames, is_name_reused)?;
     for hint in &options.renames.table_renames {
         let schema = hint.schema.as_deref().unwrap_or("public");
         if !valid_rename_name(schema)
@@ -1521,6 +1524,7 @@ pub(crate) fn apply_postgres_rename_hints(
             continue;
         }
 
+        renames.applied.table_renames.push(hint.clone());
         renames.push(
             format!(
                 "ALTER TABLE {} RENAME TO {};",
@@ -1570,6 +1574,7 @@ pub(crate) fn apply_postgres_rename_hints(
             continue;
         }
 
+        renames.applied.column_renames.push(hint.clone());
         renames.push(
             format!(
                 "ALTER TABLE {} RENAME COLUMN {} TO {};",
@@ -1591,113 +1596,53 @@ pub(crate) fn apply_postgres_rename_hints(
     }
 
     for hint in &options.renames.constraint_renames {
-        let schema = hint.schema.as_deref().unwrap_or("public");
-        let (table, from, to) = (hint.table.as_str(), hint.from.as_str(), hint.to.as_str());
-        let can_apply = valid_rename_name(schema)
-            && valid_rename_name(table)
-            && valid_rename_name(from)
-            && valid_rename_name(to)
-            && from != to
-            && postgres_constraint_exists(prev, hint.kind, schema, table, from)
-            && !postgres_constraint_exists(prev, hint.kind, schema, table, to)
-            && postgres_constraint_exists(cur, hint.kind, schema, table, to);
-        if !can_apply {
-            if options.strict_renames {
-                return Err(MigrationError::ConfigError(format!(
-                    "postgres {:?} rename hint did not match snapshots: {schema}.{table}.{from} -> {to}",
-                    hint.kind
-                )));
-            }
-            continue;
+        if !apply_constraint_rename(prev, cur, hint, &mut renames) && options.strict_renames {
+            return Err(MigrationError::ConfigError(format!(
+                "postgres {:?} rename hint did not match snapshots: {}.{}.{} -> {}",
+                hint.kind,
+                hint.schema.as_deref().unwrap_or("public"),
+                hint.table,
+                hint.from,
+                hint.to
+            )));
         }
-
-        let (kit_kind, entity_type, columns) =
-            postgres_constraint_columns(prev, hint.kind, schema, table, from);
-        renames.push(
-            format!(
-                "ALTER TABLE {} RENAME CONSTRAINT {} TO {};",
-                pg_qualified(schema, table),
-                pg_ident(from),
-                pg_ident(to)
-            ),
-            &KitStatement::RenameConstraint {
-                schema,
-                table,
-                from,
-                to,
-                kind: kit_kind,
-                columns,
-            },
-            entity_type,
-            &[schema, table, from],
-            to,
-        );
-        rename_postgres_constraint(prev, hint.kind, schema, table, from, to);
     }
-
     for hint in &options.renames.index_renames {
-        let schema = hint.schema.as_deref().unwrap_or("public");
-        let on_table = |index: Option<&crate::postgres::ddl::Index>| {
-            index.is_some_and(|index| index.table.as_ref() == hint.table)
-        };
-        let can_apply = valid_rename_name(schema)
-            && valid_rename_name(&hint.table)
-            && valid_rename_name(&hint.from)
-            && valid_rename_name(&hint.to)
-            && hint.from != hint.to
-            && on_table(prev.indexes.one(schema, &hint.from))
-            && on_table(cur.indexes.one(schema, &hint.to))
-            && prev.indexes.one(schema, &hint.to).is_none();
-        if !can_apply {
-            if options.strict_renames {
-                return Err(MigrationError::ConfigError(format!(
-                    "postgres index rename hint did not match snapshots: {}.{}.{} -> {}",
-                    schema, hint.table, hint.from, hint.to
-                )));
-            }
-            continue;
-        }
-
-        let columns = prev
-            .indexes
-            .one(schema, &hint.from)
-            .map(|index| {
-                index
-                    .columns
-                    .iter()
-                    .filter(|column| !column.is_expression)
-                    .map(|column| column.value.as_ref())
-                    .collect()
-            })
-            .unwrap_or_default();
-        renames.push(
-            format!(
-                "ALTER INDEX {} RENAME TO {};",
-                pg_qualified(schema, &hint.from),
-                pg_ident(&hint.to)
-            ),
-            &KitStatement::RenameIndex {
-                schema,
-                table: &hint.table,
-                from: &hint.from,
-                to: &hint.to,
-                columns,
-            },
-            "indexes",
-            &[schema, &hint.from],
-            &hint.to,
-        );
-        if let Some(index) = prev
-            .indexes
-            .list_mut()
-            .iter_mut()
-            .find(|index| index.schema.as_ref() == schema && index.name.as_ref() == hint.from)
-        {
-            index.name = Cow::Owned(hint.to.clone());
+        if !apply_index_rename(prev, cur, hint, &mut renames) && options.strict_renames {
+            return Err(MigrationError::ConfigError(format!(
+                "postgres index rename hint did not match snapshots: {}.{}.{} -> {}",
+                hint.schema.as_deref().unwrap_or("public"),
+                hint.table,
+                hint.from,
+                hint.to
+            )));
         }
     }
+    let (constraints, indexes) = moved_names(prev, cur);
+    for hint in &constraints {
+        apply_constraint_rename(prev, cur, hint, &mut renames);
+    }
+    for hint in &indexes {
+        apply_index_rename(prev, cur, hint, &mut renames);
+    }
 
-    for hint in &options.renames.view_renames {
+    apply_view_renames(prev, cur, options, &mut renames, |hint| {
+        !is_name_reused(hint)
+    })?;
+
+    Ok(renames)
+}
+
+/// Renames the views of the hints for which `is_meant` holds.
+fn apply_view_renames(
+    prev: &mut PostgresDDL,
+    cur: &PostgresDDL,
+    options: &DiffOptions,
+    renames: &mut PostgresRenames,
+    is_meant: impl Fn(&ViewRenameHint) -> bool,
+) -> Result<(), MigrationError> {
+    let hints = options.renames.view_renames.iter();
+    for hint in hints.filter(|hint| is_meant(hint)) {
         let schema = hint.schema.as_deref().unwrap_or("public");
         let current = cur.views.one(schema, &hint.to);
         let previous = prev.views.one(schema, &hint.from);
@@ -1723,6 +1668,7 @@ pub(crate) fn apply_postgres_rename_hints(
         } else {
             "VIEW"
         };
+        renames.applied.view_renames.push(hint.clone());
         renames.push(
             format!(
                 "ALTER {kind} {} RENAME TO {};",
@@ -1738,17 +1684,286 @@ pub(crate) fn apply_postgres_rename_hints(
             &[schema, &hint.from],
             &hint.to,
         );
-        if let Some(previous) = prev
-            .views
-            .list_mut()
-            .iter_mut()
-            .find(|view| view.schema.as_ref() == schema && view.name.as_ref() == hint.from)
-        {
-            previous.name = Cow::Owned(hint.to.clone());
+        rename_postgres_view(prev, schema, &hint.from, &hint.to);
+    }
+    Ok(())
+}
+
+/// Renames a view, also for its indexes.
+fn rename_postgres_view(ddl: &mut PostgresDDL, schema: &str, from: &str, to: &str) {
+    for view in ddl.views.list_mut() {
+        if view.schema == schema && view.name == from {
+            view.name = to.to_string().into();
         }
     }
+    for index in ddl.indexes.list_mut() {
+        if index.schema == schema && index.table == from {
+            index.table = to.to_string().into();
+        }
+    }
+}
 
-    Ok(renames)
+/// Renames the constraint of `hint` in `prev`, or returns `false` when the hint
+/// does not fit.
+fn apply_constraint_rename(
+    prev: &mut PostgresDDL,
+    cur: &PostgresDDL,
+    hint: &ConstraintRenameHint,
+    renames: &mut PostgresRenames,
+) -> bool {
+    let schema = hint.schema.as_deref().unwrap_or("public");
+    let (table, from, to) = (hint.table.as_str(), hint.from.as_str(), hint.to.as_str());
+    let can_apply = valid_rename_name(schema)
+        && valid_rename_name(table)
+        && valid_rename_name(from)
+        && valid_rename_name(to)
+        && from != to
+        && postgres_constraint_exists(prev, hint.kind, schema, table, from)
+        && !postgres_constraint_exists(prev, hint.kind, schema, table, to)
+        && postgres_constraint_exists(cur, hint.kind, schema, table, to);
+    if !can_apply {
+        return false;
+    }
+
+    let (kind, entity_type, columns) =
+        postgres_constraint_columns(prev, hint.kind, schema, table, from);
+    renames.applied.constraint_renames.push(hint.clone());
+    renames.push(
+        format!(
+            "ALTER TABLE {} RENAME CONSTRAINT {} TO {};",
+            pg_qualified(schema, table),
+            pg_ident(from),
+            pg_ident(to)
+        ),
+        &KitStatement::RenameConstraint {
+            schema,
+            table,
+            from,
+            to,
+            kind,
+            columns,
+        },
+        entity_type,
+        &[schema, table, from],
+        to,
+    );
+    rename_postgres_constraint(prev, hint.kind, schema, table, from, to);
+    true
+}
+
+/// Renames the index of `hint` in `prev`, or returns `false` when the hint does
+/// not fit.
+fn apply_index_rename(
+    prev: &mut PostgresDDL,
+    cur: &PostgresDDL,
+    hint: &IndexRenameHint,
+    renames: &mut PostgresRenames,
+) -> bool {
+    let schema = hint.schema.as_deref().unwrap_or("public");
+    let can_apply = valid_rename_name(schema)
+        && valid_rename_name(&hint.table)
+        && valid_rename_name(&hint.from)
+        && valid_rename_name(&hint.to)
+        && hint.from != hint.to
+        && cur
+            .indexes
+            .one(schema, &hint.to)
+            .is_some_and(|index| index.table == hint.table)
+        && prev.indexes.one(schema, &hint.to).is_none();
+    let mut indexes = prev.indexes.list_mut().iter_mut();
+    let index = indexes.find(|index| {
+        index.schema == schema && index.name == hint.from && index.table == hint.table
+    });
+    let Some(index) = index.filter(|_| can_apply) else {
+        return false;
+    };
+
+    let columns = index.columns.iter().filter(|column| !column.is_expression);
+    renames.applied.index_renames.push(hint.clone());
+    renames.push(
+        format!(
+            "ALTER INDEX {} RENAME TO {};",
+            pg_qualified(schema, &hint.from),
+            pg_ident(&hint.to)
+        ),
+        &KitStatement::RenameIndex {
+            schema,
+            table: &hint.table,
+            from: &hint.from,
+            to: &hint.to,
+            columns: columns.map(|column| column.value.as_ref()).collect(),
+        },
+        "indexes",
+        &[schema, &hint.from],
+        &hint.to,
+    );
+    index.name = Cow::Owned(hint.to.clone());
+    true
+}
+
+/// The renames of keys, uniques and indexes whose name in `prev` goes to
+/// another table in `cur`, which shares them with the whole schema.
+///
+/// This is what a table rename leads to when the old name is used again: the
+/// key of `people`, now `persons`, is still `people_pkey`, which the new `people`
+/// needs.
+fn moved_names(
+    prev: &PostgresDDL,
+    cur: &PostgresDDL,
+) -> (Vec<ConstraintRenameHint>, Vec<IndexRenameHint>) {
+    use crate::postgres::collection::{indexes_equivalent, uniques_equivalent};
+
+    /// The schema, table and name of each of `prev` whose name another table
+    /// has in `cur`, and the name of its counterpart there.
+    fn moved<'a, T>(
+        prev: &'a [T],
+        cur: &'a [T],
+        place: impl Fn(&T) -> (&str, &str, &str),
+        is_counterpart: impl Fn(&T, &T) -> bool,
+    ) -> Vec<(&'a str, &'a str, &'a str, &'a str)> {
+        let tables: HashMap<_, _> = cur
+            .iter()
+            .map(|new| {
+                let (schema, table, name) = place(new);
+                ((schema, name), table)
+            })
+            .collect();
+        let is_moved = |old: &&T| {
+            let (schema, table, name) = place(old);
+            let taken_by = tables.get(&(schema, name));
+            taken_by.is_some_and(|taken_by| *taken_by != table)
+        };
+        let mut moved = prev.iter().filter(is_moved).peekable();
+        if moved.peek().is_none() {
+            return Vec::new();
+        }
+        let names: HashSet<_> = prev
+            .iter()
+            .map(|old| {
+                let (schema, _, name) = place(old);
+                (schema, name)
+            })
+            .collect();
+        moved
+            .filter_map(|old| {
+                let (schema, table, from) = place(old);
+                cur.iter().find_map(|new| {
+                    let (new_schema, new_table, to) = place(new);
+                    ((new_schema, new_table) == (schema, table)
+                        && !names.contains(&(schema, to))
+                        && is_counterpart(old, new))
+                    .then_some((schema, table, from, to))
+                })
+            })
+            .collect()
+    }
+
+    let pks = moved(
+        prev.pks.list(),
+        cur.pks.list(),
+        |pk| (&pk.schema, &pk.table, &pk.name),
+        // A table has one.
+        |_, _| true,
+    );
+    let uniques = moved(
+        prev.uniques.list(),
+        cur.uniques.list(),
+        |unique| (&unique.schema, &unique.table, &unique.name),
+        |old, new| {
+            let mut old = old.clone();
+            old.name.clone_from(&new.name);
+            uniques_equivalent(&old, new)
+        },
+    );
+    let indexes = moved(
+        prev.indexes.list(),
+        cur.indexes.list(),
+        |index| (&index.schema, &index.table, &index.name),
+        |old, new| {
+            let mut old = old.clone();
+            old.name.clone_from(&new.name);
+            indexes_equivalent(&old, new)
+        },
+    );
+
+    let pks = pks.into_iter().map(|key| (ConstraintKind::PrimaryKey, key));
+    let uniques = uniques.into_iter().map(|key| (ConstraintKind::Unique, key));
+    let constraints = pks.chain(uniques);
+    let constraints = constraints.map(|(kind, (schema, table, from, to))| ConstraintRenameHint {
+        kind,
+        schema: Some(schema.to_string()),
+        table: table.to_string(),
+        from: from.to_string(),
+        to: to.to_string(),
+    });
+    let indexes = indexes.into_iter();
+    let indexes = indexes.map(|(schema, table, from, to)| IndexRenameHint {
+        schema: Some(schema.to_string()),
+        table: table.to_string(),
+        from: from.to_string(),
+        to: to.to_string(),
+    });
+    (constraints.collect(), indexes.collect())
+}
+
+/// `current` with the names that its entities have in `prev`, which the rename
+/// hints that apply to the two lead from, and those hints.
+pub(crate) fn undo_postgres_renames(
+    prev: &PostgresDDL,
+    mut current: PostgresDDL,
+    renames: &RenameHints,
+) -> (PostgresDDL, RenameHints) {
+    let options = DiffOptions::new().with_renames(renames.clone());
+    let applied = apply_postgres_rename_hints(&mut prev.clone(), &current, &options)
+        .expect("only strict hints fail")
+        .applied;
+    let public = |schema: &Option<String>| schema.clone().unwrap_or_else(|| "public".to_string());
+
+    // The last rename is undone first, while its hint's other names are current.
+    // What has the old name in `current` is new, so `prev` has nothing like it.
+    for hint in applied.view_renames.iter().rev() {
+        let schema = public(&hint.schema);
+        let views = current.views.list_mut();
+        views.retain(|view| view.schema != schema || view.name != hint.from);
+        rename_postgres_view(&mut current, &schema, &hint.to, &hint.from);
+    }
+    for hint in applied.index_renames.iter().rev() {
+        let schema = public(&hint.schema);
+        for index in current.indexes.list_mut() {
+            if index.schema == schema && index.name == hint.to {
+                index.name = hint.from.clone().into();
+            }
+        }
+    }
+    for hint in applied.constraint_renames.iter().rev() {
+        let schema = public(&hint.schema);
+        let (from, to) = (&hint.from, &hint.to);
+        rename_postgres_constraint(&mut current, hint.kind, &schema, &hint.table, to, from);
+    }
+    for hint in applied.column_renames.iter().rev() {
+        let schema = public(&hint.schema);
+        let (from, to) = (&hint.from, &hint.to);
+        current.columns.list_mut().retain(|column| {
+            column.schema != schema || column.table != hint.table || column.name != *from
+        });
+        crate::postgres::diff::apply_column_rename(&mut current, &schema, &hint.table, to, from);
+    }
+    for hint in applied.table_renames.iter().rev() {
+        let schema = public(&hint.schema);
+        current.remove_table(&schema, &hint.from);
+        crate::postgres::diff::apply_table_rename(&mut current, &schema, &hint.to, &hint.from);
+    }
+    for hint in applied.enum_renames.iter().rev() {
+        let schema = public(&hint.schema);
+        let enums = current.enums.list_mut();
+        enums.retain(|e| e.schema != schema || e.name != hint.from);
+        apply_postgres_enum_rename(&mut current, &schema, &hint.to, &hint.from);
+    }
+    for hint in applied.schema_renames.iter().rev() {
+        current.remove_schema(&hint.from);
+        crate::postgres::diff::apply_schema_rename(&mut current, &hint.to, &hint.from);
+    }
+    (current, applied)
 }
 
 /// drizzle-kit's kind, entity type and columns of the constraint `name` of
@@ -2157,6 +2372,65 @@ mod tests {
             vec![
                 "ALTER TABLE \"users\" RENAME TO \"accounts\";".to_string(),
                 "ALTER TABLE \"accounts\" ADD COLUMN \"email\" text;".to_string(),
+            ]
+        );
+    }
+
+    /// Tables, each with its primary key's name.
+    fn postgres_tables(tables: &[(&'static str, &'static str)]) -> Snapshot {
+        let mut snapshot = PostgresSnapshot::new();
+        snapshot.add_entity(PostgresEntity::Schema(PgSchema::new("public")));
+        for &(table, key) in tables {
+            snapshot.add_entity(PostgresEntity::Table(PgTable::new("public", table)));
+            snapshot.add_entity(PostgresEntity::Column(
+                PgColumn::new("public", table, "id", "integer").not_null(),
+            ));
+            snapshot.add_entity(PostgresEntity::PrimaryKey(
+                crate::postgres::ddl::PrimaryKey::from_strings(
+                    "public".to_owned(),
+                    table.to_owned(),
+                    key.to_owned(),
+                    vec!["id".to_owned()],
+                ),
+            ));
+        }
+        Snapshot::Postgres(snapshot)
+    }
+
+    /// `b` becomes `c`, and `a` takes the name `b`, which also names a key of
+    /// the other table.
+    #[test]
+    fn postgres_renames_in_a_chain_move_the_keys_too() {
+        let prev = postgres_tables(&[("a", "a_pkey"), ("b", "b_pkey")]);
+        let cur = postgres_tables(&[("b", "b_pkey"), ("c", "c_pkey")]);
+        let options = DiffOptions::new()
+            .rename_table("b", "c")
+            .rename_table("a", "b");
+        let migration = diff_with(&prev, &cur, &options).unwrap();
+        // A key that does not have to give up its name keeps it.
+        assert_eq!(
+            migration.statements,
+            [
+                r#"ALTER TABLE "b" RENAME TO "c";"#,
+                r#"ALTER TABLE "a" RENAME TO "b";"#,
+                r#"ALTER TABLE "c" RENAME CONSTRAINT "b_pkey" TO "c_pkey";"#,
+            ]
+        );
+    }
+
+    /// The new `a` needs the key name that the old one has.
+    #[test]
+    fn a_new_table_with_the_old_name_of_a_renamed_one() {
+        let prev = postgres_tables(&[("a", "a_pkey")]);
+        let cur = postgres_tables(&[("a", "a_pkey"), ("b", "b_pkey")]);
+        let options = DiffOptions::new().rename_table("a", "b");
+        let migration = diff_with(&prev, &cur, &options).unwrap();
+        assert_eq!(
+            migration.statements,
+            [
+                r#"ALTER TABLE "a" RENAME TO "b";"#,
+                r#"ALTER TABLE "b" RENAME CONSTRAINT "a_pkey" TO "b_pkey";"#,
+                "CREATE TABLE \"a\" (\n\t\"id\" integer NOT NULL,\n\tPRIMARY KEY(\"id\")\n);",
             ]
         );
     }

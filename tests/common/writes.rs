@@ -439,7 +439,7 @@ macro_rules! shared_upsert_suite {
                 let insert = db.insert(rows).values([row(1, "a")]).returning(());
                 assert_eq!(
                     sql_shape(&insert.to_sql().sql()),
-                    "INSERTINTOupsert_rows(id,name)VALUES(?,?)RETURNING*"
+                    "INSERTINTOupsert_rows(id,name)VALUES(?,?)RETURNINGupsert_rows.id,upsert_rows.name"
                 );
                 let inserted: Vec<SelectRow> = insert.all();
                 assert_eq!(inserted.len(), 1);
@@ -452,7 +452,8 @@ macro_rules! shared_upsert_suite {
                     .returning(());
                 assert_eq!(
                     sql_shape(&update.to_sql().sql()),
-                    "UPDATEupsert_rowsSETname=?WHEREupsert_rows.id=?RETURNING*"
+                    "UPDATEupsert_rowsSETname=?WHEREupsert_rows.id=?\
+                     RETURNINGupsert_rows.id,upsert_rows.name"
                 );
                 let updated: Vec<SelectRow> = update.all();
                 assert_eq!(updated.len(), 1);

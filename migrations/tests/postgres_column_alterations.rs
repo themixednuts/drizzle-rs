@@ -263,11 +263,10 @@ fn test_drop_column() {
     assert_eq!(sql[0], "ALTER TABLE \"users\" DROP COLUMN \"name\";");
 }
 
-/// Test: a key and an index that move off a dropped column are only
-/// created: `DROP COLUMN` already removed them, so dropping them again
-/// would fail.
+/// Test: a key and an index that move off a dropped column go before it.
+/// `DROP COLUMN` takes them with it, so dropping them later would fail.
 #[test]
-fn test_drop_column_does_not_drop_its_constraints_again() {
+fn test_drop_column_drops_its_constraints_first() {
     let mut from = PostgresDDL::new();
     from.tables.push(table("t"));
     from.columns.push(column_not_null("t", "a", "integer"));
@@ -287,6 +286,8 @@ fn test_drop_column_does_not_drop_its_constraints_again() {
     assert_eq!(
         sql,
         [
+            "DROP INDEX \"t_idx\";",
+            "ALTER TABLE \"t\" DROP CONSTRAINT \"t_pkey\";",
             "ALTER TABLE \"t\" ADD COLUMN \"c\" integer NOT NULL;",
             "ALTER TABLE \"t\" DROP COLUMN \"b\";",
             "ALTER TABLE \"t\" ADD CONSTRAINT \"t_pkey\" PRIMARY KEY(\"a\", \"c\");",

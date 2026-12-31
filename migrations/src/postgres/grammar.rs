@@ -392,7 +392,8 @@ pub fn parse_type_params(sql_type: &str) -> Option<(String, Option<String>)> {
 /// Returns `true` if `expr` is a `nextval('..._seq'::regclass)` default in
 /// `schema`, as PostgreSQL stores a serial column's default. PostgreSQL
 /// prints the sequence relative to the session's `search_path`, so the
-/// name may be unqualified even outside `public`.
+/// name may be unqualified even outside `public`. It adds a number to a name
+/// that is taken (`users_id_seq1`).
 #[must_use]
 pub fn is_serial_expression(expr: &str, schema: &str) -> bool {
     let unqualified = expr.starts_with("nextval('") && !expr["nextval('".len()..].contains('.');
@@ -400,8 +401,11 @@ pub fn is_serial_expression(expr: &str, schema: &str) -> bool {
         && (expr.starts_with(&format!("nextval('{schema}."))
             || expr.starts_with(&format!("nextval('\"{schema}\".")));
 
-    (unqualified || qualified)
-        && (expr.ends_with("_seq'::regclass)") || expr.ends_with("_seq\"'::regclass)"))
+    let name = expr
+        .strip_suffix("'::regclass)")
+        .map(|name| name.strip_suffix('"').unwrap_or(name))
+        .map(|name| name.trim_end_matches(|c: char| c.is_ascii_digit()));
+    (unqualified || qualified) && name.is_some_and(|name| name.ends_with("_seq"))
 }
 
 /// Returns the sequence name from a `nextval('...'::regclass)` expression,

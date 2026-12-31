@@ -2,7 +2,10 @@
 
 use drizzle::core::SQL;
 use drizzle::postgres::prelude::*;
-use drizzle_migrations::{Schema as _, Snapshot, diff};
+use drizzle_migrations::{
+    DiffOptions, RenameAnswer, RenameHints, Schema as _, Snapshot, diff, diff_with,
+    rename_questions,
+};
 
 #[derive(PostgresSchema)]
 struct Empty {}
@@ -12,7 +15,7 @@ fn assert_no_changes(live: Snapshot, desired: Snapshot) {
     let (Snapshot::Postgres(live), Snapshot::Postgres(desired)) = (live, desired) else {
         panic!("expected PostgreSQL snapshots");
     };
-    let live = live.prepare_for_push(&desired);
+    let live = live.prepare_for_push(&desired, &RenameHints::new());
     let plan = diff(&Snapshot::Postgres(live), &Snapshot::Postgres(desired)).expect("diff");
     assert!(plan.statements.is_empty(), "{:#?}", plan.statements);
 }
@@ -156,6 +159,561 @@ fn push_does_not_drop_values(db: &mut TestDb<Empty>) {
     result!(db.push(&schema))?;
 }
 
+#[PostgresTable(schema = "push_rename_before", name = "people")]
+struct PushRenameBefore {
+    #[column(primary)]
+    id: i32,
+    name: String,
+    legacy: Option<i32>,
+}
+
+#[PostgresIndex(where = "name <> ''")]
+struct PushRenameBeforeIdx(#[index(expr = "lower(name)")] PushRenameBefore::name);
+
+#[derive(PostgresSchema)]
+struct PushRenameBeforeSchema {
+    people: PushRenameBefore,
+    people_idx: PushRenameBeforeIdx,
+}
+
+#[PostgresTable(schema = "push_rename_after", name = "persons")]
+struct PushRenameAfter {
+    #[column(primary)]
+    id: i32,
+    full_name: String,
+}
+
+#[PostgresIndex(name = "push_rename_before_idx", where = "full_name <> ''")]
+struct PushRenameAfterIdx(#[index(expr = "lower(full_name)")] PushRenameAfter::full_name);
+
+#[derive(PostgresSchema)]
+struct PushRenameAfterSchema {
+    persons: PushRenameAfter,
+    persons_idx: PushRenameAfterIdx,
+}
+
+/// The rename hints say what the live tables are called, and what the schema
+/// does not declare is left alone.
+#[drizzle::test]
+fn push_renames_with_hints(db: &mut TestDb<Empty>) {
+    db.database.claim("push_rename_before");
+    db.database.claim("push_rename_after");
+    let before = PushRenameBeforeSchema::default();
+    result!(db.push(&before))?;
+    db.insert(before.people)
+        .value(InsertPushRenameBefore::new(1, "Ada").with_legacy(7))
+        .execute();
+    for statement in [
+        "CREATE TYPE push_rename_before.mood AS ENUM ('sad')",
+        "CREATE TABLE push_rename_before.unmanaged (mood push_rename_before.mood)",
+        "CREATE VIEW push_rename_before.unmanaged_view AS SELECT 1 AS one",
+    ] {
+        db.execute(SQL::raw(statement));
+    }
+
+    let after = PushRenameAfterSchema::default();
+    let hints = RenameHints::new()
+        .rename_schema("push_rename_before", "push_rename_after")
+        .rename_table_in("push_rename_after", "people", "persons")
+        .rename_column_in("push_rename_after", "persons", "name", "full_name");
+    let error = result!(db.push_with(&after, &hints)).expect_err("a column with a value goes");
+    assert!(
+        error
+            .to_string()
+            .contains("column `push_rename_before.people.legacy` holds 1 row(s)"),
+        "{error}"
+    );
+    db.execute(SQL::raw(
+        "UPDATE push_rename_before.people SET legacy = NULL",
+    ));
+    result!(db.push_with(&after, &hints))?;
+
+    let rows: Vec<SelectPushRenameAfter> = db.select(()).from(after.persons).all();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].id, rows[0].full_name.as_str()), (1, "Ada"));
+    let left: Vec<i32> = db.all(SQL::raw(
+        "SELECT one FROM push_rename_after.unmanaged_view, \
+         (SELECT count(mood) FROM push_rename_after.unmanaged)",
+    ));
+    assert_eq!(left, [1]);
+
+    // The hints have done their work: the old names are not the schema's now.
+    for statement in [
+        "CREATE TABLE push_rename_after.people (id integer)",
+        "CREATE SCHEMA push_rename_before",
+    ] {
+        db.execute(SQL::raw(statement));
+    }
+    result!(db.push_with(&after, &hints))?;
+    let left: Vec<i64> = db.all(SQL::raw("SELECT count(*) FROM push_rename_after.people"));
+    assert_eq!(left, [0]);
+    db.execute(SQL::raw("DROP TABLE push_rename_after.people"));
+
+    let live = result!(db.introspect_schemas(&["push_rename_after"]))?;
+    assert_no_changes(live, after.to_snapshot());
+}
+
+#[PostgresTable(name = "authors", schema = "push_keep_test")]
+struct PushKeepAuthor {
+    #[column(primary)]
+    id: i32,
+    name: String,
+}
+
+#[PostgresTable(name = "books", schema = "push_keep_test")]
+struct PushKeepBook {
+    #[column(primary)]
+    id: i32,
+    #[column(references = PushKeepAuthor::id)]
+    author: i32,
+}
+
+#[PostgresView(
+    materialized,
+    schema = "push_keep_test",
+    name = "names",
+    query(select(PushKeepAuthor::name), from(PushKeepAuthor))
+)]
+struct PushKeepNames {
+    name: String,
+}
+
+#[derive(PostgresSchema)]
+struct PushKeepSchema {
+    authors: PushKeepAuthor,
+    books: PushKeepBook,
+    names: PushKeepNames,
+}
+
+#[PostgresTable(name = "authors", schema = "push_keep_test")]
+struct PushKeepWideAuthor {
+    #[column(primary)]
+    id: i64,
+    name: String,
+}
+
+#[PostgresTable(name = "books", schema = "push_keep_test")]
+struct PushKeepWideBook {
+    #[column(primary)]
+    id: i32,
+    #[column(references = PushKeepWideAuthor::id)]
+    author: i64,
+}
+
+#[PostgresView(
+    materialized,
+    schema = "push_keep_test",
+    name = "names",
+    query(select(PushKeepWideAuthor::name), from(PushKeepWideAuthor))
+)]
+struct PushKeepWideNames {
+    name: String,
+}
+
+#[derive(PostgresSchema)]
+struct PushKeepWideSchema {
+    authors: PushKeepWideAuthor,
+    books: PushKeepWideBook,
+    names: PushKeepWideNames,
+}
+
+#[PostgresTable(name = "authors", schema = "push_keep_test")]
+struct PushKeepBadAuthor {
+    #[column(primary)]
+    id: i64,
+    name: i32,
+}
+
+#[PostgresView(
+    materialized,
+    schema = "push_keep_test",
+    name = "names",
+    query(select(PushKeepBadAuthor::name), from(PushKeepBadAuthor))
+)]
+struct PushKeepBadNames {
+    name: i32,
+}
+
+#[derive(PostgresSchema)]
+struct PushKeepBadSchema {
+    authors: PushKeepBadAuthor,
+    names: PushKeepBadNames,
+}
+
+/// Push uses the names in the database, keeps what a schema cannot tell, and
+/// changes nothing when it fails.
+#[drizzle::test]
+fn push_keeps_what_it_does_not_change(db: &mut TestDb<Empty>) {
+    db.database.claim("push_keep_test");
+    let schema = PushKeepSchema::default();
+    result!(db.push(&schema))?;
+    for statement in [
+        "INSERT INTO push_keep_test.authors VALUES (1, 'Ada')",
+        "ALTER TABLE push_keep_test.books DROP CONSTRAINT books_author_fkey",
+        "ALTER TABLE push_keep_test.books ADD CONSTRAINT old_fkey FOREIGN KEY (author)
+            REFERENCES push_keep_test.authors (id) MATCH FULL",
+        "ALTER TABLE push_keep_test.books RENAME CONSTRAINT books_pkey TO old_pkey",
+        "ALTER TABLE push_keep_test.books ADD CONSTRAINT no_overlap EXCLUDE (id WITH =)",
+        "CREATE UNIQUE INDEX by_hand ON push_keep_test.names (name)",
+    ] {
+        db.execute(SQL::raw(statement));
+    }
+    let made = "SELECT string_agg(name, ' ' ORDER BY name) FROM (
+            SELECT conname || CASE confmatchtype WHEN 'f' THEN '(full)' ELSE '' END AS name
+            FROM pg_constraint WHERE contype <> 'n'
+                AND connamespace = 'push_keep_test'::regnamespace
+            UNION SELECT indexname::text FROM pg_indexes WHERE schemaname = 'push_keep_test'
+        ) AS names";
+    let expected = "authors_pkey by_hand no_overlap old_fkey(full) old_pkey";
+
+    result!(db.push(&schema))?;
+    let found: Vec<String> = db.all(SQL::raw(made));
+    assert_eq!(found, [expected]);
+    result!(db.push(&PushKeepWideSchema::default()))?;
+    let found: Vec<String> = db.all(SQL::raw(made));
+    assert_eq!(found, [expected]);
+
+    result!(db.push(&PushKeepBadSchema::default())).expect_err("a name is no integer");
+    let found: Vec<String> = db.all(SQL::raw(made));
+    assert_eq!(found, [expected]);
+}
+
+#[PostgresTable(name = "persons", schema = "push_reuse_test")]
+struct PushReuseRenamed {
+    #[column(serial, primary)]
+    id: i32,
+    #[column(unique)]
+    email: String,
+}
+
+#[PostgresTable(name = "people", schema = "push_reuse_test")]
+struct PushReuseNew {
+    #[column(serial, primary)]
+    id: i32,
+    #[column(unique)]
+    email: String,
+}
+
+#[PostgresTable(name = "pets", schema = "push_reuse_test")]
+struct PushReusePet {
+    #[column(primary, references = PushReuseRenamed::id)]
+    owner: i32,
+    #[column(references = PushReuseNew::id)]
+    walker: Option<i32>,
+}
+
+#[PostgresIndex]
+struct PushReuseRenamedIdx(PushReuseRenamed::email);
+
+#[PostgresIndex]
+struct PushReuseNewIdx(PushReuseNew::email);
+
+#[derive(PostgresSchema)]
+struct PushReuseSchema {
+    persons: PushReuseRenamed,
+    people: PushReuseNew,
+    pets: PushReusePet,
+    persons_idx: PushReuseRenamedIdx,
+    people_idx: PushReuseNewIdx,
+}
+
+/// Keys and indexes share their names with the whole schema, and keep them when
+/// their table is renamed.
+#[drizzle::test]
+fn push_reuses_the_name_of_a_renamed_table(db: &mut TestDb<Empty>) {
+    db.database.claim("push_reuse_test");
+    for statement in [
+        "CREATE SCHEMA push_reuse_test",
+        "CREATE TABLE push_reuse_test.people (id serial PRIMARY KEY, email text NOT NULL UNIQUE)",
+        "CREATE INDEX people_email_idx ON push_reuse_test.people (email)",
+        "CREATE TABLE push_reuse_test.pets \
+         (owner integer PRIMARY KEY REFERENCES push_reuse_test.people (id))",
+        "INSERT INTO push_reuse_test.people (email) VALUES ('ada')",
+        "INSERT INTO push_reuse_test.pets VALUES (1)",
+    ] {
+        db.execute(SQL::raw(statement));
+    }
+
+    let desired = PushReuseSchema::default();
+    let hints = RenameHints::new().rename_table_in("push_reuse_test", "people", "persons");
+    result!(db.push_with(&desired, &hints))?;
+    let emails: Vec<String> = db.select(desired.persons.email).from(desired.persons).all();
+    assert_eq!(emails, ["ada"]);
+    let others: Vec<String> = db.select(desired.people.email).from(desired.people).all();
+    assert!(others.is_empty());
+
+    let live = result!(db.introspect_schemas(&["push_reuse_test"]))?;
+    assert_no_changes(live, desired.to_snapshot());
+    result!(db.push_with(&desired, &hints))?;
+}
+
+#[PostgresTable(name = "items", schema = "push_view_test")]
+struct PushViewItem {
+    #[column(primary)]
+    id: i32,
+    amount: i64,
+    mood: String,
+}
+
+// In front of the view it reads.
+#[PostgresView(
+    name = "a_total",
+    schema = "push_view_test",
+    definition = "SELECT sum(amount) AS total FROM push_view_test.b_amounts"
+)]
+struct PushViewTotal {
+    total: Option<String>,
+}
+
+#[PostgresView(
+    name = "b_amounts",
+    schema = "push_view_test",
+    definition = "SELECT id, amount FROM push_view_test.items"
+)]
+struct PushViewAmount {
+    id: i32,
+    amount: i64,
+}
+
+#[PostgresPolicy(NAME = "positive", FOR = "SELECT", TO("public"), USING = "amount > 0")]
+struct PushViewPolicy(PushViewItem);
+
+#[derive(PostgresSchema)]
+struct PushViewSchema {
+    items: PushViewItem,
+    total: PushViewTotal,
+    amounts: PushViewAmount,
+    policy: PushViewPolicy,
+}
+
+/// PostgreSQL refuses to change a column that a view or policy reads, and to
+/// drop a type that something else has.
+#[drizzle::test]
+fn push_changes_a_column_that_others_read(db: &mut TestDb<Empty>) {
+    db.database.claim("push_view_test");
+    for statement in [
+        "CREATE SCHEMA push_view_test",
+        "CREATE TYPE push_view_test.mood AS ENUM ('sad', 'happy')",
+        "CREATE TABLE push_view_test.unmanaged (mood push_view_test.mood)",
+        "CREATE TABLE push_view_test.items (id integer PRIMARY KEY, amount integer NOT NULL, \
+         mood push_view_test.mood NOT NULL, old integer)",
+        "ALTER TABLE push_view_test.items ENABLE ROW LEVEL SECURITY",
+        "CREATE POLICY positive ON push_view_test.items FOR SELECT TO public USING (amount > 0)",
+        "CREATE VIEW push_view_test.b_amounts AS \
+         SELECT id, coalesce(old, amount) AS amount FROM push_view_test.items",
+        "CREATE VIEW push_view_test.a_total AS \
+         SELECT sum(amount) AS total FROM push_view_test.b_amounts",
+        "CREATE VIEW push_view_test.unmanaged_view AS SELECT amount FROM push_view_test.items",
+        "INSERT INTO push_view_test.items VALUES (1, 5, 'happy')",
+    ] {
+        db.execute(SQL::raw(statement));
+    }
+
+    let desired = PushViewSchema::default();
+    let error = result!(db.push(&desired)).expect_err("a view of others is in the way");
+    assert!(error.to_string().contains("unmanaged_view"), "{error}");
+    db.execute(SQL::raw("DROP VIEW push_view_test.unmanaged_view"));
+    result!(db.push(&desired))?;
+
+    let found: Vec<(i32, i64, String)> = db.select(()).from(desired.items).all();
+    assert_eq!(found, [(1, 5, "happy".to_owned())]);
+    let total: Vec<Option<String>> = db.select(desired.total.total).from(desired.total).all();
+    assert_eq!(total, [Some("5".to_owned())]);
+    let live = result!(db.introspect_schemas(&["push_view_test"]))?;
+    assert_no_changes(live, desired.to_snapshot());
+}
+
+#[derive(PostgresEnum, Default, Clone, Copy, Debug, PartialEq)]
+#[postgres_enum(schema = "push_reader_test")]
+enum PushReaderLevel {
+    #[default]
+    Low,
+    High,
+}
+
+#[PostgresTable(name = "items", schema = "push_reader_test")]
+struct PushReaderItem {
+    #[column(primary)]
+    id: i32,
+    full_name: String,
+    #[column(enum)]
+    level: PushReaderLevel,
+    #[column(generated(stored, "id * 2"))]
+    double: i32,
+    #[column(generated(stored, "id * 3"))]
+    triple: i32,
+}
+
+#[PostgresTable(name = "audits", schema = "push_reader_test")]
+struct PushReaderAudit {
+    #[column(primary)]
+    id: i32,
+}
+
+#[PostgresView(
+    name = "doubles",
+    schema = "push_reader_test",
+    definition = "select id, double from push_reader_test.items"
+)]
+struct PushReaderDouble {
+    id: i32,
+    double: Option<i32>,
+}
+
+#[PostgresView(
+    name = "names",
+    schema = "push_reader_test",
+    definition = "select id, full_name from push_reader_test.items"
+)]
+struct PushReaderName {
+    id: i32,
+    full_name: String,
+}
+
+#[PostgresView(
+    name = "all_names",
+    schema = "push_reader_test",
+    definition = "select full_name from push_reader_test.names"
+)]
+struct PushReaderAllNames {
+    full_name: String,
+}
+
+#[PostgresView(
+    name = "triples",
+    schema = "push_reader_test",
+    definition = "select triple, level from push_reader_test.items"
+)]
+struct PushReaderTriple {
+    triple: Option<i32>,
+    #[column(enum)]
+    level: PushReaderLevel,
+}
+
+#[PostgresPolicy(
+    NAME = "low",
+    FOR = "SELECT",
+    TO("public"),
+    USING = "EXISTS (SELECT 1 FROM push_reader_test.items i WHERE i.level = 'Low')"
+)]
+struct PushReaderPolicy(PushReaderAudit);
+
+#[derive(PostgresSchema)]
+struct PushReaderSchema {
+    level: PushReaderLevel,
+    items: PushReaderItem,
+    audits: PushReaderAudit,
+    doubles: PushReaderDouble,
+    names: PushReaderName,
+    all_names: PushReaderAllNames,
+    triples: PushReaderTriple,
+    policy: PushReaderPolicy,
+}
+
+/// The views that something changes under are made again, and only those.
+#[drizzle::test]
+fn push_makes_only_the_readers_of_a_change_again(db: &mut TestDb<Empty>) {
+    db.database.claim("push_reader_test");
+    for statement in [
+        "CREATE SCHEMA push_reader_test",
+        "CREATE TYPE push_reader_test.push_reader_level AS ENUM ('Low', 'High', 'Gone')",
+        "CREATE TABLE push_reader_test.items (id integer PRIMARY KEY, name text NOT NULL, \
+         level push_reader_test.push_reader_level NOT NULL, \
+         double integer GENERATED ALWAYS AS (id * 2) STORED NOT NULL, \
+         triple integer GENERATED ALWAYS AS (id * 3) VIRTUAL NOT NULL)",
+        "CREATE TABLE push_reader_test.audits (id integer PRIMARY KEY)",
+        "CREATE VIEW push_reader_test.doubles AS SELECT id, double FROM push_reader_test.items",
+        "CREATE VIEW push_reader_test.names AS SELECT id, name FROM push_reader_test.items",
+        "CREATE VIEW push_reader_test.all_names AS SELECT name FROM push_reader_test.names",
+        "CREATE VIEW push_reader_test.triples AS SELECT triple, level FROM push_reader_test.items",
+        "ALTER TABLE push_reader_test.audits ENABLE ROW LEVEL SECURITY",
+        "CREATE POLICY low ON push_reader_test.audits FOR SELECT TO public USING \
+         (EXISTS (SELECT 1 FROM push_reader_test.items i WHERE i.level = 'Low'))",
+        "INSERT INTO push_reader_test.items (id, name, level) VALUES (1, 'ada', 'High')",
+    ] {
+        db.execute(SQL::raw(statement));
+    }
+
+    let desired = PushReaderSchema::default();
+    let doubles = "SELECT 'push_reader_test.doubles'::regclass::oid::int8";
+    let before: Vec<i64> = db.all(SQL::raw(doubles));
+    let hints =
+        RenameHints::new().rename_column_in("push_reader_test", "items", "name", "full_name");
+    result!(db.push_with(&desired, &hints))?;
+    let after: Vec<i64> = db.all(SQL::raw(doubles));
+    assert_eq!(before, after, "nothing changed under `doubles`");
+
+    let names: Vec<String> = db
+        .select(desired.all_names.full_name)
+        .from(desired.all_names)
+        .all();
+    assert_eq!(names, ["ada"]);
+    let triples: Vec<(Option<i32>, PushReaderLevel)> = db.select(()).from(desired.triples).all();
+    assert_eq!(triples, [(Some(3), PushReaderLevel::High)]);
+
+    let live = result!(db.introspect_schemas(&["push_reader_test"]))?;
+    assert_no_changes(live, desired.to_snapshot());
+}
+
+#[PostgresTable(name = "counters", schema = "push_default_test")]
+struct PushDefaultCounter {
+    #[column(serial, primary)]
+    id: i32,
+    #[column(generated(stored, "id * 2"))]
+    double: i32,
+}
+
+#[PostgresTable(name = "tickets", schema = "push_default_test")]
+struct PushDefaultTicket {
+    #[column(primary, default = nextval("push_default_test.tickets_seq"))]
+    id: i32,
+}
+
+#[derive(PostgresSchema)]
+struct PushDefaultSchema {
+    counters: PushDefaultCounter,
+    tickets: PushDefaultTicket,
+}
+
+/// The generated value takes the place of the stored one.
+#[drizzle::test]
+fn push_does_not_generate_over_values(db: &mut TestDb<Empty>) {
+    db.database.claim("push_default_test");
+    for statement in [
+        "CREATE SCHEMA push_default_test",
+        "CREATE SEQUENCE push_default_test.shared",
+        "CREATE TABLE push_default_test.counters (id integer PRIMARY KEY \
+         DEFAULT nextval('push_default_test.shared'), double integer)",
+        "INSERT INTO push_default_test.counters VALUES (1, 42)",
+        "CREATE SEQUENCE push_default_test.tickets_seq",
+        "CREATE TABLE push_default_test.tickets (id integer PRIMARY KEY \
+         DEFAULT nextval('push_default_test.tickets_seq'))",
+    ] {
+        db.execute(SQL::raw(statement));
+    }
+    let desired = PushDefaultSchema::default();
+    let error = result!(db.push(&desired)).expect_err("a value goes");
+    assert!(
+        error
+            .to_string()
+            .contains("column `push_default_test.counters.double` holds 1 row(s)"),
+        "{error}"
+    );
+    db.execute(SQL::raw(
+        "UPDATE push_default_test.counters SET double = NULL",
+    ));
+    result!(db.push(&desired))?;
+    // An integer that reads from a sequence of its own became serial.
+    result!(db.push(&desired))?;
+    let live = result!(db.introspect_schemas(&["push_default_test"]))?;
+    assert_no_changes(live, desired.to_snapshot());
+    let doubles: Vec<i32> = db
+        .select(desired.counters.double)
+        .from(desired.counters)
+        .all();
+    assert_eq!(doubles, [2]);
+}
+
 #[derive(PostgresEnum, Default, Clone, Copy, PartialEq, Debug)]
 #[postgres_enum(schema = "push_audit_test")]
 enum PushAuditMood {
@@ -265,4 +823,536 @@ fn push_keeps_the_precision_of_times(db: &mut TestDb<Empty>) {
     );
     let live = result!(db.introspect_schemas(&["push_precision_test"]))?;
     assert_no_changes(live, schema.to_snapshot());
+}
+
+/// Two states of the schema `change_test` as SQL, and the renames between them.
+struct Change {
+    before: &'static str,
+    after: &'static str,
+    /// Tables that a push leaves alone, because `after` does not have them.
+    dropped_tables: &'static [&'static str],
+    renames: fn(RenameHints) -> RenameHints,
+}
+
+/// Changes in which the order of the statements matters: something reads what
+/// another statement drops, retypes or renames.
+const CHANGES: &[Change] = &[
+    // A view keeps the name of its column when the one it reads is renamed,
+    // also where another table still has the old name.
+    Change {
+        before: "CREATE TABLE pets (id int PRIMARY KEY, name text);
+            CREATE TABLE users (id int PRIMARY KEY, name text);
+            CREATE VIEW both_names AS SELECT pets.name AS pet, users.name FROM pets, users",
+        after: "CREATE TABLE pets (id int PRIMARY KEY, name text);
+            CREATE TABLE users (id int PRIMARY KEY, full_name text);
+            CREATE VIEW both_names AS SELECT pets.name AS pet, users.full_name FROM pets, users",
+        dropped_tables: &[],
+        renames: |hints| hints.rename_column_in("change_test", "users", "name", "full_name"),
+    },
+    // The old name of a table goes to a new one, and with it the view.
+    Change {
+        before: "CREATE TABLE people (id int PRIMARY KEY);
+            CREATE VIEW ids AS SELECT id FROM people",
+        after: "CREATE TABLE persons (id int, CONSTRAINT people_pkey PRIMARY KEY (id));
+            CREATE TABLE people (id int);
+            CREATE VIEW ids AS SELECT id FROM people",
+        dropped_tables: &[],
+        renames: |hints| hints.rename_table_in("change_test", "people", "persons"),
+    },
+    // Policies that read an enum that is made again: one that goes, one that
+    // changes, one that stays, and one on a table that goes.
+    Change {
+        before: "CREATE TYPE state AS ENUM ('On', 'Off', 'Gone');
+            CREATE TABLE users (id int PRIMARY KEY, state state NOT NULL DEFAULT 'On');
+            CREATE TABLE audits (id int PRIMARY KEY);
+            CREATE TABLE old_audits (id int PRIMARY KEY);
+            ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+            ALTER TABLE audits ENABLE ROW LEVEL SECURITY;
+            ALTER TABLE old_audits ENABLE ROW LEVEL SECURITY;
+            CREATE POLICY goes ON users USING (state = 'On');
+            CREATE POLICY changes ON users USING (state = 'On');
+            CREATE POLICY stays ON audits USING (EXISTS (SELECT 1 FROM users u WHERE u.state = 'On'));
+            CREATE POLICY old ON old_audits USING (EXISTS (SELECT 1 FROM users u WHERE u.state = 'On'));
+            INSERT INTO users VALUES (1, 'Off')",
+        after: "CREATE TYPE state AS ENUM ('On', 'Off');
+            CREATE TABLE users (id int PRIMARY KEY, state state NOT NULL DEFAULT 'On');
+            CREATE TABLE audits (id int PRIMARY KEY);
+            ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+            ALTER TABLE audits ENABLE ROW LEVEL SECURITY;
+            CREATE POLICY changes ON users USING (state = 'On' AND id > 0);
+            CREATE POLICY stays ON audits USING (EXISTS (SELECT 1 FROM users u WHERE u.state = 'On'))",
+        dropped_tables: &["old_audits"],
+        renames: |hints| hints,
+    },
+    // What else reads the enum: views of the type alone, checks, indexes and
+    // generated columns, also of a table that goes.
+    Change {
+        before: "CREATE TYPE state AS ENUM ('On', 'Off', 'Gone');
+            CREATE TABLE users (id int PRIMARY KEY, state state NOT NULL,
+                is_on bool GENERATED ALWAYS AS (state = 'On') STORED,
+                CONSTRAINT not_off CHECK (state <> 'Off' OR id > 0),
+                CONSTRAINT goes CHECK (state <> 'Gone'));
+            CREATE INDEX on_users ON users (id) WHERE state = 'On';
+            CREATE INDEX are_on ON users ((state = 'On'));
+            CREATE INDEX states ON users (state);
+            CREATE TABLE old_users (state state,
+                is_on bool GENERATED ALWAYS AS (state = 'On') STORED, CHECK (state <> 'Gone'));
+            CREATE VIEW fixed AS SELECT id, 'On'::state AS st FROM users;
+            INSERT INTO users VALUES (1, 'Off')",
+        after: "CREATE TYPE state AS ENUM ('On', 'Off');
+            CREATE TABLE users (id int PRIMARY KEY, state state NOT NULL,
+                is_on bool GENERATED ALWAYS AS (state = 'On') STORED,
+                CONSTRAINT not_off CHECK (state <> 'Off' OR id > 0));
+            CREATE INDEX on_users ON users (id) WHERE state = 'On';
+            CREATE INDEX are_on ON users ((state = 'On'));
+            CREATE INDEX states ON users (state);
+            CREATE VIEW fixed AS SELECT id, 'On'::state AS st FROM users",
+        dropped_tables: &["old_users"],
+        renames: |hints| hints,
+    },
+    // A renamed and retyped column, and a renamed table with one.
+    Change {
+        before: "CREATE TABLE users (id int PRIMARY KEY, age int);
+            CREATE TABLE people (id int PRIMARY KEY, age int);
+            ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+            CREATE POLICY old ON users USING (age > 1);
+            CREATE POLICY other ON users USING (EXISTS (SELECT 1 FROM people WHERE people.age > 1))",
+        after: "CREATE TABLE users (id int PRIMARY KEY, years bigint);
+            CREATE TABLE persons (id int, age bigint, CONSTRAINT people_pkey PRIMARY KEY (id));
+            ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+            CREATE POLICY old ON users USING (years > 1);
+            CREATE POLICY other ON users USING (EXISTS (SELECT 1 FROM persons WHERE persons.age > 1))",
+        dropped_tables: &[],
+        renames: |hints| {
+            hints
+                .rename_column_in("change_test", "users", "age", "years")
+                .rename_table_in("change_test", "people", "persons")
+        },
+    },
+    // A policy reads a view that is made again.
+    Change {
+        before: "CREATE TABLE users (id int PRIMARY KEY, age int);
+            CREATE TABLE audits (id int PRIMARY KEY);
+            CREATE VIEW adults AS SELECT id, age FROM users;
+            ALTER TABLE audits ENABLE ROW LEVEL SECURITY;
+            CREATE POLICY p ON audits USING (EXISTS (SELECT 1 FROM adults a WHERE a.id = audits.id))",
+        after: "CREATE TABLE users (id int PRIMARY KEY, age bigint);
+            CREATE TABLE audits (id int PRIMARY KEY);
+            CREATE VIEW adults AS SELECT id, age FROM users;
+            ALTER TABLE audits ENABLE ROW LEVEL SECURITY;
+            CREATE POLICY p ON audits USING (EXISTS (SELECT 1 FROM adults a WHERE a.id = audits.id))",
+        dropped_tables: &[],
+        renames: |hints| hints,
+    },
+    // Policies of a new table read a new column and a new view, and a view
+    // comes before one that has the same name as its column.
+    Change {
+        before: "CREATE TABLE users (id int PRIMARY KEY)",
+        after: "CREATE TABLE users (id int PRIMARY KEY, org int);
+            CREATE TABLE audits (id int PRIMARY KEY);
+            CREATE VIEW stats AS SELECT count(*) AS active FROM users;
+            CREATE VIEW active AS SELECT active FROM stats;
+            ALTER TABLE audits ENABLE ROW LEVEL SECURITY;
+            CREATE POLICY by_org ON audits USING (EXISTS (SELECT 1 FROM users u WHERE u.org = audits.id));
+            CREATE POLICY by_view ON audits USING (EXISTS (SELECT 1 FROM active))",
+        dropped_tables: &[],
+        renames: |hints| hints,
+    },
+    // Everything on a generated column that changes its kind.
+    Change {
+        before: "CREATE TABLE nums (id int PRIMARY KEY, n int,
+                double int GENERATED ALWAYS AS (n * 2) VIRTUAL, triple int,
+                CONSTRAINT positive CHECK (double > 0), CONSTRAINT goes CHECK (double > 1));
+            CREATE VIEW doubles AS SELECT double FROM nums;
+            INSERT INTO nums VALUES (1, 2)",
+        after: "CREATE TABLE nums (id int PRIMARY KEY, n int,
+                double int GENERATED ALWAYS AS (n * 2) STORED, triple int,
+                CONSTRAINT positive CHECK (double > 0), CONSTRAINT double_key UNIQUE (double));
+            CREATE INDEX doubled ON nums (double);
+            CREATE INDEX some_nums ON nums (n) WHERE double > 0;
+            CREATE VIEW doubles AS SELECT double FROM nums",
+        dropped_tables: &[],
+        renames: |hints| hints,
+    },
+    // A column that generated ones read gets another type: one of them stays,
+    // one is new, one becomes an ordinary column, and one goes. A foreign key
+    // reads the one that stays.
+    Change {
+        before: "CREATE TABLE nums (id int PRIMARY KEY, n int,
+                stays int GENERATED ALWAYS AS ((n * 2)) STORED,
+                plain int GENERATED ALWAYS AS (n * 3) STORED,
+                goes int GENERATED ALWAYS AS (n * 4) STORED,
+                CONSTRAINT stays_key UNIQUE (stays), CONSTRAINT goes_key UNIQUE (goes),
+                CONSTRAINT small CHECK (stays < 100));
+            CREATE INDEX staying ON nums (id) WHERE stays > 0;
+            CREATE TABLE refs (n int CONSTRAINT refs_n REFERENCES nums (stays));
+            CREATE TABLE old_refs (n int REFERENCES nums (goes));
+            CREATE VIEW stay AS SELECT stays FROM nums;
+            INSERT INTO nums VALUES (1, 2);
+            INSERT INTO refs VALUES (4)",
+        after: "CREATE TABLE nums (id int PRIMARY KEY, n bigint,
+                stays int GENERATED ALWAYS AS ((n * 2)) STORED,
+                plain bigint DEFAULT 7,
+                fresh bigint GENERATED ALWAYS AS (n * 5) STORED,
+                CONSTRAINT stays_key UNIQUE (stays), CONSTRAINT small CHECK (stays < 100));
+            CREATE INDEX staying ON nums (id) WHERE stays > 0;
+            CREATE TABLE refs (n int CONSTRAINT refs_n REFERENCES nums (stays));
+            CREATE VIEW stay AS SELECT stays FROM nums",
+        dropped_tables: &["old_refs"],
+        renames: |hints| hints,
+    },
+    // A generated column goes with the one it reads, and the key moves to
+    // another generated one.
+    Change {
+        before: "CREATE TABLE nums (a int NOT NULL, z int GENERATED ALWAYS AS (a * 2) STORED,
+                b int NOT NULL, CONSTRAINT nums_pkey PRIMARY KEY (a));
+            INSERT INTO nums VALUES (1, DEFAULT, 2)",
+        after: "CREATE TABLE nums (b bigint NOT NULL,
+                c bigint GENERATED ALWAYS AS (b * 2) STORED NOT NULL,
+                CONSTRAINT nums_pkey PRIMARY KEY (c))",
+        dropped_tables: &[],
+        renames: |hints| hints,
+    },
+    // PostgreSQL cannot drop the expression of a virtual column.
+    Change {
+        before: "CREATE TABLE nums (n int, plain int GENERATED ALWAYS AS (n * 2) VIRTUAL);
+            CREATE VIEW plains AS SELECT plain FROM nums;
+            INSERT INTO nums VALUES (2)",
+        after: "CREATE TABLE nums (n int, plain int DEFAULT 7);
+            CREATE VIEW plains AS SELECT plain FROM nums",
+        dropped_tables: &[],
+        renames: |hints| hints,
+    },
+    // Checks and predicates that cannot compare values of the new type.
+    Change {
+        before: "CREATE TYPE state AS ENUM ('On', 'Off');
+            CREATE TABLE users (state text, code text, name varchar(10),
+                CONSTRAINT is_state CHECK (state <> 'Off'), CONSTRAINT has_code CHECK (code <> ''),
+                CONSTRAINT has_name CHECK (name <> ''));
+            CREATE INDEX on_users ON users (code) WHERE state = 'On';
+            INSERT INTO users VALUES ('On', '1', 'a')",
+        after: "CREATE TYPE state AS ENUM ('On', 'Off');
+            CREATE TABLE users (state state, code int, name varchar(20),
+                CONSTRAINT is_state CHECK (state <> 'Off'), CONSTRAINT has_code CHECK (code > 0),
+                CONSTRAINT has_name CHECK (name <> ''));
+            CREATE INDEX on_users ON users (code) WHERE state = 'On'",
+        dropped_tables: &[],
+        renames: |hints| hints,
+    },
+    // Foreign keys whose columns change their type on both sides, or that move to
+    // another key while the old one goes.
+    Change {
+        before: "CREATE TABLE a (id int PRIMARY KEY, code int CONSTRAINT a_code UNIQUE);
+            CREATE TABLE b (a_id int CONSTRAINT b_a REFERENCES a);
+            CREATE TABLE c (code int CONSTRAINT c_a REFERENCES a (code));
+            CREATE TABLE d (id int PRIMARY KEY);
+            CREATE TABLE e (d_id int CONSTRAINT e_d REFERENCES d)",
+        after: "CREATE TABLE a (id text PRIMARY KEY);
+            CREATE TABLE b (a_id text CONSTRAINT b_a REFERENCES a);
+            CREATE TABLE c (code text CONSTRAINT c_a REFERENCES a (id));
+            CREATE TABLE f (id int PRIMARY KEY);
+            CREATE TABLE e (d_id int CONSTRAINT e_d REFERENCES f)",
+        dropped_tables: &["d"],
+        renames: |hints| hints,
+    },
+    // The key or index behind a foreign key that stays.
+    Change {
+        before: "CREATE TABLE a (id int CONSTRAINT k UNIQUE, n int NOT NULL);
+            CREATE UNIQUE INDEX i ON a (n);
+            CREATE TABLE b (a_id int CONSTRAINT f REFERENCES a (id), n int CONSTRAINT g REFERENCES a (n))",
+        after: "CREATE TABLE a (id int CONSTRAINT k PRIMARY KEY, n int NOT NULL);
+            CREATE UNIQUE INDEX i ON a (n DESC);
+            CREATE TABLE b (a_id int CONSTRAINT f REFERENCES a (id), n int CONSTRAINT g REFERENCES a (n))",
+        dropped_tables: &[],
+        renames: |hints| hints,
+    },
+    // Keys and indexes that leave a column which is made again.
+    Change {
+        before: "CREATE TABLE a (id int, n int, g int GENERATED ALWAYS AS (n * 2) STORED, CONSTRAINT u UNIQUE (g));
+            CREATE INDEX i ON a (g)",
+        after: "CREATE TABLE a (id int, n bigint, g int GENERATED ALWAYS AS (n * 2) STORED, CONSTRAINT u UNIQUE (id));
+            CREATE INDEX i ON a (id)",
+        dropped_tables: &[],
+        renames: |hints| hints,
+    },
+    // An enum that only an expression names.
+    Change {
+        before: "CREATE TYPE state AS ENUM ('On', 'Off', 'Gone');
+            CREATE TABLE a (id int, code text DEFAULT ('On'::state)::text, k state GENERATED ALWAYS AS (CASE WHEN id > 0 THEN 'On'::state ELSE 'Off'::state END) STORED, CONSTRAINT c CHECK (code::state <> 'Off'));
+            CREATE INDEX i ON a (id) WHERE (CASE WHEN id > 0 THEN 'On'::state ELSE 'Off'::state END) = 'On'",
+        after: "CREATE TYPE state AS ENUM ('On', 'Off');
+            CREATE TABLE a (id int, code text DEFAULT ('On'::state)::text, k state GENERATED ALWAYS AS (CASE WHEN id > 0 THEN 'On'::state ELSE 'Off'::state END) STORED, CONSTRAINT c CHECK (code::state <> 'Off'));
+            CREATE INDEX i ON a (id) WHERE (CASE WHEN id > 0 THEN 'On'::state ELSE 'Off'::state END) = 'On'",
+        dropped_tables: &[],
+        renames: |hints| hints,
+    },
+    // Generated columns that become ordinary ones of another type.
+    Change {
+        before: "CREATE TYPE state AS ENUM ('On', 'Off', 'Gone');
+            CREATE TYPE mode AS ENUM ('On', 'Off');
+            CREATE TABLE a (n text, s state, g state GENERATED ALWAYS AS (s) STORED, h text GENERATED ALWAYS AS (n) STORED)",
+        after: "CREATE TYPE state AS ENUM ('On', 'Off');
+            CREATE TYPE mode AS ENUM ('On', 'Off');
+            CREATE TABLE a (n text, s state, g mode, h state)",
+        dropped_tables: &[],
+        renames: |hints| hints,
+    },
+    // Checks, indexes and generated columns that stop reading a column which
+    // changes.
+    Change {
+        before: "CREATE TABLE a (id int, n text, z int, g int GENERATED ALWAYS AS (z * 2) STORED, CONSTRAINT c CHECK (n <> ''));
+            CREATE INDEX i ON a (id) WHERE n <> ''",
+        after: "CREATE TABLE a (id int, n int, g int GENERATED ALWAYS AS (id * 2) STORED, CONSTRAINT c CHECK (id > 0));
+            CREATE INDEX i ON a (id) WHERE id > 0",
+        dropped_tables: &[],
+        renames: |hints| hints,
+    },
+    // Indexes that fit only the old type of their column, and a default that
+    // does not get the new one.
+    Change {
+        before: "CREATE TABLE a (n text DEFAULT '1', j jsonb);
+            CREATE INDEX i ON a (n text_pattern_ops);
+            CREATE INDEX g ON a USING gin (j)",
+        after: "CREATE TABLE a (n int DEFAULT 1, j text);
+            CREATE INDEX i ON a (n);
+            CREATE INDEX g ON a (j)",
+        dropped_tables: &[],
+        renames: |hints| hints,
+    },
+    // The columns of a view that is renamed, and a view that reads it.
+    Change {
+        before: "CREATE TABLE a (n int);
+            CREATE VIEW v AS SELECT n FROM a;
+            CREATE VIEW w AS SELECT n FROM v",
+        after: "CREATE TABLE a (n bigint);
+            CREATE VIEW v2 AS SELECT n FROM a;
+            CREATE VIEW w AS SELECT n FROM v2",
+        dropped_tables: &[],
+        renames: |hints| hints.rename_view_in("change_test", "v", "v2"),
+    },
+    // Views that look like a circle.
+    Change {
+        before: "CREATE TABLE a (id int, total int);
+            CREATE TABLE b (id int, total int)",
+        after: "CREATE TABLE a (id int, total int);
+            CREATE TABLE b (id int, total int);
+            CREATE VIEW x AS WITH active AS (SELECT y.id FROM a y JOIN b ON y.total = b.total) SELECT id FROM active;
+            CREATE VIEW active AS SELECT id FROM x;
+            CREATE VIEW total AS SELECT id FROM x;
+            CREATE VIEW y AS SELECT id FROM x",
+        dropped_tables: &[],
+        renames: |hints| hints,
+    },
+    // Tables that go, with policies that read each other's table.
+    Change {
+        before: "CREATE TABLE a (id int);
+            CREATE TABLE b (id int);
+            CREATE TABLE c (id int);
+            ALTER TABLE a ENABLE ROW LEVEL SECURITY;
+            ALTER TABLE b ENABLE ROW LEVEL SECURITY;
+            CREATE POLICY p ON a USING (EXISTS (SELECT 1 FROM b));
+            CREATE POLICY p ON b USING (EXISTS (SELECT 1 FROM a))",
+        after: "CREATE TABLE c (id int)",
+        dropped_tables: &["a", "b"],
+        renames: |hints| hints,
+    },
+    // A view that groups by a key which changes, and the index of a
+    // materialized one.
+    Change {
+        before: "CREATE TABLE a (id int, n int, CONSTRAINT p1 PRIMARY KEY (id));
+            CREATE VIEW v AS SELECT id, n FROM a GROUP BY id;
+            CREATE MATERIALIZED VIEW m AS SELECT n FROM a;
+            CREATE UNIQUE INDEX i ON m (n)",
+        after: "CREATE TABLE a (id int, n bigint, CONSTRAINT p2 PRIMARY KEY (id));
+            CREATE VIEW v AS SELECT id, n FROM a GROUP BY id;
+            CREATE MATERIALIZED VIEW m AS SELECT n FROM a;
+            CREATE UNIQUE INDEX i ON m (n)",
+        dropped_tables: &[],
+        renames: |hints| hints,
+    },
+    // A table that takes the name of a renamed view.
+    Change {
+        before: "CREATE TABLE a (id int); CREATE VIEW v AS SELECT id FROM a",
+        after: "CREATE TABLE v (id int); CREATE VIEW w AS SELECT id FROM v",
+        dropped_tables: &[],
+        renames: |hints| {
+            hints
+                .rename_table_in("change_test", "a", "v")
+                .rename_view_in("change_test", "v", "w")
+        },
+    },
+    // The sequences of serial and identity columns.
+    Change {
+        before: "CREATE TABLE a (id serial, n serial);
+            CREATE TABLE c (id int GENERATED ALWAYS AS IDENTITY)",
+        after: "CREATE TABLE b (id bigserial, n int NOT NULL);
+            CREATE TABLE c (id serial)",
+        dropped_tables: &[],
+        renames: |hints| hints.rename_table_in("change_test", "a", "b"),
+    },
+    // Indexes of materialized views go with them: one becomes a table, one a
+    // view, one gets another name, and one is made again with other indexes.
+    Change {
+        before: "CREATE TABLE a (id int, n int);
+            CREATE MATERIALIZED VIEW m AS SELECT id, n FROM a; CREATE INDEX i ON m (id);
+            CREATE MATERIALIZED VIEW o AS SELECT id, n FROM a; CREATE INDEX j ON o (id);
+            CREATE MATERIALIZED VIEW p AS SELECT id, n FROM a; CREATE INDEX k ON p (id);
+            CREATE MATERIALIZED VIEW r AS SELECT id, n FROM a; CREATE INDEX l ON r (id);
+            CREATE INDEX q ON r (n)",
+        after: "CREATE TABLE a (id int, n bigint);
+            CREATE TABLE m (id int, n int); CREATE INDEX i ON m (id);
+            CREATE VIEW o AS SELECT id, n FROM a;
+            CREATE MATERIALIZED VIEW s AS SELECT id, n FROM a; CREATE INDEX k ON s (id);
+            CREATE MATERIALIZED VIEW r AS SELECT id, n FROM a; CREATE INDEX l ON r (id, n)",
+        dropped_tables: &[],
+        renames: |hints| hints.rename_view_in("change_test", "p", "s"),
+    },
+    // Another type keeps the collation. An enum gets the name of a table, and a
+    // recursive query the name of a view that reads it.
+    Change {
+        before: "CREATE TABLE status (id int);
+            CREATE TABLE a (id int, c text COLLATE \"C\");
+            CREATE VIEW tree AS WITH RECURSIVE nodes AS (
+                SELECT id FROM a UNION SELECT nodes.id FROM a JOIN nodes ON a.id = nodes.id
+            ) SELECT id FROM nodes;
+            CREATE VIEW nodes AS SELECT id FROM tree",
+        after: "CREATE TYPE status AS ENUM ('a');
+            CREATE TABLE a (id bigint, c varchar(10) COLLATE \"C\");
+            CREATE VIEW tree AS WITH RECURSIVE nodes AS (
+                SELECT id FROM a UNION SELECT nodes.id FROM a JOIN nodes ON a.id = nodes.id
+            ) SELECT id FROM nodes;
+            CREATE VIEW nodes AS SELECT id FROM tree",
+        dropped_tables: &["status"],
+        renames: |hints| hints,
+    },
+    // A name with a dot.
+    Change {
+        before: "CREATE TABLE b (id int)",
+        after: "CREATE TABLE b (id int);
+            CREATE TABLE \"a.b\" (id int, n int, CONSTRAINT p CHECK (n > 0))",
+        dropped_tables: &[],
+        renames: |hints| hints,
+    },
+];
+
+/// The statements that make the schema `change_test` with `sql` in it.
+fn state(sql: &str) -> Vec<String> {
+    let sql = format!(
+        "DROP SCHEMA IF EXISTS change_test CASCADE; CREATE SCHEMA change_test;
+        SET search_path TO change_test; {sql}; SET search_path TO public"
+    );
+    sql.split(';').map(ToString::to_string).collect()
+}
+
+/// A snapshot with the column types that a schema has, such as `SERIAL`.
+fn with_serial_types(snapshot: Snapshot) -> Snapshot {
+    let Snapshot::Postgres(mut snapshot) = snapshot else {
+        panic!("expected a PostgreSQL snapshot");
+    };
+    snapshot.normalize_columns_for_push();
+    Snapshot::Postgres(snapshot)
+}
+
+/// A push and a migration lead to what the SQL of the new state makes.
+#[drizzle::test]
+fn changes_come_in_an_order_that_postgres_takes(db: &mut TestDb<Empty>) {
+    db.database.claim("change_test");
+    for (index, change) in CHANGES.iter().enumerate() {
+        let renames = (change.renames)(RenameHints::new());
+        for statement in state(change.after) {
+            db.execute(SQL::raw(statement));
+        }
+        let after = with_serial_types(result!(db.introspect_schemas(&["change_test"]))?);
+        for is_push in [false, true] {
+            for statement in state(change.before) {
+                db.execute(SQL::raw(statement));
+            }
+            for table in change.dropped_tables.iter().filter(|_| is_push) {
+                db.execute(SQL::raw(format!("DROP TABLE change_test.{table} CASCADE")));
+            }
+            let before = result!(db.introspect_schemas(&["change_test"]))?;
+            let before = match (before, &after) {
+                (Snapshot::Postgres(live), Snapshot::Postgres(after)) if is_push => {
+                    Snapshot::Postgres(live.prepare_for_push(after, &renames))
+                }
+                (before, _) => with_serial_types(before),
+            };
+            let mut options = DiffOptions::new().with_renames(renames.clone());
+            while let Some(question) = rename_questions(&before, &after, &options)
+                .expect("questions")
+                .first()
+            {
+                question
+                    .answer(&mut options.renames, &RenameAnswer::Create)
+                    .expect("answer");
+            }
+            let plan = diff_with(&before, &after, &options).expect("diff");
+            println!("change {index}, push {is_push}: {:#?}", plan.statements);
+            for statement in plan.statements {
+                db.execute(SQL::raw(statement));
+            }
+            let made = with_serial_types(result!(db.introspect_schemas(&["change_test"]))?);
+            let left = diff(&made, &after).expect("diff");
+            assert!(
+                left.statements.is_empty(),
+                "change {index}, push {is_push}: {:#?}",
+                left.statements
+            );
+        }
+    }
+}
+
+/// A virtual column that becomes an ordinary one keeps its values, also when
+/// the columns that it reads change in the same migration.
+#[drizzle::test]
+fn a_virtual_column_keeps_its_values(db: &mut TestDb<Empty>) {
+    #[derive(Debug, PostgresFromRow)]
+    struct Value {
+        g: i64,
+    }
+
+    db.database.claim("virtual_test");
+    let state = |sql: &str| {
+        let sql = format!(
+            "DROP SCHEMA IF EXISTS virtual_test CASCADE; CREATE SCHEMA virtual_test;
+            SET search_path TO virtual_test; {sql}; SET search_path TO public"
+        );
+        sql.split(';').map(ToString::to_string).collect::<Vec<_>>()
+    };
+    let hints = RenameHints::new().rename_column_in("virtual_test", "a", "n", "m");
+    for (after, renames) in [
+        ("m int, g bigint NOT NULL, n int", &hints),
+        ("n text, g bigint NOT NULL", &RenameHints::new()),
+        ("g bigint NOT NULL", &RenameHints::new()),
+    ] {
+        for statement in state(&format!("CREATE TABLE a ({after})")) {
+            db.execute(SQL::raw(statement));
+        }
+        let after = result!(db.introspect_schemas(&["virtual_test"]))?;
+        for statement in state(
+            "CREATE TABLE a (n int, g int GENERATED ALWAYS AS (n * 2) VIRTUAL);
+            INSERT INTO a VALUES (4)",
+        ) {
+            db.execute(SQL::raw(statement));
+        }
+        let before = result!(db.introspect_schemas(&["virtual_test"]))?;
+        let mut options = DiffOptions::new().with_renames(renames.clone());
+        while let Some(question) = rename_questions(&before, &after, &options)
+            .expect("questions")
+            .first()
+        {
+            question
+                .answer(&mut options.renames, &RenameAnswer::Create)
+                .expect("answer");
+        }
+        let plan = diff_with(&before, &after, &options).expect("diff");
+        for statement in plan.statements {
+            db.execute(SQL::raw(statement));
+        }
+        let made = result!(db.introspect_schemas(&["virtual_test"]))?;
+        let left = diff(&made, &after).expect("diff");
+        assert!(left.statements.is_empty(), "{:#?}", left.statements);
+        let values: Vec<Value> = result!(db.all(SQL::raw("SELECT g FROM virtual_test.a")))?;
+        assert_eq!(values.iter().map(|value| value.g).collect::<Vec<_>>(), [8]);
+    }
 }

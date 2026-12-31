@@ -1097,10 +1097,11 @@ WHERE ns.nspname = ANY($1::text[])
   AND has_schema_privilege(current_user, ns.oid, 'USAGE')
   AND has_table_privilege(current_user, tbl.oid, 'SELECT')
   -- Indexes backing a primary key or unique constraint are part of that
-  -- constraint (drizzle-kit `forPK` / `forUnique`).
+  -- constraint (drizzle-kit `forPK` / `forUnique`). A snapshot has no exclusion
+  -- constraints, and their indexes cannot go without them.
   AND NOT EXISTS (
       SELECT 1 FROM pg_constraint con
-      WHERE con.conindid = ix.indexrelid AND con.contype IN ('p', 'u')
+      WHERE con.conindid = ix.indexrelid AND con.contype IN ('p', 'u', 'x')
   )
 GROUP BY ns.nspname, tbl.relname, idx.relname, ix.indisunique, ix.indisprimary, am.amname, ix.indpred, ix.indrelid
 ORDER BY ns.nspname, tbl.relname, idx.relname
@@ -1130,6 +1131,8 @@ JOIN pg_attribute src ON src.attrelid = tbl.oid AND src.attnum = s.attnum
 JOIN unnest(con.confkey) WITH ORDINALITY AS r(attnum, ord) ON r.ord = s.ord
 JOIN pg_attribute dst ON dst.attrelid = tbl_to.oid AND dst.attnum = r.attnum
 WHERE con.contype = 'f'
+  -- One with a parent is PostgreSQL's own, for a partition.
+  AND con.conparentid = 0
   AND ns.nspname NOT LIKE 'pg_%'
   AND ns.nspname <> 'information_schema'
   AND has_schema_privilege(current_user, ns.oid, 'USAGE')

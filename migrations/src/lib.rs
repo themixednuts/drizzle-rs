@@ -133,6 +133,7 @@ pub mod repair;
 pub mod schema;
 pub mod snapshot;
 mod snapshot_builder;
+mod sql_text;
 pub mod sqlite;
 pub mod traits;
 pub mod upgrade;
@@ -147,6 +148,7 @@ pub use migrator::{
     AppliedMigrationMetadata, MatchedMigrationMetadata, MigrateOutcome, Migration, Migrations,
     MigratorError, SqliteMigrationExecution, SqliteMigrationExecutionError,
     is_postgres_concurrent_index_statement, match_applied_migration_metadata,
+    postgres_transactions,
 };
 pub use naming::{PrefixMode, generate_migration_tag};
 pub use writer::{MigrationError, Writer};

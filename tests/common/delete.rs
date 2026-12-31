@@ -221,7 +221,7 @@ macro_rules! shared_delete_returning_suite {
             }
 
             #[drizzle::test($dialect)]
-            fn returning_star_yields_the_deleted_rows(
+            fn returning_everything_yields_the_deleted_rows(
                 db: &mut TestDb<SharedDeleteReturningSchema>,
             ) {
                 let SharedDeleteReturningSchema { rows } = schema;
@@ -233,12 +233,6 @@ macro_rules! shared_delete_returning_suite {
                     .execute();
 
                 let stmt = db.delete(rows).r#where(eq(rows.id, 2)).returning(());
-                let sql = stmt.to_sql().sql();
-                assert!(
-                    sql.ends_with("RETURNING *"),
-                    "expected a trailing RETURNING *: {sql}"
-                );
-
                 let deleted: Vec<SelectSharedDeleteReturningRow> = stmt.all();
                 assert_eq!(deleted.len(), 1);
                 assert_eq!(deleted[0].id, 2);

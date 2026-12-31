@@ -215,6 +215,28 @@ fn cached_statements_survive_a_column_type_change(db: &mut TestDb<SimpleSchema>)
     assert_eq!(prepared_names, ["a"]);
 }
 
+#[drizzle::test]
+fn distinct_on_names_the_columns_of_a_table(db: &mut TestDb<SimpleSchema>) {
+    let SimpleSchema { simple } = schema;
+    db.insert(simple)
+        .values([
+            InsertSimple::new("a").with_id(1),
+            InsertSimple::new("a").with_id(2),
+        ])
+        .execute();
+    let distinct = db
+        .select_distinct_on(simple.name, simple)
+        .from(simple)
+        .order_by((asc(simple.name), desc(simple.id)));
+    assert_eq!(
+        distinct.to_sql().sql(),
+        r#"SELECT DISTINCT ON ("simple"."name") "simple"."id", "simple"."name" FROM "simple" ORDER BY "simple"."name" ASC, "simple"."id" DESC"#
+    );
+    let rows: Vec<SelectSimple> = distinct.all();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, 2);
+}
+
 #[drizzle::test(postgres)]
 fn distinct_on_is_ordered_by_a_column_it_does_not_select(db: &mut TestDb<SimpleSchema>) {
     let SimpleSchema { simple } = schema;

@@ -616,26 +616,57 @@ fn plan_views(
             affected.insert(col.table.to_string());
         }
     }
-    for view in prev.views.list() {
-        if view.is_existing || drops.iter().any(|dropped| dropped.name == view.name) {
-            continue;
+    // A view over a view that is dropped goes too (SQLite checks it as well),
+    // so the views are followed until none is added.
+    loop {
+        let mut added = false;
+        for view in prev.views.list() {
+            if view.is_existing || drops.iter().any(|dropped| dropped.name == view.name) {
+                continue;
+            }
+            let Some(current) = cur.views.one(&view.name) else {
+                continue;
+            };
+            if current.is_existing {
+                continue;
+            }
+            let definition = view.definition.as_deref().unwrap_or_default();
+            if affected
+                .iter()
+                .any(|table| view_mentions_table(definition, table))
+                || drops
+                    .iter()
+                    .any(|dropped| view_mentions_table(definition, &dropped.name))
+            {
+                drops.push(view.clone());
+                creates.push(current.clone());
+                added = true;
+            }
         }
-        let Some(current) = cur.views.one(&view.name) else {
-            continue;
-        };
-        if current.is_existing {
-            continue;
-        }
-        let definition = view.definition.as_deref().unwrap_or_default();
-        if affected
-            .iter()
-            .any(|table| view_mentions_table(definition, table))
-        {
-            drops.push(view.clone());
-            creates.push(current.clone());
+        if !added {
+            break;
         }
     }
-    ViewPlan { drops, creates }
+    ViewPlan {
+        drops,
+        creates: in_dependency_order(creates),
+    }
+}
+
+/// The views to create, each after the views among them that it mentions.
+/// A cycle (which SQLite would refuse anyway) keeps the remaining order.
+fn in_dependency_order(mut pending: Vec<View>) -> Vec<View> {
+    let mut ordered: Vec<View> = Vec::with_capacity(pending.len());
+    while !pending.is_empty() {
+        let ready = pending.iter().position(|view| {
+            let definition = view.definition.as_deref().unwrap_or_default();
+            !pending.iter().any(|other| {
+                other.name != view.name && view_mentions_table(definition, &other.name)
+            })
+        });
+        ordered.push(pending.remove(ready.unwrap_or(0)));
+    }
+    ordered
 }
 
 /// Drops tables children first: dropping a parent while a child still
@@ -1160,6 +1191,33 @@ mod tests {
             !sql.iter().any(|statement| statement.contains("v_other")),
             "{sql:#?}"
         );
+    }
+
+    /// A view over a view over a rebuilt table is dropped first too (SQLite
+    /// checks it when the rebuilt table is renamed into place), and the views
+    /// are created again in the order they depend on each other.
+    #[test]
+    fn views_over_views_over_rebuilt_tables_are_dropped_and_recreated_in_order() {
+        let base = |not_null: bool| {
+            let email = Column::new("users", "email", "text");
+            let email = if not_null { email.not_null() } else { email };
+            vec![
+                SqliteEntity::Table(Table::new("users")),
+                SqliteEntity::Column(pk("users", "id")),
+                SqliteEntity::Column(email),
+                view("v_top", "SELECT id FROM v_users"),
+                view("v_users", "SELECT id, email FROM users"),
+            ]
+        };
+        let sql = compute_migration(&ddl(base(false)), &ddl(base(true))).sql_statements;
+        let position = |needle: &str| {
+            sql.iter()
+                .position(|statement| statement.contains(needle))
+                .unwrap_or_else(|| panic!("{needle} missing from {sql:#?}"))
+        };
+        assert!(position("DROP VIEW `v_top`") < position("CREATE TABLE `__new_users`"));
+        assert!(position("CREATE VIEW `v_users`") > position("RENAME TO `users`"));
+        assert!(position("CREATE VIEW `v_top`") > position("CREATE VIEW `v_users`"));
     }
 
     /// Altering a view that selects a dropped column drops it before the

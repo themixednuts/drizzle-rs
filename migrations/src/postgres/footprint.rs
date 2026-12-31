@@ -329,7 +329,6 @@ pub(crate) enum KitStatement<'a> {
     AlterSequence(&'a Sequence),
     CreateView(&'a View),
     DropView(&'a View),
-    AlterView(&'a View),
     RenameView {
         schema: &'a str,
         from: &'a str,
@@ -842,13 +841,6 @@ impl KitStatement<'_> {
                 created("view", &[&v.schema, &v.name]),
             )
             .reads(vec![name("sch", &[&v.schema])]),
-            Self::AlterView(v) => Planned::new(
-                "alter_view",
-                target("view", &[&v.schema, &v.name]),
-                vec![this("view", &[&v.schema, &v.name])],
-            )
-            .reads(vec![name("sch", &[&v.schema])])
-            .idempotent(true),
             Self::RenameView { schema, from, to } => {
                 let mut writes = endpoint("view", &[schema, from]);
                 writes.extend(endpoint("view", &[schema, to]));

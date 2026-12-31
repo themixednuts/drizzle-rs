@@ -429,7 +429,10 @@ impl View {
     pub fn create_view_sql(&self) -> String {
         self.definition.as_ref().map_or_else(
             || format!("-- View {} has no definition", quote_ident(self.name())),
-            |def| format!("CREATE VIEW {} AS {};", quote_ident(self.name()), def),
+            |def| {
+                let def = def.trim().trim_end_matches(';');
+                format!("CREATE VIEW {} AS {def};", quote_ident(self.name()))
+            },
         )
     }
 

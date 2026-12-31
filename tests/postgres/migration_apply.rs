@@ -107,7 +107,7 @@ impl TestSchema {
         else {
             panic!("expected a PostgreSQL snapshot");
         };
-        let live = live.prepare_for_push(&desired);
+        let live = live.prepare_for_push(&desired, &drizzle_migrations::RenameHints::new());
         drizzle_migrations::diff(&Snapshot::Postgres(live), &Snapshot::Postgres(desired))
             .expect("diff")
             .statements
@@ -514,8 +514,8 @@ fn identity_dropped_with_a_new_type_default_or_nullability() {
 
 #[test]
 fn drop_column_named_by_a_changed_check() {
-    // drizzle-orm#6472: dropping `b` drops the check with it, so the new
-    // check is only added.
+    // drizzle-orm#6472: dropping `b` drops the check with it, so the check
+    // goes first and is not dropped again.
     let mut db = TestSchema::new("drop_check_column");
     let mut prev = PostgresDDL::new();
     table(&mut prev, "public", "items");
@@ -541,6 +541,7 @@ fn drop_column_named_by_a_changed_check() {
     assert_eq!(
         statements,
         [
+            "ALTER TABLE \"items\" DROP CONSTRAINT \"items_a_b\";",
             "ALTER TABLE \"items\" DROP COLUMN \"b\";",
             "ALTER TABLE \"items\" ADD CONSTRAINT \"items_a_b\" CHECK (\"a\" > 0);",
         ]
