@@ -12,6 +12,8 @@ pub mod include_migrations;
 pub mod index;
 pub mod insert;
 pub mod json;
+pub mod libsql_server;
+pub mod libsql_statements;
 pub mod migrations;
 pub mod parameters;
 pub mod pragma;

@@ -1618,6 +1618,8 @@ stmt.execute(db.conn(), [new_name.bind("New Name"), target.bind(1)])?;
 # fn main() {}
 ```
 
+With `libsql`, run prepared statements on the handle or the transaction itself: `find.all(&db, …)`, or `find.all(tx, …)` inside a transaction. They keep the compiled statement for the next run. libsql's own connection, `db.conn()`, has no place for it, so there every run compiles the query again. An embedded replica also compiles its local reads each time.
+
 Use `.prepare().into_owned()` to convert a prepared statement into a value that borrows nothing, so you can store it.
 
 ## Seeding

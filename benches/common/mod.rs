@@ -79,12 +79,14 @@ pub fn accounts_sql(clear: &str, rows: i32) -> String {
 ///
 /// `[$aw]` is `[]` for a blocking driver and `[.await]` for an async one;
 /// `[$asy]` is `[]` or `[async]`. The caller's `User`, `Post` and `Account`
-/// tables and their insert and update models must be in scope.
+/// tables and their insert and update models must be in scope. `prepared` is
+/// what a prepared statement runs on, given the drizzle handle.
 macro_rules! bench_driver {
     (
         $c:expr, $driver:literal, $runner:expr,
         await: [$($aw:tt)*], async: [$($asy:tt)*],
         raw: $raw:expr, drizzle: $db:expr, conn: $conn:ident,
+        prepared: |$handle:ident| $executor:expr,
         clear: $clear:literal, begin: $begin:literal, tx: $tx:expr $(,)?
     ) => {{
         use common::Runner as _;
@@ -159,8 +161,9 @@ macro_rules! bench_driver {
             .into_owned();
         let mut group = c.benchmark_group(concat!($driver, "/select_by_id_prepared"));
         pair!(group, "raw", "drizzle", raw.by_id_prepared(db.$conn(), 500) $($aw)*, {
+            let $handle = &mut db;
             let rows: Vec<common::Row> =
-                find.all(db.$conn(), [id.bind(500)]) $($aw)* .expect("prepared select");
+                find.all($executor, [id.bind(500)]) $($aw)* .expect("prepared select");
             rows
         });
         group.finish();

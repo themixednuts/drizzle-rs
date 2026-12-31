@@ -101,6 +101,10 @@ jobs:
       - name: Run tests
         run: just test::sqlite "${{ matrix.features }}"
 
+      - name: Run the libsql driver against a libsql server
+        if: startsWith(matrix.features, 'libsql,')
+        run: just test::libsql-server
+
       - name: Run SQLite math-extension tests
         # .cargo/config.toml builds bundled rusqlite with SQLITE_ENABLE_MATH_FUNCTIONS.
         if: startsWith(matrix.features, 'rusqlite,')

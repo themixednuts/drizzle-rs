@@ -1,5 +1,9 @@
+/// Adds `execute`, `all` and `get` to an async driver's prepared statement.
+///
+/// `$query` starts a query on an executor, and `$finish` takes the rows of one
+/// that was read to its end.
 macro_rules! sqlite_async_prepared_impl {
-    ($executor:path, $row:ty, $value:ty) => {
+    ($executor:path, $row:ty, $query:path, $finish:path) => {
         impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grouped> {
             /// Binds `params` and runs the statement, returning the number of rows it
             /// changed.
@@ -68,7 +72,7 @@ macro_rules! sqlite_async_prepared_impl {
                     )
                 };
 
-                let mut rows = conn.fetch(sql_str, driver_params).await.with_query(context)?;
+                let mut rows = $query(conn, sql_str, driver_params).await.with_query(context)?;
 
                 let mut results = Vec::new();
                 while let Some(row) = rows.next().await.with_query(context)? {
@@ -78,6 +82,7 @@ macro_rules! sqlite_async_prepared_impl {
                     >>::decode(&row)?;
                     results.push(converted);
                 }
+                $finish(rows);
 
                 Ok(results)
             }
@@ -118,7 +123,7 @@ macro_rules! sqlite_async_prepared_impl {
                         &params.iter().collect::<Vec<_>>(),
                     )
                 };
-                let mut rows = conn.fetch(sql_str, driver_params).await.with_query(context)?;
+                let mut rows = $query(conn, sql_str, driver_params).await.with_query(context)?;
 
                 let decoded = if let Some(row) = rows.next().await.with_query(context)? {
                     <Marker as drizzle_core::row::DecodeSelectedRef<&$row, T>>::decode(&row).map(Some)
@@ -126,6 +131,7 @@ macro_rules! sqlite_async_prepared_impl {
                     Ok(None)
                 };
                 while rows.next().await.with_query(context)?.is_some() {}
+                $finish(rows);
                 decoded
             }
         }

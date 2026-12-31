@@ -7,27 +7,24 @@ use drizzle_core::{
 use drizzle_sqlite::values::SQLiteValue;
 use libsql::{Connection, Row};
 
-use super::Drizzle;
-use crate::builder::sqlite::{
-    common::{LibSQLCachedStatement, LibSQLStatementCache, is_pragma},
-    rows::LibSQLRows as Rows,
+use super::{
+    Drizzle,
+    cache::{CachedStatement, LibSQLStatementCache},
 };
+use crate::builder::sqlite::rows::LibSQLRows as Rows;
 
 pub(crate) trait Runner {
-    /// The connection, unless the transaction can no longer be used.
-    fn conn(&self) -> Result<&Connection>;
-
-    /// Where to keep the statement of the last query. A transaction has none.
-    fn cache(&self) -> Option<&LibSQLStatementCache>;
+    /// The connection with its compiled statements, unless the transaction can
+    /// no longer be used.
+    fn statements(&self) -> Result<Statements<'_>>;
 }
 
 impl<Schema> Runner for Drizzle<Schema> {
-    fn conn(&self) -> Result<&Connection> {
-        Ok(&self.conn)
-    }
-
-    fn cache(&self) -> Option<&LibSQLStatementCache> {
-        Some(&self.libsql_statement_cache)
+    fn statements(&self) -> Result<Statements<'_>> {
+        Ok(Statements {
+            conn: &self.conn,
+            cache: &self.libsql_statement_cache,
+        })
     }
 }
 
@@ -55,60 +52,97 @@ pub(crate) async fn run_statement(
     Ok(changed)
 }
 
-impl LibSQLStatementCache {
-    /// The cached statement for `sql`, or a new one.
-    ///
-    /// It is out of the cache while in use, and only a run that succeeds
-    /// stores it back, so a failed statement is never reused.
-    async fn statement(
-        &self,
-        conn: &Connection,
-        sql: &str,
-    ) -> libsql::Result<LibSQLCachedStatement> {
-        if let Some(cached) = self.take(sql) {
-            cached.statement.reset();
-            return Ok(cached);
-        }
+/// A connection with the statements compiled on it.
+#[derive(Clone, Copy)]
+pub struct Statements<'c> {
+    pub(crate) conn: &'c Connection,
+    pub(crate) cache: &'c LibSQLStatementCache,
+}
 
-        let statement = conn.prepare(sql).await?;
-        Ok(LibSQLCachedStatement {
-            sql: sql.into(),
-            statement,
+impl<'c> Statements<'c> {
+    /// Runs a statement and returns the number of rows it changed.
+    pub(super) async fn execute(
+        self,
+        sql: &str,
+        params: Vec<libsql::Value>,
+    ) -> libsql::Result<u64> {
+        let Self { conn, cache } = self;
+        if cache.sends_changes(conn) && returns_no_rows(sql) {
+            return conn.execute(sql, params).await;
+        }
+        let cached = cache.take(conn, sql).await?;
+        check_params(&cached.statement, &params)?;
+        let changed = run_statement(&cached.statement, params).await?;
+        cache.store(conn, cached);
+        Ok(changed)
+    }
+
+    /// Starts a query.
+    pub(super) async fn query(
+        self,
+        sql: &str,
+        params: Vec<libsql::Value>,
+    ) -> libsql::Result<Running<'c>> {
+        let cached = self.cache.take(self.conn, sql).await?;
+        check_params(&cached.statement, &params)?;
+        let rows = cached.statement.query(params).await?;
+        Ok(Running {
+            rows,
+            cached: Some((self, cached)),
         })
     }
+}
+
+/// Fails when a parameter of `statement` has no value, such as a placeholder
+/// that was never bound. SQLite would read it as `NULL`, or as the value of the
+/// statement's last run.
+fn check_params(statement: &libsql::Statement, params: &[libsql::Value]) -> libsql::Result<()> {
+    let expected = statement.parameter_count();
+    if params.len() < expected {
+        return Err(libsql::Error::Misuse(format!(
+            "the statement has {expected} parameters, but only {} have a value",
+            params.len()
+        )));
+    }
+    Ok(())
+}
+
+/// Whether `sql` is known to return no rows, without compiling it.
+fn returns_no_rows(sql: &str) -> bool {
+    let keyword = sql.split_ascii_whitespace().next().unwrap_or_default();
+    [
+        "INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "ALTER", "DROP",
+    ]
+    .iter()
+    .any(|change| keyword.eq_ignore_ascii_case(change))
+        && !sql
+            .as_bytes()
+            .windows(b"RETURNING".len())
+            .any(|word| word.eq_ignore_ascii_case(b"RETURNING"))
 }
 
 /// A running query, with the statement to store once its rows are read.
-struct Running<'c> {
+pub struct Running<'c> {
     rows: libsql::Rows,
-    cached: Option<(&'c LibSQLStatementCache, LibSQLCachedStatement)>,
+    cached: Option<(Statements<'c>, CachedStatement)>,
 }
 
-impl<'c> Running<'c> {
-    async fn start(
-        conn: &Connection,
-        cache: Option<&'c LibSQLStatementCache>,
-        sql: &str,
-        params: Vec<libsql::Value>,
-    ) -> libsql::Result<Self> {
-        let Some(cache) = cache else {
-            let rows = conn.query(sql, params).await?;
-            return Ok(Self { rows, cached: None });
-        };
-        let statement = cache.statement(conn, sql).await?;
-        let rows = statement.statement.query(params).await?;
-        Ok(Self {
-            rows,
-            cached: Some((cache, statement)),
-        })
+impl Running<'_> {
+    /// A query whose statement is not kept.
+    pub(super) const fn uncached(rows: libsql::Rows) -> Self {
+        Self { rows, cached: None }
+    }
+
+    pub(super) async fn next(&mut self) -> libsql::Result<Option<Row>> {
+        self.rows.next().await
     }
 
     /// Ends the query and keeps its statement for the next one.
-    fn finish(self) {
+    pub(super) fn finish(self) {
         let Self { rows, cached } = self;
         drop(rows);
-        if let Some((cache, statement)) = cached {
-            cache.store(statement);
+        if let Some((Statements { conn, cache }, cached)) = cached {
+            cache.store(conn, cached);
         }
     }
 }
@@ -119,24 +153,14 @@ fn driver_values(params: &[&SQLiteValue<'_>]) -> Vec<libsql::Value> {
 
 /// Runs a statement and returns the number of rows it changed.
 pub(crate) async fn execute(runner: &impl Runner, query: &SQL<'_, SQLiteValue<'_>>) -> Result<u64> {
-    let conn = runner.conn()?;
+    let statements = runner.statements()?;
     let (sql, params) = query.build();
     drizzle_core::drizzle_trace_query!(&sql, params.len());
-    let values = driver_values(&params);
 
-    let run = async {
-        if let Some(cache) = runner.cache() {
-            let cached = cache.statement(conn, &sql).await?;
-            let changed = run_statement(&cached.statement, values).await?;
-            cache.store(cached);
-            Ok(changed)
-        } else if query.has_returning() || is_pragma(&sql) {
-            run_statement(&conn.prepare(&sql).await?, values).await
-        } else {
-            conn.execute(&sql, values).await
-        }
-    };
-    run.await.with_query(|| QueryContext::new(&sql, &params))
+    statements
+        .execute(&sql, driver_values(&params))
+        .await
+        .with_query(|| QueryContext::new(&sql, &params))
 }
 
 /// Runs a query and decodes every row.
@@ -145,16 +169,17 @@ pub(crate) async fn all<R>(
     query: &SQL<'_, SQLiteValue<'_>>,
     mut decode: impl FnMut(&Row) -> Result<R>,
 ) -> Result<Vec<R>> {
-    let conn = runner.conn()?;
+    let statements = runner.statements()?;
     let (sql, params) = query.build();
     drizzle_core::drizzle_trace_query!(&sql, params.len());
     let context = || QueryContext::new(&sql, &params);
 
-    let mut running = Running::start(conn, runner.cache(), &sql, driver_values(&params))
+    let mut running = statements
+        .query(&sql, driver_values(&params))
         .await
         .with_query(context)?;
     let mut decoded = Vec::new();
-    while let Some(row) = running.rows.next().await.with_query(context)? {
+    while let Some(row) = running.next().await.with_query(context)? {
         decoded.push(decode(&row)?);
     }
     running.finish();
@@ -167,15 +192,19 @@ pub(crate) async fn rows<R>(
     query: &SQL<'_, SQLiteValue<'_>>,
     decode: fn(&Row) -> Result<R>,
 ) -> Result<Rows<R>> {
-    let conn = runner.conn()?;
+    let Statements { conn, .. } = runner.statements()?;
     let (sql, params) = query.build();
     drizzle_core::drizzle_trace_query!(&sql, params.len());
 
     // The rows can outlive the next query, so they never share its statement.
-    let rows = conn
-        .query(&sql, driver_values(&params))
-        .await
-        .with_query(|| QueryContext::new(&sql, &params))?;
+    let values = driver_values(&params);
+    let rows = async {
+        let statement = conn.prepare(&sql).await?;
+        check_params(&statement, &values)?;
+        statement.query(values).await
+    }
+    .await
+    .with_query(|| QueryContext::new(&sql, &params))?;
     Ok(Rows::new(rows, sql, params.len(), decode))
 }
 
@@ -185,16 +214,45 @@ pub(crate) async fn get<R>(
     query: &SQL<'_, SQLiteValue<'_>>,
     decode: impl FnOnce(&Row) -> Result<R>,
 ) -> Result<Option<R>> {
-    let conn = runner.conn()?;
+    let statements = runner.statements()?;
     let (sql, params) = query.build();
     drizzle_core::drizzle_trace_query!(&sql, params.len());
     let context = || QueryContext::new(&sql, &params);
 
-    let mut running = Running::start(conn, runner.cache(), &sql, driver_values(&params))
+    let mut running = statements
+        .query(&sql, driver_values(&params))
         .await
         .with_query(context)?;
-    let first = running.rows.next().await.with_query(context)?;
+    let first = running.next().await.with_query(context)?;
     let decoded = first.map(|row| decode(&row)).transpose()?;
     running.finish();
     Ok(decoded)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::returns_no_rows;
+
+    #[test]
+    fn a_query_or_returning_can_return_rows() {
+        for sql in [
+            "INSERT INTO t VALUES (?)",
+            " update t SET a = ?",
+            "DELETE FROM t",
+            "CREATE TABLE t (a)",
+        ] {
+            assert!(returns_no_rows(sql), "{sql}");
+        }
+        for sql in [
+            "",
+            "SELECT 1",
+            "/* tag */ SELECT 1",
+            "PRAGMA foreign_keys = ON",
+            "WITH c AS (SELECT 1) DELETE FROM t",
+            "DELETE FROM t RETURNING id",
+            "delete from t returning id",
+        ] {
+            assert!(!returns_no_rows(sql), "{sql}");
+        }
+    }
 }

@@ -204,8 +204,8 @@ mod turso_raw {
     }
 }
 
-/// libsql has no statement cache. drizzle keeps its last statement compiled, so
-/// the raw side keeps its statements too.
+/// libsql has no statement cache. drizzle keeps its statements compiled, so the
+/// raw side does too.
 #[cfg(feature = "libsql")]
 mod libsql_raw {
     use super::common::Row;
@@ -347,6 +347,7 @@ fn bench_rusqlite(c: &mut Criterion) {
         raw: rusqlite_raw::Raw,
         drizzle: open_rusqlite(":memory:"),
         conn: conn,
+        prepared: |db| db.conn(),
         clear: "DELETE FROM bench_accounts",
         begin: "BEGIN IMMEDIATE",
         tx: SQLiteTransactionType::Immediate,
@@ -362,6 +363,7 @@ fn bench_turso(c: &mut Criterion) {
         raw: turso_raw::Raw,
         drizzle: (db, schema),
         conn: conn,
+        prepared: |db| db.conn(),
         clear: "DELETE FROM bench_accounts",
         begin: "BEGIN IMMEDIATE",
         tx: SQLiteTransactionType::Immediate,
@@ -377,6 +379,7 @@ fn bench_libsql(c: &mut Criterion) {
         raw: libsql_raw::Raw::default(),
         drizzle: (db, schema),
         conn: conn,
+        prepared: |db| &*db,
         clear: "DELETE FROM bench_accounts",
         begin: "BEGIN IMMEDIATE",
         tx: SQLiteTransactionType::Immediate,
