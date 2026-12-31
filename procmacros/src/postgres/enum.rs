@@ -7,7 +7,7 @@ use quote::quote;
 use syn::ext::IdentExt;
 use syn::{Attribute, DataEnum, Ident};
 
-/// Options from the `#[postgres_enum(...)]` helper attribute.
+/// `#[postgres_enum(...)]`.
 #[derive(Default)]
 struct EnumOptions {
     /// `schema = "..."`: where the native type is created. `None` is the
@@ -18,7 +18,7 @@ struct EnumOptions {
     text: bool,
 }
 
-/// Parse the optional `#[postgres_enum(...)]` helper attribute. A bare
+/// Reads `#[postgres_enum(...)]`, if there is one. A bare
 /// `#[postgres_enum]` sets no option; it marks an enum that also derives
 /// `MySQLEnum` (see `has_helper_attribute`).
 fn parse_enum_options(attrs: &[Attribute]) -> syn::Result<EnumOptions> {
@@ -123,7 +123,6 @@ impl IntegerColumn {
     }
 }
 
-// Generate implementation for PostgreSQL enum representation following SQLite pattern
 pub fn generate_enum_impl(
     name: &Ident,
     data: &DataEnum,
@@ -139,7 +138,6 @@ pub fn generate_enum_impl(
     let labels: Vec<_> = labels.collect();
     let type_name = name.unraw().to_string();
 
-    // Optional `#[postgres_enum(schema = "...")]` — where the type is created.
     let options = parse_enum_options(attrs)?;
     let enum_schema = options.schema;
     let is_text_storage = options.text;
@@ -150,11 +148,8 @@ pub fn generate_enum_impl(
     // Types have a namespace of their own in each schema.
     let enum_name_scope = format!("type in {type_schema}");
 
-    // Build the CREATE TYPE SQL at macro time as a string literal. Like the
-    // migration generator (and drizzle-kit), the type name is quoted — so a
-    // mixed-case name keeps its case — and schema-qualified outside
-    // `public`. Column types in CREATE TABLE use the same spelling
-    // (`DrizzlePostgresColumn::DDL_TYPE`).
+    // The name in quotes, so that it keeps its case, and with its schema
+    // outside `public`, as migrations write it. `DDL_TYPE` spells it the same.
     let variants_sql = labels
         .iter()
         .map(|label| format!("'{label}'"))
@@ -229,7 +224,6 @@ pub fn generate_enum_impl(
         })
         .collect();
 
-    // Resolve discriminants with uniqueness validation
     let resolved = resolve_discriminants(data)?;
 
     let to_integer_variants: Box<[_]> = resolved
@@ -283,13 +277,10 @@ pub fn generate_enum_impl(
         Box::new([])
     };
 
-    // Wire codec (`FromSql`/`ToSql`) for the enabled PostgreSQL driver. The
-    // driver is chosen here, against this crate's features: a
-    // `#[cfg(feature = ...)]` emitted into the expansion would be evaluated
-    // against the user's crate, which has no driver features, and drop the
-    // impls that `DrizzlePostgresColumn::decode` below relies on. Paths go
-    // through `drizzle::postgres::driver_types` so the expansion never names
-    // `tokio_postgres`, `postgres` or `bytes` directly.
+    // Chosen by this crate's features: a `#[cfg(feature = ...)]` in the
+    // expansion would test the user's crate, which has no driver features. The
+    // paths go through `drizzle::postgres::driver_types`, so the user's crate
+    // needs no dependency on the driver.
     #[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
     let postgres_impls = {
         let pg = quote!(drizzle::postgres::driver_types);
@@ -422,7 +413,6 @@ pub fn generate_enum_impl(
         ));
     }
 
-    // Common base: integer and string conversions, Display, FromStr, etc.
     let common_impls = quote! {
         impl ::core::convert::From<#name> for i64 {
             fn from(value: #name) -> Self {
@@ -463,7 +453,6 @@ pub fn generate_enum_impl(
             }
         }
 
-        // Generic Option implementation - works for any type that converts to the enum
         impl<__T> ::core::convert::TryFrom<::core::option::Option<__T>> for #name
         where
             __T: ::core::convert::TryInto<#name>,
@@ -478,7 +467,6 @@ pub fn generate_enum_impl(
                 }
             }
         }
-        // Generic implementation for integer types that aren't explicitly covered
         impl ::core::convert::TryFrom<isize> for #name {
             type Error = drizzle::error::DrizzleError;
 
@@ -495,7 +483,6 @@ pub fn generate_enum_impl(
             }
         }
 
-        // Generic implementation for integer types that aren't explicitly covered
         impl ::core::convert::TryFrom<i32> for #name {
             type Error = drizzle::error::DrizzleError;
 
@@ -544,7 +531,6 @@ pub fn generate_enum_impl(
             }
         }
 
-        // Implement Display for the enum
         impl ::core::fmt::Display for #name {
             fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
                 match self {
@@ -604,8 +590,6 @@ pub fn generate_enum_impl(
             }
         }
 
-
-        // Implement FromStr for the enum with String as the error type
         impl ::core::str::FromStr for #name {
             type Err = drizzle::error::DrizzleError;
 
@@ -775,28 +759,21 @@ pub fn generate_enum_impl(
     #[cfg(not(feature = "aws-data-api"))]
     let aws_data_api_row_impls = quote! {};
 
-    // Native enum impls (PostgresEnum trait, SQLEnumInfo, SQLSchema, CREATE TYPE SQL, Expr with Enum type)
-    // Only generated for enums stored as a native type
     let native_enum_impls = if is_text_storage {
-        // Text-stored enum: a TEXT column, no CREATE TYPE
         quote! {
-            // Implement new() - returns the default variant
             impl #name {
                 pub const fn new() -> Self {
                     #name::#first_variant
                 }
             }
 
-            // Snapshot DDL channel (text enums create no type).
 
-            // Implement Expr trait for type-safe comparisons — text type
             impl<'a> drizzle::core::expr::Expr<'a, drizzle::postgres::values::PostgresValue<'a>> for #name {
                 type SQLType = drizzle::postgres::types::Text;
                 type Nullable = drizzle::core::expr::NonNull;
                 type Aggregate = drizzle::core::expr::Scalar;
             }
 
-            // DrizzlePostgresColumn for text-stored enum
             #drizzle_postgres_column_impl
 
             impl drizzle::core::ValueTypeForDialect<drizzle::core::dialect::PostgresDialect> for #name {
@@ -807,7 +784,6 @@ pub fn generate_enum_impl(
                 type SQLType = drizzle::postgres::types::Text;
             }
 
-            // TryFrom<PostgresValue> for the enum (read path)
             impl<'a> ::core::convert::TryFrom<drizzle::postgres::values::PostgresValue<'a>> for #name {
                 type Error = drizzle::error::DrizzleError;
 
@@ -822,25 +798,20 @@ pub fn generate_enum_impl(
             }
         }
     } else if is_integer_storage {
-        // Integer-stored enum: a plain integer column, no CREATE TYPE needed
         quote! {
-            // Implement new() - returns the default variant
             impl #name {
                 pub const fn new() -> Self {
                     #name::#first_variant
                 }
             }
 
-            // Snapshot DDL channel (integer-stored enums create no type).
 
-            // Implement Expr trait for type-safe comparisons — integer type
             impl<'a> drizzle::core::expr::Expr<'a, drizzle::postgres::values::PostgresValue<'a>> for #name {
                 type SQLType = drizzle::postgres::types::#integer_marker;
                 type Nullable = drizzle::core::expr::NonNull;
                 type Aggregate = drizzle::core::expr::Scalar;
             }
 
-            // DrizzlePostgresColumn for integer-stored enum
             #drizzle_postgres_column_impl
 
             impl drizzle::core::ValueTypeForDialect<drizzle::core::dialect::PostgresDialect> for #name {
@@ -851,7 +822,6 @@ pub fn generate_enum_impl(
                 type SQLType = drizzle::postgres::types::#integer_marker;
             }
 
-            // TryFrom<PostgresValue> for the enum (read path)
             impl<'a> ::core::convert::TryFrom<drizzle::postgres::values::PostgresValue<'a>> for #name {
                 type Error = drizzle::error::DrizzleError;
 
@@ -869,7 +839,6 @@ pub fn generate_enum_impl(
         }
     } else {
         quote! {
-            // Implement PostgresEnum trait for native PostgreSQL enum support
             impl drizzle::postgres::traits::PostgresEnum for #name {
                 fn enum_type_name(&self) -> &'static str {
                     #type_name
@@ -896,7 +865,6 @@ pub fn generate_enum_impl(
                 }
             }
 
-            // Implement SQLEnumInfo trait for schema integration
             impl drizzle::core::SQLEnumInfo for #name {
                 fn name(&self) -> &'static str {
                     #type_name
@@ -907,7 +875,6 @@ pub fn generate_enum_impl(
                 }
 
                 fn create_type_sql(&self) -> drizzle::core::alloc::string::String {
-                    // Reuse the compile-time const SQL instead of rebuilding at runtime
                     drizzle::core::alloc::string::String::from(<#name as drizzle::core::SQLSchema<'_, drizzle::postgres::common::PostgresSchemaType, drizzle::postgres::values::PostgresValue<'_>>>::SQL)
                 }
 
@@ -916,7 +883,6 @@ pub fn generate_enum_impl(
                 }
             }
 
-            // Implement SQLSchema trait for schema integration
             impl<'a> drizzle::core::SQLSchema<'a, drizzle::postgres::common::PostgresSchemaType, drizzle::postgres::values::PostgresValue<'a>> for #name {
                 const NAME: &'static str = #type_name;
                 const TYPE: drizzle::postgres::common::PostgresSchemaType = {
@@ -929,16 +895,13 @@ pub fn generate_enum_impl(
                     ::core::option::Option::Some((#enum_name_scope, #type_name));
             }
 
-            // Implement new() for schema integration - returns the default variant
             impl #name {
-                /// Creates a new instance of this enum with its default variant.
-                /// Used by PostgresSchema for schema initialization.
+                /// The first variant, which stands for the type in a `PostgresSchema`.
                 pub const fn new() -> Self {
                     #name::#first_variant
                 }
             }
 
-            // Implement Expr trait for type-safe comparisons — native enum type
             impl<'a> drizzle::core::expr::Expr<'a, drizzle::postgres::values::PostgresValue<'a>> for #name {
                 type SQLType = drizzle::postgres::types::Enum;
                 type Nullable = drizzle::core::expr::NonNull;
@@ -966,7 +929,6 @@ pub fn generate_enum_impl(
                 }
             }
 
-            // DrizzlePostgresColumn for native enum
             #drizzle_postgres_column_impl
 
             impl drizzle::core::ValueTypeForDialect<drizzle::core::dialect::PostgresDialect> for #name {
@@ -977,7 +939,6 @@ pub fn generate_enum_impl(
                 type SQLType = drizzle::postgres::types::Enum;
             }
 
-            // TryFrom<PostgresValue> for the enum (read path)
             impl<'a> ::core::convert::TryFrom<drizzle::postgres::values::PostgresValue<'a>> for #name {
                 type Error = drizzle::error::DrizzleError;
 
@@ -995,8 +956,6 @@ pub fn generate_enum_impl(
             }
         }
     };
-
-    // ToSQL implementation (delegates to From)
 
     let enum_variant_entries: Box<[_]> = resolved
         .iter()
@@ -1052,7 +1011,6 @@ pub fn generate_enum_impl(
         #postgres_impls
         #native_enum_impls
 
-        // ToSQL implementation (delegates to From)
         impl<'a> drizzle::core::ToSQL<'a, drizzle::postgres::values::PostgresValue<'a>> for #name {
             fn to_sql(&self) -> drizzle::core::SQL<'a, drizzle::postgres::values::PostgresValue<'a>> {
                 let owned = <#name as drizzle::postgres::traits::DrizzlePostgresColumn>::encode(self).into_owned();

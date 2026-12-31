@@ -34,10 +34,6 @@ where
     binary_operator_sql(left.into_expr_sql(), operator, right.into_expr_sql())
 }
 
-// =============================================================================
-// Operator precedence
-// =============================================================================
-
 /// Rank given to anything between two operands that is not a ranked binary
 /// operator: comparisons, logical operators, raw operator text. It is below
 /// every ranked operator, so such an operand is always grouped.
@@ -321,10 +317,6 @@ where
     left.push(operator).append(right)
 }
 
-// =============================================================================
-// Addition
-// =============================================================================
-
 impl<'a, V, T, N, A, S, Rhs> Add<Rhs> for SQLExpr<'a, V, T, N, A, S>
 where
     V: SQLParam + 'a,
@@ -350,10 +342,6 @@ where
         SQLExpr::new(binary_op_sql(self, Token::PLUS, rhs))
     }
 }
-
-// =============================================================================
-// Subtraction
-// =============================================================================
 
 impl<'a, V, T, N, A, S, Rhs> Sub<Rhs> for SQLExpr<'a, V, T, N, A, S>
 where
@@ -381,10 +369,6 @@ where
     }
 }
 
-// =============================================================================
-// Multiplication
-// =============================================================================
-
 impl<'a, V, T, N, A, S, Rhs> Mul<Rhs> for SQLExpr<'a, V, T, N, A, S>
 where
     V: SQLParam + 'a,
@@ -410,10 +394,6 @@ where
         SQLExpr::new(binary_op_sql(self, Token::STAR, rhs))
     }
 }
-
-// =============================================================================
-// Division
-// =============================================================================
 
 impl<'a, V, T, N, A, S, Rhs> Div<Rhs> for SQLExpr<'a, V, T, N, A, S>
 where
@@ -441,10 +421,6 @@ where
     }
 }
 
-// =============================================================================
-// Remainder (Modulo)
-// =============================================================================
-
 impl<'a, V, T, N, A, S, Rhs> Rem<Rhs> for SQLExpr<'a, V, T, N, A, S>
 where
     V: SQLParam + 'a,
@@ -470,10 +446,6 @@ where
         SQLExpr::new(binary_op_sql(self, Token::REM, rhs))
     }
 }
-
-// =============================================================================
-// Negation
-// =============================================================================
 
 impl<'a, V, T, N, A, S> Neg for SQLExpr<'a, V, T, N, A, S>
 where

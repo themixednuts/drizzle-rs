@@ -28,7 +28,7 @@ pub trait SnapshotEntity {
 /// DDL entities.
 ///
 /// Serialized with camelCase keys (`prevIds`) and an `entityType`-tagged
-/// `ddl` array, matching drizzle-kit's current snapshot format.
+/// `ddl` array, as in drizzle-kit's snapshots.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot<E> {

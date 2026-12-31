@@ -1,33 +1,9 @@
-//! Cloudflare D1 HTTP client for the CLI.
+//! Cloudflare D1 over its REST API
+//! (`https://api.cloudflare.com/client/v4/accounts/{account}/d1/database/{db}/query`),
+//! with the requests drizzle-kit's `d1-http` driver sends.
 //!
-//! Talks to the D1 REST API
-//! (`https://api.cloudflare.com/client/v4/accounts/{account}/d1/database/{db}/query`)
-//! using `reqwest`. Mirrors the upstream `drizzle-kit` `d1-http` driver — same
-//! endpoints, same request/response shape, same batching-via-`;` strategy for
-//! atomic migration application.
-//!
-//! # Why HTTP and not a binding?
-//!
-//! Inside a Worker you use the `D1Database` binding directly (the main
-//! `drizzle` crate's `d1` feature wraps that). The CLI doesn't run inside a
-//! Worker — it runs on a developer's machine — so it has to go through the
-//! public REST API with an account-scoped API token.
-//!
-//! # Scope
-//!
-//! This module only implements the operations the CLI actually needs:
-//!
-//! - `ensure_tracking_table` – create the drizzle migrations table
-//! - `query_applied_names` / `query_applied_records` – read migration history
-//! - `execute_statements` – run arbitrary SQL (used by `drizzle push`)
-//! - `inspect_migrations` – compare local migrations with the tracking table
-//! - `run_migrations` – apply pending migrations via the batch endpoint
-//! - `init_metadata` – seed the first migration row without running its SQL
-//!
-//! We do **not** port the v0 → v1 tracking-table upgrade (`ALTER TABLE …
-//! ADD COLUMN name …`) here — users coming fresh to D1 start at v1, and
-//! anyone with a legacy tracking table can run the upgrade SQL via
-//! `wrangler d1 execute` one time and then use this CLI.
+//! A tracking table in drizzle-kit's older format, without a `name` column, is not
+//! upgraded here. Upgrade it with `wrangler d1 execute` first.
 
 use serde::{Deserialize, Serialize};
 
@@ -36,10 +12,6 @@ use drizzle_migrations::Migrations;
 
 use super::{AppliedMigrationRecord, MigrationResult};
 
-// ---------------------------------------------------------------------------
-// Wire types — match the upstream D1 REST shape exactly.
-// ---------------------------------------------------------------------------
-
 #[derive(Serialize)]
 struct Request<'a> {
     sql: &'a str,
@@ -47,17 +19,7 @@ struct Request<'a> {
     params: &'a [serde_json::Value],
 }
 
-/// Top-level D1 REST response.
-///
-/// Upstream TypeScript:
-/// ```ts
-/// | { success: true;  result: { results: any[] | { columns: string[]; rows: any[][] } }[] }
-/// | { success: false; errors: { code: number; message: string }[] }
-/// ```
-///
-/// We use a single struct with optional fields rather than an untagged enum —
-/// serde untagged with a `success: bool` discriminator is fragile, and the
-/// absent-vs-empty-array distinction doesn't matter for our consumer.
+/// The body of a response: `result` when `success` is `true`, else `errors`.
 #[derive(Deserialize, Debug)]
 struct Response {
     success: bool,
@@ -73,9 +35,8 @@ struct ResultEntry {
     results: Option<Rows>,
 }
 
-/// `results` is either an array of row-objects (default `/query` shape) or a
-/// `{columns, rows}` pair (the `/raw` shape). We handle both because D1 has
-/// been known to return either when the query produces no rows.
+/// D1 answers with objects or with arrays, and may use either when a query
+/// returns no rows.
 #[derive(Deserialize, Debug)]
 #[serde(untagged)]
 enum Rows {
@@ -95,11 +56,7 @@ struct ApiError {
     message: String,
 }
 
-// ---------------------------------------------------------------------------
-// Client
-// ---------------------------------------------------------------------------
-
-/// Low-level HTTP client bound to a single D1 database.
+/// An HTTP client for one D1 database.
 pub(super) struct D1HttpClient {
     http: reqwest::Client,
     /// `https://api.cloudflare.com/client/v4/accounts/{account}/d1/database/{db}`
@@ -126,8 +83,7 @@ impl D1HttpClient {
         })
     }
 
-    /// POST `{sql, params}` to `{base_url}{path}` and return the parsed body.
-    /// Errors out if `success: false`.
+    /// Posts `{sql, params}` and returns the parsed body, or D1's error.
     async fn post(
         &self,
         path: &str,
@@ -175,8 +131,7 @@ impl D1HttpClient {
         Ok(body)
     }
 
-    /// Execute a single SQL statement with parameters. Returns the raw rows as
-    /// row-objects (`/query` endpoint, upstream `all`/`run` mode).
+    /// Runs one statement and returns its rows as objects.
     pub async fn query(
         &self,
         sql: &str,
@@ -186,16 +141,14 @@ impl D1HttpClient {
         Ok(extract_row_objects(body))
     }
 
-    /// Execute a single SQL statement and discard the result. Used for DDL /
-    /// DML where the caller doesn't care about the rows.
+    /// Runs one statement and discards its rows.
     pub async fn run(&self, sql: &str) -> Result<(), CliError> {
         self.post("/query", sql, &[]).await?;
         Ok(())
     }
 
-    /// Upstream `remoteBatchCallback`: join statements with `"; "` and POST
-    /// once. D1 runs a multi-statement body atomically, which is the closest
-    /// thing to a transaction available over the REST API.
+    /// Runs the statements as one request, joined with `; `. D1 applies such a
+    /// request atomically, which is the closest thing to a transaction here.
     pub async fn batch(&self, statements: &[&str]) -> Result<(), CliError> {
         let joined = statements
             .iter()
@@ -211,15 +164,13 @@ impl D1HttpClient {
     }
 }
 
-/// Flatten a `Response` into a single list of row-objects, collapsing across
-/// batched results. Empty / missing `results` fields become no rows.
+/// The rows of every result, as objects.
 fn extract_row_objects(body: Response) -> Vec<serde_json::Map<String, serde_json::Value>> {
     let mut out = Vec::new();
     for entry in body.result {
         match entry.results {
             Some(Rows::Objects(rows)) => out.extend(rows),
             Some(Rows::Values { rows, columns }) => {
-                // Tolerate /raw-shaped results even on /query — zip columns+values.
                 for row in rows {
                     let mut map = serde_json::Map::new();
                     for (col, val) in columns.iter().zip(row) {
@@ -233,10 +184,6 @@ fn extract_row_objects(body: Response) -> Vec<serde_json::Map<String, serde_json
     }
     out
 }
-
-// ---------------------------------------------------------------------------
-// High-level ops used by db/mod.rs dispatch
-// ---------------------------------------------------------------------------
 
 fn rt() -> Result<tokio::runtime::Runtime, CliError> {
     tokio::runtime::Builder::new_current_thread()
@@ -291,11 +238,9 @@ pub(super) fn run_migrations(
         )?;
         ensure_tracking_table(&c, set).await?;
 
-        // Each migration is sent as one atomic D1 batch, so this path never
-        // writes a dirty marker itself. It can still inherit one from another
-        // runner, and stacking migrations on an unfinished one is exactly what
-        // we refuse. `--repair` is not wired here: the D1 HTTP API has no
-        // introspection surface in this client.
+        // This path never leaves a dirty row, since each migration is one atomic
+        // request, but another runner may have. `--repair` does not work here:
+        // this client cannot introspect.
         let repaired: Vec<String> = Vec::new();
         let dirty = query_dirty_names(&c, set).await?;
         if let Some(error) = set.interrupted_migration_error(&dirty) {
@@ -313,9 +258,8 @@ pub(super) fn run_migrations(
         }
         super::reject_sqlite_foreign_key_suspension(pending.iter().copied(), "D1 HTTP")?;
 
-        // Build one big SQL blob per migration: statements + the record_migration
-        // INSERT. Each migration is sent as its own batch so a failure in a later
-        // migration doesn't erase the success of the earlier ones.
+        // One request per migration, with its tracking row, so a failure keeps the
+        // migrations before it.
         let mut applied_hashes = Vec::new();
         for migration in &pending {
             let mut stmts: Vec<&str> = migration
@@ -440,10 +384,6 @@ pub(super) fn init_metadata(
         Ok(())
     })
 }
-
-// ---------------------------------------------------------------------------
-// Private helpers
-// ---------------------------------------------------------------------------
 
 /// Whether the tracking table exists.
 async fn tracking_table_exists(c: &D1HttpClient, set: &Migrations) -> Result<bool, CliError> {

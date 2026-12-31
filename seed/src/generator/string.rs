@@ -73,7 +73,6 @@ impl Generator for EmailGen {
             names::FIRST_NAMES[rng.random_range(0..names::FIRST_NAMES.len())].to_lowercase();
         let last = names::LAST_NAMES[rng.random_range(0..names::LAST_NAMES.len())].to_lowercase();
         let domain = domains::EMAIL_DOMAINS[rng.random_range(0..domains::EMAIL_DOMAINS.len())];
-        // Add index suffix for uniqueness
         SeedValue::Text(format!("{first}.{last}{index}@{domain}"))
     }
     fn name(&self) -> &'static str {

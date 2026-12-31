@@ -44,11 +44,10 @@
 //!
 //! # With the schema macros
 //!
-//! This is the main path: pass the `#[derive(...Schema)]` struct. The
-//! macros already record column types, keys, `UNIQUE`, defaults and enum
-//! variants, and every table or column passed to the config is checked at
-//! compile time. (Uses `drizzle` with the `rusqlite` feature; not compiled
-//! here because `drizzle` is not a dependency of this crate.)
+//! Pass the `#[derive(...Schema)]` struct. It records column types, keys,
+//! `UNIQUE`, defaults and enum variants, and the compiler checks every table and
+//! column passed to the config. (This example needs the `drizzle` crate with its
+//! `rusqlite` feature.)
 //!
 //! ```text
 //! use drizzle::sqlite::prelude::*;
@@ -168,8 +167,7 @@
 //! Any other type that implements [`drizzle_core::SQLSchemaImpl`] works as
 //! a schema too.
 
-// The crate intentionally has no default dialect. Its planner is dormant in
-// that feature-isolation build and becomes reachable once any dialect is on.
+// Without a dialect feature nothing calls the planner.
 #![cfg_attr(
     not(any(feature = "sqlite", feature = "postgres", feature = "mysql")),
     allow(dead_code)
@@ -248,10 +246,6 @@ use drizzle_mysql::values::MySQLValue;
 #[cfg(all(feature = "postgres", feature = "chrono"))]
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 
-// ---------------------------------------------------------------------------
-// Dialect marker types — encode the target database in the type system
-// ---------------------------------------------------------------------------
-
 /// SQLite marker for [`SeedConfig`]; created by [`SeedConfig::sqlite`].
 #[cfg(feature = "sqlite")]
 pub struct Sqlite;
@@ -263,10 +257,6 @@ pub struct Postgres;
 /// MySQL marker for [`SeedConfig`]; created by [`SeedConfig::mysql`].
 #[cfg(feature = "mysql")]
 pub struct MySql;
-
-// ---------------------------------------------------------------------------
-// Seed statement types
-// ---------------------------------------------------------------------------
 
 mod statement {
     #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
@@ -422,10 +412,6 @@ mod statement {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Dialect-free output
-// ---------------------------------------------------------------------------
-
 /// The generated rows for one table, before any SQL is rendered.
 ///
 /// Returned by `SeedConfig::try_generate_rows`, in insert order (parents
@@ -443,10 +429,6 @@ pub struct SeedRows {
     /// One `Vec` of values per row, in `columns` order.
     pub rows: Vec<Vec<SeedValue>>,
 }
-
-// ---------------------------------------------------------------------------
-// Internal: generated data awaiting SQL rendering
-// ---------------------------------------------------------------------------
 
 struct GeneratedChunk<'a> {
     table: &'a TableRef,
@@ -647,10 +629,6 @@ struct RelationContext<'plan, 'schema> {
     generated_counts: &'plan HashMap<TableId, usize>,
     active_tables: &'plan HashMap<TableId, &'schema TableRef>,
 }
-
-// ---------------------------------------------------------------------------
-// Seeder (fully internal — public API is SeedConfig::generate)
-// ---------------------------------------------------------------------------
 
 struct Seeder<'a, D, S> {
     config: &'a SeedConfig<'a, D, S>,
@@ -922,9 +900,8 @@ where
                 continue;
             }
 
-            // A skipped parent may intentionally refer to rows already in the
-            // database. Keep the caller's inferred/custom FK values in that
-            // case; only planner-owned parents can be resolved here.
+            // A skipped parent may have rows in the database already, so the column
+            // keeps its own generator's values.
             if !context.active_tables.contains_key(&rel.target_table) {
                 continue;
             }
@@ -1111,10 +1088,6 @@ where
     }
 }
 
-// ---------------------------------------------------------------------------
-// Column rules
-// ---------------------------------------------------------------------------
-
 /// The table as the query builder writes it: a `PostgreSQL` table in the
 /// default `public` schema stays unqualified, so `search_path` decides,
 /// as it does for every other query.
@@ -1294,10 +1267,6 @@ fn unique_value<R: generator::RngCore + ?Sized>(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Batching helpers
-// ---------------------------------------------------------------------------
-
 fn row_param_count(row: &[SeedValue]) -> usize {
     row.iter()
         .filter(|v| !matches!(v, SeedValue::Default | SeedValue::CurrentTime))
@@ -1336,10 +1305,6 @@ fn batch_ranges_by_param_limit(
 
     Ok(ranges)
 }
-
-// ---------------------------------------------------------------------------
-// Per-dialect rendering: SeedValue → SQL fragments, assembled via core's SQL
-// ---------------------------------------------------------------------------
 
 #[cfg(any(
     feature = "mysql",
@@ -1549,12 +1514,10 @@ fn seed_value_to_postgres_sql(
             let owned = match normalize_pg_type(col.sql_type).as_str() {
                 "SMALLINT" | "INT2" | "SMALLSERIAL" | "SERIAL2" => {
                     let clamped = (*v).clamp(i64::from(i16::MIN), i64::from(i16::MAX));
-                    // Clamp guarantees the value fits in i16, so try_from cannot fail.
                     PostgresValue::Smallint(i16::try_from(clamped).unwrap_or(0))
                 }
                 "INTEGER" | "INT" | "INT4" | "SERIAL" | "SERIAL4" => {
                     let clamped = (*v).clamp(i64::from(i32::MIN), i64::from(i32::MAX));
-                    // Clamp guarantees the value fits in i32, so try_from cannot fail.
                     PostgresValue::Integer(i32::try_from(clamped).unwrap_or(0))
                 }
                 _ => PostgresValue::Bigint(*v),
@@ -1805,10 +1768,6 @@ fn quote_pg_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-// ---------------------------------------------------------------------------
-// Internal generator types
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 struct FkGen {
     parent_values: Vec<SeedValue>,
@@ -1865,7 +1824,6 @@ where
         index: usize,
         sql_type: &str,
     ) -> SeedValue {
-        // Create a temporary ColumnRef for inference
         let mut flags = drizzle_core::ColumnFlags::empty();
         if self.is_primary_key() {
             flags |= drizzle_core::ColumnFlags::PRIMARY_KEY;

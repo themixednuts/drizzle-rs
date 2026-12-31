@@ -68,10 +68,6 @@ where
     }
 }
 
-// =============================================================================
-// NOT
-// =============================================================================
-
 /// Logical negation (`NOT`).
 ///
 /// Renders `NOT (expr)`; a single raw word, identifier or number is not
@@ -142,10 +138,6 @@ where
     SQLExpr::new(sql)
 }
 
-// =============================================================================
-// AND
-// =============================================================================
-
 /// Logical AND of two conditions.
 ///
 /// Renders `(left AND right)`. Both operands must be boolean. The result is
@@ -205,10 +197,6 @@ where
     ))
 }
 
-// =============================================================================
-// OR
-// =============================================================================
-
 /// Logical OR of two conditions.
 ///
 /// Renders `(left OR right)`. Both operands must be boolean. The result is
@@ -267,10 +255,6 @@ where
         super::EMPTY_DISJUNCTION,
     ))
 }
-
-// =============================================================================
-// Operator Trait Implementations
-// =============================================================================
 
 /// `!expr` renders `NOT (expr)`; see [`not`].
 impl<'a, V, T, N, A, S> Not for SQLExpr<'a, V, T, N, A, S>

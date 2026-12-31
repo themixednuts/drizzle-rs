@@ -62,10 +62,10 @@
 //!
 //! ```toml
 //! # With std (default)
-//! drizzle-core = "0.2"
+//! drizzle-core = "0.6"
 //!
 //! # no_std with allocator
-//! drizzle-core = { version = "0.2", default-features = false, features = ["alloc"] }
+//! drizzle-core = { version = "0.6", default-features = false, features = ["alloc"] }
 //! ```
 
 #![cfg_attr(not(feature = "std"), no_std)]
@@ -134,7 +134,6 @@ pub mod sql;
 pub mod tracing;
 pub mod types;
 
-// Re-export key types and traits
 pub use bind::{BindValue, NullableBindValue, ValueTypeForDialect};
 pub use builder::{
     BuilderInit, ClauseAllowed, ExecutableState, IncludesRequired, InsertColumn, InsertColumnsSet,
@@ -192,10 +191,6 @@ pub use sql::{
     TableRef, TableSqlRef, Token, enum_default_literal, str_eq,
 };
 pub use traits::*;
-
-// =============================================================================
-// Helper Macros - Used by proc macros for code generation
-// =============================================================================
 
 /// Implements `TryFrom<int>` for several integer types by converting to
 /// `i64` and calling the type's `TryFrom<i64>`.

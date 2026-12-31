@@ -10,7 +10,7 @@ use super::SnapshotFilters;
 use crate::config::{Dialect, Extension};
 use crate::error::CliError;
 
-/// Apply table, schema, and extension filters to a snapshot in place.
+/// Removes from `snapshot` what the filters leave out.
 pub fn apply_snapshot_filters(
     snapshot: &mut Snapshot,
     dialect: Dialect,

@@ -5,11 +5,10 @@
 // Re-export everything from drizzle_types::sqlite::ddl
 pub use drizzle_types::sqlite::ddl::*;
 
-/// Parsed generated column information from CREATE TABLE SQL
+/// The `GENERATED ALWAYS AS` clause of a column.
 #[derive(Debug, Clone)]
 pub struct ParsedGenerated {
-    /// SQL expression for generation (e.g., "`first_name` || ' ' || `last_name`")
+    /// The expression, such as `first_name || ' ' || last_name`.
     pub expression: String,
-    /// Generation type: stored or virtual
     pub gen_type: GeneratedType,
 }

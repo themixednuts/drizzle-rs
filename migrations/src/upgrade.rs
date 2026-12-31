@@ -1,20 +1,21 @@
-//! Upgrade old snapshot JSON documents to the current format.
+//! Upgrades old snapshot JSON documents to the current format.
 //!
 //! The transformations match drizzle-kit, so folders made by drizzle-kit can
 //! be used here. [`upgrade_to_latest`] runs the whole chain for a dialect.
 //!
 //! Two kinds of upgrades exist:
 //!
-//! * **In-shape upgrades** (`v5 → v6` for `SQLite`, `v5 → v6 → v7` for
-//!   `PostgreSQL`) — tweaks within the legacy object format (tables/enums as
-//!   nested dictionaries).
-//! * **Structural upgrades** (`v6 → v7` for `SQLite`, `v7 → v8` for
-//!   `PostgreSQL`, `v5 → v6` for `MySQL`) — rebuild the document in the
-//!   current entity-array format
-//!   (`{version, dialect, id, prevIds, ddl: [...], renames}`) used by
-//!   [`crate::snapshot::Snapshot`].
+//! * Within the old object format, which nests tables and enums in objects:
+//!   v5 → v6 for SQLite, v5 → v6 → v7 for PostgreSQL.
+//! * From that to the entity list
+//!   (`{version, dialect, id, prevIds, ddl: [...], renames}`) of
+//!   [`crate::snapshot::Snapshot`]: v6 → v7 for SQLite, v7 → v8 for PostgreSQL,
+//!   v5 → v6 for MySQL.
 //!
-//! The CLI runs these through `drizzle up`.
+//! PostgreSQL folders then go from format 8 to 10, which needs the whole folder:
+//! [`upgrade_folder_to_v10`](crate::postgres::reconstruct::upgrade_folder_to_v10).
+//!
+//! `drizzle up` runs these.
 
 use std::borrow::Cow;
 
@@ -34,40 +35,34 @@ use drizzle_types::sqlite::ddl as lite;
 /// Upgrades a SQLite snapshot from v5 to v6.
 ///
 /// Changes:
-/// - JSON object/array defaults are converted to escaped strings
-/// - Adds `views: {}` field
+/// - JSON object and array defaults become quoted strings
+/// - `views: {}` is added
 #[must_use]
 pub fn upgrade_sqlite_v5_to_v6(mut json: Value) -> Value {
     let Some(obj) = json.as_object_mut() else {
         return json;
     };
 
-    // Transform table column defaults
     if let Some(tables) = obj.get_mut("tables").and_then(|t| t.as_object_mut()) {
         for (_table_name, table) in tables.iter_mut() {
             if let Some(columns) = table.get_mut("columns").and_then(|c| c.as_object_mut()) {
                 for (_col_name, column) in columns.iter_mut() {
-                    if let Some(default) = column.get_mut("default") {
-                        // If default is an object or array, stringify it
-                        if default.is_object() || default.is_array() {
-                            let stringified =
-                                format!("'{}'", serde_json::to_string(default).unwrap_or_default());
-                            *default = Value::String(stringified);
-                        }
+                    if let Some(default) = column.get_mut("default")
+                        && (default.is_object() || default.is_array())
+                    {
+                        let stringified =
+                            format!("'{}'", serde_json::to_string(default).unwrap_or_default());
+                        *default = Value::String(stringified);
                     }
                 }
             }
         }
     }
 
-    // Ensure views field exists
     if !obj.contains_key("views") {
         obj.insert("views".to_string(), Value::Object(Map::new()));
     }
 
-    // Update version. The result is still the legacy object shape, so it is
-    // stamped "6" — the structural v6 → v7 upgrade below produces the
-    // current entity-array format.
     obj.insert("version".to_string(), Value::String("6".to_string()));
 
     json
@@ -76,15 +71,14 @@ pub fn upgrade_sqlite_v5_to_v6(mut json: Value) -> Value {
 /// Upgrades a PostgreSQL snapshot from v5 to v6.
 ///
 /// Changes:
-/// - Table keys become `schema.tablename` format
-/// - Enum format changes to include schema and use array values
+/// - Table keys become `schema.table`
+/// - Enums get a schema, and their values become an array
 #[must_use]
 pub fn upgrade_postgres_v5_to_v6(mut json: Value) -> Value {
     let Some(obj) = json.as_object_mut() else {
         return json;
     };
 
-    // Transform tables: key becomes "schema.name"
     if let Some(tables) = obj.remove("tables")
         && let Some(tables_obj) = tables.as_object()
     {
@@ -106,7 +100,6 @@ pub fn upgrade_postgres_v5_to_v6(mut json: Value) -> Value {
         obj.insert("tables".to_string(), Value::Object(new_tables));
     }
 
-    // Transform enums: add schema, convert values to array
     if let Some(enums) = obj.remove("enums")
         && let Some(enums_obj) = enums.as_object()
     {
@@ -119,7 +112,6 @@ pub fn upgrade_postgres_v5_to_v6(mut json: Value) -> Value {
                     .unwrap_or("unknown");
                 let new_key = format!("public.{name}");
 
-                // Convert values from object to array
                 let values = enum_obj
                     .get("values")
                     .and_then(|v| v.as_object())
@@ -139,7 +131,6 @@ pub fn upgrade_postgres_v5_to_v6(mut json: Value) -> Value {
         obj.insert("enums".to_string(), Value::Object(new_enums));
     }
 
-    // Update dialect and version
     obj.insert(
         "dialect".to_string(),
         Value::String("postgresql".to_string()),
@@ -152,24 +143,22 @@ pub fn upgrade_postgres_v5_to_v6(mut json: Value) -> Value {
 /// Upgrades a PostgreSQL snapshot from v6 to v7.
 ///
 /// Changes:
-/// - Index format changes (columns become objects with expression, isExpression, asc, nulls, opClass)
-/// - Adds policies, sequences, roles, views fields to tables and schema
+/// - Index columns become objects with `expression`, `isExpression`, `asc`,
+///   `nulls` and `opClass`
+/// - `policies`, `sequences`, `roles` and `views` are added
 #[must_use]
 pub fn upgrade_postgres_v6_to_v7(mut json: Value) -> Value {
     let Some(obj) = json.as_object_mut() else {
         return json;
     };
 
-    // Transform tables
     if let Some(tables) = obj.get_mut("tables").and_then(|t| t.as_object_mut()) {
         for (_table_key, table) in tables.iter_mut() {
             if let Some(table_obj) = table.as_object_mut() {
-                // Transform indexes
                 if let Some(indexes) = table_obj.get_mut("indexes").and_then(|i| i.as_object_mut())
                 {
                     for (_idx_key, index) in indexes.iter_mut() {
                         if let Some(index_obj) = index.as_object_mut() {
-                            // Transform columns from string array to object array
                             if let Some(columns) = index_obj.remove("columns")
                                 && let Some(cols_arr) = columns.as_array()
                             {
@@ -195,7 +184,6 @@ pub fn upgrade_postgres_v6_to_v7(mut json: Value) -> Value {
                                     .collect();
                                 index_obj.insert("columns".to_string(), Value::Array(new_columns));
                             }
-                            // Add `with` field if missing
                             if !index_obj.contains_key("with") {
                                 index_obj.insert("with".to_string(), Value::Object(Map::new()));
                             }
@@ -203,7 +191,6 @@ pub fn upgrade_postgres_v6_to_v7(mut json: Value) -> Value {
                     }
                 }
 
-                // Add missing fields to tables
                 if !table_obj.contains_key("policies") {
                     table_obj.insert("policies".to_string(), Value::Object(Map::new()));
                 }
@@ -217,7 +204,6 @@ pub fn upgrade_postgres_v6_to_v7(mut json: Value) -> Value {
         }
     }
 
-    // Add top-level fields
     if !obj.contains_key("sequences") {
         obj.insert("sequences".to_string(), Value::Object(Map::new()));
     }
@@ -231,22 +217,14 @@ pub fn upgrade_postgres_v6_to_v7(mut json: Value) -> Value {
         obj.insert("roles".to_string(), Value::Object(Map::new()));
     }
 
-    // Update version. The result is still the legacy object shape, so it is
-    // stamped "7" — the structural v7 → v8 upgrade below produces the
-    // current entity-array format.
     obj.insert("version".to_string(), Value::String("7".to_string()));
 
     json
 }
 
-// =============================================================================
-// Legacy JSON helpers (shared by the structural converters)
-// =============================================================================
-
-/// Collect a legacy JSON dictionary's object entries in sorted key order.
+/// The entries of a JSON object whose values are objects, sorted by key.
 ///
-/// serde_json's map iteration order depends on the `preserve_order` feature,
-/// so deterministic converter output requires an explicit sort.
+/// serde_json's own order depends on its `preserve_order` feature.
 fn sorted_objects(value: Option<&Value>) -> Vec<(&str, &Map<String, Value>)> {
     let mut entries: Vec<(&str, &Map<String, Value>)> = value
         .and_then(Value::as_object)
@@ -280,7 +258,7 @@ fn string_list(obj: &Map<String, Value>, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Read a scalar that legacy snapshots store either as a string or a bare
+/// Reads a scalar that legacy snapshots store either as a string or a bare
 /// number (e.g. sequence options) and render it as a string.
 fn scalar_string(obj: &Map<String, Value>, key: &str) -> Option<String> {
     match obj.get(key)? {
@@ -290,7 +268,7 @@ fn scalar_string(obj: &Map<String, Value>, key: &str) -> Option<String> {
     }
 }
 
-/// Read an integer that legacy snapshots store either as a number or a
+/// Reads an integer that legacy snapshots store either as a number or a
 /// stringified number (e.g. identity `cache`).
 fn scalar_i32(obj: &Map<String, Value>, key: &str) -> Option<i32> {
     match obj.get(key)? {
@@ -300,7 +278,7 @@ fn scalar_i32(obj: &Map<String, Value>, key: &str) -> Option<i32> {
     }
 }
 
-/// Convert a legacy `default` value into the SQL-ready string the entity
+/// Converts a legacy `default` value into the SQL-ready string the entity
 /// format stores: strings arrive pre-quoted from drizzle-kit and pass through
 /// unchanged; numbers and booleans are rendered as bare SQL literals.
 fn default_literal(value: &Value) -> Option<Cow<'static, str>> {
@@ -314,7 +292,7 @@ fn default_literal(value: &Value) -> Option<Cow<'static, str>> {
     }
 }
 
-/// Map a legacy FK action to the entity format: `"no action"` is the SQL
+/// Converts a legacy foreign-key action to the entity format: `"no action"` is the SQL
 /// default and is omitted (`None`), matching macro-generated snapshots and
 /// the differ's normalization; anything else is uppercased.
 fn fk_action(obj: &Map<String, Value>, key: &str) -> Option<Cow<'static, str>> {
@@ -323,9 +301,8 @@ fn fk_action(obj: &Map<String, Value>, key: &str) -> Option<Cow<'static, str>> {
         .map(|action| Cow::Owned(action.to_ascii_uppercase()))
 }
 
-/// Carry the legacy `id`/`prevId` chain over to the entity format. Both fall
-/// back to [`ORIGIN_UUID`] so the converter stays deterministic even for
-/// malformed inputs.
+/// The `id` and `prevIds` of a legacy document, [`ORIGIN_UUID`] where they are
+/// missing.
 fn carry_identity(obj: &Map<String, Value>) -> (String, Vec<String>) {
     let id = str_of(obj, "id")
         .filter(|s| !s.is_empty())
@@ -338,8 +315,8 @@ fn carry_identity(obj: &Map<String, Value>) -> (String, Vec<String>) {
     (id, vec![prev_id])
 }
 
-/// Preserve a MySQL v5 `prevIds` chain when that newer legacy spelling is
-/// present, while retaining the original `prevId` fallback used by v5 files.
+/// Like [`carry_identity`], but also reads `prevIds`, which some MySQL v5 files
+/// have.
 fn carry_mysql_identity(obj: &Map<String, Value>) -> (String, Vec<String>) {
     let id = str_of(obj, "id")
         .filter(|id| !id.is_empty())
@@ -366,18 +343,9 @@ fn carry_mysql_identity(obj: &Map<String, Value>) -> (String, Vec<String>) {
     (id, prev_ids)
 }
 
-// =============================================================================
-// MySQL v5 -> v6 (structural)
-// =============================================================================
-
 /// Upgrades a legacy MySQL v5 object snapshot to the v6 entity-array format.
 ///
-/// The old document keeps child objects inside each table. The v6 format
-/// serializes the same facts as independently keyed entities, so this
-/// converter deliberately sorts every legacy dictionary before adding it to
-/// [`MySQLDDL`]. That gives repeatable JSON regardless of serde_json map
-/// configuration, while `MySQLDDL::to_entities()` supplies the stable entity
-/// category order used by new snapshots.
+/// The result does not depend on the order of the keys in `json`.
 #[must_use]
 pub fn upgrade_mysql_v5_to_v6(json: Value) -> Value {
     let Some(obj) = json.as_object() else {
@@ -900,30 +868,20 @@ fn mysql_table_options(table: &Map<String, Value>) -> Vec<mysql::TableOption> {
         .collect()
 }
 
-// =============================================================================
-// SQLite v6 → v7 (structural)
-// =============================================================================
-
-/// Upgrades a SQLite snapshot from the v6 object format (TS drizzle-kit's
-/// current stable format) to the v7 entity-array format.
+/// Upgrades a SQLite snapshot from the v6 object format to the v7 entity list.
 ///
-/// Mapping decisions (chosen to diff as a no-op against a macro-generated
-/// snapshot of the same schema wherever the legacy data allows):
+/// The result compares equal to the snapshot of the same schema in Rust, as far
+/// as the old document tells:
 ///
-/// * Tables carry no `strict`/`without_rowid` info in v6 → both `false`.
-/// * Column-level `primaryKey` flags are folded into a single `PrimaryKey`
-///   entity per table (macro snapshots never set the column flag); a
-///   `compositePrimaryKeys` entry wins over the flags. The entity is named
-///   [`lite::name_for_pk`] unless the legacy entry provides a name, which is
-///   then preserved with `nameExplicit: true`.
-/// * FK/unique-constraint names are preserved with `nameExplicit: true` —
-///   drizzle-kit's default names differ from ours, and renaming constraints
-///   would rewrite history.
-/// * FK actions drop `"no action"` (the SQL default) and uppercase the rest.
-/// * Indexes get `origin: manual` — everything drizzle-kit records in
-///   `indexes` came from `CREATE INDEX`, not from UNIQUE autoindexes.
-/// * `_meta` rename bookkeeping has no entity-format counterpart and is
-///   dropped (`renames: []`); it only ever informed already-generated SQL.
+/// * v6 does not know `STRICT` and `WITHOUT ROWID`, so both are `false`.
+/// * The primary key is one entity per table. A `compositePrimaryKeys` entry
+///   wins over `primaryKey` flags on the columns. Without a name it gets the
+///   default one ([`lite::name_for_pk`]).
+/// * Names of keys and constraints are kept, as explicit ones.
+/// * The foreign-key action `"no action"`, the default, is left out; the others
+///   become upper case.
+/// * Indexes get `origin: manual`: they all come from `CREATE INDEX`.
+/// * `_meta`, the rename log, is dropped.
 #[must_use]
 pub fn upgrade_sqlite_v6_to_v7(json: Value) -> Value {
     let Some(obj) = json.as_object() else {
@@ -938,7 +896,7 @@ pub fn upgrade_sqlite_v6_to_v7(json: Value) -> Value {
     for (table_key, table) in sorted_objects(obj.get("tables")) {
         let table_name = str_of(table, "name").unwrap_or(table_key).to_string();
 
-        // v6 carries no STRICT / WITHOUT ROWID info — TS drizzle-kit does not
+        // v6 carries no STRICT or WITHOUT ROWID info: drizzle-kit does not
         // model either, so `false` is exact, not a guess.
         snapshot.add_entity(lite::SqliteEntity::Table(lite::Table::new(
             table_name.clone(),
@@ -1059,49 +1017,27 @@ pub fn upgrade_sqlite_v6_to_v7(json: Value) -> Value {
     serde_json::to_value(&snapshot).unwrap_or(Value::Null)
 }
 
-// =============================================================================
-// PostgreSQL v7 → v8 (structural)
-// =============================================================================
-
-/// Upgrades a PostgreSQL snapshot from the v7 object format (TS
-/// drizzle-kit's current stable format) to the v8 entity-array format.
+/// Upgrades a PostgreSQL snapshot from the v7 object format to the v8 entity
+/// list.
 ///
-/// Mapping decisions (chosen to diff as a no-op against a macro-generated
-/// snapshot of the same schema wherever the legacy data allows):
+/// The result compares equal to the snapshot of the same schema in Rust, as far
+/// as the old document tells:
 ///
-/// * The `public` schema is implicit and gets no `Schema` entity, matching
-///   macro output; every other `schemas` entry becomes one.
-/// * v7's top-level `sequences` dictionary only ever lists standalone
-///   sequences (serial-owned ones are folded into their columns), so every
-///   entry maps to a `Sequence` entity.
-/// * PK entities: a `compositePrimaryKeys` entry wins; otherwise the
-///   column-level `primaryKey` flags fold into one entity per table, named
-///   `{table}_pkey` (`PostgreSQL`'s default) unless the legacy entry names
-///   it, which is then preserved with `nameExplicit: true`.
-/// * FK/unique/index names are preserved with `nameExplicit: true` (see the
-///   `SQLite` converter for rationale). FK `schemaTo` defaults to `public`;
-///   v7 tracks no deferrability, and `false` matches both dialect defaults
-///   and our runtime types.
-/// * Index columns map `nulls: "first"/"last"` to `nullsFirst`, and `opClass`
-///   strings become non-default `Opclass` values. A v7 `with` dictionary is
-///   rendered as comma-separated `key=value` storage parameters (the form
-///   `CREATE INDEX ... WITH (...)` takes); `method` is carried verbatim —
-///   the differ already treats `"btree"` and absent as equal.
-/// * Policy `as`/`for`/`to`/`using`/`withCheck` are carried verbatim; absent
-///   values stay absent (the differ normalizes them to `PERMISSIVE`/`ALL`
-///   when comparing).
-/// * `isRLSEnabled: false` maps to the field being absent, matching macro
-///   output.
-/// * Identity columns keep drizzle-kit's materialized sequence options; the
-///   differ fills defaults on the macro side, so both compare equal.
-/// * `_meta` rename bookkeeping is dropped (`renames: []`), as in `SQLite`.
+/// * The schema `public` is implicit and gets no entity.
+/// * The primary key is one entity per table. A `compositePrimaryKeys` entry
+///   wins over `primaryKey` flags on the columns. Without a name it gets
+///   `{table}_pkey`.
+/// * Names of keys, constraints and indexes are kept, as explicit ones.
+/// * A foreign key without `schemaTo` references `public`. v7 does not know
+///   deferrable ones.
+/// * An index's `with` object becomes the `key=value` list that
+///   `CREATE INDEX ... WITH (...)` takes.
+/// * Policy clauses are kept as they are; a missing one means the default.
+/// * `isRLSEnabled: false` is left out.
+/// * `_meta`, the rename log, is dropped.
 ///
-/// The serialized document additionally gets explicit `null`s for a handful
-/// of optional fields (policy `as`/`for`/`using`/`withCheck`, view
-/// `using`/`tablespace`/`with` options, identity options): their runtime
-/// types pair `deserialize_with` with `skip_serializing_if` but no serde
-/// `default`, so an *absent* field is a hard error on load while an explicit
-/// `null` decodes as `None`.
+/// Some optional fields are written as `null`, because loading a snapshot
+/// without them fails.
 #[must_use]
 pub fn upgrade_postgres_v7_to_v8(json: Value) -> Value {
     let Some(obj) = json.as_object() else {
@@ -1174,7 +1110,7 @@ pub fn upgrade_postgres_v7_to_v8(json: Value) -> Value {
     for (policy_key, legacy_policy) in sorted_objects(obj.get("policies")) {
         let Some((schema, table)) = str_of(legacy_policy, "on").map(split_quoted_table_ref) else {
             // A policy without a table reference cannot be represented (and
-            // cannot have existed as SQL either) — drop it.
+            // cannot have existed as SQL either).
             continue;
         };
         snapshot.add_entity(pg::PostgresEntity::Policy(policy_from_legacy(
@@ -1335,13 +1271,13 @@ pub fn upgrade_postgres_v7_to_v8(json: Value) -> Value {
     value
 }
 
-/// Split a legacy `"schema.name"` dictionary key into its parts. Keys
+/// Splits a legacy `"schema.name"` dictionary key into its parts. Keys
 /// without a dot fall back to the `public` schema.
 fn split_schema_key(key: &str) -> (&str, &str) {
     key.split_once('.').unwrap_or(("public", key))
 }
 
-/// Split a policy `on` reference of the form `"schema"."table"` (quotes
+/// Splits a policy `on` reference of the form `"schema"."table"` (quotes
 /// optional) into its parts.
 fn split_quoted_table_ref(reference: &str) -> (String, String) {
     let unquote = |s: &str| s.trim().trim_matches('"').to_string();
@@ -1468,8 +1404,8 @@ fn index_with_from_legacy(value: Option<&Value>) -> Option<Cow<'static, str>> {
     }
 }
 
-/// Insert explicit `null`s for the `ViewWithOption` string fields whose serde
-/// setup rejects absent fields (see [`patch_postgres_required_nulls`]).
+/// Adds the `null`s that a view's `with` options need (see
+/// [`patch_postgres_required_nulls`]).
 fn patch_view_with_nulls(mut value: Value) -> Value {
     if let Some(obj) = value.as_object_mut() {
         for key in ["checkOption", "vacuumIndexCleanup"] {
@@ -1479,15 +1415,9 @@ fn patch_view_with_nulls(mut value: Value) -> Value {
     value
 }
 
-/// Insert explicit `null`s for optional fields the runtime `PostgreSQL`
-/// entity types cannot decode when absent.
-///
-/// Several fields pair `deserialize_with` with `skip_serializing_if` but no
-/// serde `default` (policy `as`/`for`/`using`/`withCheck`, view
-/// `using`/`tablespace` and its `with` options, identity options). serde
-/// treats an absent field as a hard `missing field` error there, while an
-/// explicit `null` decodes as `None` — so the emitted document carries the
-/// `null`s to stay loadable via `PostgresSnapshot::from_json`.
+/// Adds a `null` for each optional field of a PostgreSQL entity that has a
+/// `deserialize_with` but no serde `default`: serde rejects a document without
+/// such a field.
 pub(crate) fn patch_postgres_required_nulls(snapshot: &mut Value) {
     let Some(ddl) = snapshot.get_mut("ddl").and_then(Value::as_array_mut) else {
         return;
@@ -1528,18 +1458,10 @@ pub(crate) fn patch_postgres_required_nulls(snapshot: &mut Value) {
     }
 }
 
-// =============================================================================
-// Upgrade chaining
-// =============================================================================
-
-/// Determine the effective legacy version of a snapshot document from its
-/// *shape*, not just its version stamp.
+/// The version of a snapshot document, judged by its shape as well.
 ///
-/// Historic builds of `upgrade_sqlite_v5_to_v6` / `upgrade_postgres_v6_to_v7`
-/// stamped the latest version string onto documents that still had the
-/// legacy object shape. The entity-array formats always carry a `ddl` array,
-/// so its absence identifies those mis-stamped files and maps them back to
-/// the version their shape actually corresponds to.
+/// Some files have the latest version number but still the old object shape,
+/// without a `ddl` list. For them this returns the last version of that shape.
 fn effective_version(json: &Value, dialect: Dialect) -> String {
     let version = json
         .get("version")
@@ -1582,7 +1504,6 @@ pub fn upgrade_to_latest(json: Value, dialect: Dialect) -> Value {
 
     match dialect {
         Dialect::SQLite => {
-            // Chain upgrades: v5 → v6 → v7
             if version == "5" {
                 current = upgrade_sqlite_v5_to_v6(current);
                 version = "6".to_string();
@@ -1593,7 +1514,6 @@ pub fn upgrade_to_latest(json: Value, dialect: Dialect) -> Value {
             current
         }
         Dialect::PostgreSQL => {
-            // Chain upgrades: v5 → v6 → v7 → v8
             if version == "5" {
                 current = upgrade_postgres_v5_to_v6(current);
                 version = "6".to_string();

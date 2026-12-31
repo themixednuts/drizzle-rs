@@ -14,33 +14,26 @@ use heck::{ToLowerCamelCase, ToPascalCase, ToSnakeCase};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-/// Result of code generation
+/// The generated source, what it declares, and what could not be expressed.
 #[derive(Debug, Clone, Default)]
 pub struct GeneratedSchema {
-    /// The generated Rust source code
     pub code: String,
-    /// Tables that were generated
     pub tables: Vec<String>,
-    /// Indexes that were generated
     pub indexes: Vec<String>,
-    /// Views that were generated
     pub views: Vec<String>,
-    /// Any warnings during generation
     pub warnings: Vec<String>,
 }
 
-/// Options for code generation
+/// Options for [`generate_rust_schema`].
 #[derive(Debug, Clone, Default)]
 pub struct CodegenOptions {
-    /// Module documentation
+    /// Text to add to the generated file's module doc.
     pub module_doc: Option<String>,
-    /// Whether to include a schema struct
+    /// Whether to emit a struct that derives the schema.
     pub include_schema: bool,
-    /// Schema struct name
     pub schema_name: String,
-    /// Whether to use public visibility
+    /// Whether structs and fields are `pub`.
     pub use_pub: bool,
-    /// Field naming style for generated Rust members
     pub field_casing: FieldCasing,
 }
 
@@ -52,7 +45,7 @@ pub enum FieldCasing {
     Snake,
     /// `camelCase`
     Camel,
-    /// Preserve source casing as much as possible
+    /// Keeps the SQL name where it is a valid Rust identifier
     Preserve,
 }
 
@@ -131,7 +124,7 @@ fn build_schema_maps(ddl: &SQLiteDDL) -> SchemaMaps<'_> {
         if fk.columns.len() == 1 {
             fk_map.insert((fk.table.to_string(), fk.columns[0].to_string()), (fk, 0));
         } else {
-            // A composite FK is one constraint — mapping it onto N per-column
+            // A composite FK is one constraint; mapping it onto N per-column
             // `references = ...` attrs would generate N single-column FKs.
             composite_fks
                 .entry(fk.table.to_string())
@@ -165,7 +158,7 @@ fn write_module_header(code: &mut String, options: &CodegenOptions) {
     code.push_str("use drizzle::sqlite::prelude::*;\n\n");
 }
 
-/// Generate Rust schema code from DDL
+/// Generates Rust source for the entities of `ddl`.
 #[must_use]
 pub fn generate_rust_schema(ddl: &SQLiteDDL, options: &CodegenOptions) -> GeneratedSchema {
     let mut result = GeneratedSchema::default();
@@ -183,14 +176,12 @@ pub fn generate_rust_schema(ddl: &SQLiteDDL, options: &CodegenOptions) -> Genera
         composite_fks,
     } = build_schema_maps(ddl);
 
-    // Generate table structs
     for table in ddl.tables.list() {
         let table_name = table.name.to_string();
         let columns = table_columns
             .get(&table_name)
             .map_or(&[][..], std::vec::Vec::as_slice);
 
-        // Preserve DB/introspection order when available (cid -> ordinal_position).
         let mut columns_sorted: Vec<&Column> = columns.to_vec();
         columns_sorted.sort_by(|a, b| {
             let ao = a.ordinal_position.unwrap_or(i32::MAX);
@@ -244,14 +235,10 @@ pub fn generate_rust_schema(ddl: &SQLiteDDL, options: &CodegenOptions) -> Genera
         result.tables.push(table_name);
     }
 
-    // Generate index structs
     for index in ddl.indexes.list() {
         if index.columns.iter().any(|c| c.is_expression) {
-            // #[SQLiteIndex] tuple structs only accept `Table::column` paths;
-            // expression columns cannot be expressed. Emit a TODO comment so
-            // the user can recreate the index manually.
-            // TODO: support expression columns once the index macro can
-            // represent them.
+            // #[SQLiteIndex] takes only `Table::column` paths, so an index on an
+            // expression becomes a TODO comment.
             // One line each, so a multi-line expression stays in the comment.
             let expressions: Vec<String> = index
                 .columns
@@ -278,9 +265,7 @@ pub fn generate_rust_schema(ddl: &SQLiteDDL, options: &CodegenOptions) -> Genera
         result.indexes.push(index.name.to_string());
     }
 
-    // Generate view structs
     for view in ddl.views.list() {
-        // Skip existing views (not managed by drizzle)
         if view.is_existing {
             continue;
         }
@@ -319,7 +304,6 @@ pub fn generate_rust_schema(ddl: &SQLiteDDL, options: &CodegenOptions) -> Genera
         result.views.push(view_name);
     }
 
-    // Generate schema struct if requested
     if options.include_schema {
         let schema_code = generate_schema_struct(
             &options.schema_name,
@@ -336,7 +320,6 @@ pub fn generate_rust_schema(ddl: &SQLiteDDL, options: &CodegenOptions) -> Genera
     result
 }
 
-/// Generate a single table struct
 struct TableGenContext<'a> {
     table: &'a Table,
     columns: &'a [&'a Column],
@@ -353,18 +336,15 @@ struct TableGenContext<'a> {
     field_casing: FieldCasing,
 }
 
-/// Generate a single table struct
 fn generate_table_struct(ctx: &TableGenContext<'_>) -> String {
     let mut code = String::new();
     let vis = if ctx.use_pub { "pub " } else { "" };
 
-    // Struct name is PascalCase of table name
     let struct_name = struct_ident(&ctx.table.name);
 
     // The macro names the table after the struct in snake_case.
     let needs_name_attr = !macro_default_name_matches(&struct_name, &ctx.table.name);
 
-    // Build table attribute options
     let mut table_attrs = Vec::new();
     if needs_name_attr {
         table_attrs.push(format!("name = \"{}\"", ctx.table.name));
@@ -395,17 +375,14 @@ fn generate_table_struct(ctx: &TableGenContext<'_>) -> String {
         table_attrs.push(format_composite_fk_attr(fk, ctx.field_casing));
     }
 
-    // Table attribute
     if table_attrs.is_empty() {
         code.push_str("#[SQLiteTable]\n");
     } else {
         let _ = writeln!(code, "#[SQLiteTable({})]", table_attrs.join(", "));
     }
 
-    // Struct definition
     let _ = writeln!(code, "{vis}struct {struct_name} {{");
 
-    // Fields
     for column in ctx.columns {
         let field_code = generate_column_field(column, ctx);
         code.push_str(&field_code);
@@ -448,7 +425,7 @@ fn format_table_unique_attr(unique: &UniqueConstraint, field_casing: FieldCasing
     format!("unique({})", args.join(", "))
 }
 
-/// Format a composite FK as a table-level attribute:
+/// The table-level attribute of a composite foreign key:
 /// `foreign_key(columns(a, b), references(Parent, x, y), on_delete = "cascade")`
 fn format_composite_fk_attr(fk: &ForeignKey, field_casing: FieldCasing) -> String {
     let columns: Vec<String> = fk
@@ -566,11 +543,9 @@ fn column_check_for<'a>(column: &Column, ctx: &TableGenContext<'a>) -> Option<&'
         .find(|check| check_column_target(check, ctx).as_deref() == Some(column.name.as_ref()))
 }
 
-/// Generate a single column as a struct field
 fn generate_column_field(column: &Column, ctx: &TableGenContext<'_>) -> String {
     let vis = if ctx.use_pub { "pub " } else { "" };
 
-    // Determine column attributes
     let mut attrs = Vec::new();
     let column_name = column.name.to_string();
     let field_name = apply_field_casing(column.name.as_ref(), ctx.field_casing);
@@ -589,12 +564,10 @@ fn generate_column_field(column: &Column, ctx: &TableGenContext<'_>) -> String {
         attrs.push("primary".to_string());
     }
 
-    // Check autoincrement
     if column.autoincrement == Some(true) {
         attrs.push("autoincrement".to_string());
     }
 
-    // Check unique (only for single-column constraints)
     let is_unique = ctx
         .unique_columns
         .is_some_and(|uniques| uniques.contains(&column_name));
@@ -614,7 +587,6 @@ fn generate_column_field(column: &Column, ctx: &TableGenContext<'_>) -> String {
         ));
     }
 
-    // Check default value
     let mut unsupported_default = None;
     if let Some(default) = &column.default
         && column.generated.is_none()
@@ -647,7 +619,6 @@ fn generate_column_field(column: &Column, ctx: &TableGenContext<'_>) -> String {
         ));
     }
 
-    // Check foreign key
     if let Some((fk, idx)) = ctx.fk_map.get(&(column.table.to_string(), column_name))
         && let Some(ref_col) = fk.columns_to.get(*idx)
     {
@@ -655,7 +626,6 @@ fn generate_column_field(column: &Column, ctx: &TableGenContext<'_>) -> String {
         let ref_field = apply_field_casing(ref_col, ctx.field_casing);
         attrs.push(format!("references = {ref_table_struct}::{ref_field}"));
 
-        // Add ON DELETE if specified
         if let Some(on_delete) = &fk.on_delete
             && !on_delete.eq_ignore_ascii_case("NO ACTION")
         {
@@ -663,7 +633,6 @@ fn generate_column_field(column: &Column, ctx: &TableGenContext<'_>) -> String {
             attrs.push(format!("on_delete = {action}"));
         }
 
-        // Add ON UPDATE if specified
         if let Some(on_update) = &fk.on_update
             && !on_update.eq_ignore_ascii_case("NO ACTION")
         {
@@ -683,7 +652,6 @@ fn generate_column_field(column: &Column, ctx: &TableGenContext<'_>) -> String {
         }
     }
 
-    // Build the #[column(...)] attribute if there are any modifiers
     let mut attr_str = unsupported_default
         .map(|default| unsupported_default_comment("    ", default))
         .unwrap_or_default();
@@ -691,17 +659,14 @@ fn generate_column_field(column: &Column, ctx: &TableGenContext<'_>) -> String {
         let _ = writeln!(attr_str, "    #[column({})]", attrs.join(", "));
     }
 
-    // Determine if column is effectively NOT NULL:
-    // Per SQLite docs (https://sqlite.org/lang_createtable.html):
-    // - Explicit NOT NULL constraint
-    // - INTEGER PRIMARY KEY is implicitly NOT NULL (special case)
-    // - Other PRIMARY KEY types can technically be NULL due to SQLite legacy bug
+    // Only an INTEGER PRIMARY KEY is NOT NULL on its own. SQLite allows NULL in
+    // any other primary key.
     let is_integer_pk = is_pk
         && !ctx.is_composite_pk
         && SQLTypeCategory::from_sql_type(&column.sql_type) == SQLTypeCategory::Integer;
     let is_not_null = column.not_null || is_integer_pk;
 
-    // Determine Rust type from SQL type. drizzle-orm's boolean-mode integer
+    // drizzle-orm's boolean-mode integer
     // columns are only recognizable by a `true`/`false` default; a `bool`
     // field stores the same INTEGER.
     let rust_type = if is_boolean_default(column) {
@@ -813,8 +778,8 @@ fn is_boolean_default(column: &Column) -> bool {
         })
 }
 
-/// Strip exactly one layer of matching SQL quotes and un-double the escaped
-/// quote characters (`'it''s'` → `it's`). Returns `None` when not quoted.
+/// Removes one pair of SQL quotes and undoubles the quotes inside (`'it''s'` →
+/// `it's`). Returns `None` when not quoted.
 fn unquote_sql_string(default: &str) -> Option<String> {
     let bytes = default.as_bytes();
     if bytes.len() >= 2 && bytes[0] == b'\'' && bytes[bytes.len() - 1] == b'\'' {
@@ -826,7 +791,7 @@ fn unquote_sql_string(default: &str) -> Option<String> {
     }
 }
 
-/// Format a default value for Rust syntax
+/// The default as Rust source, or `None` when it cannot be written.
 fn format_default_value(default: &str, sql_type: &str) -> Option<String> {
     let default = default.trim();
     let category = SQLTypeCategory::from_sql_type(sql_type);
@@ -838,18 +803,16 @@ fn format_default_value(default: &str, sql_type: &str) -> Option<String> {
     let unquoted = unquote_sql_string(default);
 
     // Function calls and complex expressions use the expression form of DEFAULT.
-    // Quoted string literals are exempt — `'a(b)'` is a plain string default.
+    // `'a(b)'` in quotes is a plain string.
     if unquoted.is_none() && default.contains('(') && default.contains(')') {
         return None;
     }
 
     match category {
         SQLTypeCategory::Integer => {
-            // Boolean defaults
             if default == "0" || default == "1" {
                 return Some(default.to_string());
             }
-            // Integer defaults
             default.parse::<i64>().ok().map(|v| v.to_string())
         }
         SQLTypeCategory::Real => default.parse::<f64>().ok().map(|v| format!("{v:?}")),
@@ -864,9 +827,7 @@ fn format_default_value(default: &str, sql_type: &str) -> Option<String> {
     }
 }
 
-/// Convert SQL type to Rust type
 fn sql_type_to_rust_type(sql_type: &str, not_null: bool) -> String {
-    // Handle boolean specifically before the category match
     if sql_type.eq_ignore_ascii_case("boolean") {
         return if not_null {
             "bool".to_string()
@@ -891,16 +852,13 @@ fn sql_type_to_rust_type(sql_type: &str, not_null: bool) -> String {
     }
 }
 
-/// Generate an index struct
 fn generate_index_struct(index: &Index, use_pub: bool, field_casing: FieldCasing) -> String {
     let mut code = String::new();
     let vis = if use_pub { "pub " } else { "" };
 
-    // Index struct name is PascalCase
     let struct_name = struct_ident(&index.name);
     let table_struct = struct_ident(&index.table);
 
-    // Build column references
     let columns: Vec<String> = index
         .columns
         .iter()
@@ -914,8 +872,6 @@ fn generate_index_struct(index: &Index, use_pub: bool, field_casing: FieldCasing
         })
         .collect();
 
-    // Keep the generated attribute as the complete schema contract so an
-    // introspected partial index survives parse -> snapshot -> diff unchanged.
     let mut attrs = Vec::new();
     if struct_name.to_snake_case() != index.name.as_ref() {
         attrs.push(format!(
@@ -938,7 +894,6 @@ fn generate_index_struct(index: &Index, use_pub: bool, field_casing: FieldCasing
         let _ = writeln!(code, "#[SQLiteIndex({})]", attrs.join(", "));
     }
 
-    // Struct definition (tuple struct with column references)
     let _ = writeln!(
         code,
         "{}struct {}({});",
@@ -950,7 +905,6 @@ fn generate_index_struct(index: &Index, use_pub: bool, field_casing: FieldCasing
     code
 }
 
-/// Generate a view struct
 fn generate_view_struct(
     view: &View,
     columns: &[&Column],
@@ -962,7 +916,6 @@ fn generate_view_struct(
 
     let mut code = String::new();
 
-    // Build view attributes
     let mut attrs = Vec::new();
 
     // The macro names the view after the struct in snake_case.
@@ -970,23 +923,19 @@ fn generate_view_struct(
         attrs.push(format!("name = \"{}\"", view.name));
     }
 
-    // Add definition
     if let Some(def) = &view.definition {
         let escaped_def = escape_for_rust_literal(def);
         attrs.push(format!("definition = \"{escaped_def}\""));
     }
 
-    // Build the attribute line
     if attrs.is_empty() {
         code.push_str("#[SQLiteView]\n");
     } else {
         let _ = writeln!(code, "#[SQLiteView({})]", attrs.join(", "));
     }
 
-    // Struct definition with column fields
     let _ = writeln!(code, "{vis}struct {struct_name} {{");
 
-    // Sort columns by ordinal position
     let mut sorted_columns: Vec<&&Column> = columns.iter().collect();
     sorted_columns.sort_by(|a, b| {
         let ao = a.ordinal_position.unwrap_or(i32::MAX);
@@ -994,7 +943,6 @@ fn generate_view_struct(
         ao.cmp(&bo).then_with(|| a.name.cmp(&b.name))
     });
 
-    // Generate fields for each column
     for column in sorted_columns {
         let field_name = apply_field_casing(column.name.as_ref(), field_casing);
         if !macro_default_name_matches(&field_name, &column.name) {
@@ -1012,7 +960,6 @@ fn generate_view_struct(
     code
 }
 
-/// Generate a schema struct
 fn generate_schema_struct(
     schema_name: &str,
     tables: &[String],
@@ -1027,14 +974,12 @@ fn generate_schema_struct(
     code.push_str("#[derive(SQLiteSchema)]\n");
     let _ = writeln!(code, "{vis}struct {schema_name} {{");
 
-    // Add tables
     for table in tables {
         let field_name = apply_field_casing(table, field_casing);
         let type_name = struct_ident(table);
         let _ = writeln!(code, "    {vis}{field_name}: {type_name},");
     }
 
-    // Add indexes and views
     for item in indexes.iter().chain(views) {
         let field_name = apply_field_casing(item, field_casing);
         let type_name = struct_ident(item);

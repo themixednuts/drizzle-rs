@@ -1,22 +1,17 @@
 //! Cloudflare Hyperdrive connector (async, WASM-only).
 //!
-//! Hyperdrive is Cloudflare's connection pooler and edge cache for existing
-//! `PostgreSQL` databases. Inside a Worker, the binding hands out a
-//! `worker::Socket` already connected to the pooler, and the pooler speaks the
-//! plain `PostgreSQL` wire protocol.
+//! Hyperdrive is Cloudflare's connection pooler and query cache for PostgreSQL
+//! databases. A Worker's Hyperdrive binding gives a `worker::Socket` that is
+//! connected to the pooler and speaks the PostgreSQL wire protocol.
 //!
-//! This module is **not a separate driver**. `worker::Socket` implements
-//! tokio's `AsyncRead`/`AsyncWrite`, so
-//! [`tokio_postgres::Config::connect_raw`] hands back the very same
-//! [`tokio_postgres::Client`] the native driver wraps. Everything downstream —
-//! query surface, transactions, savepoints, prepared statements and the
-//! statement cache, relational queries, `migrate`, `push`, `introspect` — is
-//! the [`tokio`](crate::postgres::tokio) driver compiled verbatim for
-//! `wasm32-unknown-unknown`. The only thing this module adds is the dial.
+//! This module only opens the connection. [`connect`] returns the
+//! [`tokio`](crate::postgres::tokio) driver's handle, with everything that driver
+//! has: transactions, prepared statements, relational queries, `migrate`, `push`
+//! and `introspect`.
 //!
 //! # Requirements
 //!
-//! - `target_arch = "wasm32"` — the binding only links inside a Worker runtime.
+//! - `target_arch = "wasm32"`: the binding only links inside a Worker runtime.
 //! - The `worker` crate.
 //!
 //! ```toml
@@ -34,16 +29,15 @@
 //!
 //! # TLS
 //!
-//! Hyperdrive terminates TLS at the edge and the Worker reaches the pooler over
-//! a local, already-authenticated channel, so the documented pattern is
-//! [`NoTls`](tokio_postgres::NoTls) — which is what [`connect`] uses.
+//! Hyperdrive ends TLS at the edge and the Worker reaches the pooler over a
+//! private channel, so [`connect`] uses [`NoTls`](tokio_postgres::NoTls), as
+//! Cloudflare documents.
 //!
-//! Dialing a database *directly* (no Hyperdrive) with
-//! `worker::Socket::builder()` does need TLS. That path is out of scope for
-//! [`connect_raw`], which is also `NoTls`: use `worker`'s own
-//! `postgres_tls::PassthroughTls` with `Config::connect_raw` (enable the
-//! `worker` crate's `tokio-postgres` feature), then hand the resulting client
-//! to [`Drizzle::new`](crate::postgres::tokio::Drizzle::new).
+//! Connecting to a database without Hyperdrive, through
+//! `worker::Socket::builder()`, does need TLS, which [`connect_raw`] does not
+//! offer. Use the `worker` crate's `postgres_tls::PassthroughTls` (its
+//! `tokio-postgres` feature) with `Config::connect_raw`, and pass the client to
+//! [`Drizzle::new`](crate::postgres::tokio::Drizzle::new).
 //!
 //! # Quick start
 //!
@@ -90,14 +84,13 @@
 //!
 //! # Migrations
 //!
-//! Prefer applying migrations out of band (CI, or `drizzle migrate` against the
-//! database's direct connection string) — a Worker invocation is short-lived
-//! and many run concurrently. When the Worker must migrate itself,
-//! [`Drizzle::migrate`](crate::postgres::tokio::Drizzle::migrate) works
-//! unchanged: it takes the same advisory lock, so concurrent invocations
-//! serialize rather than race, and
+//! Prefer to migrate from CI, or with `drizzle migrate` on the database's direct
+//! connection string: many Worker invocations run at once, each only briefly.
+//! When the Worker must migrate, call
+//! [`Drizzle::migrate`](crate::postgres::tokio::Drizzle::migrate). Its advisory
+//! lock makes concurrent invocations wait for each other, and
 //! [`migrate_with_repair`](crate::postgres::tokio::Drizzle::migrate_with_repair)
-//! reconciles a migration interrupted by a Worker eviction.
+//! finishes a migration that an evicted Worker left half done.
 //!
 //! ```ignore
 //! use drizzle::migrations::Tracking;
@@ -119,20 +112,15 @@
 //!
 //! # Lifetime of the connection
 //!
-//! [`tokio_postgres`] splits a connection into a
-//! [`Client`](tokio_postgres::Client) and a driver future that owns the
-//! socket. The future is spawned with
-//! [`spawn_local`](worker::wasm_bindgen_futures::spawn_local), so it lives as
-//! long as the Worker invocation that created it and is torn down with the
-//! isolate. A `Client` therefore must not outlive the request that dialed it:
-//! connect per invocation and let Hyperdrive's pooler absorb the cost.
+//! The task that drives the socket runs under
+//! [`spawn_local`](worker::wasm_bindgen_futures::spawn_local) and ends with the
+//! Worker invocation that started it. Connect in each invocation, and do not keep a
+//! handle beyond the request: Hyperdrive's pooler makes connecting cheap.
 //!
 //! # Integer precision
 //!
-//! Unlike the D1 and Durable Objects drivers, values never cross a JS number
-//! boundary here: only raw bytes traverse the socket and `postgres-types`
-//! decodes the binary wire format in wasm. `i64`, `numeric`, and `bytea`
-//! round-trip exactly.
+//! Unlike on D1 and Durable Objects, values do not pass through JavaScript numbers,
+//! so `i64` and `numeric` are exact.
 
 use drizzle_core::error::DrizzleError;
 use tokio_postgres::{Config, NoTls};
@@ -150,7 +138,7 @@ fn describe(error: &tokio_postgres::Error) -> String {
     )
 }
 
-/// Connects to `PostgreSQL` through a Cloudflare Hyperdrive binding.
+/// Connects to PostgreSQL through a Cloudflare Hyperdrive binding.
 ///
 /// Returns the same `(Drizzle, Schema)` tuple as
 /// [`Drizzle::new`](crate::postgres::tokio::Drizzle::new), for destructuring.
@@ -162,7 +150,7 @@ fn describe(error: &tokio_postgres::Error) -> String {
 /// # Errors
 ///
 /// Returns [`DrizzleError::Other`] if the binding cannot open a socket, if its
-/// connection string does not parse as a [`Config`], or if the `PostgreSQL`
+/// connection string does not parse as a [`Config`], or if the PostgreSQL
 /// startup handshake fails.
 pub async fn connect<S: Default>(
     hyperdrive: &Hyperdrive,
@@ -196,7 +184,7 @@ pub async fn connect<S: Default>(
 ///
 /// # Errors
 ///
-/// Returns [`DrizzleError::Other`] if the `PostgreSQL` startup handshake fails.
+/// Returns [`DrizzleError::Other`] if the PostgreSQL startup handshake fails.
 pub async fn connect_raw<S: Default>(
     config: &Config,
     socket: Socket,
@@ -205,10 +193,8 @@ pub async fn connect_raw<S: Default>(
         DrizzleError::Other(format!("hyperdrive: connect failed: {}", describe(&e)).into())
     })?;
 
-    // The driver future owns the socket and must be polled for the client to
-    // make progress. Workers are single-threaded, so `spawn_local` (which does
-    // not require `Send`) is the only option — and the right one: the task is
-    // dropped with the isolate at the end of the invocation.
+    // The connection future owns the socket and must be polled for the client
+    // to make progress. It is not `Send`, so it cannot use `tokio::spawn`.
     worker::wasm_bindgen_futures::spawn_local(async move {
         if let Err(error) = connection.await {
             worker::console_error!(

@@ -11,18 +11,10 @@ use drizzle_core::builder::{
 };
 use drizzle_core::{ConflictTarget, NamedConstraint, SQL, SQLTable, Token};
 
-//------------------------------------------------------------------------------
-// Type State Markers
-//------------------------------------------------------------------------------
-
 pub use drizzle_core::builder::{
     InsertColumnsSet, InsertDoUpdateSet, InsertInitial, InsertOnConflictSet, InsertReturningSet,
     InsertValuesSet,
 };
-
-//------------------------------------------------------------------------------
-// OnConflictBuilder
-//------------------------------------------------------------------------------
 
 /// The `ON CONFLICT` target of an `INSERT`, waiting for its action.
 ///
@@ -59,10 +51,6 @@ where
         InsertBuilder::from_sql(sql)
     }
 }
-
-//------------------------------------------------------------------------------
-// InsertBuilder Definition
-//------------------------------------------------------------------------------
 
 /// A `PostgreSQL` `INSERT` being built: a [`QueryBuilder`](super::QueryBuilder)
 /// in one of the `Insert*` states.
@@ -149,9 +137,10 @@ impl<'a, S, T> InsertBuilder<'a, S, InsertValuesSet, T> {
     /// Starts `ON CONFLICT (columns)`, handling rows that would violate a
     /// unique constraint on the target.
     ///
-    /// The target is a primary-key column, a unique column, or a unique
-    /// index (anything implementing `ConflictTarget<T>`, which the macros
-    /// generate). Finish with `.do_nothing()` or `.do_update(update_model)`.
+    /// The target is a column or a tuple of columns that is the primary key or
+    /// has a unique constraint, or a unique index of the table. Anything else
+    /// does not compile. For a partial index, its `WHERE` is repeated after the
+    /// target. Finish with `.do_nothing()` or `.do_update(update_model)`.
     ///
     /// # Examples
     ///
@@ -180,11 +169,10 @@ impl<'a, S, T> InsertBuilder<'a, S, InsertValuesSet, T> {
     /// Starts `ON CONFLICT ON CONSTRAINT name`, naming the unique constraint
     /// to handle.
     ///
-    /// The target is a unique column or a named unique constraint (anything
-    /// implementing `NamedConstraint<T>`, which the macros generate). A
-    /// standalone unique index is not a constraint, so `PostgreSQL` rejects it
-    /// here; use [`on_conflict`](Self::on_conflict) for indexes. Finish with
-    /// `.do_nothing()` or `.do_update(update_model)`.
+    /// The target is a column or a tuple of columns that is the primary key or
+    /// has a unique constraint. A unique index is not a constraint; use
+    /// [`on_conflict`](Self::on_conflict) for it. Finish with `.do_nothing()` or
+    /// `.do_update(update_model)`.
     ///
     /// # Examples
     ///

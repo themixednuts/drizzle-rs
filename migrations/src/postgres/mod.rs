@@ -25,11 +25,9 @@ pub use grammar::*;
 pub use introspect::*;
 pub use snapshot::*;
 
-// Re-export shared types from core
 pub use crate::collection::EntityCollection;
 pub use crate::traits::{Entity, EntityKey, EntityKind};
 
-// Re-export commonly used DDL types at the postgres module level
 pub use ddl::{
     CheckConstraint, Column, Enum, ForeignKey, Generated, GeneratedType, Identity, Index,
     IndexColumn, Policy, PostgresEntity, PrimaryKey, Role, Schema, Sequence, Table,

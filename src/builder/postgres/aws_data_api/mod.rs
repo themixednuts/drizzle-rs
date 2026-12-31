@@ -1,10 +1,9 @@
 //! AWS Aurora Serverless Data API driver.
 //!
-//! Builds on [`aws_sdk_rdsdata::Client`] (HTTP-based, not Postgres wire
-//! protocol). Rows are returned as pre-decoded [`Field`] enums; each request
-//! threads `resourceArn`/`secretArn` (and optionally `database` + a
-//! `transactionId` from [`Transaction`]). See [`drizzle_postgres::aws_data_api`]
-//! for `Row` decode details.
+//! Runs statements over HTTP through an [`aws_sdk_rdsdata::Client`], not over the
+//! PostgreSQL wire protocol. Every request names the cluster (`resourceArn`), the
+//! secret (`secretArn`), and inside a transaction its `transactionId`. See
+//! [`drizzle_postgres::aws_data_api`] for how a [`Field`] decodes.
 //!
 //! # Quick start
 //!
@@ -31,14 +30,8 @@
 //!
 //! # Statement caching
 //!
-//! Not applicable. The RDS Data API has no client-side prepare: its whole
-//! operation set is `ExecuteStatement`, `BatchExecuteStatement`, and the three
-//! transaction verbs. Every call ships SQL text over HTTP and there is no
-//! statement handle to hold on to, so unlike the wire-protocol Postgres
-//! drivers there is no Parse round trip for a cache to remove.
-//!
-//! This driver also has no `prepare()`, for the same reason — there would be
-//! nothing for the returned statement to reuse beyond the rendered SQL.
+//! None. The Data API has no prepared statements, so there is nothing to cache,
+//! and this driver has no `prepare()`.
 
 use std::sync::Arc;
 
@@ -70,10 +63,6 @@ pub type DrizzleBuilder<'a, Schema, Builder, State> =
 
 /// Rows returned by `.rows()`: fetched up front, decoded as you iterate.
 pub type Rows<R> = DecodeRows<Row, R>;
-
-// =============================================================================
-// Drizzle
-// =============================================================================
 
 /// The Aurora Data API database handle: an [`aws_sdk_rdsdata::Client`], the
 /// cluster and secret ARNs every request names, and the schema's table
@@ -289,8 +278,7 @@ impl<Schema> Drizzle<Schema> {
         }
     }
 
-    /// Internal helper used by both `Drizzle` and [`Transaction`]: issues a
-    /// single `ExecuteStatement` request and returns the raw response.
+    /// Sends one `ExecuteStatement` request and returns the raw response.
     pub(crate) async fn run_statement(
         &self,
         sql: &str,
@@ -311,10 +299,6 @@ impl<Schema> Drizzle<Schema> {
         .await
     }
 }
-
-// =============================================================================
-// Schema bootstrap / migrations
-// =============================================================================
 
 impl<Schema> Drizzle<Schema>
 where
@@ -483,14 +467,9 @@ impl<Schema> Drizzle<Schema> {
     }
 }
 
-// =============================================================================
-// Internal helpers
-// =============================================================================
-
-/// Encode a flat slice of `&PostgresValue` references as the AWS Data API's
-/// [`SqlParameter`] list, using stringified 1-indexed ordinals as parameter
-/// names (`"1"`, `"2"`, ...). These line up with the `:1`, `:2`, ... that the
-/// builder emits via [`ParamStyle::ColonNumbered`].
+/// Encodes values as the Data API's [`SqlParameter`] list. The names are the
+/// 1-based positions (`"1"`, `"2"`, ...), to match the `:1`, `:2`, ... that
+/// [`ParamStyle::ColonNumbered`] renders.
 pub fn encode_params(params: &[&PostgresValue<'_>]) -> Vec<SqlParameter> {
     params
         .iter()
@@ -499,8 +478,7 @@ pub fn encode_params(params: &[&PostgresValue<'_>]) -> Vec<SqlParameter> {
         .collect()
 }
 
-/// Decode rows from an `ExecuteStatementOutput` into a `Vec<Row>`, sharing the
-/// column metadata via an Arc.
+/// The rows of a response, which share its column metadata.
 pub fn decode_rows(
     out: aws_sdk_rdsdata::operation::execute_statement::ExecuteStatementOutput,
 ) -> Vec<Row> {
@@ -516,9 +494,8 @@ pub fn decode_rows(
         .collect()
 }
 
-/// Shared low-level executor — used by both the top-level driver and
-/// [`Transaction`]. Packages the request building boilerplate and maps SDK
-/// errors into [`DrizzleError`].
+/// Builds and sends an `ExecuteStatement` request, inside a transaction when it
+/// has an id.
 pub async fn execute_statement_raw(
     client: &Client,
     resource_arn: &str,
@@ -552,8 +529,7 @@ pub async fn execute_statement_raw(
         .map_err(|e| aws_error("execute_statement", &e))
 }
 
-/// Convert an AWS SDK error into a `DrizzleError`. We preserve the service
-/// message when available for easier debugging.
+/// Converts an SDK error, keeping the service's message when there is one.
 pub fn aws_error<E, R>(op: &str, err: &aws_sdk_rdsdata::error::SdkError<E, R>) -> DrizzleError
 where
     E: std::error::Error,
@@ -565,10 +541,6 @@ where
     };
     DrizzleError::Other(msg.into())
 }
-
-// =============================================================================
-// Builder trailing-impls (execute / all / rows / get via DrizzleBuilder)
-// =============================================================================
 
 impl<Schema> run::Runner for Drizzle<Schema> {
     type Row = Row;

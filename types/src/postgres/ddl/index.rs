@@ -9,13 +9,10 @@ use core::fmt::Write;
 #[cfg(feature = "serde")]
 use crate::serde_helpers::{cow_from_string, cow_option_from_string};
 
-// =============================================================================
-// Const-friendly Definition Types
-// =============================================================================
-
 /// An operator class definition that can be built in a `const`.
 ///
-/// Represents the operator class for an index column with optional default flag.
+/// Name a class to index a column with other operators than its type's default,
+/// such as `jsonb_path_ops` or `text_pattern_ops`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
@@ -98,17 +95,17 @@ pub struct IndexColumn {
     /// Column name or expression
     #[cfg_attr(feature = "serde", serde(deserialize_with = "cow_from_string"))]
     pub value: Cow<'static, str>,
-    /// Whether this is an expression (vs column name)
+    /// Whether `value` is a SQL expression rather than a column name
     #[cfg_attr(feature = "serde", serde(default))]
     pub is_expression: bool,
-    /// Ascending order (true) or descending (false)
+    /// `true` for `ASC`, `false` for `DESC`
     #[cfg_attr(feature = "serde", serde(default = "default_true"))]
     pub asc: bool,
-    /// NULLS FIRST ordering (the effective order: `DESC` columns default
-    /// to `true`, `ASC` columns to `false`)
+    /// Whether NULLs sort first. As in `PostgreSQL`, [`desc`](Self::desc())
+    /// sets it and an ascending column starts without it.
     #[cfg_attr(feature = "serde", serde(default))]
     pub nulls_first: bool,
-    /// Operator class (optional)
+    /// Operator class, such as `jsonb_path_ops`; `None` for the type's default
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -129,7 +126,7 @@ impl IndexColumn {
         }
     }
 
-    /// Create an expression-based index column
+    /// Creates a key part for a SQL expression.
     #[must_use]
     pub fn expression(expr: impl Into<Cow<'static, str>>) -> Self {
         Self {
@@ -141,7 +138,7 @@ impl IndexColumn {
         }
     }
 
-    /// Set descending order (with `PostgreSQL`'s default `NULLS FIRST`).
+    /// Sorts descending, with `PostgreSQL`'s default for that, `NULLS FIRST`.
     #[must_use]
     pub const fn desc(mut self) -> Self {
         self.asc = false;
@@ -149,21 +146,21 @@ impl IndexColumn {
         self
     }
 
-    /// Set NULLS FIRST
+    /// Sorts NULLs first.
     #[must_use]
     pub const fn nulls_first(mut self) -> Self {
         self.nulls_first = true;
         self
     }
 
-    /// Set NULLS LAST
+    /// Sorts NULLs last.
     #[must_use]
     pub const fn nulls_last(mut self) -> Self {
         self.nulls_first = false;
         self
     }
 
-    /// Set operator class
+    /// Sets the operator class.
     #[must_use]
     pub fn with_opclass(mut self, opclass: Opclass) -> Self {
         self.opclass = Some(opclass);
@@ -172,7 +169,7 @@ impl IndexColumn {
 }
 
 impl IndexColumn {
-    /// Generate SQL for this index column
+    /// Renders the key part as SQL.
     #[must_use]
     pub fn to_sql(&self) -> String {
         let mut sql = if self.is_expression {
@@ -220,17 +217,17 @@ impl From<OpclassDef> for Opclass {
 pub struct IndexColumnDef {
     /// Column name or expression
     pub value: &'static str,
-    /// Whether this is an expression (vs column name)
+    /// Whether `value` is a SQL expression rather than a column name
     #[cfg_attr(feature = "serde", serde(default))]
     pub is_expression: bool,
-    /// Ascending order (true) or descending (false)
+    /// `true` for `ASC`, `false` for `DESC`
     #[cfg_attr(feature = "serde", serde(default = "default_true"))]
     pub asc: bool,
-    /// NULLS FIRST ordering (the effective order: `DESC` columns default
-    /// to `true`, `ASC` columns to `false`)
+    /// Whether NULLs sort first. As in `PostgreSQL`, [`desc`](Self::desc())
+    /// sets it and an ascending column starts without it.
     #[cfg_attr(feature = "serde", serde(default))]
     pub nulls_first: bool,
-    /// Operator class (optional)
+    /// Operator class, such as `jsonb_path_ops`; `None` for the type's default
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -256,7 +253,7 @@ impl IndexColumnDef {
         }
     }
 
-    /// Create an expression-based index column
+    /// Creates a key part for a SQL expression.
     #[must_use]
     pub const fn expression(expr: &'static str) -> Self {
         Self {
@@ -268,7 +265,7 @@ impl IndexColumnDef {
         }
     }
 
-    /// Set descending order (with `PostgreSQL`'s default `NULLS FIRST`).
+    /// Sorts descending, with `PostgreSQL`'s default for that, `NULLS FIRST`.
     #[must_use]
     pub const fn desc(self) -> Self {
         Self {
@@ -278,7 +275,7 @@ impl IndexColumnDef {
         }
     }
 
-    /// Set NULLS FIRST
+    /// Sorts NULLs first.
     #[must_use]
     pub const fn nulls_first(self) -> Self {
         Self {
@@ -287,7 +284,7 @@ impl IndexColumnDef {
         }
     }
 
-    /// Set NULLS LAST
+    /// Sorts NULLs last.
     #[must_use]
     pub const fn nulls_last(self) -> Self {
         Self {
@@ -296,7 +293,7 @@ impl IndexColumnDef {
         }
     }
 
-    /// Set operator class
+    /// Sets the operator class.
     #[must_use]
     pub const fn opclass(self, opclass: OpclassDef) -> Self {
         Self {
@@ -305,7 +302,7 @@ impl IndexColumnDef {
         }
     }
 
-    /// Set operator class by name (convenience method)
+    /// Sets the operator class by name.
     #[must_use]
     pub const fn opclass_name(self, name: &'static str) -> Self {
         Self {
@@ -324,19 +321,19 @@ pub struct IndexDef {
     pub table: &'static str,
     /// Index name
     pub name: &'static str,
-    /// Whether the index name was explicitly specified
+    /// Whether the user gave the index name (rather than it being generated)
     pub name_explicit: bool,
-    /// Columns included in the index
+    /// Key parts, in order
     pub columns: &'static [IndexColumnDef],
-    /// Is this a unique index?
+    /// `UNIQUE INDEX`
     pub is_unique: bool,
-    /// WHERE clause for partial indexes
+    /// `WHERE` condition of a partial index, as SQL
     pub where_clause: Option<&'static str>,
-    /// Index method (btree, hash, etc.)
+    /// Index method, such as `btree` (the default) or `gin`
     pub method: Option<&'static str>,
-    /// Storage parameters (WITH clause)
+    /// Storage parameters: the SQL inside `WITH (...)`
     pub with: Option<&'static str>,
-    /// Create concurrently?
+    /// `CREATE INDEX CONCURRENTLY`
     pub concurrently: bool,
 }
 
@@ -363,7 +360,7 @@ impl IndexDef {
         }
     }
 
-    /// Make this a unique index
+    /// Makes the index `UNIQUE`.
     #[must_use]
     pub const fn unique(self) -> Self {
         Self {
@@ -372,7 +369,7 @@ impl IndexDef {
         }
     }
 
-    /// Mark the name as explicitly specified
+    /// Marks the name as given by the user.
     #[must_use]
     pub const fn explicit_name(self) -> Self {
         Self {
@@ -381,7 +378,7 @@ impl IndexDef {
         }
     }
 
-    /// Set WHERE clause for partial index
+    /// Sets the `WHERE` condition, making it a partial index.
     #[must_use]
     pub const fn where_clause(self, clause: &'static str) -> Self {
         Self {
@@ -390,7 +387,7 @@ impl IndexDef {
         }
     }
 
-    /// Set index method
+    /// Sets the index method.
     #[must_use]
     pub const fn method(self, method: &'static str) -> Self {
         Self {
@@ -399,7 +396,7 @@ impl IndexDef {
         }
     }
 
-    /// Set storage parameters (WITH clause)
+    /// Sets the storage parameters: the SQL inside `WITH (...)`.
     #[must_use]
     pub const fn with(self, params: &'static str) -> Self {
         Self {
@@ -408,7 +405,7 @@ impl IndexDef {
         }
     }
 
-    /// Set concurrently flag
+    /// Builds the index with `CREATE INDEX CONCURRENTLY`.
     #[must_use]
     pub const fn concurrently(self) -> Self {
         Self {
@@ -435,10 +432,6 @@ impl IndexDef {
     }
 }
 
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
-
 /// An index, as stored in migration snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -456,18 +449,18 @@ pub struct Index {
     #[cfg_attr(feature = "serde", serde(deserialize_with = "cow_from_string"))]
     pub name: Cow<'static, str>,
 
-    /// Whether the index name was explicitly specified
+    /// Whether the user gave the index name (rather than it being generated)
     #[cfg_attr(feature = "serde", serde(default))]
     pub name_explicit: bool,
 
-    /// Columns included in the index
+    /// Key parts, in order
     pub columns: Vec<IndexColumn>,
 
-    /// Is this a unique index?
+    /// `UNIQUE INDEX`
     #[cfg_attr(feature = "serde", serde(default))]
     pub is_unique: bool,
 
-    /// WHERE clause for partial indexes
+    /// `WHERE` condition of a partial index, as SQL
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -479,7 +472,7 @@ pub struct Index {
     )]
     pub where_clause: Option<Cow<'static, str>>,
 
-    /// Index method (btree, hash, etc.)
+    /// Index method, such as `btree` (the default) or `gin`
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -490,7 +483,7 @@ pub struct Index {
     )]
     pub method: Option<Cow<'static, str>>,
 
-    /// Storage parameters (WITH clause)
+    /// Storage parameters: the SQL inside `WITH (...)`
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -501,7 +494,7 @@ pub struct Index {
     )]
     pub with: Option<Cow<'static, str>>,
 
-    /// Create concurrently?
+    /// `CREATE INDEX CONCURRENTLY`
     #[cfg_attr(feature = "serde", serde(default))]
     pub concurrently: bool,
 }
@@ -529,14 +522,14 @@ impl Index {
         }
     }
 
-    /// Make this a unique index
+    /// Makes the index `UNIQUE`.
     #[must_use]
     pub const fn unique(mut self) -> Self {
         self.is_unique = true;
         self
     }
 
-    /// Mark the name as explicitly specified
+    /// Marks the name as given by the user.
     #[must_use]
     pub const fn explicit_name(mut self) -> Self {
         self.name_explicit = true;

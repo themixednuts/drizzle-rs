@@ -1,15 +1,9 @@
-//! AWS Aurora Serverless Data API transaction.
+//! AWS Aurora Data API transactions.
 //!
-//! The Data API has first-class server-side transactions:
-//!
-//! * [`Drizzle::transaction`](crate::postgres::aws::Drizzle::transaction)
-//!   issues a `BeginTransaction` call; the returned
-//!   `transactionId` is threaded into every subsequent `ExecuteStatement` via
-//!   the `transactionId` field.
-//! * Commit / rollback go through `CommitTransaction` / `RollbackTransaction`
-//!   (not raw SQL).
-//! * Savepoints use regular `SAVEPOINT` / `RELEASE SAVEPOINT` /
-//!   `ROLLBACK TO SAVEPOINT` SQL that runs inside the transaction context.
+//! A transaction begins, commits and rolls back with the API's own calls
+//! (`BeginTransaction`, `CommitTransaction`, `RollbackTransaction`), and every
+//! request in between names its `transactionId`. Savepoints are plain SQL
+//! statements inside it.
 
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex};
@@ -115,7 +109,7 @@ impl<Schema> std::fmt::Debug for Transaction<Schema> {
 }
 
 impl<Schema> Transaction<Schema> {
-    /// Construct a new transaction handle.
+    /// Wraps a transaction that has already begun.
     pub(crate) fn new(
         client: Client,
         resource_arn: Arc<str>,
@@ -143,10 +137,10 @@ impl<Schema> Transaction<Schema> {
         &self.schema
     }
 
-    /// Returns the isolation level as the older `PostgresTransactionType`.
+    /// Returns the isolation level the transaction was started with.
     ///
-    /// This cannot distinguish server-default isolation from explicit
-    /// `READ COMMITTED`. Use [`Self::config`] when that distinction matters.
+    /// A transaction that kept the server's default reports `READ COMMITTED`;
+    /// [`Self::config`] tells the two apart.
     #[deprecated(since = "0.2.0", note = "use config()")]
     #[inline]
     pub const fn tx_type(&self) -> PostgresTransactionType {
@@ -244,7 +238,7 @@ impl<Schema> Transaction<Schema> {
         [async] [.await] LocalStatement
     }
 
-    /// Commit via the service-level `CommitTransaction` call.
+    /// Commits with the `CommitTransaction` call.
     pub(crate) async fn commit(&self) -> drizzle_core::error::Result<()> {
         if let Err(error) = self.savepoints.ensure_usable() {
             self.rollback().await?;
@@ -260,7 +254,6 @@ impl<Schema> Transaction<Schema> {
             .map_err(|_| tx_consumed_error())?
             .clone()
             .ok_or_else(tx_consumed_error)?;
-        // CommitTransaction doesn't take a database — transaction id is enough.
         self.client
             .commit_transaction()
             .resource_arn(self.resource_arn.as_ref())
@@ -273,7 +266,7 @@ impl<Schema> Transaction<Schema> {
         Ok(())
     }
 
-    /// Roll back via the service-level `RollbackTransaction` call.
+    /// Rolls back with the `RollbackTransaction` call.
     pub(crate) async fn rollback(&self) -> drizzle_core::error::Result<()> {
         let tx_id = self
             .tx_id
@@ -281,7 +274,6 @@ impl<Schema> Transaction<Schema> {
             .map_err(|_| tx_consumed_error())?
             .clone()
             .ok_or_else(tx_consumed_error)?;
-        // RollbackTransaction doesn't take a database — transaction id is enough.
         self.client
             .rollback_transaction()
             .resource_arn(self.resource_arn.as_ref())
@@ -294,7 +286,7 @@ impl<Schema> Transaction<Schema> {
         Ok(())
     }
 
-    /// Internal helper — runs a statement with this transaction's id threaded in.
+    /// Runs a statement in this transaction.
     pub(crate) async fn run_statement(
         &self,
         sql: &str,
@@ -303,9 +295,8 @@ impl<Schema> Transaction<Schema> {
         aws_sdk_rdsdata::operation::execute_statement::ExecuteStatementOutput,
     > {
         self.savepoints.ensure_usable()?;
-        // Clone the id out of the `Mutex` so no guard is held across the `.await` below.
-        // Holding a `MutexGuard` over an await would make this future `!Send` (on older
-        // compilers) and risks lock contention stalls.
+        // Clone the id, so that no guard is held across the `.await` below: that
+        // would make this future `!Send`.
         let tx_id = self
             .tx_id
             .lock()
@@ -330,10 +321,6 @@ impl<Schema> Transaction<Schema> {
         result
     }
 }
-
-// =============================================================================
-// TransactionBuilder trailing-impls (execute / all / get)
-// =============================================================================
 
 impl<Schema> run::Runner for Transaction<Schema> {
     type Row = Row;

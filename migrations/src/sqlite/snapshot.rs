@@ -1,12 +1,6 @@
-//! `SQLite` snapshot type matching drizzle-kit format.
+//! [`SQLiteSnapshot`], and the v6 types of older drizzle-kit versions.
 //!
-//! `SQLiteSnapshot` is a type alias of the generic [`crate::snapshot::Snapshot`]
-//! — the CRUD / serde IO surface lives once in that module. This file
-//! supplies only:
-//!
-//! * the [`SnapshotEntity`] impl that pins the SQLite dialect / version
-//!   constants used by `Snapshot::new()`;
-//! * the legacy v6 types preserved for reading old snapshots.
+//! The load, save and JSON methods are in [`crate::snapshot`].
 
 use super::ddl::SqliteEntity;
 use crate::snapshot::{Snapshot, SnapshotEntity};
@@ -18,80 +12,68 @@ impl SnapshotEntity for SqliteEntity {
     const SNAPSHOT_VERSION: &'static str = SQLITE_SNAPSHOT_VERSION;
 }
 
-/// `SQLite` schema snapshot — drizzle-kit beta v7 format.
+/// SQLite schema snapshot in drizzle-kit's v7 format.
 ///
-/// Type alias of [`Snapshot<SqliteEntity>`]; see the generic type's docs
-/// for the field set and IO surface.
+/// Fields and file access are on [`Snapshot`].
 pub type SQLiteSnapshot = Snapshot<SqliteEntity>;
-
-// =============================================================================
-// Legacy V6 Snapshot Format (for reading old snapshots)
-// =============================================================================
 
 use super::ddl::{Table, View};
 use std::collections::HashMap;
 
-/// Schema metadata for tracking renames (legacy v6 format)
+/// The rename log of a [`SnapshotV6`].
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Meta {
-    /// Table renames: `old_name` -> `new_name`
+    /// Old table name to new name.
     #[serde(default)]
     pub tables: HashMap<String, String>,
-    /// Column renames: "`table.old_column`" -> "`table.new_column`"
+    /// Old `table.column` to new `table.column`.
     #[serde(default)]
     pub columns: HashMap<String, String>,
 }
 
-/// Internal kit metadata (legacy v6 format)
+/// The `internal` object of a [`SnapshotV6`].
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Internal {
-    /// Index-specific internals
     #[serde(default)]
     pub indexes: HashMap<String, IndexInternal>,
 }
 
-/// Internal index metadata (legacy v6 format)
+/// One index in [`Internal`].
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct IndexInternal {
-    /// Column-specific metadata
     #[serde(default)]
     pub columns: HashMap<String, ColumnInternal>,
 }
 
-/// Internal column metadata (legacy v6 format)
+/// One index column in [`IndexInternal`].
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ColumnInternal {
-    /// Is this column an expression?
+    /// Whether it is an expression.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_expression: Option<bool>,
 }
 
-/// Legacy `SQLite` schema snapshot - v6 format (for reading old snapshots)
+/// A snapshot in the v6 object format of older drizzle-kit versions.
+///
+/// [`upgrade_to_latest`](crate::upgrade_to_latest) converts the JSON of one.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotV6 {
-    /// Schema version ("6")
+    /// Always `"6"`.
     pub version: String,
-    /// Dialect identifier
     pub dialect: String,
-    /// Unique ID for this snapshot
     pub id: String,
     /// ID of the previous snapshot in the chain
     pub prev_id: String,
-    /// Tables in the schema
     pub tables: HashMap<String, Table>,
-    /// Views in the schema
     #[serde(default)]
     pub views: HashMap<String, View>,
-    /// Enums (empty for `SQLite`, kept for compatibility with drizzle-kit's
-    /// cross-dialect v6 format).
+    /// Always empty: the format has the key for every dialect.
     #[serde(default)]
     pub enums: HashMap<String, serde_json::Value>,
-    /// Metadata for tracking renames
     #[serde(rename = "_meta")]
     pub meta: Meta,
-    /// Internal kit metadata
     #[serde(skip_serializing_if = "Option::is_none")]
     pub internal: Option<Internal>,
 }

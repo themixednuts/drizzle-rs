@@ -20,12 +20,11 @@ struct CreateTableOrder {
     cycle_tables: HashSet<String>,
 }
 
-// =============================================================================
-// JSON Statements
-// =============================================================================
-
 /// One PostgreSQL migration operation, serialized with a snake_case `type`
-/// tag (drizzle-kit's statement format). [`Generator`] renders these to SQL.
+/// tag (drizzle-kit's statement format).
+///
+/// A `Recreate*` variant drops the old object and creates the new one.
+/// [`Generator`] renders these to SQL.
 #[derive(Serialize, Debug, Clone)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum JsonStatement {
@@ -44,8 +43,10 @@ pub enum JsonStatement {
     },
     AddColumn {
         column: Box<Column>,
+        /// Whether the column gets an inline `PRIMARY KEY`.
         #[serde(rename = "isPK")]
         is_pk: bool,
+        /// Whether the column is part of a key of several columns.
         #[serde(rename = "isCompositePK")]
         is_composite_pk: bool,
     },
@@ -55,11 +56,13 @@ pub enum JsonStatement {
     AlterColumn {
         from: Box<Column>,
         to: Box<Column>,
+        /// Whether the type of `from` is an enum.
         #[serde(rename = "wasEnum")]
         was_enum: bool,
+        /// Whether the type of `to` is an enum.
         #[serde(rename = "isEnum")]
         is_enum: bool,
-        diff: HashMap<String, serde_json::Value>, // simplified diff structure
+        diff: HashMap<String, serde_json::Value>,
     },
     RenameColumn {
         from: Box<Column>,
@@ -144,7 +147,7 @@ pub enum JsonStatement {
     DropView {
         view: View,
     },
-    /// Alter a view by dropping and recreating (`PostgreSQL` doesn't support ALTER VIEW for definition changes)
+    /// `DROP VIEW` and `CREATE VIEW`: `ALTER VIEW` cannot change a definition.
     AlterView {
         old_view: Box<View>,
         new_view: Box<View>,
@@ -173,46 +176,46 @@ pub enum JsonStatement {
         old_unique: UniqueConstraint,
         new_unique: UniqueConstraint,
     },
-    /// Recreate column by dropping and re-adding (for generated columns, type changes, etc.)
+    /// `DROP COLUMN` and `ADD COLUMN`, for a generated column. Values in it are
+    /// lost.
     RecreateColumn {
         old_column: Box<Column>,
         new_column: Box<Column>,
     },
-    /// Recreate an index by dropping and re-creating (`PostgreSQL` has no
-    /// general ALTER INDEX for definition changes).
+    /// `DROP INDEX` and `CREATE INDEX`.
     RecreateIndex {
         old_index: Box<Index>,
         new_index: Box<Index>,
     },
-    /// Recreate a primary key: DROP CONSTRAINT + ADD CONSTRAINT.
+    /// `DROP CONSTRAINT` and `ADD CONSTRAINT` of a primary key.
     RecreatePk {
         old_pk: PrimaryKey,
         new_pk: PrimaryKey,
     },
-    /// Recreate a check constraint: DROP CONSTRAINT + ADD CONSTRAINT.
+    /// `DROP CONSTRAINT` and `ADD CONSTRAINT` of a check.
     RecreateCheck {
         old_check: CheckConstraint,
         new_check: CheckConstraint,
     },
-    /// Recreate a policy: DROP POLICY + CREATE POLICY (drizzle-kit style).
+    /// `DROP POLICY` and `CREATE POLICY`.
     RecreatePolicy {
         old_policy: Box<Policy>,
         new_policy: Box<Policy>,
     },
-    /// ALTER SEQUENCE with the changed options.
+    /// `ALTER SEQUENCE` with the changed options.
     AlterSequence {
         old_sequence: Sequence,
         new_sequence: Sequence,
     },
-    /// ALTER ROLE with the changed flags.
+    /// `ALTER ROLE` with the changed flags.
     AlterRole {
         old_role: Role,
         new_role: Role,
     },
-    /// Recreate an enum type whose values were removed or reordered
-    /// (drizzle-kit flow: alter dependent columns to text, drop + recreate
-    /// the type, alter the columns back with `USING ::text::type`, restore
-    /// defaults).
+    /// Recreates an enum type whose values were removed or reordered.
+    ///
+    /// The columns of the type become text while the type is dropped and
+    /// created, then go back to it. This fails when a row holds a removed value.
     RecreateEnum {
         old_enum: Enum,
         new_enum: Enum,
@@ -239,8 +242,7 @@ pub struct EnumDiff {
     pub before_value: Option<String>,
 }
 
-/// A "Rich" table structure that includes sub-entities (columns, constraints)
-/// needed for CREATE TABLE statement generation.
+/// A table with everything that `CREATE TABLE` declares in it.
 #[derive(Serialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RichTable {
@@ -340,10 +342,6 @@ fn rich_table_to_table(table: &RichTable) -> Table {
         comment: table.comment.clone().map(Into::into),
     }
 }
-
-// =============================================================================
-// Generation context
-// =============================================================================
 
 /// Constraints and indexes that disappear with a column that is dropped and
 /// re-added (a column becoming generated, or changing its expression), and
@@ -1181,14 +1179,9 @@ fn sql_identifiers(expression: &str) -> Vec<&str> {
     identifiers
 }
 
-// =============================================================================
-// Generator
-// =============================================================================
-
 /// Renders PostgreSQL entity diffs as SQL statements in dependency order.
 pub struct Generator {
-    /// Stored for API symmetry; this generator returns separate statements
-    /// and never joins them, so the flag has no effect.
+    /// Has no effect: this generator never joins statements.
     pub breakpoints: bool,
 }
 
@@ -1549,8 +1542,6 @@ impl Generator {
     }
 
     fn get_parent_table_key(d: &EntityDiff) -> Option<String> {
-        // Extract schema.name for table from entity
-        // Uses the conventions from collection.rs keys
         match d.kind {
             EntityKind::Column | EntityKind::Policy => {
                 // key: schema.table.name
@@ -1705,8 +1696,8 @@ impl Generator {
         }
     }
 
-    /// Convert a single diff entry to a JSON statement, with access to the full diff
-    /// for cross-entity lookups (e.g., determining if a column is part of a PK).
+    /// The statement for one diff entry. `None` for what another statement
+    /// covers, and for privileges.
     fn diff_to_statement_with_context(
         d: &EntityDiff,
         diff_index: &DiffIndex<'_>,
@@ -1758,7 +1749,6 @@ impl Generator {
                 Some(JsonStatement::AddCheck { check: c.clone() })
             }
             PostgresEntity::Policy(p) => Some(JsonStatement::CreatePolicy { policy: p.clone() }),
-            // Handled separately in CreateTable; privileges not yet tracked
             PostgresEntity::Table(_) | PostgresEntity::Privilege(_) => None,
         }
     }
@@ -1795,11 +1785,11 @@ impl Generator {
                 Some(JsonStatement::DropCheck { check: c.clone() })
             }
             PostgresEntity::Policy(p) => Some(JsonStatement::DropPolicy { policy: p.clone() }),
-            PostgresEntity::Privilege(_) => None, // Privileges not yet tracked
+            PostgresEntity::Privilege(_) => None,
         }
     }
 
-    /// Check whether `old` is a subsequence of `new` — i.e. every old value
+    /// Whether `old` is a subsequence of `new`: every old value
     /// still exists and their relative order is preserved, so the change is
     /// expressible with `ALTER TYPE ... ADD VALUE`.
     fn enum_values_are_pure_additions(
@@ -1811,7 +1801,7 @@ impl Generator {
             .all(|old_value| new_iter.any(|new_value| new_value == old_value))
     }
 
-    /// Collect the columns of the current schema whose type is the given enum.
+    /// The columns whose type is the given enum.
     fn enum_dependent_columns(ddl: &PostgresDDL, enum_: &Enum) -> Vec<Column> {
         ddl.columns
             .list()
@@ -1925,8 +1915,6 @@ impl Generator {
                 old_unique: old.clone(),
                 new_unique: new.clone(),
             }),
-            // PostgreSQL doesn't support ALTER VIEW for definition changes,
-            // so we drop and recreate the view.
             (Some(PostgresEntity::View(old)), Some(PostgresEntity::View(new))) => {
                 if old.is_existing || new.is_existing {
                     None
@@ -1937,7 +1925,6 @@ impl Generator {
                     })
                 }
             }
-            // Index definition changes require drop + recreate.
             (Some(PostgresEntity::Index(old)), Some(PostgresEntity::Index(new))) => {
                 Some(JsonStatement::RecreateIndex {
                     old_index: Box::new(old.clone()),
@@ -1987,14 +1974,12 @@ impl Generator {
         }
     }
 
-    /// Check if a column is part of a newly created primary key.
-    /// Returns (`is_pk`, `is_composite_pk)`:
-    /// - `is_pk`: true if this is a single-column PK with default naming
-    ///   **and the parent table itself is created in this diff**. Columns
-    ///   added to a pre-existing table never render an inline ` PRIMARY KEY`
-    ///   — the PK arrives via a separate `ADD CONSTRAINT ..._pkey`
-    ///   statement, and emitting both would create two constraints.
-    /// - `is_composite_pk`: true if this column is part of a multi-column PK
+    /// Returns two flags for a column of `CREATE TABLE`: whether it gets an inline
+    /// `PRIMARY KEY`, and whether it is part of a composite key.
+    ///
+    /// The first holds only for the single column of a default-named key on a table
+    /// that this diff creates. On an existing table the key is a separate
+    /// `ADD CONSTRAINT`, so writing it inline too would create it twice.
     fn check_column_pk_status(col: &Column, diff_index: &DiffIndex<'_>) -> (bool, bool) {
         let table_key = format!("{}.{}", col.schema, col.table);
         let table_created_this_diff = diff_index
@@ -2354,8 +2339,6 @@ impl Generator {
     }
 
     fn recreate_column_sql(old_column: &Column, new_column: &Column) -> String {
-        // Recreate column by dropping and adding.
-        // Used for adding generated expressions, which PostgreSQL doesn't support via ALTER.
         let table_key = Self::qualified_name(&new_column.schema, &new_column.table);
         let drop_sql = format!(
             "ALTER TABLE {} DROP COLUMN {};",
@@ -2418,8 +2401,6 @@ impl Generator {
     }
 
     fn alter_view_sql(old_view: &View, new_view: &View) -> String {
-        // PostgreSQL doesn't support ALTER VIEW for definition changes,
-        // so we drop and recreate the view.
         let drop_sql = Self::drop_view_sql(old_view);
         let create_sql = Self::create_view_sql(new_view);
         format!("{drop_sql}\n{create_sql}")
@@ -2584,14 +2565,10 @@ impl Generator {
         stmts.join("\n")
     }
 
-    /// Render a statement as one or more single-command SQL strings.
+    /// Renders a statement as SQL strings of one command each.
     ///
-    /// Several renderers pack multiple commands into one string separated by
-    /// newlines (constraint/index/policy/enum recreates, chained alters,
-    /// COMMENT ON riders). Drivers execute each returned entry through a
-    /// prepared statement, which rejects multi-command text — so split them
-    /// here. Joined output for display stays available via
-    /// [`Self::statement_to_sql`].
+    /// A driver prepares each string, which PostgreSQL rejects for several
+    /// commands. [`statement_to_sql`](Self::statement_to_sql) joins them.
     pub(crate) fn statement_to_sqls(stmt: JsonStatement) -> Vec<String> {
         Self::split_joined_commands(Self::statement_to_sql(stmt))
             .into_iter()
@@ -2602,7 +2579,7 @@ impl Generator {
     /// Split renderer output holding several `;`-terminated commands
     /// separated by newlines into individual statements. A boundary is a `;`
     /// at the end of a line outside any string literal, quoted identifier or
-    /// dollar-quoted body — so a comment or default containing `;` followed
+    /// dollar-quoted body, so a comment or default containing `;` followed
     /// by a newline stays whole, as does a multi-line CREATE TABLE body.
     fn split_joined_commands(sql: String) -> Vec<String> {
         if !sql.contains('\n') {
@@ -3125,10 +3102,6 @@ impl Generator {
     }
 }
 
-// =============================================================================
-// Topological Sort for Table Dependencies
-// =============================================================================
-
 /// Topological sort tables for CREATE: referenced tables come first. Ties
 /// keep the order of `table_keys` (the schema's declaration order), so the
 /// output is deterministic.
@@ -3145,7 +3118,6 @@ fn topological_sort_tables_for_create(
 
     let table_set: HashSet<&String> = table_keys.iter().collect();
 
-    // table -> tables it references (which must be created first)
     let mut dependencies: HashMap<&str, HashSet<String>> = HashMap::new();
     for d in diff
         .iter()

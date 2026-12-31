@@ -1,10 +1,5 @@
-// =============================================================================
-// Recursive accumulator macros
-// =============================================================================
-//
-// These macros generate all tuple arities from a flat list of elements.
-// Each element is listed once; the macro automatically generates all
-// prefix arities (1-element, 2-element, ..., N-element tuples).
+// These macros take a flat list of elements and call a macro once for each
+// prefix of it: the tuple of the first element, of the first two, and so on.
 
 /// Recursive accumulator for type-only callbacks.
 macro_rules! seq_types {
@@ -30,10 +25,6 @@ macro_rules! seq_tuples {
     };
 }
 
-// =============================================================================
-// Type-only size macros (no indices, for callbacks that take only type names)
-// =============================================================================
-
 /// Calls `$callback!(T0)`, ..., `$callback!(T0, ..., T7)` for arities 1..8.
 macro_rules! with_type_sizes_8 {
     ($callback:ident) => {
@@ -56,10 +47,6 @@ macro_rules! with_type_sizes_32 {
         seq_types!(@acc $callback [T0,T1,T2,T3,T4,T5,T6,T7,T8,T9,T10,T11,T12,T13,T14,T15] T16 T17 T18 T19 T20 T21 T22 T23 T24 T25 T26 T27 T28 T29 T30 T31);
     };
 }
-
-// =============================================================================
-// ToSQL tuple impls
-// =============================================================================
 
 use crate::{SQL, SQLParam, ToSQL, Token};
 
@@ -254,9 +241,5 @@ macro_rules! with_col_sizes {
         with_col_sizes_above_8!($callback);
     };
 }
-
-// =============================================================================
-// Feature-gated invocations
-// =============================================================================
 
 with_col_sizes!(impl_tosql_tuple);

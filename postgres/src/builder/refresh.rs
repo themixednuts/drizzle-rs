@@ -46,10 +46,6 @@ use core::marker::PhantomData;
 use drizzle_core::traits::SQLTableInfo;
 use drizzle_core::{SQL, ToSQL, Token};
 
-//------------------------------------------------------------------------------
-// Type State Markers
-//------------------------------------------------------------------------------
-
 /// [`RefreshMaterializedView`] state before any option is chosen.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RefreshInitial;
@@ -61,10 +57,6 @@ pub struct RefreshConcurrently;
 /// [`RefreshMaterializedView`] state after `.with_no_data()`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RefreshWithNoData;
-
-//------------------------------------------------------------------------------
-// RefreshMaterializedView Builder
-//------------------------------------------------------------------------------
 
 /// Builds a `REFRESH MATERIALIZED VIEW` statement.
 ///
@@ -98,8 +90,7 @@ impl<'a> RefreshMaterializedView<'a, RefreshInitial> {
     /// Cannot be combined with `WITH NO DATA`.
     #[must_use]
     pub fn concurrently(self) -> RefreshMaterializedView<'a, RefreshConcurrently> {
-        // Rebuild as REFRESH MATERIALIZED VIEW CONCURRENTLY <name>: the name
-        // chunks are everything after the three leading keywords.
+        // The name is everything after the three leading keywords.
         let mut sql = SQL::from_iter([
             Token::REFRESH,
             Token::MATERIALIZED,
@@ -128,7 +119,7 @@ impl<'a> RefreshMaterializedView<'a, RefreshInitial> {
         }
     }
 
-    /// Adds `WITH DATA`, the default behaviour, explicitly.
+    /// Adds `WITH DATA`, which is the default.
     #[must_use]
     pub fn with_data(self) -> Self {
         Self {
@@ -149,19 +140,11 @@ fn qualified_view_name<'a, V: MaterializedView>(view: &V) -> SQL<'a, PostgresVal
     }
 }
 
-//------------------------------------------------------------------------------
-// ToSQL implementations
-//------------------------------------------------------------------------------
-
 impl<'a, State> ToSQL<'a, PostgresValue<'a>> for RefreshMaterializedView<'a, State> {
     fn to_sql(&self) -> SQL<'a, PostgresValue<'a>> {
         self.sql.clone()
     }
 }
-
-//------------------------------------------------------------------------------
-// Helper function for the query builder
-//------------------------------------------------------------------------------
 
 /// Starts `REFRESH MATERIALIZED VIEW view`. Same as [`RefreshMaterializedView::new`].
 ///

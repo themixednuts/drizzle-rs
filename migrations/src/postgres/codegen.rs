@@ -18,37 +18,28 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-/// Result of code generation
+/// The generated source, what it declares, and what could not be expressed.
 #[derive(Debug, Clone, Default)]
 pub struct GeneratedSchema {
-    /// The generated Rust source code
     pub code: String,
-    /// Enums that were generated
     pub enums: Vec<String>,
-    /// Tables that were generated
     pub tables: Vec<String>,
-    /// Indexes that were generated
     pub indexes: Vec<String>,
-    /// Views that were generated
     pub views: Vec<String>,
-    /// Policies that were generated
     pub policies: Vec<String>,
-    /// Any warnings during generation
     pub warnings: Vec<String>,
 }
 
-/// Options for code generation
+/// Options for [`generate_rust_schema`].
 #[derive(Debug, Clone, Default)]
 pub struct CodegenOptions {
-    /// Module documentation
+    /// Text to add to the generated file's module doc.
     pub module_doc: Option<String>,
-    /// Whether to include a schema struct
+    /// Whether to emit a struct that derives the schema.
     pub include_schema: bool,
-    /// Schema struct name
     pub schema_name: String,
-    /// Whether to use public visibility
+    /// Whether structs and fields are `pub`.
     pub use_pub: bool,
-    /// Field naming style for generated Rust members
     pub field_casing: FieldCasing,
     /// Crate whose types date and time columns use
     pub date_time: DateTimeCrate,
@@ -110,7 +101,7 @@ pub enum FieldCasing {
     Snake,
     /// `camelCase`
     Camel,
-    /// Preserve source casing as much as possible
+    /// Keeps the SQL name where it is a valid Rust identifier
     Preserve,
 }
 
@@ -344,7 +335,7 @@ fn write_module_header(code: &mut String, options: &CodegenOptions) {
     code.push_str("use drizzle::postgres::prelude::*;\n\n");
 }
 
-/// Generate Rust schema code from DDL
+/// Generates Rust source for the entities of `ddl`.
 #[must_use]
 pub fn generate_rust_schema(ddl: &PostgresDDL, options: &CodegenOptions) -> GeneratedSchema {
     let mut result = GeneratedSchema::default();
@@ -354,7 +345,6 @@ pub fn generate_rust_schema(ddl: &PostgresDDL, options: &CodegenOptions) -> Gene
 
     let maps = build_schema_maps(ddl, &mut result.warnings);
 
-    // Generate enum definitions
     let mut enum_types = Vec::new();
     for e in ddl.enums.list() {
         let names = &maps.enum_names[&(e.schema.to_string(), e.name.to_string())];
@@ -377,7 +367,6 @@ pub fn generate_rust_schema(ddl: &PostgresDDL, options: &CodegenOptions) -> Gene
         ));
     }
 
-    // Generate table structs
     for table in ddl.tables.list() {
         let key = (table.schema.to_string(), table.name.to_string());
         let columns = maps
@@ -421,7 +410,6 @@ pub fn generate_rust_schema(ddl: &PostgresDDL, options: &CodegenOptions) -> Gene
         result.tables.push(table.name.to_string());
     }
 
-    // Generate index structs
     for index in ddl.indexes.list() {
         code.push_str(&generate_index_struct(
             index,
@@ -433,7 +421,6 @@ pub fn generate_rust_schema(ddl: &PostgresDDL, options: &CodegenOptions) -> Gene
         result.indexes.push(index.name.to_string());
     }
 
-    // Generate view structs
     for view in ddl.views.list() {
         if view.is_existing {
             continue;
@@ -505,7 +492,6 @@ pub fn generate_rust_schema(ddl: &PostgresDDL, options: &CodegenOptions) -> Gene
     result
 }
 
-/// Context for generating a table struct
 struct TableGenContext<'a> {
     table: &'a Table,
     columns: &'a [&'a Column],
@@ -524,7 +510,6 @@ struct TableGenContext<'a> {
     date_time: DateTimeCrate,
 }
 
-/// Generate a single table struct
 fn generate_table_struct(ctx: &TableGenContext<'_>, warnings: &mut Vec<String>) -> String {
     let struct_name = struct_ident(&ctx.table.name);
     let vis = if ctx.use_pub { "pub " } else { "" };
@@ -535,7 +520,6 @@ fn generate_table_struct(ctx: &TableGenContext<'_>, warnings: &mut Vec<String>) 
         write_doc_comment(&mut code, "", comment);
     }
 
-    // Table attribute
     let table_attrs = format_table_attrs(ctx);
     if table_attrs.is_empty() {
         code.push_str("#[PostgresTable]\n");
@@ -543,7 +527,6 @@ fn generate_table_struct(ctx: &TableGenContext<'_>, warnings: &mut Vec<String>) 
         let _ = writeln!(code, "#[PostgresTable({})]", table_attrs.join(", "));
     }
 
-    // Struct definition
     let _ = writeln!(code, "{vis}struct {struct_name} {{");
 
     // Sort columns by ordinal position if available, falling back to name.
@@ -554,7 +537,6 @@ fn generate_table_struct(ctx: &TableGenContext<'_>, warnings: &mut Vec<String>) 
         ao.cmp(&bo).then_with(|| a.name.cmp(&b.name))
     });
 
-    // Generate fields
     for column in sorted_columns {
         let field_code = generate_column_field(column, ctx, warnings);
         code.push_str(&field_code);
@@ -792,12 +774,9 @@ fn column_check_for<'a>(column: &Column, ctx: &TableGenContext<'a>) -> Option<&'
         .find(|check| check_column_target(check, ctx).as_deref() == Some(column.name.as_ref()))
 }
 
-/// Format a column's IDENTITY metadata as a `#[column(identity(...))]` fragment.
-///
-/// `sql_type` is used to suppress options equal to `PostgreSQL`'s defaults
-/// for the column's type — introspection materializes every option, and
-/// re-emitting the defaults would clutter every identity column with
-/// `min_value = 1, max_value = 2147483647`.
+/// The `identity(...)` key of a column. Leaves out the options that equal
+/// PostgreSQL's defaults for `sql_type`, because introspection reports every
+/// option.
 fn format_identity_attr(identity: &super::ddl::Identity, sql_type: &str) -> String {
     use super::ddl::IdentityType;
     use super::grammar::{IdentityDefaults, PgTypeCategory};
@@ -850,8 +829,7 @@ fn format_identity_attr(identity: &super::ddl::Identity, sql_type: &str) -> Stri
     }
 }
 
-/// Push FK-related attributes (`references`, `on_delete`, `on_update`) for a
-/// column onto the accumulator.
+/// Adds the `references`, `on_delete` and `on_update` keys of `fk` to `attrs`.
 fn push_fk_attrs(attrs: &mut Vec<String>, fk: &ForeignKey, idx: usize, casing: FieldCasing) {
     let ref_table = struct_ident(&fk.table_to);
     let ref_column = fk.columns_to.get(idx).cloned().unwrap_or_default();
@@ -886,7 +864,6 @@ fn push_fk_attrs(attrs: &mut Vec<String>, fk: &ForeignKey, idx: usize, casing: F
     }
 }
 
-/// Generate a single column as a struct field
 fn generate_column_field(
     column: &Column,
     ctx: &TableGenContext<'_>,
@@ -929,20 +906,17 @@ fn generate_column_field(
     });
     let is_serial = serial_kind.is_some();
 
-    // Get FK info if present
     let fk_info = ctx.fk_map.get(&(
         column.schema.to_string(),
         column.table.to_string(),
         col_name_str,
     ));
 
-    // Check if this column uses an enum type
     let type_schema = column.type_schema.as_deref().unwrap_or(&column.schema);
     let enum_type = ctx
         .enum_map
         .get(&(type_schema.to_string(), column.sql_type.to_string()));
 
-    // Build column attributes
     let mut attrs = Vec::new();
 
     // The macro names the column after the field in snake_case.
@@ -982,7 +956,6 @@ fn generate_column_field(
         attrs.push("unique".to_string());
     }
 
-    // Add "enum" attribute for enum-typed columns
     if enum_type.is_some() {
         attrs.push("enum".to_string());
     }
@@ -994,7 +967,6 @@ fn generate_column_field(
         ));
     }
 
-    // Add generated column attribute for GENERATED AS columns
     if let Some(generated) = &column.generated {
         use super::ddl::GeneratedType;
         let gen_type = match generated.gen_type {
@@ -1015,7 +987,7 @@ fn generate_column_field(
             attrs.push(format!("default = {formatted}"));
         } else if !default.trim().eq_ignore_ascii_case("null") {
             // Generated defaults leave the casts out; one that matters would
-            // change the expression or make it invalid (drizzle-orm#6493).
+            // change the expression or make it invalid.
             match default_expression(default)
                 .filter(|_| crate::utils::postgres_casts_are_redundant(default))
             {
@@ -1032,12 +1004,10 @@ fn generate_column_field(
         ));
     }
 
-    // Add FK reference if present
     if let Some((fk, idx)) = fk_info {
         push_fk_attrs(&mut attrs, fk, *idx, ctx.field_casing);
     }
 
-    // Generate attribute line if there are any
     let mut result = String::new();
     if let Some(default) = unsupported_default {
         result.push_str(&unsupported_default_comment("    ", default));
@@ -1056,7 +1026,6 @@ fn generate_column_field(
         let _ = writeln!(result, "    #[column({})]", attrs.join(", "));
     }
 
-    // Determine Rust type - use enum type if available, otherwise map SQL type
     let rust_type = enum_type.map_or_else(
         || {
             rust_type_with_dimensions(
@@ -1297,7 +1266,6 @@ fn has_unkept_precision(column: &Column) -> bool {
     base.starts_with("time") && base.contains('(') && physical_type_attr(column).is_none()
 }
 
-/// Generate a Rust enum definition from a `PostgreSQL` enum
 fn generate_enum_struct(e: &Enum, names: &EnumNames, use_pub: bool) -> String {
     let enum_name = &names.type_name;
     let vis = if use_pub { "pub " } else { "" };
@@ -1323,12 +1291,9 @@ fn generate_enum_struct(e: &Enum, names: &EnumNames, use_pub: bool) -> String {
         );
     }
 
-    // Enum definition
     let _ = writeln!(code, "{vis}enum {enum_name} {{");
 
-    // Generate variants from enum values
     for (idx, variant_name) in names.variants.iter().enumerate() {
-        // First variant gets #[default] attribute
         if idx == 0 {
             code.push_str("    #[default]\n");
         }
@@ -1339,7 +1304,7 @@ fn generate_enum_struct(e: &Enum, names: &EnumNames, use_pub: bool) -> String {
     code
 }
 
-/// Format a default value for Rust syntax
+/// The default as a Rust literal, when it is a plain one.
 fn format_default_value(default: &str, sql_type: &str) -> Option<String> {
     let default = default.trim();
     let sql_type_lower = sql_type.to_ascii_lowercase();
@@ -1349,12 +1314,10 @@ fn format_default_value(default: &str, sql_type: &str) -> Option<String> {
         return None;
     }
 
-    // Handle NULL
     if default.eq_ignore_ascii_case("null") {
         return None;
     }
 
-    // Handle boolean
     if default.eq_ignore_ascii_case("true") || default.eq_ignore_ascii_case("false") {
         return Some(default.to_lowercase());
     }
@@ -1410,7 +1373,9 @@ fn format_default_value(default: &str, sql_type: &str) -> Option<String> {
     None
 }
 
-/// Convert `PostgreSQL` type to Rust type, with chrono date and time types
+/// The Rust type for a PostgreSQL type, with chrono date and time types.
+///
+/// An unknown type becomes `String`. A nullable column becomes `Option<...>`.
 #[must_use]
 pub fn sql_type_to_rust_type(sql_type: &str, not_null: bool) -> String {
     rust_type(sql_type, not_null, DateTimeCrate::Chrono)
@@ -1419,7 +1384,6 @@ pub fn sql_type_to_rust_type(sql_type: &str, not_null: bool) -> String {
 /// [`sql_type_to_rust_type`] with the date and time types of `date_time`.
 fn rust_type(sql_type: &str, not_null: bool, date_time: DateTimeCrate) -> String {
     // Handle PostgreSQL array types, which are often represented as "_typename" (udt_name).
-    // Keep this intentionally simple: one-dimensional arrays map to Vec<T>.
     if let Some(elem) = sql_type.strip_prefix('_') {
         let elem_ty = array_element_type(elem, date_time);
         let base = format!("Vec<{elem_ty}>");
@@ -1459,7 +1423,6 @@ fn rust_type(sql_type: &str, not_null: bool, date_time: DateTimeCrate) -> String
         "character varying" | "character" => "String",
         "inet" => "cidr::IpInet",
         "cidr" => "cidr::IpCidr",
-        // Integer types
         s if s.eq_ignore_ascii_case("int2") || s.eq_ignore_ascii_case("smallint") => "i16",
         s if s.eq_ignore_ascii_case("int4")
             || s.eq_ignore_ascii_case("integer")
@@ -1472,7 +1435,6 @@ fn rust_type(sql_type: &str, not_null: bool, date_time: DateTimeCrate) -> String
         s if s.eq_ignore_ascii_case("bigserial") || s.eq_ignore_ascii_case("serial8") => "i64",
         s if s.eq_ignore_ascii_case("smallserial") || s.eq_ignore_ascii_case("serial2") => "i16",
 
-        // Floating point
         s if s.eq_ignore_ascii_case("float4") || s.eq_ignore_ascii_case("real") => "f32",
         s if s.eq_ignore_ascii_case("float8") || s.eq_ignore_ascii_case("double precision") => {
             "f64"
@@ -1481,10 +1443,8 @@ fn rust_type(sql_type: &str, not_null: bool, date_time: DateTimeCrate) -> String
             "rust_decimal::Decimal"
         }
 
-        // Boolean
         s if s.eq_ignore_ascii_case("bool") || s.eq_ignore_ascii_case("boolean") => "bool",
 
-        // Text types
         s if s.eq_ignore_ascii_case("text")
             || s.eq_ignore_ascii_case("varchar")
             || s.eq_ignore_ascii_case("char")
@@ -1494,24 +1454,19 @@ fn rust_type(sql_type: &str, not_null: bool, date_time: DateTimeCrate) -> String
             "String"
         }
 
-        // Binary
         s if s.eq_ignore_ascii_case("bytea") => "Vec<u8>",
 
-        // UUID
         s if s.eq_ignore_ascii_case("uuid") => "uuid::Uuid",
 
-        // Date/Time types
         s if s.eq_ignore_ascii_case("date") => date_time.date(),
         s if s.eq_ignore_ascii_case("time") => date_time.time(),
         s if s.eq_ignore_ascii_case("timestamp") => date_time.timestamp(),
         s if s.eq_ignore_ascii_case("timestamptz") => date_time.timestamptz(),
 
-        // JSON
         s if s.eq_ignore_ascii_case("json") || s.eq_ignore_ascii_case("jsonb") => {
             "serde_json::Value"
         }
 
-        // Default to String for unknown types
         _ => "String",
     };
 
@@ -1522,8 +1477,7 @@ fn rust_type(sql_type: &str, not_null: bool, date_time: DateTimeCrate) -> String
     }
 }
 
-/// Convert `PostgreSQL` type and array dimensions to a Rust type, with
-/// chrono date and time types.
+/// [`sql_type_to_rust_type`] for a column with array `dimensions`.
 #[must_use]
 pub fn sql_type_to_rust_type_with_dimensions(
     sql_type: &str,
@@ -1579,7 +1533,6 @@ fn write_doc_comment(code: &mut String, indent: &str, comment: &str) {
     }
 }
 
-/// Generate an index struct
 fn generate_index_struct(
     index: &Index,
     use_pub: bool,
@@ -1638,7 +1591,6 @@ fn generate_index_struct(
         let _ = writeln!(code, "#[PostgresIndex({})]", attrs.join(", "));
     }
 
-    // Tuple struct with column references
     let columns: Vec<String> = index
         .columns
         .iter()
@@ -1660,7 +1612,6 @@ fn generate_index_struct(
     code
 }
 
-/// Generate a view struct
 fn generate_view_struct(
     view: &View,
     columns: &[&Column],
@@ -1674,7 +1625,6 @@ fn generate_view_struct(
 
     let mut code = String::new();
 
-    // Build view attributes
     let mut attrs = Vec::new();
 
     // The macro names the view after the struct in snake_case.
@@ -1682,48 +1632,39 @@ fn generate_view_struct(
         attrs.push(format!("name = \"{}\"", view.name));
     }
 
-    // Add schema if not public
     if view.schema != "public" {
         attrs.push(format!("schema = \"{}\"", view.schema));
     }
 
-    // Add materialized flag if true
     if view.materialized {
         attrs.push("materialized".to_string());
     }
 
-    // Add WITH NO DATA for materialized views
     if view.with_no_data == Some(true) {
         attrs.push("with_no_data".to_string());
     }
 
-    // Add USING clause for materialized views
     if let Some(using) = &view.using {
         attrs.push(format!("using = \"{using}\""));
     }
 
-    // Add TABLESPACE for materialized views
     if let Some(tablespace) = &view.tablespace {
         attrs.push(format!("tablespace = \"{tablespace}\""));
     }
 
-    // Add definition
     if let Some(def) = &view.definition {
         let escaped_def = escape_for_rust_literal(def);
         attrs.push(format!("definition = \"{escaped_def}\""));
     }
 
-    // Build the attribute line
     if attrs.is_empty() {
         code.push_str("#[PostgresView]\n");
     } else {
         let _ = writeln!(code, "#[PostgresView({})]", attrs.join(", "));
     }
 
-    // Struct definition with column fields
     let _ = writeln!(code, "{vis}struct {struct_name} {{");
 
-    // Sort columns by ordinal position
     let mut sorted_columns: Vec<&&Column> = columns.iter().collect();
     sorted_columns.sort_by(|a, b| {
         let ao = a.ordinal_position.unwrap_or(i32::MAX);
@@ -1731,7 +1672,6 @@ fn generate_view_struct(
         ao.cmp(&bo).then_with(|| a.name.cmp(&b.name))
     });
 
-    // Generate fields for each column
     for column in sorted_columns {
         let field_name = apply_field_casing(column.name.as_ref(), field_casing);
         if !macro_default_name_matches(&field_name, &column.name) {
@@ -1742,11 +1682,9 @@ fn generate_view_struct(
             );
         }
 
-        // Check if this column uses an enum type
         let type_schema = column.type_schema.as_deref().unwrap_or(&column.schema);
         let enum_type = enum_map.get(&(type_schema.to_string(), column.sql_type.to_string()));
 
-        // Determine Rust type - use enum type if available, otherwise map SQL type
         let rust_type = enum_type.map_or_else(
             || {
                 rust_type_with_dimensions(
@@ -1832,7 +1770,6 @@ struct SchemaMembers<'a> {
     policies: &'a [String],
 }
 
-/// Generate a schema struct
 fn generate_schema_struct(
     schema_name: &str,
     members: &SchemaMembers<'_>,
@@ -1843,7 +1780,6 @@ fn generate_schema_struct(
 
     let mut code = String::new();
 
-    // Schema derive
     code.push_str("#[derive(PostgresSchema)]\n");
     let _ = writeln!(code, "{vis}struct {schema_name} {{");
 
@@ -2231,7 +2167,6 @@ mod tests {
             Some("0.0".to_string())
         );
 
-        // Boolean
         assert_eq!(
             format_default_value("true", "bool"),
             Some("true".to_string())

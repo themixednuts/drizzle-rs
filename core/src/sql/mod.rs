@@ -722,7 +722,7 @@ impl<'a, V: SQLParam> SQL<'a, V> {
         }
     }
 
-    /// Write the projection of a `SELECT` head that ends at `head_end` and
+    /// Writes the projection of a `SELECT` head that ends at `head_end` and
     /// has no explicit column list: every column of each table, CTE and
     /// derived table in the following `FROM` clause, or `*` when it starts
     /// with anything else.
@@ -1033,8 +1033,6 @@ pub(crate) fn chunk_needs_space<V: SQLParam>(
     }
 }
 
-// ==================== trait implementations ====================
-
 impl<V: SQLParam> Default for SQL<'_, V> {
     #[inline]
     fn default() -> Self {
@@ -1065,7 +1063,6 @@ impl<'a, V: SQLParam + 'a> AsRef<Self> for SQL<'a, V> {
 
 impl<V: SQLParam + core::fmt::Display> Display for SQL<'_, V> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        // Collect params for Debug formatting (iterator can't be used with :?)
         let params: Vec<_> = self.params().collect();
         write!(f, r#"sql: "{}", params: {:?}"#, self.sql(), params)
     }

@@ -166,12 +166,9 @@ fn bind_values<'b, V: BorrowedParam>(
             continue;
         }
 
-        // For parameters, prioritize internal values first, then external bindings
         if let Some(value) = &param.value {
-            // Use internal parameter value (from prepared statement)
             bound_params.push(value.lend());
         } else if let Some(name) = param.placeholder.name {
-            // If no internal value, try external binding for named parameters
             if !name.is_empty() {
                 if let Some(value) = param_map.get(name) {
                     bound_params.push(value.clone());

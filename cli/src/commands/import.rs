@@ -288,10 +288,6 @@ pub fn run(
     Ok(())
 }
 
-// =============================================================================
-// Finding the snapshot
-// =============================================================================
-
 fn find_snapshot(path: &Path) -> Result<Source, CliError> {
     if path.is_file() {
         return Ok(Source {
@@ -386,10 +382,6 @@ fn migrations_around_file(file: &Path) -> Option<(PathBuf, Layout)> {
     }
     None
 }
-
-// =============================================================================
-// Reading the snapshot
-// =============================================================================
 
 /// The dialect named by a snapshot's `dialect` field.
 fn snapshot_dialect(json: &Value, path: &Path) -> Result<Dialect, CliError> {
@@ -495,10 +487,6 @@ fn load_snapshot(json: Value, dialect: Dialect, path: &Path) -> Result<Snapshot,
     Ok(snapshot)
 }
 
-// =============================================================================
-// Writing the schema
-// =============================================================================
-
 /// `--out`, else the config's single `schema` file, else `src/schema.rs`.
 fn resolve_out_path(
     out: Option<&Path>,
@@ -555,10 +543,6 @@ fn print_summary(say: Messages, generated: &SchemaCode) {
         say.line(line);
     }
 }
-
-// =============================================================================
-// Config and next steps
-// =============================================================================
 
 /// Writes a starter config for the imported project. Returns whether it
 /// wrote one.

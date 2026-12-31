@@ -6,10 +6,6 @@ use crate::alloc_prelude::*;
 #[cfg(feature = "serde")]
 use crate::serde_helpers::{cow_from_string, cow_option_from_string};
 
-// =============================================================================
-// Index Origin
-// =============================================================================
-
 /// How an index was created.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -22,10 +18,6 @@ pub enum IndexOrigin {
     Auto,
 }
 
-// =============================================================================
-// Const-friendly Definition Types
-// =============================================================================
-
 /// One key part of an [`IndexDef`]: a column name or a SQL expression.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -33,7 +25,7 @@ pub enum IndexOrigin {
 pub struct IndexColumnDef {
     /// Column name or expression
     pub value: &'static str,
-    /// Whether this is an expression (vs column name)
+    /// Whether `value` is a SQL expression rather than a column name
     #[cfg_attr(feature = "serde", serde(default))]
     pub is_expression: bool,
 }
@@ -75,7 +67,7 @@ pub struct IndexColumn {
     /// Column name or expression
     #[cfg_attr(feature = "serde", serde(deserialize_with = "cow_from_string"))]
     pub value: Cow<'static, str>,
-    /// Whether this is an expression (vs column name)
+    /// Whether `value` is a SQL expression rather than a column name
     #[cfg_attr(feature = "serde", serde(default))]
     pub is_expression: bool,
 }
@@ -141,9 +133,9 @@ pub struct IndexDef {
     pub table: &'static str,
     /// Index name
     pub name: &'static str,
-    /// Index columns
+    /// Key parts, in order
     pub columns: &'static [IndexColumnDef],
-    /// Is this a UNIQUE index?
+    /// `UNIQUE INDEX`
     pub is_unique: bool,
     /// `WHERE` condition of a partial index, as SQL
     pub where_clause: Option<&'static str>,
@@ -210,10 +202,6 @@ impl Default for IndexDef {
     }
 }
 
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
-
 /// An index, as stored in migration snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -227,10 +215,10 @@ pub struct Index {
     #[cfg_attr(feature = "serde", serde(deserialize_with = "cow_from_string"))]
     pub name: Cow<'static, str>,
 
-    /// Columns included in the index
+    /// Key parts, in order
     pub columns: Vec<IndexColumn>,
 
-    /// Is this a unique index?
+    /// `UNIQUE INDEX`
     #[cfg_attr(feature = "serde", serde(default))]
     pub is_unique: bool,
 

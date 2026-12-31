@@ -10,7 +10,7 @@ use super::ddl::{GeneratedType, ParsedGenerated};
 use super::snapshot::SQLiteSnapshot;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// Error type for introspection operations
+/// Why an introspection failed.
 #[derive(Debug, Clone)]
 pub struct IntrospectError {
     /// What went wrong.
@@ -31,24 +31,27 @@ impl std::fmt::Display for IntrospectError {
 
 impl std::error::Error for IntrospectError {}
 
-/// Result type for introspection
 pub type IntrospectResult<T> = Result<T, IntrospectError>;
 
-/// Raw column info from `pragma_table_xinfo`
+/// One column; a row of [`queries::COLUMNS_QUERY`].
 #[derive(Debug, Clone)]
 pub struct RawColumnInfo {
     pub table: String,
+    /// Position in the table, from 0.
     pub cid: i32,
     pub name: String,
     pub column_type: String,
     pub not_null: bool,
     pub default_value: Option<String>,
+    /// Position in the primary key, from 1; 0 for a column outside it.
     pub pk: i32,
+    /// 0 for a normal column, 1 for a hidden one of a virtual table, 2 for a
+    /// virtual generated column, 3 for a stored one.
     pub hidden: i32,
     pub sql: Option<String>,
 }
 
-/// Raw index info from `pragma_index_list`
+/// One index; a row of [`queries::INDEXES_QUERY`].
 #[derive(Debug, Clone)]
 pub struct RawIndexInfo {
     pub table: String,
@@ -58,23 +61,30 @@ pub struct RawIndexInfo {
     pub partial: bool,
 }
 
-/// Raw index column from `pragma_index_xinfo`
+/// One index column; a row of [`queries::INDEX_COLUMNS_QUERY`].
 #[derive(Debug, Clone)]
 pub struct RawIndexColumn {
     pub index_name: String,
+    /// Position in the index, from 0.
     pub seqno: i32,
+    /// Position in the table; -1 for the rowid, -2 for an expression.
     pub cid: i32,
+    /// `None` for the rowid and for an expression.
     pub name: Option<String>,
     pub desc: bool,
+    /// Collation.
     pub coll: String,
+    /// `false` for a column that SQLite adds to the index by itself.
     pub key: bool,
 }
 
-/// Raw foreign key info from `pragma_foreign_key_list`
+/// One column pair of a foreign key; a row of [`queries::FOREIGN_KEYS_QUERY`].
 #[derive(Debug, Clone)]
 pub struct RawForeignKey {
     pub table: String,
+    /// Number of the foreign key within its table.
     pub id: i32,
+    /// Position of the column pair in the foreign key, from 0.
     pub seq: i32,
     pub to_table: String,
     pub from_column: String,
@@ -84,19 +94,17 @@ pub struct RawForeignKey {
     pub r#match: String,
 }
 
-/// Raw view info
+/// One view; a row of [`queries::VIEWS_QUERY`].
 #[derive(Debug, Clone)]
 pub struct RawViewInfo {
     pub name: String,
     pub sql: String,
 }
 
-/// Transport-independent raw rows needed to assemble a complete SQLite DDL.
-///
-/// Drivers are responsible only for decoding these rows from their transport;
-/// schema semantics live in [`assemble_ddl`].
+/// Every decoded catalog row of a database: the input to [`assemble_ddl`].
 #[derive(Debug, Clone, Default)]
 pub struct RawIntrospection {
+    /// `(name, CREATE TABLE sql)`.
     pub tables: Vec<(String, Option<String>)>,
     pub columns: Vec<RawColumnInfo>,
     pub indexes: Vec<RawIndexInfo>,
@@ -109,7 +117,7 @@ pub struct RawIntrospection {
     pub index_sql: Vec<(String, String)>,
 }
 
-/// Assemble transport-decoded SQLite metadata into the canonical DDL model.
+/// Turns the catalog rows into a [`SQLiteDDL`](super::SQLiteDDL).
 #[must_use]
 pub fn assemble_ddl(raw: RawIntrospection) -> super::SQLiteDDL {
     let table_sql_map: HashMap<String, String> = raw
@@ -290,10 +298,11 @@ fn generated_from_parsed(
         .into_iter()
 }
 
-/// Entity filter function type
+/// A predicate for keeping an entity, called with two strings. Nothing in this
+/// crate calls it.
 pub type EntityFilter = Box<dyn Fn(&str, &str) -> bool>;
 
-/// Default entity filter that allows everything
+/// An [`EntityFilter`] that keeps everything.
 pub fn default_filter() -> EntityFilter {
     Box::new(|_entity_type, _name| true)
 }
@@ -311,7 +320,7 @@ pub fn system_table_filter(name: &str) -> bool {
         && name != "__drizzle_migrations"
 }
 
-/// Introspection result containing all extracted entities
+/// The entities of a database, with what went wrong while reading them.
 #[derive(Debug, Clone, Default)]
 pub struct IntrospectionResult {
     pub tables: Vec<Table>,
@@ -325,7 +334,7 @@ pub struct IntrospectionResult {
 }
 
 impl IntrospectionResult {
-    /// Convert to a snapshot
+    /// Returns a new snapshot of the entities.
     #[must_use]
     pub fn to_snapshot(&self) -> SQLiteSnapshot {
         let mut snapshot = SQLiteSnapshot::new();
@@ -355,19 +364,23 @@ impl IntrospectionResult {
         snapshot
     }
 
-    /// Check if introspection had any errors
+    /// Returns `true` if [`errors`](Self::errors) is not empty.
     #[must_use]
     pub const fn has_errors(&self) -> bool {
         !self.errors.is_empty()
     }
 }
 
-/// Process raw column info into Column entities
+/// Converts column rows to [`Column`] and [`PrimaryKey`] entities.
+///
+/// The keys of `generated_columns` are `"table:column"`, as
+/// [`parse_generated_columns_from_table_sql`] returns them. Collations are left
+/// out, because the PRAGMAs do not report them; [`assemble_ddl`] adds them.
 #[must_use]
 pub fn process_columns<S1: std::hash::BuildHasher, S2: std::hash::BuildHasher>(
     raw_columns: &[RawColumnInfo],
     generated_columns: &std::collections::HashMap<String, super::ddl::ParsedGenerated, S1>,
-    _pk_columns: &std::collections::HashSet<(String, String), S2>, // (table, column) - reserved for future use
+    _pk_columns: &std::collections::HashSet<(String, String), S2>, // unused
 ) -> (Vec<Column>, Vec<PrimaryKey>) {
     // Precompute AUTOINCREMENT columns once per table (avoids per-column regex compilation).
     let mut autoinc_by_table: HashMap<String, std::collections::HashSet<String>> = HashMap::new();
@@ -388,7 +401,7 @@ pub fn process_columns<S1: std::hash::BuildHasher, S2: std::hash::BuildHasher>(
         .iter()
         // pragma_table_xinfo hidden values: 0 = normal, 1 = hidden (virtual
         // table implementation columns), 2 = VIRTUAL generated, 3 = STORED
-        // generated. Generated columns are real schema and must be kept —
+        // generated. Generated columns are kept;
         // their Generated info is attached from the parsed CREATE TABLE SQL.
         .filter(|c| c.hidden != 1)
         .map(|c| {
@@ -408,14 +421,10 @@ pub fn process_columns<S1: std::hash::BuildHasher, S2: std::hash::BuildHasher>(
                 sql_type: normalize_sql_type(&c.column_type).into(),
                 not_null: c.not_null,
                 autoincrement: if is_autoincrement { Some(true) } else { None },
-                primary_key: None, // Handled via PrimaryKey entity
-                unique: None,      // Handled via UniqueConstraint entity
+                primary_key: None,
+                unique: None,
                 default: c.default_value.clone().map(std::convert::Into::into),
                 generated,
-                // PRAGMA table_info doesn't expose the collation per column;
-                // introspection-derived snapshots leave it as the default.
-                // Migration paths that need to detect collation drift will
-                // need to parse the CREATE TABLE SQL stored in sqlite_schema.
                 collate: None,
                 ordinal_position: Some(c.cid),
             }
@@ -453,12 +462,11 @@ pub fn process_columns<S1: std::hash::BuildHasher, S2: std::hash::BuildHasher>(
     (columns, primary_keys)
 }
 
-/// Normalize a SQL type to lowercase canonical form
 fn normalize_sql_type(sql_type: &str) -> String {
     sql_type.to_lowercase()
 }
 
-/// Extract the text between the outermost balanced parentheses of a CREATE TABLE body.
+/// Returns the text between the outermost balanced parentheses of a CREATE TABLE body.
 ///
 /// Returns the slice between the first '(' and its matching ')', or `None` if
 /// either is missing.
@@ -486,9 +494,8 @@ fn extract_table_body(sql: &str) -> Option<&str> {
 
 /// Returns the text AFTER the balanced closing paren of the table body.
 ///
-/// This is where table options (`STRICT`, `WITHOUT ROWID`) legally appear;
-/// scanning the whole statement would false-positive on columns named
-/// `strict` or string content inside the body.
+/// Only there can the options `STRICT` and `WITHOUT ROWID` be; the body can have
+/// a column named `strict`.
 fn table_options_tail(sql: &str) -> Option<&str> {
     let start = sql.find('(')?;
     let mut depth = 0i32;
@@ -507,10 +514,8 @@ fn table_options_tail(sql: &str) -> Option<&str> {
     None
 }
 
-/// Parse `(strict, without_rowid)` table options from a CREATE TABLE statement.
-///
-/// Only the text after the balanced closing paren of the table body is
-/// scanned, using word-token matching.
+/// Returns whether a `CREATE TABLE` statement has the options `STRICT` and
+/// `WITHOUT ROWID`.
 #[must_use]
 pub fn parse_table_options(sql: &str) -> (bool, bool) {
     let Some(tail) = table_options_tail(sql) else {
@@ -528,7 +533,7 @@ pub fn parse_table_options(sql: &str) -> (bool, bool) {
     (strict, without_rowid)
 }
 
-/// Split a string on top-level commas (commas not inside parentheses).
+/// Splits a string at the commas outside parentheses.
 fn split_top_level_commas(body: &str) -> Vec<&str> {
     let mut parts: Vec<&str> = Vec::new();
     let mut part_start = 0usize;
@@ -558,7 +563,7 @@ fn is_table_level_constraint(upper: &str) -> bool {
         || upper.starts_with("FOREIGN ")
 }
 
-/// Parse a leading column name from a column-definition string.
+/// Splits a column definition after its name.
 ///
 /// Returns the `(name, remainder_after_name)` pair. Handles `"…"`, `` `…` ``,
 /// `[…]` quoted identifiers and bare identifiers.
@@ -581,9 +586,7 @@ fn take_column_name(def: &str) -> Option<(String, &str)> {
     Some((name.to_string(), rest))
 }
 
-/// Parse AUTOINCREMENT columns from a CREATE TABLE SQL statement.
-///
-/// This avoids regex compilation in hot paths and is tolerant of common quoting styles.
+/// The columns that a `CREATE TABLE` statement declares `AUTOINCREMENT`.
 fn parse_autoincrement_columns_from_table_sql(sql: &str) -> std::collections::HashSet<String> {
     let mut out = std::collections::HashSet::new();
 
@@ -616,12 +619,12 @@ fn parse_autoincrement_columns_from_table_sql(sql: &str) -> std::collections::Ha
     out
 }
 
-/// Metadata recovered from a `CREATE INDEX` statement's verbatim SQL.
+/// What a `CREATE INDEX` statement says that the PRAGMAs do not.
 #[derive(Debug, Clone, Default)]
 pub struct ParsedIndexSql {
-    /// Index columns (including expression columns, in declaration order)
+    /// Columns and expressions, in order.
     pub columns: Vec<IndexColumn>,
-    /// Partial-index WHERE clause (verbatim, without the `WHERE` keyword)
+    /// The predicate as written, without `WHERE`.
     pub where_clause: Option<String>,
 }
 
@@ -633,11 +636,9 @@ fn is_bare_identifier(s: &str) -> bool {
 /// Parse a single item of a CREATE INDEX column list into an [`IndexColumn`].
 ///
 /// Named columns may carry `ASC`/`DESC`/`COLLATE <name>` modifiers, which are
-/// currently dropped — `IndexColumn` cannot represent per-column direction or
-/// collation yet.
+/// dropped: `IndexColumn` cannot represent a direction or collation.
 // TODO: extend `IndexColumn` with `desc`/`collate` so introspected indexes
-// round-trip those modifiers. Until then, comparison cannot churn on them
-// because no producer stores them.
+// keep those modifiers.
 fn parse_index_item(item: &str) -> IndexColumn {
     let expression = || IndexColumn {
         value: item.trim().to_string().into(),
@@ -777,9 +778,9 @@ const fn is_ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-/// Process raw index info into Index entities.
+/// Converts index rows to [`Index`] entities.
 ///
-/// This variant cannot recover partial-index WHERE clauses or expression
+/// This does not see partial-index WHERE clauses or expression
 /// columns; prefer [`process_indexes_with_sql`] when the indexes' CREATE SQL
 /// (from `sqlite_master`) is available.
 #[must_use]
@@ -792,8 +793,8 @@ pub fn process_indexes<S: std::hash::BuildHasher>(
     process_indexes_with_sql(raw_indexes, index_columns, &empty)
 }
 
-/// Process raw index info into Index entities, using each index's own CREATE
-/// SQL (keyed by index name) to recover what PRAGMA cannot express:
+/// Converts index rows to [`Index`] entities, with what only the index's SQL
+/// tells. `index_sql` has the `CREATE INDEX` text by index name:
 ///
 /// - partial-index WHERE clauses (`pragma_index_list` only reports a flag)
 /// - expression columns (`pragma_index_xinfo` returns NULL names for them)
@@ -856,11 +857,10 @@ pub fn process_indexes_with_sql<S: std::hash::BuildHasher>(
         .collect()
 }
 
-/// Extract unique constraints from pragma index list + `index_xinfo`.
+/// Finds the unique constraints among the index rows.
 ///
-/// `SQLite` reports UNIQUE constraints (including inline column UNIQUE and table-level UNIQUE)
-/// as indexes with `origin == "u"`. These should be represented as `UniqueConstraint` entities
-/// so codegen can emit `#[column(unique)]` for single-column uniques.
+/// SQLite reports a `UNIQUE` constraint, of a column or of the table, as an index
+/// with `origin == "u"`.
 #[must_use]
 pub fn process_unique_constraints_from_indexes(
     raw_indexes: &[RawIndexInfo],
@@ -901,7 +901,7 @@ pub fn process_unique_constraints_from_indexes(
         .collect()
 }
 
-/// Process raw foreign key info into `ForeignKey` entities
+/// Converts foreign-key rows to [`ForeignKey`] entities.
 #[must_use]
 pub fn process_foreign_keys(raw_fks: &[RawForeignKey]) -> Vec<ForeignKey> {
     use std::borrow::Cow;
@@ -923,8 +923,6 @@ pub fn process_foreign_keys(raw_fks: &[RawForeignKey]) -> Vec<ForeignKey> {
             let mut fks = fks;
             fks.sort_by_key(|f| f.seq);
 
-            // Groups built via `entry(...).or_default().push(fk)` always have at
-            // least one entry, but this makes that invariant explicit in code.
             let first = fks.first()?;
 
             let columns: Vec<&str> = fks.iter().map(|f| f.from_column.as_str()).collect();
@@ -932,7 +930,6 @@ pub fn process_foreign_keys(raw_fks: &[RawForeignKey]) -> Vec<ForeignKey> {
 
             let name = super::ddl::name_for_fk(&table, &columns, &first.to_table, &columns_to);
 
-            // Convert columns to Cow
             let columns_cow: Vec<Cow<'static, str>> = fks
                 .iter()
                 .map(|f| Cow::Owned(f.from_column.clone()))
@@ -957,9 +954,10 @@ pub fn process_foreign_keys(raw_fks: &[RawForeignKey]) -> Vec<ForeignKey> {
         .collect()
 }
 
-/// SQL queries for `SQLite` introspection
+/// The catalog queries. The column order matches the fields of the
+/// corresponding `Raw*` struct.
 pub mod queries {
-    /// Query to get all tables
+    /// `(name, CREATE TABLE sql)` of every table.
     pub const TABLES_QUERY: &str = r"
         SELECT name, sql
         FROM sqlite_master
@@ -973,7 +971,7 @@ pub mod queries {
         ORDER BY name COLLATE NOCASE
     ";
 
-    /// Query to get all columns for a table using `pragma_table_xinfo`
+    /// The columns of every table.
     pub const COLUMNS_QUERY: &str = r#"
         SELECT 
             m.name as "table", 
@@ -998,7 +996,7 @@ pub mod queries {
         ORDER BY p.cid
     "#;
 
-    /// Query to get all views
+    /// Views.
     pub const VIEWS_QUERY: &str = r"
         SELECT name, sql
         FROM sqlite_master
@@ -1012,7 +1010,7 @@ pub mod queries {
         ORDER BY name COLLATE NOCASE
     ";
 
-    /// Query to get all columns for views using `pragma_table_xinfo`
+    /// The columns of every view.
     pub const VIEW_COLUMNS_QUERY: &str = r#"
         SELECT
             m.name as "table",
@@ -1037,7 +1035,7 @@ pub mod queries {
         ORDER BY m.name, p.cid
     "#;
 
-    /// Query all indexes in one round trip.
+    /// Indexes.
     pub const INDEXES_QUERY: &str = r#"
         SELECT
             m.name AS "table",
@@ -1057,12 +1055,9 @@ pub mod queries {
         ORDER BY m.name COLLATE NOCASE, p.seq
     "#;
 
-    /// Query the verbatim CREATE INDEX SQL for every user-created index.
-    ///
-    /// Feed the resulting `(name, sql)` rows into
-    /// [`super::process_indexes_with_sql`] to recover partial-index WHERE
-    /// clauses and expression columns, which PRAGMA cannot express. Auto
-    /// indexes (`sqlite_autoindex_*`) have NULL sql and are excluded.
+    /// `(name, CREATE INDEX sql)` of every index that has SQL, which leaves out
+    /// automatic ones (`sqlite_autoindex_*`). Input to
+    /// [`process_indexes_with_sql`](super::process_indexes_with_sql).
     pub const INDEX_SQL_QUERY: &str = r"
         SELECT name, sql
         FROM sqlite_master
@@ -1077,7 +1072,7 @@ pub mod queries {
         ORDER BY name COLLATE NOCASE
     ";
 
-    /// Query all indexed columns in one round trip.
+    /// The columns of every index.
     pub const INDEX_COLUMNS_QUERY: &str = r#"
         SELECT
             indexes.name AS index_name,
@@ -1100,7 +1095,7 @@ pub mod queries {
         ORDER BY m.name COLLATE NOCASE, indexes.seq, columns.seqno
     "#;
 
-    /// Query all foreign keys in one round trip.
+    /// Foreign keys.
     ///
     /// `REFERENCES parent` without a column list targets the parent's
     /// primary key, and the pragma reports its `to` as NULL (Turso: as an
@@ -1133,11 +1128,10 @@ pub mod queries {
     "#;
 }
 
-/// Parse a view SQL to extract the definition.
+/// Returns the `SELECT` of a `CREATE VIEW` statement.
 ///
-/// Finds the top-level `AS` keyword — quote-aware (so a view named
-/// `"my as view"` doesn't split early) and paren-aware (so a column-name list
-/// `CREATE VIEW v(a, b) AS ...` is skipped over).
+///
+/// `None` when the statement has no `AS` outside quotes and parentheses.
 #[must_use]
 pub fn parse_view_sql(sql: &str) -> Option<String> {
     // Find `AS` with comments blanked out, then return the original text
@@ -1174,7 +1168,7 @@ pub fn parse_view_sql(sql: &str) -> Option<String> {
     None
 }
 
-/// Parse generated columns from a CREATE TABLE SQL statement.
+/// Finds the generated columns of a `CREATE TABLE` statement.
 ///
 /// Returns a map keyed by `"table:column"` matching the key format used by `process_columns`.
 /// Handles `col TYPE [GENERATED ALWAYS] AS (expr) [STORED|VIRTUAL]`, with

@@ -8,36 +8,32 @@ use crate::alloc_prelude::*;
 #[cfg(feature = "serde")]
 use crate::serde_helpers::cow_from_string;
 
-// =============================================================================
-// Privilege Type Enum
-// =============================================================================
-
 /// `PostgreSQL` privilege type
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "SCREAMING_SNAKE_CASE"))]
 pub enum PrivilegeType {
-    /// All privileges
+    /// `ALL`
     #[default]
     All,
-    /// SELECT privilege
+    /// `SELECT`
     Select,
-    /// INSERT privilege
+    /// `INSERT`
     Insert,
-    /// UPDATE privilege
+    /// `UPDATE`
     Update,
-    /// DELETE privilege
+    /// `DELETE`
     Delete,
-    /// TRUNCATE privilege
+    /// `TRUNCATE`
     Truncate,
-    /// REFERENCES privilege
+    /// `REFERENCES`
     References,
-    /// TRIGGER privilege
+    /// `TRIGGER`
     Trigger,
 }
 
 impl PrivilegeType {
-    /// Returns the SQL representation.
+    /// Returns the SQL keyword, such as `"SELECT"`.
     #[must_use]
     pub const fn as_sql(&self) -> &'static str {
         match self {
@@ -70,10 +66,6 @@ impl PrivilegeType {
     }
 }
 
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
-
 /// A privilege definition that can be built in a `const`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PrivilegeDef {
@@ -87,7 +79,7 @@ pub struct PrivilegeDef {
     pub table: &'static str,
     /// Privilege type
     pub privilege_type: PrivilegeType,
-    /// Can the grantee grant this privilege to others?
+    /// `WITH GRANT OPTION`: the grantee may grant the privilege to others
     pub is_grantable: bool,
 }
 
@@ -110,13 +102,13 @@ impl PrivilegeDef {
         }
     }
 
-    /// Set the grantor
+    /// Sets the granting role.
     #[must_use]
     pub const fn grantor(self, grantor: &'static str) -> Self {
         Self { grantor, ..self }
     }
 
-    /// Set `is_grantable` flag
+    /// Adds `WITH GRANT OPTION`.
     #[must_use]
     pub const fn grantable(self) -> Self {
         Self {
@@ -145,10 +137,6 @@ impl Default for PrivilegeDef {
     }
 }
 
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
-
 /// A privilege, as stored in migration snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -174,7 +162,7 @@ pub struct Privilege {
     #[cfg_attr(feature = "serde", serde(rename = "type"))]
     pub privilege_type: PrivilegeType,
 
-    /// Can the grantee grant this privilege to others?
+    /// `WITH GRANT OPTION`: the grantee may grant the privilege to others
     #[cfg_attr(feature = "serde", serde(default))]
     pub is_grantable: bool,
 }

@@ -1,10 +1,8 @@
-//! Shared savepoint orchestration for transaction drivers.
+//! The savepoint protocol that every transaction driver shares.
 //!
-//! Every driver implements its own `Transaction` type, but the savepoint
-//! protocol (`SAVEPOINT drizzle_sp_N`, run the callback, then `RELEASE` on
-//! `Ok` or `ROLLBACK TO` and `RELEASE` on `Err`) is the same for every
-//! dialect. The helpers in this module own that protocol, so drivers only
-//! supply an `execute_raw` closure and the callback to run in between.
+//! A savepoint is `SAVEPOINT drizzle_sp_N`, the callback, then `RELEASE` on `Ok` or
+//! `ROLLBACK TO` and `RELEASE` on `Err`. A driver supplies an `execute_raw` closure
+//! and the callback.
 //!
 //! Sync drivers use [`std::panic::catch_unwind`] so that a panic inside
 //! the callback issues `ROLLBACK TO SAVEPOINT` before re-raising the
@@ -14,7 +12,7 @@
 //! Synchronous drivers track nesting depth in an [`AtomicU32`]. Async drivers
 //! use [`AsyncSavepointState`], which assigns monotonic names, orders cleanup
 //! in LIFO order when futures overlap, and poisons the transaction if a
-//! savepoint future is cancelled.
+//! savepoint future is canceled.
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::{
@@ -143,7 +141,7 @@ impl AsyncSavepointState {
         &self.1
     }
 
-    /// Reject use after a savepoint future was cancelled or cleanup failed.
+    /// Fails after a savepoint future was dropped early or its cleanup failed.
     pub fn ensure_usable(&self) -> Result<()> {
         let state = self.0.lock().unwrap_or_else(|error| error.into_inner());
         if state.poisoned {
@@ -250,7 +248,7 @@ impl Drop for AsyncSavepointGuard<'_> {
     }
 }
 
-/// Run a synchronous transaction around `body`.
+/// Runs a synchronous transaction around `body`.
 ///
 /// The driver owns how a transaction is begun and supplies commit/rollback
 /// closures for its transaction type. This helper centralizes the shared
@@ -290,7 +288,7 @@ pub fn sync_transaction<Tx, R>(
     }
 }
 
-/// Run a savepoint block synchronously around `body`.
+/// Runs a savepoint block synchronously around `body`.
 ///
 /// `execute_raw` runs a raw, parameterless statement on the active
 /// transaction. The helper issues `SAVEPOINT`, then `RELEASE SAVEPOINT` when
@@ -395,7 +393,7 @@ pub fn sync_savepoint_tracking<R>(
     }
 }
 
-/// Run a savepoint block asynchronously around `body`.
+/// Runs a savepoint block asynchronously around `body`.
 ///
 /// Overlapping futures may run their bodies concurrently, but cleanup waits
 /// for LIFO order. Dropping this future poisons `state`; transaction drivers

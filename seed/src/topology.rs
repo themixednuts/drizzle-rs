@@ -1,4 +1,4 @@
-//! FK-aware table ordering for deterministic seed plans.
+//! The order in which tables are seeded and reset.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -62,11 +62,10 @@ pub(crate) fn nullable_self_reference_columns(table: &TableRef) -> Vec<&'static 
     columns.into_iter().collect()
 }
 
-/// Return parents before children, with namespace-aware deterministic ties.
+/// Orders parents before children, and otherwise by name.
 ///
-/// Cycles are rejected instead of silently producing invalid inserts. None of
-/// the supported dialects has a portable way to satisfy a non-null cycle in a
-/// single insert pass, and MySQL does not support deferred constraints.
+/// A cycle is an error: no dialect has a portable way to insert into a non-null
+/// cycle, and MySQL cannot defer constraints.
 pub(crate) fn seeding_order(tables: &[&TableRef]) -> Result<Vec<TableId>, TopologyError> {
     let table_ids: HashSet<_> = tables
         .iter()

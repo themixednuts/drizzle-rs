@@ -19,9 +19,9 @@ pub struct MigrateOptions {
 
     /// Show what `migrate` would do without applying changes
     ///
-    /// Prints the applied/pending summary and pending tags. Integrity
-    /// findings are shown as warnings but do not fail the command — use
-    /// `--verify` for a hard integrity gate.
+    /// Prints how many migrations are applied and pending, and the pending
+    /// tags. Integrity findings are only warnings here; `--verify` fails on
+    /// them.
     #[arg(long, visible_alias = "dry-run")]
     pub plan: bool,
 
@@ -29,15 +29,14 @@ pub struct MigrateOptions {
     #[arg(long)]
     pub safe: bool,
 
-    /// Reconcile a migration that was interrupted mid-apply, then continue
+    /// Finish a migration that was interrupted, then apply the pending ones
     ///
-    /// Statements of the interrupted migration are classified against the live
-    /// schema: `CREATE TABLE` / `CREATE [UNIQUE] INDEX` / `CREATE VIEW` /
-    /// CREATE TYPE ... AS ENUM statements whose object already exists with a
-    /// matching definition are skipped, the rest are executed. Anything that
-    /// cannot be proven either way aborts with a manual-resolution list.
-    /// MySQL does not support automatic repair because DDL may have committed
-    /// partially; inspect and reconcile its schema manually instead.
+    /// Each statement of the interrupted migration is checked against the live
+    /// schema. A `CREATE TABLE`, `CREATE INDEX`, `CREATE TYPE ... AS ENUM` or (on
+    /// SQLite) `CREATE VIEW` whose object already exists with the same definition
+    /// is skipped, and the rest run. When a statement can be neither proven applied
+    /// nor not applied, nothing runs and the command lists what to fix by hand.
+    /// Not available for MySQL, which may have committed part of a statement.
     #[arg(long)]
     pub repair: bool,
 }
@@ -46,7 +45,7 @@ pub struct MigrateOptions {
 /// folder and records them in the tracking table.
 ///
 /// `--plan` and `--verify` only report; `--safe` verifies, then applies;
-/// `--repair` first reconciles an interrupted migration. For the
+/// `--repair` first finishes an interrupted migration. For the
 /// `durable-sqlite` driver it only prints how to apply migrations inside the
 /// Durable Object and returns `Ok`.
 ///
@@ -79,9 +78,8 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: MigrateOptions) -> Resu
         )));
     }
 
-    // Codegen-only drivers (e.g. durable-sqlite) have no remote endpoint for the
-    // CLI to reach — migrations execute inside the DO runtime. Short-circuit
-    // with a pointed message instead of the generic "no credentials" fallback.
+    // The CLI cannot reach a Durable Object, which migrates itself. Say how,
+    // instead of reporting missing credentials.
     if matches!(db.driver, Some(Driver::DurableSqlite)) {
         print_durable_sqlite_notice(out_dir);
         return Ok(());
@@ -111,7 +109,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: MigrateOptions) -> Resu
         return Ok(());
     }
 
-    // Run migrations
     let result = crate::db::run_migrations(
         &connection,
         out_dir,
@@ -187,7 +184,7 @@ fn print_durable_sqlite_notice(out_dir: &std::path::Path) {
     );
 }
 
-/// Print how to configure credentials; the caller reports the failure.
+/// Prints how to configure credentials; the caller reports the failure.
 fn print_missing_credentials_help(dialect: Dialect) {
     println!("Add credentials to your drizzle.config.toml:");
     println!();
@@ -206,7 +203,7 @@ fn print_missing_credentials_help(dialect: Dialect) {
     println!("  {}", output::muted("url = { env = \"DATABASE_URL\" }"));
 }
 
-/// Print plan summary and return `Ok(true)` if the caller should return early.
+/// Prints the plan and returns `Ok(true)` if the caller should return early.
 ///
 /// Integrity findings are warnings under `--plan`, and failures under
 /// `--verify` and `--safe`.

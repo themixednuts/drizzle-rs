@@ -61,8 +61,10 @@ pub struct ViewRename {
     pub to: String,
 }
 
-/// Explicit renames for the MySQL planner, which never guesses one: without
-/// a hint, a rename becomes a drop plus a create.
+/// Explicit renames for the MySQL planner, which never guesses one.
+///
+/// Here a rename without a hint is a drop plus a create.
+/// [`crate::diff_with`] fails instead when that would lose data.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RenameHints {
     /// Table renames.
@@ -133,10 +135,10 @@ pub struct DiffOptions {
     pub catalog_defaults: Option<MySQLCatalogDefaults>,
 }
 
-/// Effective defaults reported by the selected MySQL database.
+/// The defaults of a live MySQL database.
 ///
-/// Push planning uses this live catalog context to compare schema options
-/// which introspection intentionally omits when they are inherited.
+/// Introspection leaves out table and column options that equal them, so a push
+/// needs them to compare the options that the schema spells out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MySQLCatalogDefaults {
     /// Default storage engine (`@@default_storage_engine`).
@@ -192,6 +194,7 @@ pub enum MySQLWarning {
         table: String,
         column: String,
     },
+    /// The column is dropped and added, which loses its values.
     RecreateColumn {
         table: String,
         column: String,
@@ -200,22 +203,27 @@ pub enum MySQLWarning {
         table: String,
         column: String,
     },
+    /// Values may not fit the new type.
     ChangeColumnType {
         table: String,
         column: String,
     },
+    /// The column becomes `NOT NULL`, which fails on existing NULLs.
     TightenNullability {
         table: String,
         column: String,
     },
+    /// A `NOT NULL` column without a default is added.
     AddNotNullColumn {
         table: String,
         column: String,
     },
+    /// An `ENUM` or `SET` loses or reorders labels, or becomes another type.
     RemoveOrReorderInlineValues {
         table: String,
         column: String,
     },
+    /// `column` is `None` for a change of the whole table.
     ChangeCharsetOrCollation {
         table: String,
         column: Option<String>,
@@ -370,14 +378,14 @@ pub enum DiffError {
     Render(#[from] RenderError),
 }
 
-/// Required SQL strategy for an existing column.
+/// How an existing column is changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ColumnAlterStrategy {
     Modify,
     Recreate,
 }
 
-/// Implements MySQL's generated-column ALTER transition matrix.
+/// Which of these MySQL allows, given the old and new generated kind.
 #[must_use]
 const fn generated_alter_strategy(
     old: Option<GeneratedKind>,
@@ -1146,7 +1154,7 @@ fn reconcile_catalog_representations(current: &mut MySQLDDL, desired: &MySQLDDL)
 fn validate_foreign_key_targets(ddl: &MySQLDDL) -> Result<(), DiffError> {
     for foreign_key in ddl.fks.list() {
         // A table the schema does not declare has keys this check cannot
-        // see (drizzle-kit skips it too, drizzle-orm#6534).
+        // see (drizzle-kit skips it too).
         if !ddl
             .tables
             .list()
@@ -1815,9 +1823,10 @@ fn is_first_in_foreign_key(column: &model::Column, key: &model::ForeignKey) -> b
     key.table == column.table && key.columns.first() == Some(&column.name)
 }
 
-/// InnoDB finds the last number of an `AUTO_INCREMENT` column in a key or an
-/// index that starts with it; a foreign key has one. MyISAM can also count within the columns before
-/// it in the key.
+/// Checks that each `AUTO_INCREMENT` column has the key its engine needs.
+///
+/// InnoDB needs a key or an index that starts with the column; a foreign key has
+/// one. MyISAM also accepts a key with other columns before it.
 fn validate_auto_increment_keys(ddl: &MySQLDDL) -> Result<(), DiffError> {
     let mut columns = ddl.columns.list().iter();
     let unindexed = columns.find(|column| {
@@ -1862,8 +1871,8 @@ fn inline_index_names(table: &model::Table, ddl: &MySQLDDL) -> BTreeSet<String> 
 }
 
 /// The index of the foreign key that starts with the table's `AUTO_INCREMENT`
-/// column, if nothing else does. MySQL would make the same one, but the key is only
-/// added once every table exists.
+/// column, if nothing else does. MySQL would make the same index, but only with
+/// the foreign key, which is added once every table exists.
 fn foreign_key_index(table: &model::Table, ddl: &MySQLDDL) -> Option<IndexDefinition> {
     let mut columns = ddl.columns.list().iter();
     let column = columns.find(|column| {

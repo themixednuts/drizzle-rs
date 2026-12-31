@@ -60,11 +60,8 @@ impl MigrationDir {
     /// [`dialect`](Self::dialect)).
     ///
     /// A missing folder yields an empty list.
-    /// Subdirectories with neither `migration.sql` nor `snapshot.json`
-    /// (editor artifacts, backup folders, staging leftovers) are not
-    /// migrations and are skipped, the same way build-time discovery skips
-    /// them. A folder with a snapshot but no SQL is a torn migration and
-    /// fails closed.
+    /// A subfolder with neither `migration.sql` nor `snapshot.json` is not a
+    /// migration and is skipped. One with a snapshot but no SQL is an error.
     ///
     /// # Errors
     ///
@@ -106,8 +103,6 @@ impl MigrationDir {
             let path = entry.path();
             let sql_path = path.join("migration.sql");
             if !sql_path.is_file() {
-                // A folder with a snapshot but no SQL is a torn migration —
-                // fail closed. Anything else is not a migration folder.
                 if path.join("snapshot.json").is_file() {
                     return Err(MigratorError::MissingMigration(tag));
                 }

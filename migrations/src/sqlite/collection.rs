@@ -14,19 +14,14 @@ use drizzle_types::sqlite::SQLTypeCategory;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-// =============================================================================
-// Per-entity-type lookup helpers
-// =============================================================================
-
-// Table-specific operations
 impl EntityCollection<Table> {
-    /// Find a table by name
+    /// Finds the table `name`.
     #[must_use]
     pub fn one(&self, name: &str) -> Option<&Table> {
         self.entities.iter().find(|t| t.name == name)
     }
 
-    /// Delete a table by name
+    /// Removes and returns the table `name`.
     pub fn delete(&mut self, name: &str) -> Option<Table> {
         if let Some(pos) = self.entities.iter().position(|t| t.name == name) {
             Some(self.entities.remove(pos))
@@ -36,9 +31,8 @@ impl EntityCollection<Table> {
     }
 }
 
-// Column-specific operations
 impl EntityCollection<Column> {
-    /// Find a column by table and name
+    /// Finds the column `name` of `table`.
     #[must_use]
     pub fn one(&self, table: &str, name: &str) -> Option<&Column> {
         self.entities
@@ -46,13 +40,13 @@ impl EntityCollection<Column> {
             .find(|c| c.table == table && c.name == name)
     }
 
-    /// List columns for a table
+    /// Returns the columns of `table`.
     #[must_use]
     pub fn for_table(&self, table: &str) -> Vec<&Column> {
         self.entities.iter().filter(|c| c.table == table).collect()
     }
 
-    /// Delete a column by table and name
+    /// Removes and returns the column `name` of `table`.
     pub fn delete(&mut self, table: &str, name: &str) -> Option<Column> {
         if let Some(pos) = self
             .entities
@@ -66,87 +60,77 @@ impl EntityCollection<Column> {
     }
 }
 
-// Index-specific operations
 impl EntityCollection<Index> {
-    /// Find an index by name
+    /// Finds the index `name`.
     #[must_use]
     pub fn one(&self, name: &str) -> Option<&Index> {
         self.entities.iter().find(|i| i.name == name)
     }
 
-    /// List indexes for a table
+    /// Returns the indexes of `table`.
     #[must_use]
     pub fn for_table(&self, table: &str) -> Vec<&Index> {
         self.entities.iter().filter(|i| i.table == table).collect()
     }
 }
 
-// ForeignKey-specific operations
 impl EntityCollection<ForeignKey> {
-    /// Find a foreign key by name
+    /// Finds the foreign key `name`.
     #[must_use]
     pub fn one(&self, name: &str) -> Option<&ForeignKey> {
         self.entities.iter().find(|f| f.name == name)
     }
 
-    /// List foreign keys for a table
+    /// Returns the foreign keys of `table`.
     #[must_use]
     pub fn for_table(&self, table: &str) -> Vec<&ForeignKey> {
         self.entities.iter().filter(|f| f.table == table).collect()
     }
 }
 
-// PrimaryKey-specific operations
 impl EntityCollection<PrimaryKey> {
-    /// Find a primary key by table
+    /// Returns the primary key of `table`, if any.
     #[must_use]
     pub fn for_table(&self, table: &str) -> Option<&PrimaryKey> {
         self.entities.iter().find(|p| p.table == table)
     }
 }
 
-// UniqueConstraint-specific operations
 impl EntityCollection<UniqueConstraint> {
-    /// Find by name
+    /// Finds the constraint `name`.
     #[must_use]
     pub fn one(&self, name: &str) -> Option<&UniqueConstraint> {
         self.entities.iter().find(|u| u.name == name)
     }
 
-    /// List for a table
+    /// Returns the constraints of `table`.
     #[must_use]
     pub fn for_table(&self, table: &str) -> Vec<&UniqueConstraint> {
         self.entities.iter().filter(|u| u.table == table).collect()
     }
 }
 
-// CheckConstraint-specific operations
 impl EntityCollection<CheckConstraint> {
-    /// Find by name
+    /// Finds the constraint `name`.
     #[must_use]
     pub fn one(&self, name: &str) -> Option<&CheckConstraint> {
         self.entities.iter().find(|c| c.name == name)
     }
 
-    /// List for a table
+    /// Returns the constraints of `table`.
     #[must_use]
     pub fn for_table(&self, table: &str) -> Vec<&CheckConstraint> {
         self.entities.iter().filter(|c| c.table == table).collect()
     }
 }
 
-// View-specific operations
 impl EntityCollection<View> {
-    /// Find a view by name
+    /// Finds the view `name`.
     #[must_use]
     pub fn one(&self, name: &str) -> Option<&View> {
         self.entities.iter().find(|v| v.name == name)
     }
 }
-
-// =============================================================================
-// SQLite DDL - Main Collection Type
-// =============================================================================
 
 /// A SQLite schema as one entity collection per kind.
 #[derive(Debug, Clone, Default)]
@@ -170,13 +154,13 @@ pub struct SQLiteDDL {
 }
 
 impl SQLiteDDL {
-    /// Create a new empty DDL collection
+    /// Creates an empty model.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Create DDL from a list of entities
+    /// Sorts `entities` into their collections.
     #[must_use]
     pub fn from_entities(entities: Vec<SqliteEntity>) -> Self {
         let mut ddl = Self::new();
@@ -186,7 +170,7 @@ impl SQLiteDDL {
         ddl
     }
 
-    /// Push any entity type
+    /// Adds `entity` to the matching collection.
     pub fn push_entity(&mut self, entity: SqliteEntity) {
         match entity {
             SqliteEntity::Table(t) => self.tables.push(t),
@@ -206,15 +190,12 @@ impl SQLiteDDL {
     pub fn to_entities(&self) -> Vec<SqliteEntity> {
         let mut entities = Vec::new();
 
-        // Tables first
         for t in self.tables.list() {
             entities.push(SqliteEntity::Table(t.clone()));
         }
-        // Then columns
         for c in self.columns.list() {
             entities.push(SqliteEntity::Column(c.clone()));
         }
-        // Then other entities
         for i in self.indexes.list() {
             entities.push(SqliteEntity::Index(i.clone()));
         }
@@ -250,7 +231,7 @@ impl SQLiteDDL {
             && self.views.is_empty()
     }
 
-    /// Get all entities for a specific table
+    /// Returns the columns, keys, constraints and indexes of a table.
     #[must_use]
     pub fn table_entities<'a>(&'a self, table_name: &str) -> TableEntities<'a> {
         TableEntities {
@@ -264,7 +245,7 @@ impl SQLiteDDL {
     }
 }
 
-/// All entities belonging to a specific table
+/// The entities of one table; returned by [`SQLiteDDL::table_entities`].
 pub struct TableEntities<'a> {
     pub columns: Vec<&'a Column>,
     pub indexes: Vec<&'a Index>,
@@ -274,11 +255,6 @@ pub struct TableEntities<'a> {
     pub checks: Vec<&'a CheckConstraint>,
 }
 
-// =============================================================================
-// Diff Types
-// =============================================================================
-
-// Re-export shared DiffType from traits module
 pub use crate::traits::DiffType;
 
 /// One created, dropped, or altered entity.
@@ -292,21 +268,20 @@ pub struct EntityDiff {
     pub table: Option<String>,
     /// Entity name.
     pub name: String,
-    /// Always empty today; compare [`left`](Self::left) and
+    /// Always empty; compare [`left`](Self::left) and
     /// [`right`](Self::right) to see what changed.
     pub changes: HashMap<String, (String, String)>,
-    /// Original entity (for drop/alter)
+    /// The old entity; `None` for a create.
     pub left: Option<SqliteEntity>,
-    /// New entity (for create/alter)
+    /// The new entity; `None` for a drop.
     pub right: Option<SqliteEntity>,
 }
 
-/// Compute diff between two DDL collections
+/// Returns the entities that `right` adds, drops or changes from `left`.
 #[must_use]
 pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
     let mut diffs = Vec::new();
 
-    // Diff tables (no table_fn needed since these ARE tables)
     diff_entity_type(
         left.tables.list(),
         right.tables.list(),
@@ -317,7 +292,6 @@ pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
         &mut diffs,
     );
 
-    // Diff columns - extract table name from column.
     // Inline INTEGER PRIMARY KEY columns need context for the NOT NULL
     // reconciliation (emitters skip NOT NULL, PRAGMA reports 0, snapshots say
     // true), so collect them from both sides first.
@@ -336,7 +310,6 @@ pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
         &mut diffs,
     );
 
-    // Diff indexes - extract table name from index
     diff_entity_type(
         left.indexes.list(),
         right.indexes.list(),
@@ -347,10 +320,8 @@ pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
         &mut diffs,
     );
 
-    // Diff foreign keys - keyed structurally (table/columns/target), NOT by
-    // name: PRAGMA foreign_key_list cannot recover real FK names, so keying or
-    // comparing by name would guarantee drop/create churn on every push.
-    // Names are still carried on the entities and used for rendering.
+    // Foreign keys by their columns and target, not by name: PRAGMA
+    // foreign_key_list reports no names.
     diff_entity_type_with(
         left.fks.list(),
         right.fks.list(),
@@ -362,8 +333,7 @@ pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
         &mut diffs,
     );
 
-    // Diff primary keys - keyed by table, compared by column set (names are
-    // synthesized during introspection and irrelevant for equivalence).
+    // A primary key's name does not matter, since introspection may make it up.
     diff_entity_type_with(
         left.pks.list(),
         right.pks.list(),
@@ -375,7 +345,6 @@ pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
         &mut diffs,
     );
 
-    // Diff unique constraints - extract table name from unique
     diff_entity_type(
         left.uniques.list(),
         right.uniques.list(),
@@ -386,7 +355,6 @@ pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
         &mut diffs,
     );
 
-    // Diff check constraints - extract table name from check
     diff_entity_type(
         left.checks.list(),
         right.checks.list(),
@@ -397,7 +365,6 @@ pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
         &mut diffs,
     );
 
-    // Diff views (no table_fn needed since views are standalone)
     diff_entity_type(
         left.views.list(),
         right.views.list(),
@@ -411,7 +378,6 @@ pub fn diff_ddl(left: &SQLiteDDL, right: &SQLiteDDL) -> Vec<EntityDiff> {
     diffs
 }
 
-/// Helper to diff a single entity type
 fn diff_entity_type<T: Clone + PartialEq>(
     left: &[T],
     right: &[T],
@@ -447,7 +413,6 @@ fn diff_entity_type_with<T: Clone>(
     let left_map: HashMap<String, &T> = left.iter().map(|e| (key_fn(e), e)).collect();
     let right_map: HashMap<String, &T> = right.iter().map(|e| (key_fn(e), e)).collect();
 
-    // Find dropped (in left but not in right)
     for left_entity in left {
         let key = key_fn(left_entity);
         if !right_map.contains_key(&key) {
@@ -463,7 +428,6 @@ fn diff_entity_type_with<T: Clone>(
         }
     }
 
-    // Find created (in right but not in left)
     for right_entity in right {
         let key = key_fn(right_entity);
         if !left_map.contains_key(&key) {
@@ -479,7 +443,6 @@ fn diff_entity_type_with<T: Clone>(
         }
     }
 
-    // Find altered (in both, but different)
     for left_entity in left {
         let key = key_fn(left_entity);
         if let Some(right_entity) = right_map.get(&key)
@@ -490,23 +453,13 @@ fn diff_entity_type_with<T: Clone>(
                 kind,
                 table: table_fn.map(|f| f(right_entity)),
                 name: key,
-                changes: HashMap::new(), // Field-level comparison available via left/right entities
+                changes: HashMap::new(),
                 left: Some(to_entity(left_entity)),
                 right: Some(to_entity(right_entity)),
             });
         }
     }
 }
-
-// =============================================================================
-// Equivalence normalization
-//
-// Introspected DDL and macro/snapshot DDL systematically differ in ways that
-// don't change the rendered schema (ordinal positions, literal quoting styles,
-// synthesized constraint names, ...). These helpers normalize both sides
-// before comparing so that a push round-trip is a no-op. Rendering always
-// uses the original, un-normalized entities.
-// =============================================================================
 
 /// Strips one layer of outer balanced parentheses, if fully wrapped.
 fn strip_outer_parens(expr: &str) -> &str {
@@ -668,7 +621,7 @@ fn columns_equivalent(
             c.autoincrement = None;
         }
         // (b) inline INTEGER PRIMARY KEY: emitters skip NOT NULL and PRAGMA
-        // reports 0 while snapshots say true — both render identically, so
+        // reports 0 while snapshots say true. Both render the same, so
         // pin not_null for comparison purposes.
         if integer_pks.contains(&(c.table.to_string(), c.name.to_string())) {
             c.not_null = true;
@@ -678,7 +631,7 @@ fn columns_equivalent(
             c.default = Some(Cow::Owned(normalize_default_literal(default, &c.sql_type)));
         }
         // Generated expressions: macro producers store `(expr)`, introspection
-        // stores bare `expr` — strip one paren layer from both sides.
+        // stores bare `expr`.
         if let Some(generated) = c.generated.as_mut() {
             generated.expression =
                 Cow::Owned(strip_outer_parens(&generated.expression).to_string());
@@ -735,7 +688,7 @@ fn foreign_keys_equivalent(left: &ForeignKey, right: &ForeignKey) -> bool {
     left.on_update = normalize_fk_action(&left.on_update);
     right.on_delete = normalize_fk_action(&right.on_delete);
     right.on_update = normalize_fk_action(&right.on_update);
-    // (e) names cannot be recovered from PRAGMA — equivalence is structural
+    // (e) PRAGMAs report no names
     left.name = Cow::Borrowed("");
     right.name = Cow::Borrowed("");
     left.name_explicit = false;

@@ -1,20 +1,18 @@
 //! Blocking MySQL adapter using the [`mysql`] crate.
 //!
-//! [`Drizzle`] owns the exact connection passed to [`Drizzle::new`]. To use a
-//! pool, check out a [`mysql::PooledConn`] first and pass that connection to
-//! Drizzle. Dropping the wrapper then returns the connection to its original
-//! pool through the upstream driver's normal ownership rules.
+//! [`Drizzle`] owns the connection passed to [`Drizzle::new`]. To use a pool, check
+//! out a [`mysql::PooledConn`] and pass that; dropping the handle returns it to the
+//! pool.
 //!
-//! The adapter executes every statement through MySQL's prepared binary
-//! protocol, including statements without parameters. Before its first query,
-//! it fixes the session time zone at UTC and removes
-//! `NO_UNSIGNED_SUBTRACTION` and `REAL_AS_FLOAT` so typed numeric expressions
-//! and `REAL` columns have stable Rust types.
+//! Every query goes through MySQL's prepared-statement protocol, also one without
+//! parameters. Before the first query the driver sets the session time zone to UTC
+//! and removes `NO_UNSIGNED_SUBTRACTION` and `REAL_AS_FLOAT` from the SQL mode, so
+//! that numeric expressions and `REAL` columns decode into the types the schema
+//! declares.
 //!
 //! # Quick start
 //!
-//! Add `mysql = "28"` beside `drizzle` in the application manifest, then pass
-//! an upstream connection into Drizzle:
+//! With `mysql = "28"` beside `drizzle` in `Cargo.toml`:
 //!
 //! ```no_run
 //! use drizzle::mysql::{mysql_sync::Drizzle, prelude::*};
@@ -81,10 +79,7 @@ use crate::transaction::{
 pub type DrizzleBuilder<'db, Connection, Schema, Builder, State> =
     common::DrizzleBuilder<'db, &'db mut Drizzle<Connection, Schema>, Schema, Builder, State>;
 
-/// Decoded MySQL rows from a fully materialized query result.
-///
-/// The iterator owns its result rows and does not retain a connection or
-/// transaction borrow while callers decode them.
+/// Rows returned by `.rows()`: fetched up front, decoded as you iterate.
 pub type Rows<R> = crate::builder::mysql::driver_common::Rows<R>;
 
 pub(crate) fn driver_error(error: mysql::Error) -> DrizzleError {
@@ -297,11 +292,11 @@ where
     Ok(())
 }
 
-/// Blocking MySQL database wrapper.
+/// The blocking MySQL database handle: a connection plus the schema's table
+/// handles.
 ///
-/// `Connection` is the exact upstream resource supplied by the caller. A
-/// [`mysql::PooledConn`] therefore returns to its pool when this wrapper is
-/// dropped; Drizzle does not hide checkout or replacement behind its API.
+/// `Connection` is a [`mysql::Conn`] or a [`mysql::PooledConn`], which returns to
+/// its pool when the handle is dropped.
 pub struct Drizzle<Connection, Schema = ()> {
     connection: Connection,
     schema: Schema,
@@ -318,8 +313,7 @@ impl<Connection, Schema> core::fmt::Debug for Drizzle<Connection, Schema> {
 }
 
 impl<Connection, Schema: Default> Drizzle<Connection, Schema> {
-    /// Attaches a schema to an upstream MySQL connection or checked-out pool
-    /// connection. Construction performs no I/O.
+    /// Creates a new `Drizzle` instance over `connection`. Runs no statement.
     ///
     /// Returns `(Drizzle, Schema)`, with the schema built by `Default`. The
     /// pattern that destructures the schema usually names its type. When
@@ -367,27 +361,27 @@ impl<Connection, Schema: Default> Drizzle<Connection, Schema> {
 }
 
 impl<Connection, Schema> Drizzle<Connection, Schema> {
-    /// Borrows the exact upstream connection supplied at construction.
+    /// Returns the wrapped connection, for calls drizzle does not cover.
     #[must_use]
     pub const fn conn(&self) -> &Connection {
         &self.connection
     }
 
-    /// Mutably borrows the exact upstream connection supplied at construction.
+    /// Returns the wrapped connection mutably.
     pub fn conn_mut(&mut self) -> &mut Connection {
-        // Raw access can change session variables. Force the adapter to restore
-        // its decoding invariants before the next attached query.
+        // The caller may change session variables, so set the session up again
+        // before the next query.
         self.session_ready = false;
         &mut self.connection
     }
 
-    /// Borrows the schema attached at construction.
+    /// Returns the schema value this handle was created with.
     #[must_use]
     pub const fn schema(&self) -> &Schema {
         &self.schema
     }
 
-    /// Consumes the wrapper and returns the upstream connection.
+    /// Returns the connection the handle was created with.
     #[must_use]
     pub fn into_inner(self) -> Connection {
         self.connection
@@ -405,21 +399,22 @@ impl<Connection: Queryable, Schema> Drizzle<Connection, Schema> {
         Ok(())
     }
 
-    /// Introspects the selected MySQL database.
+    /// Reads the schema of the connection's current database.
     ///
     /// # Errors
     ///
     /// Returns an error when no database is selected, a catalog query fails,
-    /// or MySQL reports metadata that cannot be represented losslessly.
+    /// or the database has something a snapshot cannot describe.
     pub fn introspect(&mut self) -> Result<drizzle_migrations::schema::Snapshot> {
         self.ensure_session()?;
         catalog(&mut self.connection).map(introspect::Catalog::into_snapshot)
     }
 
-    /// Brings the selected MySQL database in sync with the desired schema.
+    /// Changes the connection's current database to match `schema`, without
+    /// migration files.
     ///
-    /// MySQL can implicitly commit DDL. If a statement fails, earlier
-    /// statements from this push may already be committed.
+    /// MySQL commits each DDL statement by itself, so the statements before a
+    /// failing one stay applied.
     ///
     /// When a table, column or view may have been renamed, `push` fails
     /// rather than guess, and the error gives the hint for each answer; pass
@@ -455,7 +450,7 @@ impl<Connection: Queryable, Schema> Drizzle<Connection, Schema> {
 
     crate::builder::mysql::driver_common::mysql_variable_method!([] [mut] self);
 
-    /// Creates a typed relational query for `table`.
+    /// Starts a relational query on `table` (requires the `query` feature).
     #[cfg(feature = "query")]
     pub fn query<'db, 'q, Table>(
         &'db mut self,
@@ -574,8 +569,8 @@ impl<Connection: TransactionConnection, Schema: Copy> Drizzle<Connection, Schema
         let transaction =
             crate::transaction::mysql::mysql_sync::start_transaction(&mut self.connection, config)
                 .map_err(driver_error)?;
-        // Raw transaction queries can change session variables. Restore the
-        // adapter invariants when the parent becomes available again.
+        // The transaction may change session variables, so set the session up
+        // again before the next statement of this handle.
         self.session_ready = false;
         Ok(Transaction::new(transaction, self.schema))
     }
@@ -610,16 +605,15 @@ impl<Connection: TransactionConnection, Schema: Copy> Drizzle<Connection, Schema
 }
 
 impl<Schema> Drizzle<mysql::Conn, Schema> {
-    /// Applies pending embedded migrations in MySQL autocommit mode.
+    /// Applies the migrations that have not run yet, in autocommit mode.
     ///
-    /// Each migration is marked dirty before its first statement and marked
-    /// complete only after its last statement succeeds. MySQL DDL cannot be
-    /// made migration-wide atomic, so an interrupted run must be reconciled
-    /// manually before this method will continue.
+    /// MySQL cannot roll DDL back. Each migration is therefore marked dirty
+    /// before its first statement and complete after its last. After an
+    /// interrupted run, `migrate` fails until you have repaired the schema and
+    /// the tracking row by hand.
     ///
-    /// The connection must have autocommit enabled. Finish transactions begun
-    /// through raw SQL or the raw driver before calling this method because
-    /// the client does not expose their protocol transaction state.
+    /// The connection must have autocommit on, and no transaction you began
+    /// yourself may be open: the client cannot tell.
     ///
     /// # Errors
     ///
@@ -637,14 +631,14 @@ impl<Schema> Drizzle<mysql::Conn, Schema> {
 }
 
 impl<Schema> Drizzle<mysql::PooledConn, Schema> {
-    /// Applies pending embedded migrations in MySQL autocommit mode.
+    /// Applies the migrations that have not run yet, in autocommit mode.
     ///
-    /// This holds the checked-out connection for the advisory lock's entire
-    /// lifetime. Interrupted migrations remain dirty and require manual
-    /// reconciliation before this method will continue.
+    /// The connection holds the advisory lock for the whole run. After an
+    /// interrupted run, `migrate` fails until you have repaired the schema and
+    /// the tracking row by hand.
     ///
-    /// The checked-out connection must have autocommit enabled and must not be
-    /// inside a transaction begun through raw SQL or the raw driver.
+    /// Its autocommit must be on, and no transaction you began yourself may be
+    /// open.
     ///
     /// # Errors
     ///
@@ -665,7 +659,7 @@ impl<Connection: Queryable, Schema> Drizzle<Connection, Schema>
 where
     Schema: drizzle_migrations::Schema,
 {
-    /// Creates every schema object in dependency order.
+    /// Creates every table, index, and view in the schema.
     ///
     /// # Errors
     ///

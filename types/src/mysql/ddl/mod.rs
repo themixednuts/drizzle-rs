@@ -180,6 +180,7 @@ pub struct Table {
             skip_serializing_if = "Option::is_none"
         )
     )]
+    /// `CHARACTER SET`; `None` for the database's default.
     pub charset: Option<Cow<'static, str>>,
     #[cfg_attr(
         feature = "serde",
@@ -189,6 +190,7 @@ pub struct Table {
             skip_serializing_if = "Option::is_none"
         )
     )]
+    /// `COLLATE`; `None` for the character set's default.
     pub collation: Option<Cow<'static, str>>,
     #[cfg_attr(
         feature = "serde",
@@ -301,6 +303,7 @@ pub struct Column {
             skip_serializing_if = "Option::is_none"
         )
     )]
+    /// `CHARACTER SET`; `None` for the table's default.
     pub charset: Option<Cow<'static, str>>,
     #[cfg_attr(
         feature = "serde",
@@ -310,6 +313,7 @@ pub struct Column {
             skip_serializing_if = "Option::is_none"
         )
     )]
+    /// `COLLATE`; `None` for the character set's default.
     pub collation: Option<Cow<'static, str>>,
     #[cfg_attr(
         feature = "serde",
@@ -560,6 +564,7 @@ pub struct PrimaryKey {
             skip_serializing_if = "Option::is_none"
         )
     )]
+    /// Key name. MySQL calls every primary key `PRIMARY`, whatever this says.
     pub name: Option<Cow<'static, str>>,
     #[cfg_attr(feature = "serde", serde(deserialize_with = "cow_vec_from_strings"))]
     pub columns: Vec<Cow<'static, str>>,
@@ -860,6 +865,8 @@ pub struct View {
             skip_serializing_if = "Option::is_none"
         )
     )]
+    /// Character set the client used when it created the view.
+    /// Introspection reads it; it is not part of `CREATE VIEW`.
     pub charset: Option<Cow<'static, str>>,
     #[cfg_attr(
         feature = "serde",
@@ -869,6 +876,8 @@ pub struct View {
             skip_serializing_if = "Option::is_none"
         )
     )]
+    /// Collation the connection used when it created the view.
+    /// Introspection reads it; it is not part of `CREATE VIEW`.
     pub collation: Option<Cow<'static, str>>,
     #[cfg_attr(feature = "serde", serde(default))]
     /// Whether the view exists outside drizzle's control.

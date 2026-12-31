@@ -1,9 +1,7 @@
 //! `SQLiteValueRow` adapter for [`libsql::Row`].
 //!
-//! All leaf `FromDrizzleRow` impls live in [`super::sqlite_value`] keyed on
-//! the [`super::sqlite_value::SQLiteValueRow`] trait. This file is just the
-//! one-screen normalizer that converts a `libsql::Value` into a
-//! [`super::sqlite_value::SQLiteCell`].
+//! It turns a `libsql::Value` into a [`SQLiteCell`]. The `FromDrizzleRow` impls
+//! are in [`super::sqlite_value`].
 
 use crate::error::DrizzleError;
 use crate::row::sqlite_value::{SQLiteCell, SQLiteValueRow};

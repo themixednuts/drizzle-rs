@@ -23,7 +23,6 @@ impl Generator for DateGen {
         let day = rng.random_range(1u8..=28); // safe for all months
         let upper = sql_type.to_uppercase();
         if upper.contains("INT") || upper.contains("BIGINT") {
-            // SQLite timestamp_ms mode: milliseconds since the Unix epoch.
             let days = days_from_civil(i64::from(year), i64::from(month), i64::from(day));
             SeedValue::Integer(days * 86_400_000)
         } else {
@@ -49,7 +48,6 @@ impl Generator for TimestampGen {
         let second = rng.random_range(0u8..=59);
         let upper = sql_type.to_uppercase();
         if upper.contains("INT") || upper.contains("BIGINT") {
-            // SQLite timestamp_ms mode: milliseconds since the Unix epoch.
             let days = days_from_civil(i64::from(year), i64::from(month), i64::from(day));
             let secs =
                 days * 86_400 + i64::from(hour) * 3600 + i64::from(minute) * 60 + i64::from(second);

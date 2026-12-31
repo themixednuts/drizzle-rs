@@ -337,33 +337,34 @@ impl Plan {
     }
 }
 
-/// Rename hints that turn a drop + create into a rename.
+/// Answers to the rename-or-create questions of a diff.
 ///
-/// The differ detects only some renames on its own; without a hint, other
-/// renames become a drop plus a create, which loses data. Usually built
-/// through [`DiffOptions`]'s `rename_*` methods.
+/// A diff never guesses a rename. A dropped schema, enum, table or column with
+/// a created one of the same kind beside it is an error until a hint here says
+/// which it is (see [`diff_with`]). An index, constraint or view without a hint
+/// is dropped and created. Usually built through [`DiffOptions`]'s `rename_*`
+/// methods.
 ///
-/// Hints also record the answers to [`rename_questions`](crate::rename_questions):
-/// a rename answer is a `rename_*` hint, and a "create" answer is a
-/// [`CreateHint`] in [`creates`](Self::creates). See
-/// [`RenameQuestion::answer`](crate::RenameQuestion::answer).
+/// [`RenameQuestion::answer`](crate::RenameQuestion::answer) records an answer
+/// to a [`rename_questions`](crate::rename_questions) question here: a rename as
+/// a `rename_*` hint, "create" as a [`CreateHint`] in
+/// [`creates`](Self::creates).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RenameHints {
-    /// PostgreSQL schema rename hints. MySQL rejects these because databases
-    /// are migration scope rather than managed schema entities.
+    /// PostgreSQL schema renames. A MySQL diff with one is an error, because
+    /// MySQL migrations stay in one database.
     pub schema_renames: Vec<SchemaRenameHint>,
-    /// PostgreSQL enum rename hints (`ALTER TYPE ... RENAME TO`).
+    /// PostgreSQL enum renames (`ALTER TYPE ... RENAME TO`).
     pub enum_renames: Vec<EnumRenameHint>,
-    /// Table rename hints.
+    /// Table renames.
     pub table_renames: Vec<TableRenameHint>,
-    /// Column rename hints.
+    /// Column renames.
     pub column_renames: Vec<ColumnRenameHint>,
-    /// PostgreSQL index rename hints (`ALTER INDEX ... RENAME TO`).
+    /// PostgreSQL index renames (`ALTER INDEX ... RENAME TO`).
     pub index_renames: Vec<IndexRenameHint>,
-    /// PostgreSQL constraint rename hints (`ALTER TABLE ... RENAME
-    /// CONSTRAINT`).
+    /// PostgreSQL constraint renames (`ALTER TABLE ... RENAME CONSTRAINT`).
     pub constraint_renames: Vec<ConstraintRenameHint>,
-    /// View rename hints.
+    /// View renames.
     pub view_renames: Vec<ViewRenameHint>,
     /// Entities declared newly created rather than renamed, so
     /// [`rename_questions`](crate::rename_questions) stops asking about them
@@ -591,71 +592,57 @@ impl RenameHints {
     }
 }
 
-/// PostgreSQL schema rename hint.
+/// Renames the PostgreSQL schema `from` to `to`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SchemaRenameHint {
-    /// Current schema name.
     pub from: String,
-    /// New schema name.
     pub to: String,
 }
 
-/// Table rename hint.
+/// Renames the table `from` to `to`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableRenameHint {
-    /// Optional namespace: PostgreSQL schema or selected MySQL database.
+    /// PostgreSQL schema or MySQL database; `None` for the default one.
     pub schema: Option<String>,
-    /// Current table name.
     pub from: String,
-    /// New table name.
     pub to: String,
 }
 
-/// Column rename hint.
+/// Renames the column `from` of `table` to `to`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ColumnRenameHint {
-    /// Optional namespace: PostgreSQL schema or selected MySQL database.
+    /// PostgreSQL schema or MySQL database; `None` for the default one.
     pub schema: Option<String>,
-    /// Table containing the column.
     pub table: String,
-    /// Current column name.
     pub from: String,
-    /// New column name.
     pub to: String,
 }
 
-/// View rename hint.
+/// Renames the view `from` to `to`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ViewRenameHint {
-    /// Optional namespace: PostgreSQL schema or selected MySQL database.
+    /// PostgreSQL schema or MySQL database; `None` for the default one.
     pub schema: Option<String>,
-    /// Current view name.
     pub from: String,
-    /// New view name.
     pub to: String,
 }
 
-/// PostgreSQL enum rename hint.
+/// Renames the PostgreSQL enum type `from` to `to`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnumRenameHint {
     /// PostgreSQL schema; `None` means `public`.
     pub schema: Option<String>,
-    /// Current enum name.
     pub from: String,
-    /// New enum name.
     pub to: String,
 }
 
-/// PostgreSQL index rename hint.
+/// Renames the PostgreSQL index `from` of `table` to `to`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IndexRenameHint {
     /// PostgreSQL schema; `None` means `public`.
     pub schema: Option<String>,
-    /// Table the index is on.
     pub table: String,
-    /// Current index name.
     pub from: String,
-    /// New index name.
     pub to: String,
 }
 
@@ -673,18 +660,14 @@ pub enum ConstraintKind {
     ForeignKey,
 }
 
-/// PostgreSQL constraint rename hint.
+/// Renames the PostgreSQL constraint `from` of `table` to `to`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConstraintRenameHint {
-    /// Constraint kind.
     pub kind: ConstraintKind,
     /// PostgreSQL schema; `None` means `public`.
     pub schema: Option<String>,
-    /// Table the constraint is on.
     pub table: String,
-    /// Current constraint name.
     pub from: String,
-    /// New constraint name.
     pub to: String,
 }
 
@@ -700,8 +683,8 @@ pub struct DiffOptions {
     /// Typed data movement for SQLite table rebuilds, bound to the exact
     /// predecessor snapshot.
     pub sqlite_rebuild_data: Option<crate::sqlite::SqliteRebuildDataPlanRegistry>,
-    /// Live MySQL defaults used only when planning a push against an
-    /// introspected database.
+    /// The defaults of the live MySQL database, for a push. An error for other
+    /// dialects.
     pub mysql_catalog_defaults: Option<crate::mysql::MySQLCatalogDefaults>,
 }
 
@@ -1131,14 +1114,13 @@ fn record_preserved_names(
     }
 }
 
-/// Diffs two [`Schema`] values (for example two `#[SQLiteSchema]` structs).
+/// Diffs two [`Schema`] values (for example two `#[derive(SQLiteSchema)]` structs).
 ///
 /// Same as [`diff`] on their [`Schema::to_snapshot`] results.
 ///
 /// # Errors
 ///
-/// Returns [`MigrationError::DialectMismatch`] if the two schemas use
-/// different dialects.
+/// The same as for [`diff`].
 pub fn diff_schemas<From: Schema, To: Schema>(
     prev: &From,
     current: &To,
@@ -1181,9 +1163,7 @@ pub fn diff_schemas<From: Schema, To: Schema>(
 ///
 /// # Errors
 ///
-/// Returns [`MigrationError::DialectMismatch`] if the two schemas use
-/// different dialects, or a [`MigrationError::ConfigError`] if applying
-/// rename hints fails under strict mode.
+/// The same as for [`diff_with`].
 pub fn diff_schemas_with<From: Schema, To: Schema>(
     prev: &From,
     current: &To,

@@ -9,8 +9,7 @@
 //! schema, enum, table or column has no answer
 //! ([`MigrationError::UnansweredRenames`]).
 //!
-//! Questions come in drizzle-kit's order: schemas, enums, tables, columns,
-//! indexes, views. Answers are recorded as [`RenameHints`]; ask again after
+//! Questions come in the order of [`RenameKind::ALL`]. Answers are recorded as [`RenameHints`]; ask again after
 //! answering, because an answer changes the later questions (a table rename
 //! makes its columns comparable, and a rename consumes its source, so later
 //! questions stop offering it).
@@ -150,13 +149,11 @@ impl fmt::Display for RenameKind {
 /// SQLite and MySQL.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CreateHint {
-    /// Entity kind.
     pub kind: RenameKind,
     /// PostgreSQL schema (`None` = `public`); unused for schemas themselves.
     pub schema: Option<String>,
-    /// Table, for columns and indexes.
+    /// Table, for columns, indexes and constraints.
     pub table: Option<String>,
-    /// Entity name.
     pub name: String,
 }
 
@@ -180,7 +177,7 @@ impl CreateHint {
         self
     }
 
-    /// Sets the table (columns and indexes).
+    /// Sets the table of a column, index or constraint.
     #[must_use]
     pub fn on_table(mut self, table: impl Into<String>) -> Self {
         self.table = Some(table.into());
@@ -192,16 +189,17 @@ impl CreateHint {
 /// the `candidates`?
 ///
 /// Every candidate is an entity of the same kind, in the same scope (same
-/// PostgreSQL schema; same table for columns and indexes), that the previous
+/// PostgreSQL schema; same table for columns, indexes and constraints), that the
+/// previous
 /// snapshot has and the current one does not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RenameQuestion {
-    /// Entity kind.
     pub kind: RenameKind,
     /// PostgreSQL schema of the entity and its candidates. `None` for
     /// SQLite, MySQL, and schema questions.
     pub schema: Option<String>,
-    /// Table of the entity and its candidates, for columns and indexes.
+    /// Table of the entity and its candidates, for columns, indexes and
+    /// constraints.
     pub table: Option<String>,
     /// Name of the created entity.
     pub name: String,

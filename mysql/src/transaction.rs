@@ -46,13 +46,13 @@ impl core::fmt::Display for AccessMode {
     }
 }
 
-/// Options applied when starting a MySQL transaction.
+/// Options for starting a `MySQL` transaction: isolation level, access mode and
+/// consistent snapshot.
 ///
-/// Use [`TransactionConfig::builder`] when the choices are known statically.
-/// Its typestate only exposes [`ConfigBuilder::snapshot`] after
-/// [`ConfigBuilder::repeatable_read`], matching MySQL's requirement for a
-/// consistent snapshot. The direct setters remain useful when values come
-/// from runtime configuration.
+/// The default leaves every choice to the server. Use [`Self::builder`] when the
+/// choices are known in code; it only offers [`snapshot`](ConfigBuilder::snapshot)
+/// after [`repeatable_read`](ConfigBuilder::repeatable_read), the only level where
+/// `MySQL` takes one. Use the setters on this type for choices made at runtime.
 ///
 /// # Examples
 ///
@@ -79,10 +79,8 @@ impl core::fmt::Display for AccessMode {
 ///     .snapshot();
 /// ```
 ///
-/// Concrete adapters translate this value into their client's transaction
-/// options and remain responsible for server/engine capability errors. Nested
-/// transactions are implemented with savepoints by the adapter, not by
-/// starting another wire-driver transaction.
+/// The options apply to the outer transaction. A nested one is a savepoint and
+/// takes none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TransactionConfig {
     isolation_level: Option<IsolationLevel>,
@@ -101,12 +99,12 @@ impl TransactionConfig {
         }
     }
 
-    /// Starts a typestated transaction configuration.
+    /// Starts a [`ConfigBuilder`], which checks option combinations at compile time.
     pub const fn builder() -> ConfigBuilder {
         ConfigBuilder::new()
     }
 
-    /// Selects an isolation level supplied at runtime.
+    /// Sets the isolation level.
     ///
     /// Any level other than `REPEATABLE READ` clears a requested consistent
     /// snapshot.
@@ -119,18 +117,15 @@ impl TransactionConfig {
         self
     }
 
-    /// Selects read-only or read-write access supplied at runtime.
+    /// Sets the access mode.
     #[must_use]
     pub const fn access_mode(mut self, mode: AccessMode) -> Self {
         self.access_mode = Some(mode);
         self
     }
 
-    /// Requests `WITH CONSISTENT SNAPSHOT` for runtime-derived configuration.
-    ///
-    /// This selects `REPEATABLE READ`, the isolation level where MySQL gives
-    /// the option its documented meaning. Prefer the typestated builder when
-    /// the isolation level is known in code.
+    /// Requests `WITH CONSISTENT SNAPSHOT`, and sets `REPEATABLE READ`, the only
+    /// isolation level where `MySQL` takes it.
     #[must_use]
     pub const fn with_consistent_snapshot(mut self) -> Self {
         self.isolation_level = Some(IsolationLevel::RepeatableRead);
@@ -138,28 +133,27 @@ impl TransactionConfig {
         self
     }
 
-    /// Configured isolation level, or `None` to use the server default.
+    /// Returns the isolation level, or `None` for the server default.
     #[must_use]
     pub const fn isolation(&self) -> Option<IsolationLevel> {
         self.isolation_level
     }
 
-    /// Configured access mode, or `None` to use the server default.
+    /// Returns the access mode, or `None` for the server default.
     #[must_use]
     pub const fn access(&self) -> Option<AccessMode> {
         self.access_mode
     }
 
-    /// Whether a consistent snapshot was requested.
+    /// Returns whether a consistent snapshot was requested.
     #[must_use]
     pub const fn consistent_snapshot(&self) -> bool {
         self.consistent_snapshot
     }
 }
 
-/// Typestated builder for [`TransactionConfig`].
-///
-/// The state parameter is inferred and does not need to be named by callers.
+/// Builds a [`TransactionConfig`], rejecting meaningless combinations at compile
+/// time. The type parameter tracks the isolation level and is inferred.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
 pub struct ConfigBuilder<Isolation = state::ServerDefault> {
@@ -229,7 +223,7 @@ impl<Isolation> ConfigBuilder<Isolation> {
         self
     }
 
-    /// Finishes the configuration.
+    /// Returns the finished [`TransactionConfig`].
     #[must_use]
     pub const fn build(self) -> TransactionConfig {
         self.config

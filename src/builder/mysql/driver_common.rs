@@ -1,4 +1,4 @@
-//! Protocol-neutral pieces shared by the blocking and Tokio MySQL adapters.
+//! What the blocking and the async MySQL adapters share.
 
 #[cfg(feature = "query")]
 use drizzle_core::row::FromDrizzleRow;
@@ -101,11 +101,8 @@ pub(crate) struct QueryOutput<'q> {
     rows: Vec<Row>,
 }
 
-/// Decoded MySQL rows from a fully materialized query result.
-///
-/// The query has finished before this iterator is created. It owns the
-/// materialized driver rows and never holds a connection, transaction, or
-/// native result set open while values are decoded.
+/// Rows returned by `.rows()` on the MySQL drivers: fetched up front, decoded as
+/// you iterate. They hold no connection or transaction.
 pub struct Rows<R> {
     rows: std::vec::IntoIter<Row>,
     context: QueryContext,

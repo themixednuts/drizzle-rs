@@ -11,14 +11,6 @@ use super::handle::RelationHandle;
 use super::row::QueryRow;
 use super::store::RelEntry;
 
-// =============================================================================
-// Column selection types
-// =============================================================================
-
-// =============================================================================
-// Clause typestates
-// =============================================================================
-
 /// Marker: no WHERE clause has been set (default).
 pub struct NoWhere;
 
@@ -78,10 +70,6 @@ pub trait IntoColumnSelection {
     /// Consumes self and returns the selected column names.
     fn into_column_names(self) -> Vec<&'static str>;
 }
-
-// =============================================================================
-// QueryBuilder
-// =============================================================================
 
 /// Builder for a relational query: one table, its filters, and the
 /// relations to load with it.
@@ -318,10 +306,6 @@ impl<'a, V: SQLParam, T: QueryTable, Rels, Cl> QueryBuilder<'a, V, T, Rels, AllC
     }
 }
 
-// =============================================================================
-// BuildStore / BuildRow
-// =============================================================================
-
 /// Maps a builder's relation list to the JSON-decode store type.
 pub trait BuildStore {
     /// Storage type for the configured relations.
@@ -401,10 +385,6 @@ where
         R::assemble_row(inner, children)
     }
 }
-
-// =============================================================================
-// QueryTable
-// =============================================================================
 
 /// SQL normalization applied before a relational JSON value is decoded.
 ///

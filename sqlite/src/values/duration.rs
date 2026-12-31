@@ -2,8 +2,8 @@
 //!
 //! Durations are stored as `[-]<seconds>[.<fraction>]s`, for example `90s`,
 //! `1.5s` or `-0.000000001s`, which keeps nanosecond precision. Reading also
-//! accepts the ISO 8601 form (`PT1.5S`, `-PT5S`, `P0D`) that `chrono::Duration`
-//! values were written as before.
+//! accepts the ISO 8601 form (`PT1.5S`, `-PT5S`, `P0D`) that older versions
+//! wrote.
 
 use crate::prelude::*;
 

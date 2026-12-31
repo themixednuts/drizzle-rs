@@ -27,26 +27,23 @@ use serde::{Deserialize, Serialize};
 /// ```
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Journal {
-    /// Journal format version
     pub version: String,
-    /// Database dialect
     pub dialect: Dialect,
-    /// List of migration entries
     pub entries: Vec<JournalEntry>,
 }
 
 /// One migration listed in the journal.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct JournalEntry {
-    /// Migration index (0-based)
+    /// Position in the journal, from 0.
     pub idx: u32,
-    /// Schema version used for this migration
+    /// Snapshot format version of the migration.
     pub version: String,
-    /// Unix timestamp in milliseconds when migration was created
+    /// Creation time, in milliseconds since the Unix epoch.
     pub when: u64,
     /// Migration tag (folder/file name), e.g. `0000_initial_migration`.
     pub tag: String,
-    /// Whether SQL statement breakpoints are enabled
+    /// Whether the SQL file has `--> statement-breakpoint` lines.
     pub breakpoints: bool,
 }
 
@@ -120,7 +117,6 @@ impl Journal {
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
 
-        // Ensure parent directory exists
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -134,7 +130,6 @@ impl Journal {
     }
 }
 
-/// Get current timestamp in milliseconds
 fn current_timestamp_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

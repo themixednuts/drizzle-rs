@@ -3,10 +3,6 @@
 
 use crate::alloc_prelude::*;
 
-// =============================================================================
-// Shared Types
-// =============================================================================
-
 /// Foreign key `ON DELETE` / `ON UPDATE` action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -53,10 +49,6 @@ impl ReferentialAction {
     }
 }
 
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
-
 /// A foreign key that can be built in a `const`.
 ///
 /// # Examples
@@ -79,15 +71,15 @@ pub struct ForeignKeyDef {
     pub table: &'static str,
     /// Constraint name
     pub name: &'static str,
-    /// Source columns
+    /// Referencing columns
     pub columns: &'static [Cow<'static, str>],
     /// Referenced table name
     pub table_to: &'static str,
     /// Referenced columns
     pub columns_to: &'static [Cow<'static, str>],
-    /// ON DELETE action
+    /// `ON DELETE` action
     pub on_delete: Option<ReferentialAction>,
-    /// ON UPDATE action
+    /// `ON UPDATE` action
     pub on_update: Option<ReferentialAction>,
     /// Whether the key is checked when the transaction commits
     /// (`DEFERRABLE INITIALLY DEFERRED`)
@@ -202,10 +194,6 @@ impl Default for ForeignKeyDef {
     }
 }
 
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
-
 /// A foreign key, as stored in migration snapshots.
 ///
 /// Actions are stored as SQL keywords (`"CASCADE"`, ...); `None` means not
@@ -218,7 +206,7 @@ pub struct ForeignKey {
     /// Constraint name
     pub name: Cow<'static, str>,
 
-    /// Source columns
+    /// Referencing columns
     pub columns: Cow<'static, [Cow<'static, str>]>,
 
     /// Referenced table name
@@ -227,10 +215,10 @@ pub struct ForeignKey {
     /// Referenced columns
     pub columns_to: Cow<'static, [Cow<'static, str>]>,
 
-    /// ON DELETE action (as SQL string)
+    /// `ON DELETE` action, as SQL keywords
     pub on_delete: Option<Cow<'static, str>>,
 
-    /// ON UPDATE action (as SQL string)
+    /// `ON UPDATE` action, as SQL keywords
     pub on_update: Option<Cow<'static, str>>,
 
     /// Whether the key is checked when the transaction commits
@@ -339,10 +327,6 @@ impl From<ForeignKeyDef> for ForeignKey {
         def.into_foreign_key()
     }
 }
-
-// =============================================================================
-// Serde Implementation
-// =============================================================================
 
 #[cfg(feature = "serde")]
 mod serde_impl {

@@ -1,10 +1,7 @@
 //! `SQLiteValueRow` adapter for [`rusqlite::Row`].
 //!
-//! Every leaf `FromDrizzleRow` impl lives in
-//! [`super::sqlite_value`](crate::row::sqlite_value); this file supplies
-//! only the one trait impl that maps rusqlite's `ValueRef` into a
-//! [`SQLiteCell`] and overrides `is_null_at` to use `Row::get_ref` for a
-//! zero-allocation NULL probe.
+//! It turns a `rusqlite::types::ValueRef` into a [`SQLiteCell`]. The
+//! `FromDrizzleRow` impls are in [`super::sqlite_value`].
 
 use crate::error::DrizzleError;
 use crate::row::sqlite_value::{SQLiteCell, SQLiteValueRow};
@@ -28,9 +25,7 @@ impl SQLiteValueRow for ::rusqlite::Row<'_> {
         })
     }
 
-    /// Zero-allocation NULL probe — inspects the cell tag without
-    /// materialising `Text` / `Blob` payloads. The `Option<T>` blanket
-    /// hits this on every fetch.
+    /// Looks at the cell's type without copying its text or blob.
     #[inline]
     fn is_null_at(&self, offset: usize) -> Result<bool, DrizzleError> {
         let value = self

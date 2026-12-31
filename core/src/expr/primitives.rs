@@ -19,10 +19,6 @@ use crate::types::DataType;
 
 use super::{AllScalar, Expr, ExprSources, HasAggStatus, NonNull, Null, Nullability, Scalar};
 
-// =============================================================================
-// Integer Types
-// =============================================================================
-
 impl<'a, V> Expr<'a, V> for i8
 where
     V: SQLParam + 'a + From<Self> + Into<Cow<'a, V>>,
@@ -72,10 +68,6 @@ where
     type Nullable = NonNull;
     type Aggregate = Scalar;
 }
-
-// =============================================================================
-// Unsigned Integer Types
-// =============================================================================
 
 impl<'a, V> Expr<'a, V> for u8
 where
@@ -127,10 +119,6 @@ where
     type Aggregate = Scalar;
 }
 
-// =============================================================================
-// Floating-Point Types
-// =============================================================================
-
 impl<'a, V> Expr<'a, V> for f32
 where
     V: SQLParam + 'a + From<Self> + Into<Cow<'a, V>>,
@@ -151,10 +139,6 @@ where
     type Aggregate = Scalar;
 }
 
-// =============================================================================
-// Boolean Type
-// =============================================================================
-
 impl<'a, V> Expr<'a, V> for bool
 where
     V: SQLParam + 'a + From<Self> + Into<Cow<'a, V>>,
@@ -164,10 +148,6 @@ where
     type Nullable = NonNull;
     type Aggregate = Scalar;
 }
-
-// =============================================================================
-// String Types
-// =============================================================================
 
 impl<'a, V> Expr<'a, V> for &'a str
 where
@@ -273,10 +253,6 @@ where
     }
 }
 
-// =============================================================================
-// Binary Types
-// =============================================================================
-
 impl<'a, V> Expr<'a, V> for &'a [u8]
 where
     V: SQLParam + 'a + From<&'a [u8]> + From<Vec<u8>> + From<u8> + Into<Cow<'a, V>>,
@@ -368,10 +344,6 @@ where
     }
 }
 
-// =============================================================================
-// Option<T> - Makes Any Expression Nullable
-// =============================================================================
-
 impl<T: ExprSources> ExprSources for Option<T> {
     type Sources = T::Sources;
 }
@@ -405,10 +377,6 @@ where
     }
 }
 
-// =============================================================================
-// Reference Types - Delegate to Inner
-// =============================================================================
-
 impl<'a, V, T> Expr<'a, V> for &T
 where
     V: SQLParam + 'a,
@@ -440,10 +408,6 @@ where
     }
 }
 
-// =============================================================================
-// UUID (Feature-Gated)
-// =============================================================================
-
 #[cfg(feature = "uuid")]
 impl<'a, V> Expr<'a, V> for uuid::Uuid
 where
@@ -474,10 +438,6 @@ where
     type Nullable = NonNull;
     type Aggregate = Scalar;
 }
-
-// =============================================================================
-// Date and Time Values (Feature-Gated)
-// =============================================================================
 
 // Lets a date or time value stand where an expression goes (`eq(col, value)`,
 // `gt(col, value)`), typed as the SQL type its dialect stores it as.
@@ -540,11 +500,7 @@ impl_value_expr!(
     jiff::Timestamp,
 );
 
-// =============================================================================
-// SQL Type - Backward Compatibility
-// Allows untyped columns (which return SQL) to work with typed functions.
-// =============================================================================
-
+// Raw `SQL` has no known type. `Any` lets it go wherever a typed expression goes.
 impl<'a, V> Expr<'a, V> for crate::sql::SQL<'a, V>
 where
     V: SQLParam + 'a,

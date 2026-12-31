@@ -2,10 +2,6 @@
 //!
 //! Mirrors drizzle-kit's `grammar.ts`.
 
-// =============================================================================
-// Naming Conventions
-// =============================================================================
-
 /// Returns PostgreSQL's default primary-key name, `{table}_pkey`.
 #[must_use]
 pub fn default_name_for_pk(table: &str) -> String {
@@ -35,7 +31,6 @@ pub fn default_name_for_fk(
     let first_column = columns.first().map_or("", String::as_str);
     let desired = format!("{table}_{first_column}_fkey");
 
-    // PostgreSQL identifier max length is 63
     if desired.len() > 63 {
         let hash = hash_string(&desired);
         if table.len() < 63 - 18 {
@@ -68,13 +63,10 @@ pub fn default_name_for_identity_sequence(table: &str, column: &str) -> String {
     format!("{table}_{column}_seq")
 }
 
-/// Generate default name for a check constraint.
+/// Returns the default name of a table-level check, `{table}_check{index}`.
 ///
-/// Naming convention (matches the `#[PostgresTable]` macro): table-level
-/// checks are numbered 1-based — `{table}_check1`, `{table}_check2`, ...
-/// (the macro collapses a *single* table-level check to `{table}_check`;
-/// callers with that context should special-case it). Column-level checks
-/// use `{table}_{column}_check` and are not produced by this helper.
+/// `#[PostgresTable]` counts from 1, but names the only check of a table
+/// `{table}_check`. A check on a column is named `{table}_{column}_check`.
 #[must_use]
 pub fn default_name_for_check(table: &str, index: usize) -> String {
     format!("{table}_check{}", index + 1)
@@ -82,9 +74,8 @@ pub fn default_name_for_check(table: &str, index: usize) -> String {
 
 /// Stable hash for constraint/index naming.
 ///
-/// Uses SHA-256 (first 12 hex chars) so generated names are identical
-/// across runs, processes, and Rust versions — `DefaultHasher` output is
-/// explicitly not stable and would rename constraints between invocations.
+/// The first 12 hex digits of the SHA-256. Unlike `DefaultHasher`, it gives the
+/// same names with every Rust version.
 fn hash_string(s: &str) -> String {
     use sha2::{Digest, Sha256};
 
@@ -97,9 +88,8 @@ fn hash_string(s: &str) -> String {
     out
 }
 
-/// Enforce `PostgreSQL`'s 63-byte identifier limit: names longer than that
-/// are truncated and disambiguated with a stable hash, preserving `suffix`
-/// (e.g. `_key`, `_idx`) so the object kind stays recognizable.
+/// Shortens a name over PostgreSQL's 63-byte limit to a prefix, a hash and
+/// `suffix` (such as `_key`).
 fn truncate_identifier(name: &str, suffix: &str) -> String {
     const MAX_IDENTIFIER_LEN: usize = 63;
     if name.len() <= MAX_IDENTIFIER_LEN {
@@ -116,11 +106,7 @@ fn truncate_identifier(name: &str, suffix: &str) -> String {
     format!("{}_{hash}{suffix}", &name[..cutoff])
 }
 
-// =============================================================================
-// SQL Type Categories
-// =============================================================================
-
-/// `PostgreSQL` SQL type category
+/// The type a SQL type name refers to, aliases included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PgTypeCategory {
     SmallInt,
@@ -184,7 +170,7 @@ impl PgTypeCategory {
     }
 
     /// Whether `s` is the type `name`, optionally followed by type
-    /// parameters, a trailing qualifier or array brackets — but not by more
+    /// parameters, a trailing qualifier or array brackets, but not by more
     /// identifier characters. `time_unit` or `text_align` (enum names) must
     /// not classify as `time` / `text`.
     fn is_type(s: &str, name: &str) -> bool {
@@ -387,10 +373,6 @@ impl PgTypeCategory {
     }
 }
 
-// =============================================================================
-// Type Parsing Utilities
-// =============================================================================
-
 /// Returns the one or two parameters of a type like `varchar(255)` or
 /// `numeric(10,2)`; `None` when there are none or more than two.
 #[must_use]
@@ -449,10 +431,6 @@ pub fn extract_nextval_sequence(expr: &str) -> Option<String> {
     Some(name.to_string())
 }
 
-// =============================================================================
-// Identity Defaults
-// =============================================================================
-
 /// PostgreSQL's default identity-column sequence options.
 pub struct IdentityDefaults;
 
@@ -468,7 +446,7 @@ impl IdentityDefaults {
     /// `CYCLE` default.
     pub const CYCLE: bool = false;
 
-    /// Get the maximum value for an identity column based on type.
+    /// Returns the largest value of the integer type `column_type`.
     ///
     /// Falls back to the `integer` range for unknown/unspecified types.
     #[must_use]
@@ -476,12 +454,11 @@ impl IdentityDefaults {
         match column_type {
             "smallint" => "32767",
             "bigint" => "9223372036854775807",
-            // "integer" and fallback share the same range
             _ => "2147483647",
         }
     }
 
-    /// Get the minimum value for an identity column based on type.
+    /// Returns the smallest value of the integer type `column_type`.
     ///
     /// Falls back to the `integer` range for unknown/unspecified types.
     #[must_use]
@@ -489,15 +466,10 @@ impl IdentityDefaults {
         match column_type {
             "smallint" => "-32768",
             "bigint" => "-9223372036854775808",
-            // "integer" and fallback share the same range
             _ => "-2147483648",
         }
     }
 }
-
-// =============================================================================
-// System Checks
-// =============================================================================
 
 /// PostgreSQL system schema names that introspection skips, including the
 /// schemas PlanetScale Postgres manages (`pscale_extensions`, `__neki`).
@@ -526,31 +498,22 @@ pub fn is_system_role(name: &str) -> bool {
     name == "postgres" || name.starts_with("pg_")
 }
 
-// =============================================================================
-// Default Values
-// =============================================================================
-
-/// `PostgreSQL` default values and settings
+/// The settings PostgreSQL uses when a statement names none.
 pub struct PgDefaults;
 
 impl PgDefaults {
-    /// Default tablespace
     pub const TABLESPACE: &'static str = "pg_default";
 
-    /// Default access method
     pub const ACCESS_METHOD: &'static str = "heap";
 
-    /// Default nulls not distinct setting
     pub const NULLS_NOT_DISTINCT: bool = false;
 
-    /// Default index method
     pub const INDEX_METHOD: &'static str = "btree";
 
-    /// Default geometry SRID
     pub const GEOMETRY_SRID: i32 = 0;
 }
 
-/// Vector operator classes for indexes
+/// pgvector's operator classes for indexes.
 pub const VECTOR_OPS: &[&str] = &[
     "vector_l2_ops",
     "vector_ip_ops",
@@ -562,14 +525,9 @@ pub const VECTOR_OPS: &[&str] = &[
     "sparsevec_l2_ops",
 ];
 
-// =============================================================================
-// Parsing Helpers
-// =============================================================================
-
-/// Parse a CHECK constraint definition: strip a leading `CHECK` keyword,
-/// leaving the (possibly parenthesized) expression intact. Balanced outer
-/// parentheses are the caller's concern — naive suffix trimming corrupts
-/// expressions like `((a) AND (b))`.
+/// Returns a check's expression without a leading `CHECK` keyword.
+///
+/// Outer parentheses stay.
 #[must_use]
 pub fn parse_check_definition(value: &str) -> String {
     let trimmed = value.trim();
@@ -580,9 +538,8 @@ pub fn parse_check_definition(value: &str) -> String {
     rest.to_string()
 }
 
-/// Parse a VIEW definition.
-///
-/// Callers with `Option<&str>` can pair this with [`Option::map`].
+/// Returns a view's definition with whitespace collapsed and without a
+/// trailing semicolon.
 #[must_use]
 pub fn parse_view_definition(value: &str) -> String {
     value

@@ -97,10 +97,10 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
         &self.schema
     }
 
-    /// Returns the isolation level as the older `PostgresTransactionType`.
+    /// Returns the isolation level the transaction was started with.
     ///
-    /// This cannot distinguish server-default isolation from explicit
-    /// `READ COMMITTED`. Use [`Self::config`] when that distinction matters.
+    /// A transaction that kept the server's default reports `READ COMMITTED`;
+    /// [`Self::config`] tells the two apart.
     #[deprecated(since = "0.2.0", note = "use config()")]
     #[inline]
     pub const fn tx_type(&self) -> PostgresTransactionType {
@@ -222,7 +222,7 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
     /// failed statement aborted the transaction, and rolling back to the
     /// savepoint is what recovers it.
     ///
-    /// Savepoints can be nested — each level gets its own savepoint name.
+    /// Savepoints can be nested. Each level gets its own savepoint name.
     ///
     /// # Examples
     ///
@@ -239,7 +239,7 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
     /// db.transaction(TransactionConfig::default(), async |tx| {
     ///     tx.insert(user).values([InsertUser::new("Alice")]).execute().await?;
     ///
-    ///     // This savepoint fails — only its changes roll back
+    ///     // This savepoint fails, so only its changes roll back.
     ///     let _: Result<(), _> = tx.savepoint(async |stx| {
     ///         stx.insert(user).values([InsertUser::new("Bad")]).execute().await?;
     ///         Err(drizzle::error::DrizzleError::Other("oops".into()))

@@ -66,11 +66,11 @@ pub(crate) fn options(config: TransactionConfig) -> TxOpts {
     options
 }
 
-/// A scoped async MySQL transaction.
+/// An open MySQL transaction, passed to the closure given to `transaction`.
 ///
-/// The transaction remains scoped to `Drizzle::transaction`. If that future
-/// is cancelled, `mysql_async` rolls the active transaction back before the
-/// connection is reused.
+/// It has the same query methods as the database handle, plus `savepoint`. It
+/// commits or rolls back when the closure returns. If the future of `transaction`
+/// is dropped first, `mysql_async` rolls back before the connection is reused.
 pub struct Transaction<'connection, Schema = ()> {
     transaction: tokio::sync::Mutex<Option<DriverTransaction<'connection>>>,
     schema: Schema,
@@ -146,7 +146,7 @@ impl<'connection, Schema> Transaction<'connection, Schema> {
         self.ensure_session().await
     }
 
-    /// Borrows the schema attached to this transaction.
+    /// Returns the schema value the database handle was created with.
     #[must_use]
     pub const fn schema(&self) -> &Schema {
         &self.schema
@@ -191,10 +191,10 @@ impl<'connection, Schema> Transaction<'connection, Schema> {
             .map_err(driver_error)
     }
 
-    /// Runs `body` in a nested savepoint.
+    /// Runs `body` inside a savepoint nested in this transaction.
     ///
-    /// Returning `Ok` releases the savepoint. Returning `Err` rolls it back
-    /// without ending the surrounding transaction.
+    /// If `body` returns `Ok`, the savepoint is released; if it returns `Err`, it
+    /// is rolled back. The surrounding transaction stays usable either way.
     ///
     /// # Errors
     ///
@@ -217,7 +217,8 @@ impl<'connection, Schema> Transaction<'connection, Schema> {
 
     crate::builder::mysql::driver_common::mysql_variable_method!([async] [] self);
 
-    /// Creates a typed relational query scoped to this transaction.
+    /// Starts a relational query inside this transaction. It sees the
+    /// transaction's uncommitted writes.
     #[cfg(feature = "query")]
     pub fn query<'db, 'q, Table>(
         &'db self,

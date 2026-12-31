@@ -1,14 +1,12 @@
-//! Interactive schema builder (`drizzle new`)
+//! `drizzle new`: builds a schema file from prompts or from JSON.
 //!
-//! Walks the user through an interactive wizard to define tables, columns,
-//! indexes, and foreign keys, then generates Rust schema code using the
-//! existing codegen pipeline (the same one `drizzle introspect` uses).
+//! The wizard asks for tables, columns, indexes and foreign keys, and writes the
+//! Rust schema with the code generator behind `drizzle introspect`.
 //!
-//! Supports JSON import/export for CI-friendly, reproducible schema generation:
-//! - `drizzle new --json` reads a JSON schema definition from stdin
-//! - `drizzle new --json --from file.json` reads from a file
-//! - `drizzle new --export-json out.json` exports the schema as JSON
-//! - `drizzle new --schema-help` prints the expected JSON shape
+//! - `drizzle new --json` reads the definition as JSON from stdin
+//! - `drizzle new --json --from file.json` reads it from a file
+//! - `drizzle new --export-json out.json` also writes the definition as JSON
+//! - `drizzle new --schema-help` prints the shape of the JSON
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -22,8 +20,6 @@ use serde::{Deserialize, Serialize};
 use crate::config::{Config, DateTimeCrate, Dialect};
 use crate::error::CliError;
 use crate::output;
-
-// ── Public API ──────────────────────────────────────────────────────────────
 
 #[derive(clap::Args, Debug)]
 pub struct NewOptions {
@@ -59,38 +55,32 @@ pub struct NewOptions {
 /// # Errors
 ///
 /// Returns [`CliError`] if the JSON cannot be read or parsed, a prompt is
-/// cancelled, the definition fails validation (unknown tables or columns,
+/// canceled, the definition fails validation (unknown tables or columns,
 /// options used on the wrong dialect, ...), or a file cannot be written.
 pub fn run(config: Option<&Config>, options: &NewOptions) -> Result<(), CliError> {
-    // --schema-help: print annotated example and exit
     if options.schema_help {
         print_json_schema();
         return Ok(());
     }
 
-    // Build the schema definition from either JSON input or interactive prompts
     let def = if options.json {
         load_json(options.from.as_deref())?
     } else {
         collect_interactively(config, options)?
     };
 
-    // Validate the schema definition
     validate_schema(&def)?;
 
-    // Export JSON if requested
     if let Some(ref export_path) = options.export_json {
         export_to_json(&def, export_path)?;
     }
 
-    // Determine output path (JSON definition's output_path, or CLI override)
     let output_path = if let Some(ref s) = options.schema {
         s.clone()
     } else {
         def.output_path.clone()
     };
 
-    // Generate code
     let code = match def.dialect {
         Dialect::Sqlite | Dialect::Turso => generate_sqlite(
             &def.tables,
@@ -118,7 +108,6 @@ pub fn run(config: Option<&Config>, options: &NewOptions) -> Result<(), CliError
         )?,
     };
 
-    // Write output
     let path = PathBuf::from(&output_path);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
@@ -127,7 +116,6 @@ pub fn run(config: Option<&Config>, options: &NewOptions) -> Result<(), CliError
     std::fs::write(&path, &code)
         .map_err(|e| CliError::IoError(format!("Failed to write schema file: {e}")))?;
 
-    // Print summary
     println!();
     println!("{}", output::success("Schema generated successfully!"));
     println!();
@@ -166,8 +154,6 @@ pub fn run(config: Option<&Config>, options: &NewOptions) -> Result<(), CliError
     Ok(())
 }
 
-// ── Schema definition (top-level JSON document) ─────────────────────────────
-
 /// The JSON document `drizzle new --json` reads and `--export-json` writes.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct SchemaDefinition {
@@ -176,7 +162,7 @@ pub struct SchemaDefinition {
     /// Casing of generated Rust field names (default `snake_case`).
     #[serde(default = "default_casing")]
     pub casing: FieldCasing,
-    /// `PostgreSQL` only: the crate for date and time column types (default
+    /// PostgreSQL only: the crate for date and time column types (default
     /// `chrono`).
     #[serde(default)]
     pub datetime: DateTimeCrate,
@@ -215,8 +201,6 @@ fn default_fk_action() -> String {
     "No Action".to_string()
 }
 
-// ── Intermediate structs ────────────────────────────────────────────────────
-
 /// An enum type: name and labels.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct EnumDef {
@@ -233,13 +217,13 @@ pub struct TableDef {
     pub name: String,
     /// Columns, in order.
     pub columns: Vec<ColumnDef>,
-    /// `SQLite` only
+    /// SQLite only
     #[serde(default)]
     pub strict: bool,
-    /// `SQLite` only
+    /// SQLite only
     #[serde(default)]
     pub without_rowid: bool,
-    /// `PostgreSQL` only: the table's schema (default `public`).
+    /// PostgreSQL only: the table's schema (default `public`).
     #[serde(default = "default_pg_schema")]
     pub pg_schema: String,
 }
@@ -248,12 +232,7 @@ fn default_pg_schema() -> String {
     "public".to_string()
 }
 
-/// Auto-generation strategy for a column value.
-///
-/// `autoincrement` is supported by SQLite (`AUTOINCREMENT`) and MySQL
-/// (`AUTO_INCREMENT`); `identity` is PostgreSQL-specific. They are
-/// mutually exclusive dialect variants, so they live in a single optional enum
-/// rather than two parallel booleans.
+/// How the database generates a column's values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum AutoGenKind {
@@ -282,7 +261,7 @@ pub struct ColumnDef {
     /// SQL default expression.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
-    /// Auto-generation strategy (SQLite/MySQL autoincrement or PostgreSQL identity).
+    /// How the database generates the column's values, if it does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_gen: Option<AutoGenKind>,
     /// PostgreSQL enum type or MySQL inline enum definition name.
@@ -316,7 +295,7 @@ pub struct IndexDef {
     /// Creates a unique index.
     #[serde(default)]
     pub unique: bool,
-    /// `PostgreSQL` only: the table's schema.
+    /// PostgreSQL only: the table's schema.
     #[serde(default)]
     pub pg_schema: String,
 }
@@ -340,10 +319,10 @@ pub struct ForeignKeyDef {
     /// `ON UPDATE` action (default `No Action`).
     #[serde(default = "default_fk_action")]
     pub on_update: String,
-    /// `PostgreSQL` only: the referencing table's schema.
+    /// PostgreSQL only: the referencing table's schema.
     #[serde(default)]
     pub pg_schema: String,
-    /// `PostgreSQL` only: the referenced table's schema.
+    /// PostgreSQL only: the referenced table's schema.
     #[serde(default)]
     pub pg_schema_to: String,
 }
@@ -358,8 +337,6 @@ pub enum FieldCasing {
     #[serde(rename = "camelCase")]
     Camel,
 }
-
-// ── JSON import/export ──────────────────────────────────────────────────────
 
 fn load_json(from: Option<&std::path::Path>) -> Result<SchemaDefinition, CliError> {
     let content = if let Some(path) = from {
@@ -404,8 +381,6 @@ fn print_json_schema() {
     );
 }
 
-// ── Validation ──────────────────────────────────────────────────────────────
-
 const VALID_FK_ACTIONS: &[&str] = &[
     "No Action",
     "Cascade",
@@ -415,7 +390,6 @@ const VALID_FK_ACTIONS: &[&str] = &[
 ];
 
 fn validate_schema(def: &SchemaDefinition) -> Result<(), CliError> {
-    // Must have at least one table
     if def.tables.is_empty() {
         return Err(CliError::Other(
             "Schema must have at least one table".into(),
@@ -427,7 +401,6 @@ fn validate_schema(def: &SchemaDefinition) -> Result<(), CliError> {
         ));
     }
 
-    // Check table names are valid and unique, and per-table column/dialect rules
     let mut table_names = HashSet::new();
     for table in &def.tables {
         if !is_valid_identifier(&table.name) {
@@ -447,7 +420,6 @@ fn validate_schema(def: &SchemaDefinition) -> Result<(), CliError> {
 
     let enum_names = validate_enums(def)?;
 
-    // Validate enum references in columns
     for table in &def.tables {
         for col in &table.columns {
             if let Some(ref en) = col.enum_name
@@ -467,7 +439,7 @@ fn validate_schema(def: &SchemaDefinition) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Validate a single table: column names, dialect-specific column rules, and
+/// Checks a single table: column names, dialect-specific column rules, and
 /// that the table itself has at least one column.
 fn validate_table(table: &TableDef, dialect: Dialect) -> Result<(), CliError> {
     if table.columns.is_empty() {
@@ -553,7 +525,7 @@ fn validate_table(table: &TableDef, dialect: Dialect) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Validate enum definitions and return the set of declared enum names.
+/// Checks the enum definitions and returns the set of declared enum names.
 fn validate_enums(def: &SchemaDefinition) -> Result<HashSet<&str>, CliError> {
     if matches!(def.dialect, Dialect::Sqlite | Dialect::Turso) && !def.enums.is_empty() {
         return Err(CliError::Other(
@@ -581,7 +553,7 @@ fn validate_enums(def: &SchemaDefinition) -> Result<HashSet<&str>, CliError> {
     Ok(enum_names)
 }
 
-/// Validate that each index references a real table and real columns.
+/// Checks that each index references a real table and real columns.
 fn validate_indexes(def: &SchemaDefinition) -> Result<(), CliError> {
     for idx in &def.indexes {
         let table = def.tables.iter().find(|t| t.name == idx.table);
@@ -603,11 +575,10 @@ fn validate_indexes(def: &SchemaDefinition) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Validate that each foreign key references real tables/columns and uses a
+/// Checks that each foreign key references real tables/columns and uses a
 /// recognized on-delete / on-update action.
 fn validate_foreign_keys(def: &SchemaDefinition) -> Result<(), CliError> {
     for fk in &def.foreign_keys {
-        // Source table
         let src = def.tables.iter().find(|t| t.name == fk.table);
         let Some(src) = src else {
             return Err(CliError::Other(format!(
@@ -624,7 +595,6 @@ fn validate_foreign_keys(def: &SchemaDefinition) -> Result<(), CliError> {
             }
         }
 
-        // Target table
         let tgt = def.tables.iter().find(|t| t.name == fk.table_to);
         let Some(tgt) = tgt else {
             return Err(CliError::Other(format!(
@@ -641,7 +611,6 @@ fn validate_foreign_keys(def: &SchemaDefinition) -> Result<(), CliError> {
             }
         }
 
-        // Validate FK actions
         if !VALID_FK_ACTIONS.contains(&fk.on_delete.as_str()) {
             return Err(CliError::Other(format!(
                 "Foreign key '{}': invalid on_delete action '{}'. Valid: {}",
@@ -676,13 +645,10 @@ fn validate_foreign_keys(def: &SchemaDefinition) -> Result<(), CliError> {
     Ok(())
 }
 
-// ── Interactive collection ──────────────────────────────────────────────────
-
 fn collect_interactively(
     config: Option<&Config>,
     options: &NewOptions,
 ) -> Result<SchemaDefinition, CliError> {
-    // Phase 1: Setup
     let dialect = resolve_dialect(config, options.dialect)?;
     let casing = prompt_casing()?;
     let datetime = if dialect == Dialect::Postgresql {
@@ -693,14 +659,12 @@ fn collect_interactively(
     let output_path = resolve_output_path(config, options.schema.clone())?;
     let schema_name = prompt_schema_name()?;
 
-    // Phase 2: named PostgreSQL enums and inline MySQL enums.
     let enums: Vec<EnumDef> = if matches!(dialect, Dialect::Postgresql | Dialect::Mysql) {
         prompt_enums()?
     } else {
         Vec::new()
     };
 
-    // Phase 3 & 4: Tables + Columns
     let mut tables: Vec<TableDef> = Vec::new();
     loop {
         let table = prompt_table(dialect, &enums, datetime)?;
@@ -710,14 +674,12 @@ fn collect_interactively(
         }
     }
 
-    // Phase 5: Indexes
     let indexes: Vec<IndexDef> = if confirm("Add indexes?", false)? {
         prompt_indexes(&tables)?
     } else {
         Vec::new()
     };
 
-    // Phase 6: Foreign Keys
     let foreign_keys: Vec<ForeignKeyDef> =
         if tables.len() > 1 && confirm("Add foreign keys?", false)? {
             prompt_foreign_keys(&tables, dialect)?
@@ -737,8 +699,6 @@ fn collect_interactively(
         foreign_keys,
     })
 }
-
-// ── Phase 1: Setup prompts ──────────────────────────────────────────────────
 
 fn resolve_dialect(
     config: Option<&Config>,
@@ -810,8 +770,6 @@ fn prompt_schema_name() -> Result<String, CliError> {
         .map_err(|e| CliError::Other(format!("Prompt cancelled: {e}")))
 }
 
-// ── Phase 2: Enums (PostgreSQL only) ────────────────────────────────────────
-
 fn prompt_enums() -> Result<Vec<EnumDef>, CliError> {
     let mut enums = Vec::new();
     if !confirm("Define any enums?", false)? {
@@ -855,8 +813,6 @@ fn prompt_enums() -> Result<Vec<EnumDef>, CliError> {
     Ok(enums)
 }
 
-// ── Phase 3 & 4: Tables + Columns ──────────────────────────────────────────
-
 fn prompt_table(
     dialect: Dialect,
     enums: &[EnumDef],
@@ -899,7 +855,6 @@ fn prompt_table(
         Dialect::Mysql => {}
     }
 
-    // Columns
     let mut columns = Vec::new();
     println!();
     println!("  Define columns for '{name}':");
@@ -1071,7 +1026,6 @@ fn prompt_type(
         }
     };
 
-    // Append user-defined enums as type choices
     for e in enums {
         options.push(format!("enum:{}", e.name));
     }
@@ -1081,9 +1035,7 @@ fn prompt_type(
         .prompt()
         .map_err(|e| CliError::Other(format!("Prompt cancelled: {e}")))?;
 
-    // Map user-friendly Rust type -> SQL type string for codegen
     if let Some(enum_name) = chosen.strip_prefix("enum:") {
-        // For enum columns, the sql_type is the enum name itself
         return Ok((enum_name.to_string(), Some(enum_name.to_string())));
     }
 
@@ -1132,8 +1084,6 @@ fn prompt_type(
 
     Ok((sql_type.to_string(), None))
 }
-
-// ── Phase 5: Indexes ────────────────────────────────────────────────────────
 
 fn prompt_indexes(tables: &[TableDef]) -> Result<Vec<IndexDef>, CliError> {
     let mut indexes = Vec::new();
@@ -1191,8 +1141,6 @@ fn prompt_indexes(tables: &[TableDef]) -> Result<Vec<IndexDef>, CliError> {
     }
     Ok(indexes)
 }
-
-// ── Phase 6: Foreign Keys ───────────────────────────────────────────────────
 
 fn prompt_foreign_keys(
     tables: &[TableDef],
@@ -1269,8 +1217,6 @@ fn prompt_foreign_keys(
     Ok(fks)
 }
 
-// ── Phase 7: Code generation ────────────────────────────────────────────────
-
 fn generate_sqlite(
     tables: &[TableDef],
     indexes: &[IndexDef],
@@ -1311,7 +1257,6 @@ fn generate_sqlite(
             if let Some(ref default) = col.default {
                 column = column.default_value(default.clone());
             }
-            // Set ordinal position to preserve order
             column.ordinal_position = Some(
                 i32::try_from(col_idx)
                     .ok()
@@ -1343,11 +1288,9 @@ fn generate_sqlite(
             ));
         }
 
-        // Drop the table_idx binding explicitly
         let _ = table_idx;
     }
 
-    // Add indexes
     for idx in indexes {
         let columns: Vec<IndexColumn> = idx
             .columns
@@ -1361,7 +1304,6 @@ fn generate_sqlite(
         ddl.indexes.push(index);
     }
 
-    // Add foreign keys
     for fk in fks {
         let mut foreign_key = ForeignKey::from_strings(
             fk.table.clone(),
@@ -1513,7 +1455,6 @@ fn generate_postgres(
 
     let mut ddl = PostgresDDL::new();
 
-    // Add enums
     for e in enums {
         let values: Vec<Cow<'static, str>> =
             e.variants.iter().map(|v| Cow::Owned(v.clone())).collect();
@@ -1524,7 +1465,6 @@ fn generate_postgres(
         ));
     }
 
-    // Add tables + columns
     for table in tables {
         ddl.tables
             .push(Table::new(table.pg_schema.clone(), table.name.clone()));
@@ -1554,7 +1494,7 @@ fn generate_postgres(
     codegen::generate_rust_schema(&ddl, &options).code
 }
 
-/// Populate `ddl.columns`, `ddl.pks`, `ddl.uniques` for a single postgres table.
+/// Adds a table's columns, primary key and unique constraints to `ddl`.
 fn add_postgres_table_columns(
     ddl: &mut drizzle_migrations::postgres::collection::PostgresDDL,
     table: &TableDef,
@@ -1620,7 +1560,6 @@ fn add_postgres_table_columns(
     }
 }
 
-/// Append index definitions to the postgres DDL collection.
 fn add_postgres_indexes(
     ddl: &mut drizzle_migrations::postgres::collection::PostgresDDL,
     indexes: &[IndexDef],
@@ -1645,7 +1584,6 @@ fn add_postgres_indexes(
     }
 }
 
-/// Append foreign-key definitions to the postgres DDL collection.
 fn add_postgres_foreign_keys(
     ddl: &mut drizzle_migrations::postgres::collection::PostgresDDL,
     fks: &[ForeignKeyDef],
@@ -1671,8 +1609,6 @@ fn add_postgres_foreign_keys(
     }
 }
 
-// ── Utility helpers ─────────────────────────────────────────────────────────
-
 fn confirm(message: &str, default: bool) -> Result<bool, CliError> {
     Confirm::new(message)
         .with_default(default)
@@ -1691,8 +1627,6 @@ fn is_valid_identifier(s: &str) -> bool {
     }
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
-
-// ── Tests ───────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {

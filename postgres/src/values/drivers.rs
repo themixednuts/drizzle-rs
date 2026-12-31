@@ -3,16 +3,10 @@
 #[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
 use super::PostgresValue;
 
-//------------------------------------------------------------------------------
-// postgres/tokio-postgres ToSql implementations
-// The two drivers expose the same ToSql contract, so one implementation covers both.
-//------------------------------------------------------------------------------
-
 #[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
 mod postgres_tosql_impl {
     use super::PostgresValue;
 
-    // Import from whichever crate is available
     #[cfg(feature = "postgres-sync")]
     use postgres::types::{Format, IsNull, Kind, ToSql, Type};
 
@@ -431,13 +425,10 @@ mod postgres_tosql_impl {
                 PostgresValue::MacAddr(mac) => mac_to_sql(mac, ty, out),
                 #[cfg(feature = "cidr")]
                 PostgresValue::MacAddr8(mac) => mac_to_sql(mac, ty, out),
-                // Point has native ToSql in postgres-rs with geo-types feature
                 #[cfg(feature = "geo-types")]
                 PostgresValue::Point(p) => p.to_sql(ty, out),
-                // LineString maps to PATH in postgres, which has native support
                 #[cfg(feature = "geo-types")]
                 PostgresValue::LineString(ls) => ls.to_sql(ty, out),
-                // Rect maps to BOX in postgres, which has native support
                 #[cfg(feature = "geo-types")]
                 PostgresValue::Rect(rect) => rect.to_sql(ty, out),
                 #[cfg(feature = "bit-vec")]
@@ -448,7 +439,7 @@ mod postgres_tosql_impl {
         }
 
         fn accepts(_ty: &Type) -> bool {
-            // Accept all types - we'll handle conversion on a case-by-case basis
+            // `to_sql` converts each value to the parameter's type where it can.
             true
         }
 
@@ -463,7 +454,6 @@ mod postgres_tosql_impl {
             }
         }
 
-        // Use the appropriate macro based on which feature is enabled
         #[cfg(feature = "postgres-sync")]
         postgres::types::to_sql_checked!();
 

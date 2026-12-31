@@ -1,9 +1,8 @@
-//! MySQL CLI execution seams.
+//! MySQL for the CLI.
 //!
-//! Every migration lifecycle in this module uses one physical connection. That
-//! matters because MySQL advisory locks are scoped to a server session, and
-//! because DDL implicitly commits so the tracking journal must be durable
-//! before the first migration statement is issued.
+//! A migration run uses one connection from start to end: MySQL's advisory lock
+//! belongs to the session. DDL commits by itself, so each migration is recorded as
+//! started before its first statement.
 
 use crate::config::{Driver, MySQLCreds};
 use crate::error::CliError;
@@ -21,10 +20,8 @@ const LOCK_TIMEOUT_SECONDS: u32 = 30;
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 type MySqlRow = ::mysql_common::Row;
 
-/// Plan MySQL migrations using the explicitly selected adapter.
-///
-/// The plan path takes the migration lock because checking/upgrading the
-/// tracking table can perform MySQL DDL.
+/// Compares the local migrations with the tracking table. It takes the migration
+/// lock, so that it never sees a run halfway.
 pub(super) fn plan_migrations(
     driver: Driver,
     creds: &MySQLCreds,
@@ -56,11 +53,8 @@ pub(super) fn plan_migrations(
     }
 }
 
-/// Run MySQL migrations using the explicitly selected adapter.
-///
-/// MySQL DDL can implicitly commit, so this intentionally never creates a
-/// transaction. Each migration is recorded as dirty first, executed in
-/// autocommit mode, and only then marked complete.
+/// Applies the pending migrations, in autocommit mode: MySQL cannot roll DDL back.
+/// Each migration is recorded as dirty first and as applied at its end.
 pub(super) fn run_migrations(
     driver: Driver,
     creds: &MySQLCreds,
@@ -93,10 +87,7 @@ pub(super) fn run_migrations(
     }
 }
 
-/// Execute MySQL statements using the explicitly selected adapter.
-///
-/// Statements are deliberately executed one at a time in autocommit mode.
-/// This is both how MySQL DDL behaves and how push must surface the exact
+/// Runs the statements one by one in autocommit mode, so that an error names the
 /// statement that failed.
 pub(super) fn execute_statements(
     driver: Driver,
@@ -129,8 +120,7 @@ pub(super) fn execute_statements(
     }
 }
 
-/// Runs queries that each return one integer (push's data-loss counts) with
-/// the explicitly selected adapter.
+/// Runs queries that each return one integer (push's data-loss counts).
 pub(super) fn query_counts(
     driver: Driver,
     creds: &MySQLCreds,
@@ -174,7 +164,7 @@ pub(super) fn query_counts(
     }
 }
 
-/// Seed MySQL migration metadata for `drizzle introspect --init`.
+/// Records the baseline migration as applied, for `drizzle introspect --init`.
 pub(super) fn init_metadata(
     driver: Driver,
     creds: &MySQLCreds,
@@ -206,11 +196,7 @@ pub(super) fn init_metadata(
     }
 }
 
-/// Introspect a MySQL database through the explicitly selected adapter.
-///
-/// The complete catalog traversal, including every `SHOW CREATE VIEW`, stays
-/// on one initialized connection. The query layer below owns transport-row
-/// decoding; `drizzle-migrations` owns the canonical DDL assembly.
+/// Introspects the database on one connection.
 pub(super) fn introspect(
     driver: Driver,
     creds: &MySQLCreds,
@@ -289,10 +275,6 @@ fn sql_string_literal(value: &str) -> String {
     value.replace('\'', "''")
 }
 
-// ============================================================================
-// mysql (sync)
-// ============================================================================
-
 #[cfg(feature = "mysql-sync")]
 pub(super) fn sync_options(creds: &MySQLCreds) -> Result<::mysql::Opts, CliError> {
     use crate::config::MySQLSslMode;
@@ -348,7 +330,6 @@ pub(super) fn connect_sync(creds: &MySQLCreds) -> Result<::mysql::Conn, CliError
     Ok(connection)
 }
 
-/// Execute one statement on an already-owned synchronous MySQL session.
 #[cfg(feature = "mysql-sync")]
 pub(super) fn execute_sync(
     connection: &mut impl ::mysql::prelude::Queryable,
@@ -359,10 +340,6 @@ pub(super) fn execute_sync(
     })
 }
 
-/// Query raw rows on an already-owned synchronous MySQL session.
-///
-/// Introspection must use this rather than reconnecting for each catalog
-/// query, so session state and any future consistency setup remain intact.
 #[cfg(feature = "mysql-sync")]
 pub(super) fn query_sync_rows(
     connection: &mut impl ::mysql::prelude::Queryable,
@@ -373,11 +350,7 @@ pub(super) fn query_sync_rows(
         .map_err(|error| CliError::MigrationError(format!("MySQL query failed: {error}\n{sql}")))
 }
 
-/// Query raw rows with parameters on an already-owned synchronous session.
-///
-/// MySQL catalog queries use `?` parameters for the selected database. Keep
-/// that user-controlled value out of SQL text; only `SHOW CREATE VIEW` needs
-/// a quoted identifier, and it is obtained from the catalog itself.
+/// Runs a catalog query with the database name as a parameter, never in the SQL.
 #[cfg(feature = "mysql-sync")]
 pub(super) fn query_sync_rows_with_params(
     connection: &mut impl ::mysql::prelude::Queryable,
@@ -566,9 +539,8 @@ fn ensure_tracking_table_sync(
         )?;
     }
     if !has_applied_at {
-        // A NULL default is intentional. Existing legacy rows are stamped
-        // from created_at below; defaulting to CURRENT_TIMESTAMP would hide
-        // a failed or incomplete migration-table upgrade as a new migration.
+        // NULL by default: the older rows get their value from `created_at` below,
+        // and an upgrade that stops halfway must not look finished.
         execute_sync(
             connection,
             &format!(
@@ -631,9 +603,8 @@ fn run_locked_sync(
             if statement.is_empty() {
                 continue;
             }
-            // Do not clear the dirty row after a failed first statement. A
-            // MySQL statement can still have made an implicit or partial DDL
-            // effect, so the conservative journal must survive every error.
+            // The row stays dirty even when the first statement fails: MySQL may
+            // have committed part of it.
             execute_sync(connection, statement).map_err(|error| {
                 CliError::MigrationError(format!(
                     "Migration '{}' failed after its dirty marker was recorded: {error}",
@@ -737,10 +708,6 @@ fn enrich_views_sync(
     Ok(())
 }
 
-// ============================================================================
-// mysql_async
-// ============================================================================
-
 #[cfg(feature = "mysql-async")]
 pub(super) fn async_options(creds: &MySQLCreds) -> Result<::mysql_async::Opts, CliError> {
     use crate::config::MySQLSslMode;
@@ -798,7 +765,6 @@ pub(super) async fn connect_async(creds: &MySQLCreds) -> Result<::mysql_async::C
     Ok(connection)
 }
 
-/// Execute one statement on an already-owned asynchronous MySQL session.
 #[cfg(feature = "mysql-async")]
 pub(super) async fn execute_async<C>(connection: &mut C, sql: &str) -> Result<(), CliError>
 where
@@ -809,11 +775,6 @@ where
     })
 }
 
-/// Query raw rows on an already-owned asynchronous MySQL session.
-///
-/// The caller owns the connection for its full catalog traversal. In
-/// particular, callers must not use a pool checkout per query while an
-/// advisory lock or a consistent introspection session is in progress.
 #[cfg(feature = "mysql-async")]
 pub(super) async fn query_async_rows<C>(
     connection: &mut C,
@@ -828,7 +789,6 @@ where
         .map_err(|error| CliError::MigrationError(format!("MySQL query failed: {error}\n{sql}")))
 }
 
-/// Query raw rows with parameters on an already-owned asynchronous session.
 #[cfg(feature = "mysql-async")]
 pub(super) async fn query_async_rows_with_params<C>(
     connection: &mut C,
@@ -916,9 +876,7 @@ async fn run_async_inner(
     set: &Migrations,
     repair: bool,
 ) -> Result<MigrationResult, CliError> {
-    // This direct connection remains checked out from connection creation
-    // through GET_LOCK, tracking-table work, every statement, and
-    // RELEASE_LOCK. Do not replace it with per-query pool checkouts.
+    // One connection for the whole run: the lock belongs to its session.
     let mut connection = connect_async(creds).await?;
     let lock_name = migration_lock_name_async(&mut connection, set).await?;
     acquire_migration_lock_async(&mut connection, &lock_name).await?;
@@ -1063,9 +1021,8 @@ async fn ensure_tracking_table_async(
         .await?;
     }
     if !has_applied_at {
-        // A NULL default is intentional. Existing legacy rows are stamped
-        // from created_at below; defaulting to CURRENT_TIMESTAMP would hide
-        // a failed or incomplete migration-table upgrade as a new migration.
+        // NULL by default: the older rows get their value from `created_at` below,
+        // and an upgrade that stops halfway must not look finished.
         execute_async(
             connection,
             &format!(
@@ -1257,8 +1214,8 @@ async fn run_locked_async(
             if statement.is_empty() {
                 continue;
             }
-            // Keep the dirty marker even when this is the first failing
-            // statement: MySQL can implicitly commit or partly apply DDL.
+            // The row stays dirty even when the first statement fails: MySQL may
+            // have committed part of it.
             execute_async(connection, statement)
                 .await
                 .map_err(|error| {
@@ -1278,10 +1235,6 @@ async fn run_locked_async(
         repaired_migrations: Vec::new(),
     })
 }
-
-// ============================================================================
-// Shared MySQL row / tracking-table helpers
-// ============================================================================
 
 #[cfg(any(feature = "mysql-sync", feature = "mysql-async"))]
 fn column_names_sql(set: &Migrations) -> String {

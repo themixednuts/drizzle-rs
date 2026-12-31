@@ -8,9 +8,7 @@ impl Generator for UuidGen {
     fn generate(&self, rng: &mut dyn RngCore, _index: usize, _sql_type: &str) -> SeedValue {
         let mut bytes = [0u8; 16];
         rng.fill(&mut bytes);
-        // Set version 4
         bytes[6] = (bytes[6] & 0x0f) | 0x40;
-        // Set variant 1
         bytes[8] = (bytes[8] & 0x3f) | 0x80;
         let s = format!(
             "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
@@ -49,7 +47,6 @@ impl Generator for JsonGen {
             let val: i64 = rng.random_range(0..1000);
             fields.push(format!("\"field_{i}\": {val}"));
         }
-        // Add an index field for traceability
         fields.push(format!("\"_index\": {index}"));
         SeedValue::Text(format!("{{{}}}", fields.join(", ")))
     }
@@ -74,7 +71,7 @@ impl Generator for BlobGen {
     }
 }
 
-/// Generates PostgreSQL-compatible INET values.
+/// Generates PostgreSQL `INET` values.
 pub struct InetGen;
 
 impl Generator for InetGen {
@@ -89,7 +86,7 @@ impl Generator for InetGen {
     }
 }
 
-/// Generates PostgreSQL-compatible CIDR values.
+/// Generates PostgreSQL `CIDR` values.
 pub struct CidrGen;
 
 impl Generator for CidrGen {
@@ -103,7 +100,7 @@ impl Generator for CidrGen {
     }
 }
 
-/// Generates PostgreSQL-compatible MACADDR values.
+/// Generates PostgreSQL `MACADDR` values.
 pub struct MacAddrGen;
 
 impl Generator for MacAddrGen {
@@ -120,7 +117,7 @@ impl Generator for MacAddrGen {
     }
 }
 
-/// Generates PostgreSQL-compatible MACADDR8 values.
+/// Generates PostgreSQL `MACADDR8` values.
 pub struct MacAddr8Gen;
 
 impl Generator for MacAddr8Gen {
@@ -137,7 +134,7 @@ impl Generator for MacAddr8Gen {
     }
 }
 
-/// Generates PostgreSQL-compatible POINT values.
+/// Generates PostgreSQL `POINT` values.
 pub struct PointGen;
 
 impl Generator for PointGen {
@@ -151,7 +148,7 @@ impl Generator for PointGen {
     }
 }
 
-/// Generates PostgreSQL-compatible LINE values.
+/// Generates PostgreSQL `LINE` values.
 pub struct LineGen;
 
 impl Generator for LineGen {
@@ -167,7 +164,7 @@ impl Generator for LineGen {
     }
 }
 
-/// Generates PostgreSQL-compatible LSEG values.
+/// Generates PostgreSQL `LSEG` values.
 pub struct LsegGen;
 
 impl Generator for LsegGen {
@@ -183,7 +180,7 @@ impl Generator for LsegGen {
     }
 }
 
-/// Generates PostgreSQL-compatible BOX values.
+/// Generates PostgreSQL `BOX` values.
 pub struct BoxGen;
 
 impl Generator for BoxGen {
@@ -199,7 +196,7 @@ impl Generator for BoxGen {
     }
 }
 
-/// Generates PostgreSQL-compatible PATH values.
+/// Generates PostgreSQL `PATH` values.
 pub struct PathGen;
 
 impl Generator for PathGen {
@@ -224,7 +221,7 @@ impl Generator for PathGen {
     }
 }
 
-/// Generates PostgreSQL-compatible POLYGON values.
+/// Generates PostgreSQL `POLYGON` values.
 pub struct PolygonGen;
 
 impl Generator for PolygonGen {
@@ -250,7 +247,7 @@ impl Generator for PolygonGen {
     }
 }
 
-/// Generates PostgreSQL-compatible CIRCLE values.
+/// Generates PostgreSQL `CIRCLE` values.
 pub struct CircleGen;
 
 impl Generator for CircleGen {
@@ -265,7 +262,7 @@ impl Generator for CircleGen {
     }
 }
 
-/// Generates PostgreSQL-compatible BIT and VARBIT values.
+/// Generates PostgreSQL `BIT and VARBIT` values.
 pub struct BitGen {
     pub min_len: usize,
     pub max_len: usize,

@@ -3,10 +3,6 @@
 
 use crate::alloc_prelude::*;
 
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
-
 /// A unique constraint that can be built in a `const`.
 ///
 /// [`TableSql`](super::TableSql) writes a single-column constraint without an
@@ -84,10 +80,6 @@ impl Default for UniqueConstraintDef {
     }
 }
 
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
-
 /// A unique constraint, as stored in migration snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UniqueConstraint {
@@ -158,10 +150,6 @@ impl From<UniqueConstraintDef> for UniqueConstraint {
     }
 }
 
-// =============================================================================
-// Serde Implementation
-// =============================================================================
-
 #[cfg(feature = "serde")]
 mod serde_impl {
     use super::{Cow, String, UniqueConstraint, Vec};
@@ -176,7 +164,6 @@ mod serde_impl {
             let mut state = serializer.serialize_struct("UniqueConstraint", 4)?;
             state.serialize_field("table", &*self.table)?;
             state.serialize_field("name", &*self.name)?;
-            // Serialize columns as Vec<&str>
             let cols: Vec<&str> = self.columns.iter().map(AsRef::as_ref).collect();
             state.serialize_field("columns", &cols)?;
             state.serialize_field("nameExplicit", &self.name_explicit)?;

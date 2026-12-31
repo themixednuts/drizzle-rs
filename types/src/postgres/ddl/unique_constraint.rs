@@ -3,10 +3,6 @@
 
 use crate::alloc_prelude::*;
 
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
-
 /// A unique constraint definition that can be built in a `const`.
 ///
 /// # Examples
@@ -27,15 +23,15 @@ pub struct UniqueConstraintDef {
     pub table: &'static str,
     /// Constraint name
     pub name: &'static str,
-    /// Whether the constraint name was explicitly specified
+    /// Whether the user gave the constraint name (rather than it being generated)
     pub name_explicit: bool,
     /// Columns in the unique constraint
     pub columns: &'static [Cow<'static, str>],
-    /// NULLS NOT DISTINCT flag (`PostgreSQL` 15+)
+    /// `NULLS NOT DISTINCT`: two NULLs count as equal (`PostgreSQL` 15+)
     pub nulls_not_distinct: bool,
-    /// Whether the constraint is DEFERRABLE
+    /// `DEFERRABLE`
     pub deferrable: bool,
-    /// Whether the constraint is INITIALLY DEFERRED
+    /// `INITIALLY DEFERRED`: checked when the transaction commits
     pub initially_deferred: bool,
 }
 
@@ -55,7 +51,7 @@ impl UniqueConstraintDef {
         }
     }
 
-    /// Set the columns in the unique constraint
+    /// Sets the columns.
     #[must_use]
     pub const fn columns(self, cols: &'static [Cow<'static, str>]) -> Self {
         Self {
@@ -64,7 +60,7 @@ impl UniqueConstraintDef {
         }
     }
 
-    /// Mark the name as explicitly specified
+    /// Marks the name as given by the user.
     #[must_use]
     pub const fn explicit_name(self) -> Self {
         Self {
@@ -73,7 +69,7 @@ impl UniqueConstraintDef {
         }
     }
 
-    /// Set NULLS NOT DISTINCT
+    /// Adds `NULLS NOT DISTINCT`: two NULLs count as equal (`PostgreSQL` 15+).
     #[must_use]
     pub const fn nulls_not_distinct(self) -> Self {
         Self {
@@ -82,7 +78,7 @@ impl UniqueConstraintDef {
         }
     }
 
-    /// Mark the constraint DEFERRABLE.
+    /// Makes the constraint `DEFERRABLE`.
     #[must_use]
     pub const fn deferrable(self) -> Self {
         Self {
@@ -91,7 +87,8 @@ impl UniqueConstraintDef {
         }
     }
 
-    /// Mark the constraint DEFERRABLE INITIALLY DEFERRED.
+    /// Makes the constraint `DEFERRABLE INITIALLY DEFERRED`: it is checked when
+    /// the transaction commits.
     #[must_use]
     pub const fn initially_deferred(self) -> Self {
         Self {
@@ -123,10 +120,6 @@ impl Default for UniqueConstraintDef {
     }
 }
 
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
-
 /// A unique constraint, as stored in migration snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UniqueConstraint {
@@ -139,19 +132,19 @@ pub struct UniqueConstraint {
     /// Constraint name
     pub name: Cow<'static, str>,
 
-    /// Whether the constraint name was explicitly specified
+    /// Whether the user gave the constraint name (rather than it being generated)
     pub name_explicit: bool,
 
     /// Columns in the unique constraint
     pub columns: Cow<'static, [Cow<'static, str>]>,
 
-    /// NULLS NOT DISTINCT flag (`PostgreSQL` 15+)
+    /// `NULLS NOT DISTINCT`: two NULLs count as equal (`PostgreSQL` 15+)
     pub nulls_not_distinct: bool,
 
-    /// Whether the constraint is DEFERRABLE
+    /// `DEFERRABLE`
     pub deferrable: bool,
 
-    /// Whether the constraint is INITIALLY DEFERRED
+    /// `INITIALLY DEFERRED`: checked when the transaction commits
     pub initially_deferred: bool,
 }
 
@@ -212,21 +205,22 @@ impl UniqueConstraint {
         &self.table
     }
 
-    /// Mark the name as explicitly specified
+    /// Marks the name as given by the user.
     #[must_use]
     pub const fn explicit_name(mut self) -> Self {
         self.name_explicit = true;
         self
     }
 
-    /// Mark the constraint DEFERRABLE.
+    /// Makes the constraint `DEFERRABLE`.
     #[must_use]
     pub const fn deferrable(mut self) -> Self {
         self.deferrable = true;
         self
     }
 
-    /// Mark the constraint DEFERRABLE INITIALLY DEFERRED.
+    /// Makes the constraint `DEFERRABLE INITIALLY DEFERRED`: it is checked when
+    /// the transaction commits.
     #[must_use]
     pub const fn initially_deferred(mut self) -> Self {
         self.deferrable = true;
@@ -247,10 +241,6 @@ impl From<UniqueConstraintDef> for UniqueConstraint {
     }
 }
 
-// =============================================================================
-// Serde Implementation
-// =============================================================================
-
 #[cfg(feature = "serde")]
 mod serde_impl {
     use super::{Cow, String, UniqueConstraint, Vec};
@@ -266,7 +256,6 @@ mod serde_impl {
             state.serialize_field("schema", &*self.schema)?;
             state.serialize_field("table", &*self.table)?;
             state.serialize_field("name", &*self.name)?;
-            // Serialize columns as Vec<&str>
             let cols: Vec<&str> = self.columns.iter().map(AsRef::as_ref).collect();
             state.serialize_field("columns", &cols)?;
             state.serialize_field("nameExplicit", &self.name_explicit)?;

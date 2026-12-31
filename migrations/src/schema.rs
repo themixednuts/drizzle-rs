@@ -11,11 +11,8 @@ use drizzle_types::Dialect;
 /// migration folder. [`diff`](crate::diff) compares two of them.
 #[derive(Clone, Debug)]
 pub enum Snapshot {
-    /// `SQLite` schema snapshot
     Sqlite(SQLiteSnapshot),
-    /// `PostgreSQL` schema snapshot
     Postgres(PostgresSnapshot),
-    /// `MySQL` schema snapshot
     MySQL(MySQLSnapshot),
 }
 
@@ -32,6 +29,10 @@ impl Snapshot {
 
     /// Writes the snapshot as pretty-printed JSON to `path`, creating parent
     /// folders.
+    ///
+    /// A PostgreSQL snapshot is written in format 8. For a migrations folder use
+    /// [`Plan::save_snapshot`](crate::Plan::save_snapshot), which writes format
+    /// 10.
     ///
     /// # Errors
     ///

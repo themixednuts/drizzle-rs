@@ -1,4 +1,4 @@
-//! Shared `PostgreSQL` types: schema object kinds, a number helper, the legacy
+//! Shared `PostgreSQL` types: schema object kinds, a number, the older
 //! isolation-level enum, and the join types re-exported from core.
 
 use drizzle_core::schema::SQLEnumInfo;
@@ -14,17 +14,17 @@ use drizzle_types::postgres::ddl::ViewWithOptionDef;
 /// dialects out of a `PostgreSQL` schema.
 #[derive(Debug, Clone)]
 pub enum PostgresSchemaType {
-    /// A regular table
+    /// A table.
     Table(&'static drizzle_core::TableRef),
-    /// A view
+    /// A view.
     View(&'static dyn PostgresViewInfo),
-    /// An index
+    /// An index.
     Index(&'static dyn PostgresIndexInfo),
-    /// A row-level security policy
+    /// A row-level security policy.
     Policy(&'static dyn SQLPolicyInfo),
-    /// A trigger (reserved; not generated yet)
+    /// A trigger. No macro generates one.
     Trigger,
-    /// A database enum type (`PostgreSQL`)
+    /// An enum type.
     Enum(&'static dyn SQLEnumInfo),
 }
 
@@ -62,18 +62,14 @@ pub trait PostgresIndexInfo: SQLIndexInfo + core::fmt::Debug {
     fn is_concurrent(&self) -> bool;
 }
 
-//------------------------------------------------------------------------------
-// Number Type
-//------------------------------------------------------------------------------
-
 /// A number that is either an integer or a float.
 ///
 /// Defaults to `Integer(0)`.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 pub enum Number {
-    /// Integer value
+    /// An integer.
     Integer(i64),
-    /// Floating point value
+    /// A floating-point number.
     Real(f64),
 }
 
@@ -95,8 +91,8 @@ impl From<f64> for Number {
     }
 }
 
-/// `PostgreSQL` transaction isolation levels (legacy form of
-/// [`TransactionConfig`](crate::TransactionConfig)).
+/// A `PostgreSQL` transaction isolation level, for code that needs no other
+/// option. [`TransactionConfig`](crate::TransactionConfig) has them all.
 ///
 /// Converts into a [`TransactionConfig`](crate::TransactionConfig). For the
 /// default, `ReadCommitted`, the `postgres` and `tokio-postgres` drivers keep
@@ -104,14 +100,14 @@ impl From<f64> for Number {
 /// explicitly. `Display` renders the SQL keyword, such as `READ COMMITTED`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PostgresTransactionType {
-    /// READ UNCOMMITTED isolation level
+    /// `READ UNCOMMITTED`.
     ReadUncommitted,
-    /// READ COMMITTED isolation level (`PostgreSQL` default)
+    /// `READ COMMITTED`. The default.
     #[default]
     ReadCommitted,
-    /// REPEATABLE READ isolation level
+    /// `REPEATABLE READ`.
     RepeatableRead,
-    /// SERIALIZABLE isolation level
+    /// `SERIALIZABLE`.
     Serializable,
 }
 
@@ -127,5 +123,4 @@ impl core::fmt::Display for PostgresTransactionType {
     }
 }
 
-// Re-export Join from core
 pub use drizzle_core::{Join, JoinType};

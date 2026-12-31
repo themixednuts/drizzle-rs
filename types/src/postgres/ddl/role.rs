@@ -7,34 +7,31 @@ use crate::alloc_prelude::*;
 #[cfg(feature = "serde")]
 use crate::serde_helpers::{cow_from_string, cow_option_from_string};
 
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
-
 /// A role definition that can be built in a `const`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RoleDef {
     /// Role name
     pub name: &'static str,
-    /// Superuser privilege
+    /// `SUPERUSER`. Kept in snapshots; the migration generator does not emit it
     pub superuser: Option<bool>,
-    /// Can create databases?
+    /// `CREATEDB`
     pub create_db: Option<bool>,
-    /// Can create roles?
+    /// `CREATEROLE`
     pub create_role: Option<bool>,
-    /// Inherit privileges?
+    /// `INHERIT`: the role has the privileges of the roles it belongs to
     pub inherit: Option<bool>,
-    /// Can login?
+    /// `LOGIN`
     pub can_login: Option<bool>,
-    /// Replication privilege
+    /// `REPLICATION`. Kept in snapshots; the migration generator does not emit it
     pub replication: Option<bool>,
-    /// Bypass row-level security
+    /// `BYPASSRLS`: row-level security policies do not apply to the role
     pub bypass_rls: Option<bool>,
-    /// Connection limit (-1 for unlimited)
+    /// `CONNECTION LIMIT`; `-1` means no limit
     pub conn_limit: Option<i32>,
-    /// Password (encrypted)
+    /// Password. Kept in snapshots; the migration generator does not emit it
     pub password: Option<&'static str>,
-    /// Password expiration date
+    /// `VALID UNTIL`: when the password expires. The migration generator does not
+    /// emit it
     pub valid_until: Option<&'static str>,
 }
 
@@ -57,7 +54,7 @@ impl RoleDef {
         }
     }
 
-    /// Set superuser privilege
+    /// Sets `SUPERUSER`.
     #[must_use]
     pub const fn superuser(self, value: bool) -> Self {
         Self {
@@ -66,7 +63,7 @@ impl RoleDef {
         }
     }
 
-    /// Set `create_db` flag
+    /// Sets `CREATEDB`.
     #[must_use]
     pub const fn create_db(self, value: bool) -> Self {
         Self {
@@ -75,7 +72,7 @@ impl RoleDef {
         }
     }
 
-    /// Set `create_role` flag
+    /// Sets `CREATEROLE`.
     #[must_use]
     pub const fn create_role(self, value: bool) -> Self {
         Self {
@@ -84,7 +81,7 @@ impl RoleDef {
         }
     }
 
-    /// Set inherit flag
+    /// Sets `INHERIT`.
     #[must_use]
     pub const fn inherit(self, value: bool) -> Self {
         Self {
@@ -93,7 +90,7 @@ impl RoleDef {
         }
     }
 
-    /// Set `can_login` flag
+    /// Sets `LOGIN`.
     #[must_use]
     pub const fn can_login(self, value: bool) -> Self {
         Self {
@@ -102,7 +99,7 @@ impl RoleDef {
         }
     }
 
-    /// Set replication privilege
+    /// Sets `REPLICATION`.
     #[must_use]
     pub const fn replication(self, value: bool) -> Self {
         Self {
@@ -111,7 +108,7 @@ impl RoleDef {
         }
     }
 
-    /// Set `bypass_rls` flag
+    /// Sets `BYPASSRLS`.
     #[must_use]
     pub const fn bypass_rls(self, value: bool) -> Self {
         Self {
@@ -120,7 +117,7 @@ impl RoleDef {
         }
     }
 
-    /// Set connection limit
+    /// Sets `CONNECTION LIMIT`.
     #[must_use]
     pub const fn conn_limit(self, limit: i32) -> Self {
         Self {
@@ -129,7 +126,7 @@ impl RoleDef {
         }
     }
 
-    /// Set password
+    /// Sets the password.
     #[must_use]
     pub const fn password(self, password: &'static str) -> Self {
         Self {
@@ -138,7 +135,7 @@ impl RoleDef {
         }
     }
 
-    /// Set `valid_until` date
+    /// Sets `VALID UNTIL`.
     #[must_use]
     pub const fn valid_until(self, date: &'static str) -> Self {
         Self {
@@ -178,10 +175,6 @@ impl Default for RoleDef {
     }
 }
 
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
-
 /// A role, as stored in migration snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -191,63 +184,63 @@ pub struct Role {
     #[cfg_attr(feature = "serde", serde(deserialize_with = "cow_from_string"))]
     pub name: Cow<'static, str>,
 
-    /// Superuser privilege
+    /// `SUPERUSER`. Kept in snapshots; the migration generator does not emit it
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub superuser: Option<bool>,
 
-    /// Can create databases?
+    /// `CREATEDB`
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub create_db: Option<bool>,
 
-    /// Can create roles?
+    /// `CREATEROLE`
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub create_role: Option<bool>,
 
-    /// Inherit privileges?
+    /// `INHERIT`: the role has the privileges of the roles it belongs to
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub inherit: Option<bool>,
 
-    /// Can login?
+    /// `LOGIN`
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub can_login: Option<bool>,
 
-    /// Replication privilege
+    /// `REPLICATION`. Kept in snapshots; the migration generator does not emit it
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub replication: Option<bool>,
 
-    /// Bypass row-level security
+    /// `BYPASSRLS`: row-level security policies do not apply to the role
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub bypass_rls: Option<bool>,
 
-    /// Connection limit (-1 for unlimited)
+    /// `CONNECTION LIMIT`; `-1` means no limit
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub conn_limit: Option<i32>,
 
-    /// Password (encrypted)
+    /// Password. Kept in snapshots; the migration generator does not emit it
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -258,7 +251,8 @@ pub struct Role {
     )]
     pub password: Option<Cow<'static, str>>,
 
-    /// Password expiration date
+    /// `VALID UNTIL`: when the password expires. The migration generator does not
+    /// emit it
     #[cfg_attr(
         feature = "serde",
         serde(

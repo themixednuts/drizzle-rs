@@ -95,7 +95,7 @@ they belong with the contract:
     that difference is the stack comparison; `manifest.harness` records the
     verified configuration per group so the two are never confused. A group is
     usually one database engine but splits where the harness cannot honestly be
-    equalised (`sqlite-ts` runs a synchronous single-connection API, so it is not
+    equalized (`sqlite-ts` runs a synchronous single-connection API, so it is not
     ranked against the pooled Rust SQLite targets). Splitting affects enforcement
     and delta scoping, not presentation. See `runner.v1.md` §5a.
 12. **A shared `cohort_id` is not a shared machine.** A cohort groups the runs

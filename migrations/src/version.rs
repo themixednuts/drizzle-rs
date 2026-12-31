@@ -12,7 +12,11 @@ pub const JOURNAL_VERSION: &str = "7";
 /// Current SQLite (also Turso and libSQL) snapshot version.
 pub const SQLITE_SNAPSHOT_VERSION: &str = "7";
 
-/// Current PostgreSQL snapshot version.
+/// Current version of a PostgreSQL snapshot that lists every entity, as
+/// [`Snapshot`](crate::Snapshot) holds it.
+///
+/// The `snapshot.json` files in a migrations folder are format 10, which stores
+/// changes; see [`postgres::reconstruct`](crate::postgres::reconstruct).
 pub const POSTGRES_SNAPSHOT_VERSION: &str = "8";
 
 /// Current MySQL snapshot version.
@@ -21,12 +25,14 @@ pub const MYSQL_SNAPSHOT_VERSION: &str = "6";
 /// Current SingleStore snapshot version (drizzle-kit compatibility only).
 pub const SINGLESTORE_SNAPSHOT_VERSION: &str = "1";
 
-/// Oldest SQLite snapshot version that loads without `drizzle up`
-/// (matches drizzle-kit's `backwardCompatible*` schemas).
+/// Oldest SQLite snapshot version that [`upgrade_to_latest`](crate::upgrade_to_latest)
+/// reads.
 pub const SQLITE_MIN_SUPPORTED_VERSION: u32 = 5;
-/// Oldest PostgreSQL snapshot version that loads without `drizzle up`.
+/// Oldest PostgreSQL snapshot version that
+/// [`upgrade_to_latest`](crate::upgrade_to_latest) reads.
 pub const POSTGRES_MIN_SUPPORTED_VERSION: u32 = 5;
-/// Oldest MySQL snapshot version that loads without `drizzle up`.
+/// Oldest MySQL snapshot version that
+/// [`upgrade_to_latest`](crate::upgrade_to_latest) reads.
 pub const MYSQL_MIN_SUPPORTED_VERSION: u32 = 5;
 
 /// Returns the current snapshot version for `dialect`.
@@ -42,7 +48,6 @@ pub const fn snapshot_version(dialect: Dialect) -> &'static str {
 /// Returns `true` if `version` is the current snapshot version for `dialect`.
 #[must_use]
 pub const fn is_latest_version(dialect: Dialect, version: &str) -> bool {
-    // Use const-compatible byte comparison since str::eq is not const
     let a = version.as_bytes();
     let b = snapshot_version(dialect).as_bytes();
     if a.len() != b.len() {
@@ -58,13 +63,11 @@ pub const fn is_latest_version(dialect: Dialect, version: &str) -> bool {
     true
 }
 
-/// Returns `true` if `version` is within the supported range for `dialect`.
+/// Returns `true` if [`upgrade_to_latest`](crate::upgrade_to_latest) reads
+/// `version`: 5 to 7 for SQLite, 5 to 8 for PostgreSQL, 5 and 6 for MySQL.
 ///
-/// Versions below the minimum need `drizzle up`. Supported ranges (matching
-/// drizzle-kit beta):
-/// - `SQLite`: 5-7 (v4 and below need upgrade)
-/// - `PostgreSQL`: 5-8 (v4 and below need upgrade)
-/// - `MySQL`: 5-6
+/// Formats 9 and 10 of PostgreSQL need the whole migrations folder; see
+/// [`postgres::reconstruct`](crate::postgres::reconstruct).
 #[must_use]
 pub fn is_supported_version(dialect: Dialect, version: &str) -> bool {
     let Ok(v) = version.parse::<u32>() else {
@@ -80,8 +83,9 @@ pub fn is_supported_version(dialect: Dialect, version: &str) -> bool {
     v >= min && v <= max
 }
 
-/// Returns `true` if `version` is below the supported minimum or is not a
-/// number, so it must go through `drizzle up` first.
+/// Returns `true` if `version` is older than this crate reads, or not a number.
+///
+/// Run drizzle-kit's own `up` on such a snapshot first; `drizzle up` skips it.
 ///
 /// # Examples
 ///
@@ -95,7 +99,7 @@ pub fn is_supported_version(dialect: Dialect, version: &str) -> bool {
 #[must_use]
 pub fn needs_upgrade(dialect: Dialect, version: &str) -> bool {
     let Ok(v) = version.parse::<u32>() else {
-        return true; // Unknown version, probably needs upgrade
+        return true;
     };
 
     let min = match dialect {

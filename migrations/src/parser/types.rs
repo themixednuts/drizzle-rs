@@ -181,76 +181,62 @@ pub struct IndexColumnSpec {
     pub mysql: IndexColumnAttributes,
 }
 
-// =============================================================================
-// Parsed entities
-// =============================================================================
-
-/// Parsed table struct from schema code
+/// A table struct.
 #[derive(Debug, Clone, Default)]
 pub struct ParsedTable {
-    /// Struct name (`PascalCase`)
     pub name: String,
     /// The struct's path in the parsed files, such as `auth::Users`: its
     /// modules, those of its file included, and its name.
     pub path: String,
-    /// Full table attribute source text (e.g. `#[SQLiteTable(strict)]`)
+    /// The table attribute as written, such as `#[SQLiteTable(strict)]`.
     pub attr: String,
-    /// Parsed fields
     pub fields: Vec<ParsedField>,
-    /// Detected dialect
     pub dialect: Dialect,
-    /// Structured table attribute data (macro-equivalent semantics).
+    /// What the table attribute means.
     pub spec: TableSpec,
-    /// Position of the item in the parsed source (used for deterministic
-    /// snapshot entity ordering).
+    /// Position in the source, which orders the entities of a snapshot.
     pub(crate) order: usize,
 }
 
-/// Parsed index struct from schema code
+/// An index struct.
 #[derive(Debug, Clone, Default)]
 pub struct ParsedIndex {
-    /// Struct name (`PascalCase`)
     pub name: String,
     /// The struct's path in the parsed files, see [`ParsedTable::path`](field@ParsedTable::path).
     pub path: String,
-    /// Full index attribute source text (e.g. `#[SQLiteIndex(unique)]`)
+    /// The index attribute as written, such as `#[SQLiteIndex(unique)]`.
     pub attr: String,
-    /// Column references (e.g. `["Users::id", "Users::name"]`)
+    /// The columns as written, such as `Users::id`.
     pub columns: Vec<String>,
-    /// Detected dialect
     pub dialect: Dialect,
-    /// Structured index attribute data.
+    /// What the index attribute means.
     pub spec: IndexSpec,
     /// Source position, see [`ParsedTable::order`].
     pub(crate) order: usize,
 }
 
-/// Parsed schema struct from schema code
+/// A schema struct.
 #[derive(Debug, Clone, Default)]
 pub struct ParsedSchema {
     /// The struct's path in the parsed files, see [`ParsedTable::path`](field@ParsedTable::path).
     pub path: String,
-    /// Struct name (e.g., "`AppSchema`")
     pub name: String,
-    /// Schema members (`field_name` -> `type_name` source text)
+    /// Field name to type, as written.
     pub members: HashMap<String, String>,
-    /// Detected dialect
     pub dialect: Dialect,
     /// The paths of the member types, in field order.
     pub(crate) member_types: Vec<String>,
 }
 
-/// Parsed field from a table/view struct
+/// A field of a table or view struct.
 #[derive(Debug, Clone, Default)]
 pub struct ParsedField {
-    /// Field name (as written in Rust)
     pub name: String,
     /// Rust type source text, such as `i64` or `Option<String>`.
     pub ty: String,
-    /// Field attribute source texts (e.g., `#[column(primary)]`); doc
-    /// comments and `cfg` attributes are not included.
+    /// The attributes as written, without doc comments and `cfg`s.
     pub attrs: Vec<String>,
-    /// Structured column attribute data (macro-equivalent semantics).
+    /// What the attributes and the type mean.
     pub spec: ColumnSpec,
 }
 
@@ -286,15 +272,12 @@ pub struct ParsedEnum {
     /// Variant discriminants in declaration order, resolved like the derive
     /// (explicit `= N`, otherwise one more than the previous variant).
     pub discriminants: Vec<i64>,
-    /// Enum ident. For a native `PostgreSQL` enum this is also the SQL enum
-    /// type name — the derive emits `CREATE TYPE <ident> AS ENUM (...)`
-    /// verbatim.
+    /// Name of the Rust enum, and of the type of a native PostgreSQL enum.
     pub name: String,
     /// The enum's path in the parsed files, see [`ParsedTable::path`](field@ParsedTable::path).
     pub path: String,
     /// The labels: the names of the variants in declaration order.
     pub variants: Vec<String>,
-    /// Detected dialect
     pub dialect: Dialect,
     /// `#[postgres_enum(schema = "...")]` (`PostgreSQL` only). `None` means
     /// the type is created in `public`.
@@ -321,13 +304,11 @@ impl ParsedEnum {
 /// Parsed `#[SQLiteView]`, `#[PostgresView]`, or `#[MySQLView]` struct.
 #[derive(Debug, Clone, Default)]
 pub struct ParsedView {
-    /// Struct name (`PascalCase`)
     pub name: String,
     /// The struct's path in the parsed files, see [`ParsedTable::path`](field@ParsedTable::path).
     pub path: String,
-    /// Full view attribute source text
+    /// The view attribute as written.
     pub attr: String,
-    /// Detected dialect
     pub dialect: Dialect,
     /// The view's name: the `name` key, or the struct's in snake case.
     pub sql_name: String,
@@ -366,13 +347,11 @@ pub struct ParsedView {
 /// Parsed `#[PostgresPolicy]` struct.
 #[derive(Debug, Clone, Default)]
 pub struct ParsedPolicy {
-    /// Struct name (`PascalCase`)
     pub name: String,
     /// The struct's path in the parsed files, see [`ParsedTable::path`](field@ParsedTable::path).
     pub path: String,
-    /// Full policy attribute source text
+    /// The policy attribute as written.
     pub attr: String,
-    /// Detected dialect
     pub dialect: Dialect,
     /// The [path](field@ParsedTable::path) of the policy's table.
     pub table: String,
@@ -392,41 +371,34 @@ pub struct ParsedPolicy {
     pub(crate) order: usize,
 }
 
-/// Result of parsing schema code
+/// Everything the parser found, with its warnings and errors.
+///
+/// The keys of the maps are `"<dialect>:<path>"`, such as `sqlite:auth::Users`.
+/// Use the methods, such as [`table`](Self::table), to look an item up.
 #[derive(Debug, Clone, Default)]
 pub struct ParseResult {
-    /// Parsed table structs, keyed `"<dialect>:<path>"`
     pub tables: HashMap<String, ParsedTable>,
-    /// Parsed index structs, keyed `"<dialect>:<path>"`
     pub indexes: HashMap<String, ParsedIndex>,
-    /// Parsed schema struct (if present): the first one in source order.
+    /// The first schema struct in the source.
     pub schema: Option<ParsedSchema>,
     /// The first schema struct of each dialect, which selects that dialect's
     /// members.
     pub schemas: HashMap<Dialect, ParsedSchema>,
-    /// Detected dialect: the first schema struct's dialect, else the first
+    /// The first schema struct's dialect, else the first
     /// non-SQLite table's, else SQLite. Snapshot building takes the dialect
     /// from config instead.
     pub dialect: Dialect,
-    /// Parsed enums, keyed `"<dialect>:<path>"`
     pub enums: HashMap<String, ParsedEnum>,
-    /// Parsed views, keyed `"<dialect>:<path>"`
     pub views: HashMap<String, ParsedView>,
-    /// Parsed policies, keyed `"<dialect>:<path>"`
     pub policies: HashMap<String, ParsedPolicy>,
-    /// Non-fatal notes: constructs the parser recognized but cannot fully
-    /// represent (opaque view definitions, cfg-divergent duplicates,
-    /// custom column types, unsupported default expressions, ...).
+    /// What the parser recognized but cannot fully represent: opaque view
+    /// definitions, items that differ by `cfg`, custom column types,
+    /// unsupported default expressions, ...
     pub warnings: Vec<String>,
-    /// Hard failures: source that failed to parse or attributes the macros
-    /// would reject. Entities are still emitted best-effort, but callers
-    /// should surface these to the user.
+    /// Source that failed to parse, and attributes the macros would reject.
+    /// The result is then incomplete, so do not diff it.
     pub errors: Vec<String>,
 }
-
-// =============================================================================
-// Implementations
-// =============================================================================
 
 impl ParsedTable {
     /// The foreign keys of the fields, then of the table.
@@ -452,23 +424,21 @@ impl ParsedTable {
         columns.filter(move |column| column.unique && !(column.primary && key_columns == 1))
     }
 
-    /// Get a field by name
     #[must_use]
     pub fn field(&self, name: &str) -> Option<&ParsedField> {
         self.fields.iter().find(|f| f.name == name)
     }
 
-    /// Textual check whether the table attribute source contains `attr`.
+    /// Whether the text of the table attribute contains `attr`.
     ///
-    /// This is a loose substring check kept for compatibility; semantic
-    /// queries should use [`ParsedTable::is_strict`] and friends, which read
-    /// the structured spec.
+    /// This also matches inside strings and longer words. To ask what the
+    /// attribute means, use [`spec`](Self::spec).
     #[must_use]
     pub fn has_table_attr(&self, attr: &str) -> bool {
         self.attr.contains(attr)
     }
 
-    /// Get the raw value of a table attribute assignment (e.g. `schema = "auth"`).
+    /// The value of `key = value` in the table attribute, as written.
     #[must_use]
     pub fn attr_value(&self, key: &str) -> Option<String> {
         self.spec
@@ -478,25 +448,22 @@ impl ParsedTable {
             .map(|(_, v)| v.clone())
     }
 
-    /// Get the `PostgreSQL` schema name if set on `#[PostgresTable(...)]`.
+    /// The `schema` key of a PostgreSQL table.
     #[must_use]
     pub fn schema_name(&self) -> Option<String> {
         self.spec.schema.clone()
     }
 
-    /// Check if table is marked as `SQLite` STRICT.
     #[must_use]
     pub const fn is_strict(&self) -> bool {
         self.spec.strict
     }
 
-    /// Check if table is marked as `SQLite` WITHOUT ROWID.
     #[must_use]
     pub const fn is_without_rowid(&self) -> bool {
         self.spec.without_rowid
     }
 
-    /// Get all field names
     #[must_use]
     pub fn field_names(&self) -> Vec<&str> {
         self.fields.iter().map(|f| f.name.as_str()).collect()
@@ -504,25 +471,23 @@ impl ParsedTable {
 }
 
 impl ParsedIndex {
-    /// Check if index is unique
     #[must_use]
     pub const fn is_unique(&self) -> bool {
         self.spec.unique
     }
 
-    /// Check if `PostgreSQL` index is created concurrently.
     #[must_use]
     pub const fn is_concurrent(&self) -> bool {
         self.spec.concurrent
     }
 
-    /// Get `PostgreSQL` index method (e.g. `btree`, `gin`) if explicitly set.
+    /// The PostgreSQL access method (`btree`, `gin`, ...), if one is written.
     #[must_use]
     pub fn method(&self) -> Option<String> {
         self.spec.method.clone()
     }
 
-    /// Get the partial-index `WHERE` clause if explicitly set.
+    /// The predicate of a partial index.
     #[must_use]
     pub fn where_clause(&self) -> Option<String> {
         self.spec.where_clause.clone()
@@ -545,17 +510,16 @@ impl ParsedField {
         Some(path_text(&path.path))
     }
 
-    /// Textual check whether any attribute source contains `attr`.
+    /// Whether the text of any attribute contains `attr`.
     ///
-    /// Loose substring check kept for compatibility (round-trip tests match
-    /// exact generated attribute text with it). Semantic queries should use
-    /// [`ParsedField::is_primary_key`] and friends.
+    /// This also matches inside strings and longer words. To ask what the
+    /// attributes mean, use [`spec`](Self::spec).
     #[must_use]
     pub fn has_attr(&self, attr: &str) -> bool {
         self.attrs.iter().any(|a| a.contains(attr))
     }
 
-    /// Get the raw value of an attribute assignment (e.g., `default = 42` -> Some("42"))
+    /// The value of `key = value` in the attributes, as written.
     #[must_use]
     pub fn attr_value(&self, key: &str) -> Option<String> {
         self.spec
@@ -565,37 +529,34 @@ impl ParsedField {
             .map(|(_, v)| v.clone())
     }
 
-    /// Get all raw attribute key-value pairs as a `HashMap`
+    /// Every `key = value` pair of the attributes, as written.
     #[must_use]
     pub fn attr_values(&self) -> HashMap<String, String> {
         self.spec.named_values.iter().cloned().collect()
     }
 
-    /// Get the combined column attribute string
+    /// The attributes as written, joined into one string.
     #[must_use]
     pub fn column_attr(&self) -> String {
         self.attrs.join(", ")
     }
 
-    /// Check if field is nullable (`Option<T>`, matched by last path segment)
+    /// Whether the field is an `Option`.
     #[must_use]
     pub const fn is_nullable(&self) -> bool {
         self.spec.nullable
     }
 
-    /// Check if field is a primary key
     #[must_use]
     pub const fn is_primary_key(&self) -> bool {
         self.spec.primary
     }
 
-    /// Check if field has autoincrement
     #[must_use]
     pub const fn is_autoincrement(&self) -> bool {
         self.spec.autoincrement
     }
 
-    /// Check if field is unique
     #[must_use]
     pub const fn is_unique(&self) -> bool {
         self.spec.unique
@@ -627,36 +588,36 @@ impl ParsedField {
 }
 
 impl ParseResult {
-    /// Get a table by path, or by name, and dialect. Of several with the name,
-    /// the first in the source.
+    /// The table with this path or, if no path matches, the first with this
+    /// name.
     #[must_use]
     pub fn table(&self, name: &str, dialect: Dialect) -> Option<&ParsedTable> {
         find(&self.tables, dialect, name)
     }
 
-    /// Get an index by path, or by name, and dialect. Of several with the name,
-    /// the first in the source.
+    /// The index with this path or, if no path matches, the first with this
+    /// name.
     #[must_use]
     pub fn index(&self, name: &str, dialect: Dialect) -> Option<&ParsedIndex> {
         find(&self.indexes, dialect, name)
     }
 
-    /// Get an enum by path, or by name, and dialect. Of several with the name,
-    /// the first in the source.
+    /// The enum with this path or, if no path matches, the first with this
+    /// name.
     #[must_use]
     pub fn parsed_enum(&self, name: &str, dialect: Dialect) -> Option<&ParsedEnum> {
         find(&self.enums, dialect, name)
     }
 
-    /// Get a view by path, or by name, and dialect. Of several with the name,
-    /// the first in the source.
+    /// The view with this path or, if no path matches, the first with this
+    /// name.
     #[must_use]
     pub fn view(&self, name: &str, dialect: Dialect) -> Option<&ParsedView> {
         find(&self.views, dialect, name)
     }
 
-    /// Get a policy by path, or by name, and dialect. Of several with the name,
-    /// the first in the source.
+    /// The policy with this path or, if no path matches, the first with this
+    /// name.
     #[must_use]
     pub fn policy(&self, name: &str, dialect: Dialect) -> Option<&ParsedPolicy> {
         find(&self.policies, dialect, name)
@@ -736,7 +697,7 @@ fn find<'a, T: Item>(items: &'a HashMap<String, T>, dialect: Dialect, path: &str
     })
 }
 
-/// Get the key prefix for a dialect
+/// The prefix of a dialect's keys.
 pub(crate) const fn dialect_key(dialect: Dialect) -> &'static str {
     match dialect {
         Dialect::SQLite => "sqlite",
@@ -745,7 +706,7 @@ pub(crate) const fn dialect_key(dialect: Dialect) -> &'static str {
     }
 }
 
-/// Build a `"<dialect>:<path>"` map key.
+/// The `"<dialect>:<path>"` key of an item.
 pub(crate) fn entity_key(dialect: Dialect, name: &str) -> String {
     format!("{}:{}", dialect_key(dialect), name)
 }

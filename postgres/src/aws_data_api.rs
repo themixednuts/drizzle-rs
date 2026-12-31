@@ -16,7 +16,7 @@
 //!   [`PostgresValue`].
 //! * Responses: each row is `Vec<Field>` matched positionally against
 //!   column metadata.
-//! * NULLs are signalled by `Field::IsNull(true)` rather than a sentinel value.
+//! * NULLs are signaled by `Field::IsNull(true)` rather than a sentinel value.
 //!
 //! # Type hints
 //!
@@ -35,15 +35,10 @@ use aws_sdk_rdsdata::types::{ArrayValue, ColumnMetadata, Field, SqlParameter, Ty
 use drizzle_core::error::DrizzleError;
 use drizzle_core::row::{FromDrizzleRow, NullProbeRow};
 
-// =============================================================================
-// Row
-// =============================================================================
-
 /// A row returned from the AWS Aurora Data API.
 ///
-/// Wraps the `Vec<Field>` values (one per column) alongside an `Arc<[ColumnMetadata]>`
-/// shared across every row from the same result set. Cloning a [`Row`] only
-/// clones the field vector — metadata is ref-counted.
+/// Holds one [`Field`] per column. All rows of a result share their column
+/// metadata.
 #[derive(Debug, Clone)]
 pub struct Row {
     fields: Vec<Field>,
@@ -51,37 +46,37 @@ pub struct Row {
 }
 
 impl Row {
-    /// Construct a row from a raw `Vec<Field>` and column metadata.
+    /// Creates a row from its fields and column metadata.
     #[must_use]
     pub const fn new(fields: Vec<Field>, metadata: Arc<[ColumnMetadata]>) -> Self {
         Self { fields, metadata }
     }
 
-    /// Number of columns in this row.
+    /// Returns the number of columns.
     #[must_use]
     pub const fn len(&self) -> usize {
         self.fields.len()
     }
 
-    /// Whether the row has no columns.
+    /// Returns whether the row has no columns.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.fields.is_empty()
     }
 
-    /// Raw `Field` slice.
+    /// Returns the fields, in column order.
     #[must_use]
     pub fn fields(&self) -> &[Field] {
         &self.fields
     }
 
-    /// Column metadata (shared).
+    /// Returns the metadata of the columns.
     #[must_use]
     pub fn metadata(&self) -> &[ColumnMetadata] {
         &self.metadata
     }
 
-    /// Column name at `offset`, if known.
+    /// Returns the name of the column at `offset`, if the metadata has it.
     #[must_use]
     pub fn column_name(&self, offset: usize) -> Option<&str> {
         self.metadata.get(offset).and_then(|m| m.name.as_deref())
@@ -101,17 +96,13 @@ impl Row {
     }
 }
 
-/// Build a `Row` from the raw AWS Data API response pieces.
+/// Creates a [`Row`]. Same as [`Row::new`].
 #[must_use]
 pub const fn row_from_parts(values: Vec<Field>, metadata: Arc<[ColumnMetadata]>) -> Row {
     Row::new(values, metadata)
 }
 
-// =============================================================================
-// Decode helpers
-// =============================================================================
-
-/// Extract `Field` at `offset`, erroring if the row is too short.
+/// The field at `offset`; an error if the row is too short.
 #[inline]
 fn field_at(row: &Row, offset: usize) -> Result<&Field, DrizzleError> {
     row.fields.get(offset).ok_or_else(|| {
@@ -126,7 +117,7 @@ fn field_at(row: &Row, offset: usize) -> Result<&Field, DrizzleError> {
     })
 }
 
-/// `true` if the field is an explicit NULL sentinel.
+/// Whether the field is NULL.
 #[inline]
 const fn field_is_null(field: &Field) -> bool {
     matches!(field, Field::IsNull(true))
@@ -157,7 +148,7 @@ fn expect_long(field: &Field) -> Result<i64, DrizzleError> {
 fn expect_double(field: &Field) -> Result<f64, DrizzleError> {
     match field {
         Field::DoubleValue(v) => Ok(*v),
-        // PostgreSQL real/double stored but returned as long when integer-valued.
+        // A whole `real` or `double precision` value comes back as a long.
         Field::LongValue(v) => format!("{v}").parse::<f64>().map_err(|e| {
             DrizzleError::ConversionError(format!("Cannot convert i64 to f64: {e}").into())
         }),
@@ -209,22 +200,13 @@ fn expect_array(field: &Field) -> Result<&ArrayValue, DrizzleError> {
     }
 }
 
-// =============================================================================
-// NullProbeRow — required for composite Option<T> (LEFT JOIN support)
-// =============================================================================
-
-/// Null-probe at the given offset — checks just the first field of a composite.
+/// Whether the first field of a value of several columns is NULL.
 fn null_probe(row: &Row, offset: usize) -> Result<bool, DrizzleError> {
     let field = field_at(row, offset)?;
     Ok(field_is_null(field))
 }
 
-// =============================================================================
-// FromDrizzleRow leaf impls — scalar types
-// =============================================================================
-
-/// Generate `FromDrizzleRow<Row>` for a numeric type using `expect_long` with
-/// `TryFrom<i64>` narrowing (so i8/i16/i32/u8/.. all share the same body).
+/// Decodes an integer type from a long, with an error when it does not fit.
 macro_rules! impl_int_leaf {
     ($($ty:ty),+ $(,)?) => { $(
         impl FromDrizzleRow<Row> for $ty {
@@ -364,7 +346,7 @@ impl FromDrizzleRow<Row> for Option<Vec<u8>> {
     }
 }
 
-// [u8; N] — a BYTEA of exactly N bytes.
+// A BYTEA of exactly N bytes.
 
 impl<const N: usize> FromDrizzleRow<Row> for [u8; N] {
     const COLUMN_COUNT: usize = 1;
@@ -392,10 +374,6 @@ impl<const N: usize> FromDrizzleRow<Row> for Option<[u8; N]> {
         <[u8; N] as FromDrizzleRow<Row>>::from_row_at(row, offset).map(Some)
     }
 }
-
-// =============================================================================
-// Feature-gated scalar leaves
-// =============================================================================
 
 #[cfg(feature = "uuid")]
 mod uuid_impls {
@@ -477,10 +455,6 @@ mod serde_impls {
         }
     }
 }
-
-// =============================================================================
-// Dates and times
-// =============================================================================
 
 #[cfg(any(feature = "chrono", feature = "time", feature = "jiff"))]
 const TIMETZ_REASON: &str = "Data API converts `timetz` values to UTC dropping their offset and \
@@ -598,17 +572,17 @@ mod chrono_impls {
     }
 }
 
-/// Parse a Postgres INTERVAL string into `(seconds, nanoseconds)`, both
+/// Parses an INTERVAL string into `(seconds, nanoseconds)`, both
 /// carrying the interval's sign.
 ///
-/// Accepts the canonical `{n}[.fff] seconds` form we emit in [`encode_field`],
-/// plus the `HH:MM:SS[.fff]` / `N days HH:MM:SS[.fff]` shapes that Aurora
-/// returns through the Data API. Years/months are rejected (ambiguous length)
-/// — users needing full interval parsing should decode as `String`.
+/// Accepts the `{n}[.fff] seconds` that [`encode_field`] writes, and the
+/// `HH:MM:SS[.fff]` and `N days HH:MM:SS[.fff]` that Aurora returns. Years and
+/// months are an error, because their length varies; decode such a value as
+/// `String`.
 #[cfg(any(feature = "chrono", feature = "time"))]
 fn parse_interval(s: &str) -> Result<(i64, i32), DrizzleError> {
     let s = s.trim();
-    // Fast path: "{n} seconds" / "{n} second"
+    // "{n} seconds" or "{n} second"
     if let Some(rest) = s
         .strip_suffix(" seconds")
         .or_else(|| s.strip_suffix(" second"))
@@ -621,7 +595,7 @@ fn parse_interval(s: &str) -> Result<(i64, i32), DrizzleError> {
 
     let mut days_secs: i64 = 0;
     let mut rest = s;
-    // Handle "N days [HH:MM:SS]"
+    // "N days [HH:MM:SS]"
     if let Some(idx) = rest.find(" day") {
         let (days_part, after) = rest.split_at(idx);
         let days: i64 = days_part.trim().parse().map_err(|e| {
@@ -636,7 +610,7 @@ fn parse_interval(s: &str) -> Result<(i64, i32), DrizzleError> {
     if rest.is_empty() {
         return Ok((days_secs, 0));
     }
-    // Remaining must be HH:MM:SS[.fff], with optional leading '-'
+    // What is left is HH:MM:SS[.fff], with an optional leading '-'.
     let (sign, body): (i64, &str) = rest.strip_prefix('-').map_or((1, rest), |r| (-1, r));
     let mut parts = body.split(':');
     let h: i64 = parts
@@ -655,7 +629,7 @@ fn parse_interval(s: &str) -> Result<(i64, i32), DrizzleError> {
     let (sec, nanos) = parse_unsigned_seconds(sec_field)?;
     let clock_secs = sign * (h * 3600 + m * 60 + sec);
     let clock_nanos = sign_nanos(sign, nanos);
-    // "1 day -00:00:00.5" mixes signs: normalise so both parts agree.
+    // "1 day -00:00:00.5" mixes signs; give both parts the same one.
     let mut secs = days_secs + clock_secs;
     let mut nanos = clock_nanos;
     if secs > 0 && nanos < 0 {
@@ -766,10 +740,6 @@ mod decimal_impls {
         }
     }
 }
-
-// =============================================================================
-// Array impls — decode Field::ArrayValue into Vec<T>
-// =============================================================================
 
 /// The elements of a flat array returned as the `ArrayValue` variant
 /// `variant` (nested arrays are not supported here; flat arrays are the
@@ -884,14 +854,8 @@ impl_array_leaf!(rust_decimal::Decimal, StringValues, |v: String| v
         format!("AWS Data API decimal: {e}").into()
     )));
 
-// =============================================================================
-// Wrapper-type leaf impls — delegate through String / Vec<u8>
-// =============================================================================
-//
-// The base `postgres` / `tokio-postgres` backends pick up FromSql impls from
-// the respective crates (compact-str, arrayvec, smallvec, etc.) automatically.
-// The Data API returns pre-decoded `Field` variants, so we decode to the
-// canonical scalar then convert.
+// The Data API returns decoded `Field`s, so the `FromSql` impls of these crates
+// do not apply: decode a `String` or `Vec<u8>` and convert it.
 
 #[cfg(feature = "arrayvec")]
 mod arrayvec_impls {
@@ -1027,8 +991,6 @@ mod compact_str_impls {
 mod smallvec_impls {
     use super::{DrizzleError, FromDrizzleRow, Row, expect_blob, field_at, field_is_null};
 
-    // SmallVec<[u8; N]> — byte array backed. Stack-allocated up to N, spills
-    // to heap beyond. We mirror the tokio-postgres impl by reading as Vec<u8>.
     impl<const N: usize> FromDrizzleRow<Row> for smallvec::SmallVec<[u8; N]> {
         const COLUMN_COUNT: usize = 1;
         fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
@@ -1056,7 +1018,7 @@ mod bit_vec_impls {
         DrizzleError, FromDrizzleRow, Row, expect_string, field_at, field_is_null, format,
     };
 
-    /// Parse a bit string of the form "010110..." into a [`bit_vec::BitVec`].
+    /// Parses a bit string such as `010110` into a [`bit_vec::BitVec`].
     /// The Data API returns BIT / BIT VARYING columns as `StringValues` in this
     /// ASCII form (one char per bit).
     fn parse_bits(s: &str) -> Result<bit_vec::BitVec, DrizzleError> {
@@ -1153,11 +1115,10 @@ mod cidr_impls {
 
 #[cfg(feature = "geo-types")]
 mod geo_types_impls {
-    //! Geo-types leaf impls. The Data API returns `PostGIS` geometries as
-    //! `StringValues` containing either the Postgres literal (e.g. `(x,y)` for
-    //! POINT) or WKT. We parse the simple `(x,y)` / `[(x,y),...]` / `((x1,y1),(x2,y2))`
-    //! forms emitted by our own `encode_field`, falling back to an error for
-    //! anything else — users that need WKB / WKT can implement their own wrappers.
+    //! `geo-types` values. The Data API returns a geometric value as a
+    //! `StringValue`. These decode the PostgreSQL literals `(x,y)`,
+    //! `[(x,y),...]` and `((x1,y1),(x2,y2))`; any other form, such as PostGIS's
+    //! WKT, is an error.
     use super::{
         DrizzleError, FromDrizzleRow, Row, Vec, expect_string, field_at, field_is_null, format,
     };
@@ -1220,7 +1181,7 @@ mod geo_types_impls {
                 })
                 .unwrap_or(s);
             let mut coords = Vec::new();
-            // Split on "),(" to get each point; manual scan keeps us zero-dep.
+            // Split at the commas between points, not the ones inside them.
             let mut depth = 0i32;
             let mut start = 0usize;
             let bytes = inner.as_bytes();
@@ -1263,7 +1224,7 @@ mod geo_types_impls {
         const COLUMN_COUNT: usize = 1;
         fn from_row_at(row: &Row, offset: usize) -> Result<Self, DrizzleError> {
             let s = expect_string(field_at(row, offset)?)?;
-            // Expect "((x1,y1),(x2,y2))" from encode_field.
+            // `((x1,y1),(x2,y2))`, as `encode_field` writes it.
             let stripped = s.trim().trim_start_matches('(').trim_end_matches(')');
             let mid = stripped.find("),(").ok_or_else(|| {
                 DrizzleError::ConversionError(format!("AWS Data API rect: bad format {s:?}").into())
@@ -1288,10 +1249,6 @@ mod geo_types_impls {
     }
 }
 
-// =============================================================================
-// Composite Option<T> via NullProbeRow
-// =============================================================================
-
 impl<T> FromDrizzleRow<Row> for Option<T>
 where
     T: NullProbeRow<Row>,
@@ -1306,12 +1263,8 @@ where
     }
 }
 
-// =============================================================================
-// NullProbeRow helper — proc macros emit this for select models.
-// =============================================================================
-
-/// Public helper used by proc-macro-generated `NullProbeRow` impls. A row is
-/// "null at offset" if the field at that offset is `Field::IsNull(true)`.
+/// Whether the field at `offset` is NULL. The `NullProbeRow` impls of select
+/// models call it.
 ///
 /// # Errors
 ///
@@ -1320,10 +1273,6 @@ where
 pub fn is_null_at(row: &Row, offset: usize) -> Result<bool, DrizzleError> {
     null_probe(row, offset)
 }
-
-// =============================================================================
-// SqlParameter encoding — PostgresValue → SqlParameter
-// =============================================================================
 
 /// Encodes a [`PostgresValue`] as a Data API [`SqlParameter`] named `name`,
 /// with the matching [`Field`] variant and, where needed, a [`TypeHint`].
@@ -1336,7 +1285,6 @@ pub fn encode_param(name: impl Into<String>, value: &PostgresValue<'_>) -> SqlPa
     if let Some(h) = hint {
         builder = builder.type_hint(h);
     }
-    // `.build()` returns plain SqlParameter in the rdsdata types module.
     builder.build()
 }
 
@@ -1528,7 +1476,7 @@ fn encode_core_field(value: &PostgresValue<'_>) -> Option<(Field, Option<TypeHin
     }
 }
 
-/// Split out so nested [`PostgresValue::Array`] can recurse.
+/// The [`Field`] and [`TypeHint`] of a value.
 fn encode_field(value: &PostgresValue<'_>) -> (Field, Option<TypeHint>) {
     use PostgresValue as V;
     // Every variant is routed to its encoder by name, so a new variant fails
@@ -1575,7 +1523,7 @@ fn encode_field(value: &PostgresValue<'_>) -> (Field, Option<TypeHint>) {
     encoded.unwrap_or_else(|| unreachable!("each encoder handles the variants routed to it"))
 }
 
-/// Encode an array as the text of a PostgreSQL array literal (`{1,2}`).
+/// Encodes an array as the text of a PostgreSQL array literal (`{1,2}`).
 ///
 /// The Data API rejects array parameters ("Array parameters are not
 /// supported"), so the array goes as a string, which the server parses into
@@ -1640,7 +1588,7 @@ fn write_array_literal(out: &mut String, items: &[PostgresValue<'_>]) {
     out.push('}');
 }
 
-/// Push a `bytea` element as quoted hex text (`"\\x0102"`).
+/// Writes a `bytea` element as quoted hex text (`"\\x0102"`).
 fn push_bytea_element(out: &mut String, bytes: &[u8]) {
     use core::fmt::Write as _;
 
@@ -1653,7 +1601,7 @@ fn push_bytea_element(out: &mut String, bytes: &[u8]) {
     out.push('"');
 }
 
-/// Push one array element, double-quoted with `\` and `"` escaped.
+/// Writes one array element, double-quoted with `\` and `"` escaped.
 fn push_array_element(out: &mut String, text: &str) {
     out.push('"');
     for ch in text.chars() {

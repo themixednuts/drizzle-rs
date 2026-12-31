@@ -9,7 +9,7 @@ use super::ddl::{
 use super::grammar::{is_system_namespace, is_system_role};
 use super::snapshot::PostgresSnapshot;
 
-/// Error type for introspection operations
+/// Why an introspection failed.
 #[derive(Debug, Clone)]
 pub struct IntrospectError {
     pub message: String,
@@ -32,14 +32,9 @@ impl std::fmt::Display for IntrospectError {
 
 impl std::error::Error for IntrospectError {}
 
-/// Result type for introspection
 pub type IntrospectResult<T> = Result<T, IntrospectError>;
 
-// =============================================================================
-// Raw Query Result Types
-// =============================================================================
-
-/// Raw table info from `information_schema`
+/// One table; a row of [`queries::TABLES_QUERY`].
 #[derive(Debug, Clone)]
 pub struct RawTableInfo {
     pub schema: String,
@@ -51,27 +46,34 @@ pub struct RawTableInfo {
     pub comment: Option<String>,
 }
 
-/// Raw column info from `information_schema`
+/// One column; a row of [`queries::COLUMNS_QUERY`].
 #[derive(Debug, Clone)]
 pub struct RawColumnInfo {
     pub schema: String,
     pub table: String,
     pub name: String,
+    /// Type with its length or precision, plus ` COLLATE "name"` when the
+    /// collation is not the type's default.
     pub column_type: String,
+    /// Schema of the type: `pg_catalog` for a built-in one.
     pub type_schema: Option<String>,
     pub not_null: bool,
     pub default_value: Option<String>,
     pub is_identity: bool,
+    /// JSON object with the identity options, or a plain `ALWAYS` or
+    /// `BY DEFAULT`.
     pub identity_type: Option<String>,
     pub is_generated: bool,
     pub generated_expression: Option<String>,
+    /// `false` for a virtual generated column.
     pub generated_stored: bool,
+    /// Array dimensions; `None` for a column that is no array.
     pub dimensions: Option<i32>,
     pub comment: Option<String>,
     pub ordinal_position: i32,
 }
 
-/// Raw enum info
+/// One enum type; a row of [`queries::ENUMS_QUERY`].
 #[derive(Debug, Clone)]
 pub struct RawEnumInfo {
     pub schema: String,
@@ -79,7 +81,7 @@ pub struct RawEnumInfo {
     pub values: Vec<String>,
 }
 
-/// Raw sequence info
+/// One sequence; a row of [`queries::SEQUENCES_QUERY`].
 ///
 /// Value columns are `Option` because `pg_sequences` returns NULL when the
 /// current user lacks privilege on the sequence.
@@ -100,13 +102,15 @@ pub struct RawSequenceInfo {
     pub owned_by: Option<String>,
 }
 
-/// Raw index info
+/// One index; a row of [`queries::INDEXES_QUERY`], with its columns parsed by
+/// [`parse_index_columns`].
 #[derive(Debug, Clone)]
 pub struct RawIndexInfo {
     pub schema: String,
     pub table: String,
     pub name: String,
     pub is_unique: bool,
+    /// Whether it belongs to the primary key.
     pub is_primary: bool,
     pub method: String,
     pub columns: Vec<RawIndexColumnInfo>,
@@ -114,17 +118,19 @@ pub struct RawIndexInfo {
     pub concurrent: bool,
 }
 
-/// Raw index column info
+/// One column or expression of an index.
 #[derive(Debug, Clone)]
 pub struct RawIndexColumnInfo {
+    /// Column name, or the expression.
     pub name: String,
     pub is_expression: bool,
     pub asc: bool,
     pub nulls_first: bool,
+    /// Operator class; `None` for the default.
     pub opclass: Option<String>,
 }
 
-/// Raw foreign key info
+/// One foreign key; a row of [`queries::FOREIGN_KEYS_QUERY`].
 #[derive(Debug, Clone)]
 pub struct RawForeignKeyInfo {
     pub schema: String,
@@ -140,7 +146,7 @@ pub struct RawForeignKeyInfo {
     pub initially_deferred: bool,
 }
 
-/// Raw primary key info
+/// One primary key; a row of [`queries::PRIMARY_KEYS_QUERY`].
 #[derive(Debug, Clone)]
 pub struct RawPrimaryKeyInfo {
     pub schema: String,
@@ -149,7 +155,7 @@ pub struct RawPrimaryKeyInfo {
     pub columns: Vec<String>,
 }
 
-/// Raw unique constraint info
+/// One unique constraint; a row of [`queries::UNIQUES_QUERY`].
 #[derive(Debug, Clone)]
 pub struct RawUniqueInfo {
     pub schema: String,
@@ -161,7 +167,7 @@ pub struct RawUniqueInfo {
     pub initially_deferred: bool,
 }
 
-/// Raw check constraint info
+/// One check constraint; a row of [`queries::CHECKS_QUERY`].
 #[derive(Debug, Clone)]
 pub struct RawCheckInfo {
     pub schema: String,
@@ -170,7 +176,7 @@ pub struct RawCheckInfo {
     pub expression: String,
 }
 
-/// Raw view info
+/// One view; a row of [`queries::VIEWS_QUERY`].
 #[derive(Debug, Clone)]
 pub struct RawViewInfo {
     pub schema: String,
@@ -179,20 +185,23 @@ pub struct RawViewInfo {
     pub is_materialized: bool,
 }
 
-/// Raw policy info (RLS)
+/// One row-level security policy; a row of [`queries::POLICIES_QUERY`].
 #[derive(Debug, Clone)]
 pub struct RawPolicyInfo {
     pub schema: String,
     pub table: String,
     pub name: String,
+    /// `PERMISSIVE` or `RESTRICTIVE`.
     pub as_clause: String,
+    /// `ALL`, `SELECT`, `INSERT`, `UPDATE` or `DELETE`.
     pub for_clause: String,
+    /// Roles.
     pub to: Vec<String>,
     pub using: Option<String>,
     pub with_check: Option<String>,
 }
 
-/// Raw role info
+/// One role; a row of [`queries::ROLES_QUERY`].
 #[derive(Debug, Clone)]
 pub struct RawRoleInfo {
     pub name: String,
@@ -201,7 +210,7 @@ pub struct RawRoleInfo {
     pub inherit: bool,
 }
 
-/// Transport-decoded PostgreSQL catalog rows used by every driver.
+/// Every decoded catalog row of a database: the input to [`assemble_ddl`].
 #[derive(Debug, Clone, Default)]
 pub struct RawIntrospection {
     pub schemas: Vec<Schema>,
@@ -219,7 +228,7 @@ pub struct RawIntrospection {
     pub policies: Vec<RawPolicyInfo>,
 }
 
-/// Assemble transport-decoded PostgreSQL metadata into the canonical DDL.
+/// Turns the catalog rows into a [`PostgresDDL`](super::PostgresDDL).
 #[must_use]
 pub fn assemble_ddl(raw: RawIntrospection) -> super::PostgresDDL {
     let mut ddl = super::PostgresDDL::new();
@@ -265,11 +274,7 @@ pub fn assemble_ddl(raw: RawIntrospection) -> super::PostgresDDL {
     ddl
 }
 
-// =============================================================================
-// Introspection Result
-// =============================================================================
-
-/// Introspection result containing all extracted entities
+/// The entities of a database, with what went wrong while reading them.
 #[derive(Debug, Clone, Default)]
 pub struct IntrospectionResult {
     pub schemas: Vec<Schema>,
@@ -289,7 +294,7 @@ pub struct IntrospectionResult {
 }
 
 impl IntrospectionResult {
-    /// Convert to a snapshot
+    /// Returns a new snapshot of the entities.
     #[must_use]
     pub fn to_snapshot(&self) -> PostgresSnapshot {
         let mut snapshot = PostgresSnapshot::new();
@@ -340,13 +345,13 @@ impl IntrospectionResult {
         snapshot
     }
 
-    /// Check if introspection had any errors
+    /// Returns `true` if [`errors`](Self::errors) is not empty.
     #[must_use]
     pub const fn has_errors(&self) -> bool {
         !self.errors.is_empty()
     }
 
-    /// Get all entities as a vector
+    /// Returns every entity in one list.
     #[must_use]
     pub fn to_entities(&self) -> Vec<PostgresEntity> {
         let mut entities = Vec::new();
@@ -395,11 +400,7 @@ impl IntrospectionResult {
     }
 }
 
-// =============================================================================
-// Processing Functions
-// =============================================================================
-
-/// Process raw table info into Table entities
+/// Converts table rows to [`Table`] entities.
 #[must_use]
 pub fn process_tables(raw_tables: &[RawTableInfo]) -> Vec<Table> {
     raw_tables
@@ -429,9 +430,8 @@ struct IdentityOptions {
     cache: Option<String>,
 }
 
-/// Decode the `identity_type` column: either the JSON object emitted by
-/// [`queries::COLUMNS_QUERY`] or a legacy plain `ALWAYS` / `BY DEFAULT`
-/// string. Returns the identity type string plus any sequence options.
+/// Decodes `identity_type`: the JSON object of [`queries::COLUMNS_QUERY`], or a
+/// plain `ALWAYS` or `BY DEFAULT`.
 fn parse_identity_type(raw: &str) -> (String, IdentityOptions) {
     let trimmed = raw.trim();
     if trimmed.starts_with('{')
@@ -457,7 +457,7 @@ fn parse_identity_type(raw: &str) -> (String, IdentityOptions) {
     (trimmed.to_string(), IdentityOptions::default())
 }
 
-/// Process raw column info into Column entities
+/// Converts column rows to [`Column`] entities.
 #[must_use]
 pub fn process_columns(raw_columns: &[RawColumnInfo]) -> Vec<Column> {
     use super::ddl::{GeneratedType, IdentityType};
@@ -483,10 +483,6 @@ pub fn process_columns(raw_columns: &[RawColumnInfo]) -> Vec<Column> {
 
             let identity = if c.is_identity {
                 c.identity_type.as_ref().map(|t| {
-                    // `identity_type` is either the packed JSON object built
-                    // by COLUMNS_QUERY ({type, start, increment, min, max,
-                    // cycle}) or a legacy plain `ALWAYS` / `BY DEFAULT`
-                    // string from hand-built rows.
                     let (type_str, options) = parse_identity_type(t);
                     let identity_type = if type_str.eq_ignore_ascii_case("always") {
                         IdentityType::Always
@@ -543,7 +539,7 @@ pub fn process_columns(raw_columns: &[RawColumnInfo]) -> Vec<Column> {
         .collect()
 }
 
-/// Split `type COLLATE "name"` (as [`queries::COLUMNS_QUERY`] reports a
+/// Splits `type COLLATE "name"` (as [`queries::COLUMNS_QUERY`] reports a
 /// non-default collation) into the type and the unquoted collation name.
 fn split_collation(column_type: &str) -> (&str, Option<String>) {
     let Some((ty, collation)) = column_type.split_once(" COLLATE ") else {
@@ -560,7 +556,7 @@ fn split_collation(column_type: &str) -> (&str, Option<String>) {
     (ty, Some(name))
 }
 
-/// Process raw enum info into Enum entities
+/// Converts enum rows to [`Enum`] entities.
 #[must_use]
 pub fn process_enums(raw_enums: &[RawEnumInfo]) -> Vec<Enum> {
     raw_enums
@@ -574,12 +570,11 @@ pub fn process_enums(raw_enums: &[RawEnumInfo]) -> Vec<Enum> {
         .collect()
 }
 
-/// Process raw sequence info into Sequence entities.
+/// Converts sequence rows to [`Sequence`] entities.
 ///
 /// Sequences auto-owned by a serial/identity column (per `pg_depend`) are
-/// dropped here — PostgreSQL manages them, and surfacing them would make the
-/// diff engine DROP them or CREATE duplicates. Hand-managed sequences are kept
-/// even when their name matches the `{table}_{column}_seq` pattern.
+/// left out, because PostgreSQL manages them. Other sequences are kept, even
+/// when their name matches the `{table}_{column}_seq` pattern.
 #[must_use]
 pub fn process_sequences(raw_sequences: &[RawSequenceInfo]) -> Vec<Sequence> {
     raw_sequences
@@ -598,7 +593,7 @@ pub fn process_sequences(raw_sequences: &[RawSequenceInfo]) -> Vec<Sequence> {
         .collect()
 }
 
-/// Process raw index info into Index entities
+/// Converts index rows to [`Index`] entities.
 #[must_use]
 pub fn process_indexes(raw_indexes: &[RawIndexInfo]) -> Vec<Index> {
     use super::ddl::Opclass;
@@ -635,7 +630,7 @@ pub fn process_indexes(raw_indexes: &[RawIndexInfo]) -> Vec<Index> {
         .collect()
 }
 
-/// Process raw foreign key info into `ForeignKey` entities
+/// Converts foreign key rows to [`ForeignKey`] entities.
 #[must_use]
 pub fn process_foreign_keys(raw_fks: &[RawForeignKeyInfo]) -> Vec<ForeignKey> {
     raw_fks
@@ -658,7 +653,7 @@ pub fn process_foreign_keys(raw_fks: &[RawForeignKeyInfo]) -> Vec<ForeignKey> {
         .collect()
 }
 
-/// Process raw primary key info into `PrimaryKey` entities
+/// Converts primary key rows to [`PrimaryKey`] entities.
 #[must_use]
 pub fn process_primary_keys(raw_pks: &[RawPrimaryKeyInfo]) -> Vec<PrimaryKey> {
     raw_pks
@@ -674,7 +669,7 @@ pub fn process_primary_keys(raw_pks: &[RawPrimaryKeyInfo]) -> Vec<PrimaryKey> {
         .collect()
 }
 
-/// Process raw unique constraint info into `UniqueConstraint` entities
+/// Converts unique constraint rows to [`UniqueConstraint`] entities.
 #[must_use]
 pub fn process_unique_constraints(raw_uniques: &[RawUniqueInfo]) -> Vec<UniqueConstraint> {
     raw_uniques
@@ -693,7 +688,7 @@ pub fn process_unique_constraints(raw_uniques: &[RawUniqueInfo]) -> Vec<UniqueCo
         .collect()
 }
 
-/// Process raw check constraint info into `CheckConstraint` entities
+/// Converts check constraint rows to [`CheckConstraint`] entities.
 #[must_use]
 pub fn process_check_constraints(raw_checks: &[RawCheckInfo]) -> Vec<CheckConstraint> {
     raw_checks
@@ -708,7 +703,7 @@ pub fn process_check_constraints(raw_checks: &[RawCheckInfo]) -> Vec<CheckConstr
         .collect()
 }
 
-/// Process raw view info into View entities
+/// Converts view rows to [`View`] entities.
 #[must_use]
 pub fn process_views(raw_views: &[RawViewInfo]) -> Vec<View> {
     raw_views
@@ -728,7 +723,7 @@ pub fn process_views(raw_views: &[RawViewInfo]) -> Vec<View> {
         .collect()
 }
 
-/// Process raw policy info into Policy entities
+/// Converts policy rows to [`Policy`] entities.
 #[must_use]
 pub fn process_policies(raw_policies: &[RawPolicyInfo]) -> Vec<Policy> {
     use std::borrow::Cow;
@@ -753,7 +748,7 @@ pub fn process_policies(raw_policies: &[RawPolicyInfo]) -> Vec<Policy> {
         .collect()
 }
 
-/// Process raw role info into Role entities
+/// Converts role rows to [`Role`] entities.
 #[must_use]
 pub fn process_roles(raw_roles: &[RawRoleInfo]) -> Vec<Role> {
     raw_roles
@@ -775,13 +770,10 @@ pub fn process_roles(raw_roles: &[RawRoleInfo]) -> Vec<Role> {
         .collect()
 }
 
-// =============================================================================
-// SQL Queries
-// =============================================================================
-
-/// SQL queries for `PostgreSQL` introspection
+/// The catalog queries. The column order matches the fields of the
+/// corresponding `Raw*` struct.
 pub mod queries {
-    /// Query to get all schemas
+    /// Schemas.
     pub const SCHEMAS_QUERY: &str = r"
         SELECT n.nspname AS name
         FROM pg_namespace n
@@ -791,7 +783,7 @@ pub mod queries {
         ORDER BY n.nspname
     ";
 
-    /// Query to get all tables
+    /// Tables.
     pub const TABLES_QUERY: &str = r"
         SELECT 
             n.nspname AS schema,
@@ -812,24 +804,16 @@ pub mod queries {
         ORDER BY n.nspname, c.relname
     ";
 
-    /// Query to get all columns.
+    /// Columns, of materialized views too.
     ///
-    /// Result-column positions are load-bearing: every driver decodes rows
-    /// by index. Two derived columns pack extra detail without changing the
-    /// shape:
+    /// Two columns pack extra detail:
     ///
-    /// - `column_type` appends the type modifier (from `format_type`, so
-    ///   `varchar(255)`, `numeric(10,2)`, `timestamp(3)` and array element
-    ///   modifiers like `varchar(10)[]` survive introspection instead of
-    ///   degrading to bare `varchar` / `numeric`), then ` COLLATE "name"`
-    ///   when the column's collation is not its type's default.
-    ///   `process_columns` splits the collation back off.
+    /// - `column_type` has the type with its length or precision, as in
+    ///   `varchar(255)`, and ` COLLATE "name"` when the collation is not the
+    ///   type's default.
     /// - `identity_type` is a JSON object
-    ///   `{type, start, increment, min, max, cycle, cache}` built from
-    ///   `information_schema.columns` identity metadata and the identity
-    ///   sequence (the legacy plain
-    ///   `ALWAYS` / `BY DEFAULT` strings are still accepted by
-    ///   `process_columns` for hand-built rows).
+    ///   `{type, start, increment, min, max, cycle, cache}`. [`process_columns`](super::process_columns)
+    ///   also takes a plain `ALWAYS` or `BY DEFAULT`.
     pub const COLUMNS_QUERY: &str = r"
         SELECT
             c.table_schema AS schema,
@@ -942,7 +926,7 @@ pub mod queries {
         ORDER BY 1, 2, 15
     ";
 
-    /// Query to get all enums
+    /// Enums.
     pub const ENUMS_QUERY: &str = r"
         SELECT 
             n.nspname AS schema,
@@ -958,13 +942,11 @@ pub mod queries {
         ORDER BY n.nspname, t.typname
     ";
 
-    /// Query to get all sequences
+    /// Sequences.
     ///
-    /// Uses the underlying `pg_sequence` + `pg_class` catalog tables instead
-    /// of the `pg_sequences` convenience view.  The view internally calls
-    /// `pg_sequence_parameters()` which can fail when sequences are being
-    /// dropped concurrently (e.g. during parallel test runs).  Direct
-    /// catalog access is fully MVCC-protected and avoids this issue.
+    /// Reads `pg_sequence` and `pg_class`, not the `pg_sequences` view: the view
+    /// calls `pg_sequence_parameters()`, which fails when another session drops a
+    /// sequence meanwhile.
     ///
     /// Value columns are nullable because the current user may lack
     /// privilege on the sequence.
@@ -1011,7 +993,7 @@ pub mod queries {
         ORDER BY n.nspname, c.relname
     ";
 
-    /// Query to get the views of the schemas in `$1::text[]`.
+    /// Views of the schemas in `$1::text[]`.
     ///
     /// The schema filter runs in a materialized CTE so `pg_get_viewdef` only
     /// ever sees relations inside the requested schemas: PostgreSQL may
@@ -1042,12 +1024,10 @@ pub mod queries {
         ORDER BY schema, name
     ";
 
-    /// Query to get the indexes of the schemas in `$1::text[]`.
+    /// Indexes of the schemas in `$1::text[]`.
     ///
-    /// `pg_get_indexdef()` calls `relation_open()` which is not
-    /// MVCC-protected and can fail if concurrent DDL drops an index.
-    /// Scoping to specific schemas (`$1::text[]`) avoids encountering
-    /// OIDs from schemas being modified by other sessions.
+    /// `pg_get_indexdef()` fails when another session drops the index
+    /// meanwhile, so it reads only the given schemas.
     pub const INDEXES_QUERY: &str = r"
 SELECT
     ns.nspname AS schema,
@@ -1090,7 +1070,7 @@ GROUP BY ns.nspname, tbl.relname, idx.relname, ix.indisunique, ix.indisprimary, 
 ORDER BY ns.nspname, tbl.relname, idx.relname
 ";
 
-    /// Query to get all foreign keys
+    /// Foreign keys.
     pub const FOREIGN_KEYS_QUERY: &str = r"
 SELECT
     ns.nspname AS schema,
@@ -1122,7 +1102,7 @@ GROUP BY ns.nspname, tbl.relname, con.conname, ns_to.nspname, tbl_to.relname, co
 ORDER BY ns.nspname, tbl.relname, con.conname
 ";
 
-    /// Query to get all primary keys
+    /// Primary keys.
     pub const PRIMARY_KEYS_QUERY: &str = r"
 SELECT
     ns.nspname AS schema,
@@ -1143,13 +1123,12 @@ GROUP BY ns.nspname, tbl.relname, con.conname
 ORDER BY ns.nspname, tbl.relname, con.conname
 ";
 
-    /// Query to get all unique constraints.
+    /// Unique constraints.
     ///
     /// `nulls_not_distinct` reads `pg_index.indnullsnotdistinct` through the
-    /// constraint's `conindid`. The column only exists on PostgreSQL 15+,
-    /// so it is accessed through `to_jsonb(...) ->> 'indnullsnotdistinct'` —
-    /// on older servers the key is simply absent and the value defaults to
-    /// FALSE, keeping the query parseable on every supported version.
+    /// constraint's `conindid`. The column exists only on PostgreSQL 15 and
+    /// later, so the query goes through `to_jsonb`; on older servers the value
+    /// is FALSE.
     pub const UNIQUES_QUERY: &str = r"
 SELECT
     ns.nspname AS schema,
@@ -1177,11 +1156,10 @@ GROUP BY ns.nspname, tbl.relname, con.conname, con.conindid, con.condeferrable, 
 ORDER BY ns.nspname, tbl.relname, con.conname
 ";
 
-    /// Query to get the check constraints of the schemas in `$1::text[]`.
+    /// Check constraints of the schemas in `$1::text[]`.
     ///
-    /// `pg_get_expr()` calls `relation_open()` which is not MVCC-protected.
-    /// Scoping to specific schemas avoids encountering OIDs from
-    /// schemas being modified by other sessions.
+    /// `pg_get_expr()` fails when another session drops the table meanwhile, so
+    /// it reads only the given schemas.
     pub const CHECKS_QUERY: &str = r"
 SELECT
     ns.nspname AS schema,
@@ -1198,7 +1176,7 @@ WHERE con.contype = 'c'
 ORDER BY ns.nspname, tbl.relname, con.conname
 ";
 
-    /// Query to get all roles
+    /// Roles.
     pub const ROLES_QUERY: &str = r"
 SELECT
     rolname AS name,
@@ -1209,7 +1187,7 @@ FROM pg_roles
 ORDER BY rolname
 ";
 
-    /// Query to get all policies
+    /// Policies.
     pub const POLICIES_QUERY: &str = r#"
 SELECT
     n.nspname AS schema,
@@ -1249,13 +1227,8 @@ ORDER BY n.nspname, c.relname, p.polname
 "#;
 }
 
-// =============================================================================
-// Utility Functions
-// =============================================================================
-
-/// Convert `PostgreSQL` foreign key action codes to human-readable strings.
-///
-/// `PostgreSQL` stores FK actions as single-character codes in `pg_constraint`.
+/// Returns the SQL of a foreign-key action code from `pg_constraint`, such as
+/// `CASCADE` for `c`. An unknown code gives `NO ACTION`.
 #[must_use]
 pub fn action_code_to_string(code: &str) -> String {
     match code {
@@ -1263,14 +1236,13 @@ pub fn action_code_to_string(code: &str) -> String {
         "c" => "CASCADE",
         "n" => "SET NULL",
         "d" => "SET DEFAULT",
-        // "a" (NO ACTION) and any unknown code fall through to NO ACTION.
         _ => "NO ACTION",
     }
     .to_string()
 }
 
-/// Strip one trailing directive token (case-insensitive) from `value`,
-/// returning the remainder when the directive was present at the end.
+/// `value` without `directive` (in any case) at its end, or `None` when it does
+/// not end with it.
 fn strip_trailing_directive<'a>(value: &'a str, directive: &str) -> Option<&'a str> {
     let value = value.trim_end();
     if value.len() <= directive.len() {
@@ -1288,7 +1260,7 @@ fn strip_trailing_directive<'a>(value: &'a str, directive: &str) -> Option<&'a s
     }
 }
 
-/// Check whether a string is a plain (unquoted) SQL identifier.
+/// Whether a string is a plain (unquoted) SQL identifier.
 fn is_plain_identifier(value: &str) -> bool {
     !value.is_empty()
         && value
@@ -1300,9 +1272,8 @@ fn is_plain_identifier(value: &str) -> bool {
             .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
 }
 
-/// Check whether every parenthesis in `value` is balanced and none of them
-/// sit inside quotes we'd mis-parse. (Quotes are not tracked — good enough
-/// for `pg_get_indexdef` output, which quotes identifiers, not parens.)
+/// Whether the parentheses in `value` are balanced. Quotes are not tracked,
+/// which is enough for the output of `pg_get_indexdef`.
 fn parens_balanced(value: &str) -> bool {
     let mut depth = 0_i32;
     for ch in value.chars() {
@@ -1320,14 +1291,14 @@ fn parens_balanced(value: &str) -> bool {
     depth == 0
 }
 
-/// Unquote a double-quoted identifier, unescaping doubled quotes
+/// Unquotes a double-quoted identifier, unescaping doubled quotes
 /// (`"userName"` → `userName`, `"say""hi"""` → `say"hi"`).
 fn unquote_identifier(value: &str) -> Option<String> {
     let inner = value.strip_prefix('"')?.strip_suffix('"')?;
     Some(inner.replace("\"\"", "\""))
 }
 
-/// Parse raw index column strings from `pg_get_indexdef` into `RawIndexColumnInfo`.
+/// Parses the columns that `pg_get_indexdef` prints.
 ///
 /// Each string is a single column element like `"name"`, `"\"userName\" DESC"`,
 /// `"lower(email) varchar_pattern_ops"`, `"(price * quantity)"`, or
@@ -1338,8 +1309,7 @@ pub fn parse_index_columns(cols: Vec<String>) -> Vec<RawIndexColumnInfo> {
         .map(|c| {
             let mut core = c.trim().to_string();
 
-            // Strip trailing ordering directives only — never tokens inside
-            // the expression itself. `NULLS FIRST`/`NULLS LAST` come after
+            // Only what trails the expression. `NULLS FIRST`/`NULLS LAST` come after
             // `ASC`/`DESC` in pg_get_indexdef output.
             let mut nulls_first: Option<bool> = None;
             if let Some(rest) = strip_trailing_directive(&core, "NULLS FIRST") {

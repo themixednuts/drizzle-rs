@@ -47,9 +47,10 @@
 //! | `drizzle generate` | Write a migration from schema changes (`--custom` for an empty one) | no |
 //! | `drizzle migrate` | Apply pending migrations | yes |
 //! | `drizzle push` | Apply the schema directly, without migration files | yes |
+//! | `drizzle seed` | Fill the tables with deterministic test data | yes |
 //! | `drizzle introspect` / `drizzle pull` | Generate a schema file from a live database | yes |
 //! | `drizzle status` | List local migrations and whether each has a snapshot | no |
-//! | `drizzle check` | Validate the config file | no |
+//! | `drizzle check` | Validate the config, schema paths and migrations folder | no |
 //! | `drizzle export` | Print the schema as SQL | no |
 //! | `drizzle up` | Upgrade old snapshots to the current format | no |
 //! | `drizzle import <folder>` | Write the Rust schema of a TypeScript drizzle-orm project from its drizzle-kit snapshots | no |

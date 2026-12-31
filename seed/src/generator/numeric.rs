@@ -41,7 +41,6 @@ pub struct FloatGen {
 impl Generator for FloatGen {
     fn generate(&self, rng: &mut dyn RngCore, _index: usize, _sql_type: &str) -> SeedValue {
         let v: f64 = rng.random_range(self.min..self.max);
-        // Round to 2 decimal places
         SeedValue::Float((v * 100.0).round() / 100.0)
     }
     fn name(&self) -> &'static str {

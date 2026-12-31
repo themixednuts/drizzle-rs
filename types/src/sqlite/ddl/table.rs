@@ -1,30 +1,18 @@
-//! `SQLite` Table DDL types
-//!
-//! This module provides two complementary types:
-//! - [`TableDef`] - A const-friendly definition type for compile-time schema definitions
-//! - [`Table`] - A runtime type for serde serialization/deserialization
+//! `SQLite` tables: [`TableDef`] (const) and [`Table`] (runtime).
 
 use crate::alloc_prelude::*;
 
 #[cfg(feature = "serde")]
 use crate::serde_helpers::cow_from_string;
 
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
-
-/// Const-friendly table definition for compile-time schema definitions.
-///
-/// This type uses only `Copy` types (`&'static str`, `bool`) so it can be
-/// used in const contexts. Use [`TableDef::into_table`] to convert to
-/// the runtime [`Table`] type when needed.
+/// A table definition that can be built in a `const`. Columns and constraints
+/// are separate entities that name the table.
 ///
 /// # Examples
 ///
 /// ```
 /// use drizzle_types::sqlite::ddl::TableDef;
 ///
-/// // Fully const - can be used in const contexts
 /// const USERS: TableDef = TableDef::new("users").strict();
 ///
 /// assert_eq!(USERS.name, "users");
@@ -34,14 +22,14 @@ use crate::serde_helpers::cow_from_string;
 pub struct TableDef {
     /// Table name
     pub name: &'static str,
-    /// Is this a STRICT table?
+    /// `STRICT`
     pub strict: bool,
-    /// Is this a WITHOUT ROWID table?
+    /// `WITHOUT ROWID`
     pub without_rowid: bool,
 }
 
 impl TableDef {
-    /// Create a new table definition
+    /// Creates a plain table.
     #[must_use]
     pub const fn new(name: &'static str) -> Self {
         Self {
@@ -51,7 +39,7 @@ impl TableDef {
         }
     }
 
-    /// Set STRICT mode
+    /// Makes the table `STRICT`.
     #[must_use]
     pub const fn strict(self) -> Self {
         Self {
@@ -61,7 +49,7 @@ impl TableDef {
         }
     }
 
-    /// Set WITHOUT ROWID mode
+    /// Makes the table `WITHOUT ROWID`.
     #[must_use]
     pub const fn without_rowid(self) -> Self {
         Self {
@@ -71,7 +59,7 @@ impl TableDef {
         }
     }
 
-    /// Convert to runtime [`Table`] type
+    /// Converts to the runtime [`Table`].
     #[must_use]
     pub const fn into_table(self) -> Table {
         Table {
@@ -88,36 +76,7 @@ impl Default for TableDef {
     }
 }
 
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
-
-/// Runtime table entity for serde serialization.
-///
-/// This type uses `Cow<'static, str>` to support both borrowed and owned strings,
-/// making it suitable for JSON serialization/deserialization.
-///
-/// For compile-time definitions, use [`TableDef`] instead.
-///
-/// # Examples
-///
-/// ## From `TableDef`
-///
-/// ```
-/// use drizzle_types::sqlite::ddl::{TableDef, Table};
-///
-/// const DEF: TableDef = TableDef::new("users").strict();
-/// let table: Table = DEF.into_table();
-/// assert_eq!(table.name(), "users");
-/// ```
-///
-/// ## Runtime construction
-///
-/// ```
-/// use drizzle_types::sqlite::ddl::Table;
-///
-/// let table = Table::new("dynamic_table");
-/// ```
+/// A table, as stored in migration snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
@@ -126,14 +85,14 @@ pub struct Table {
     #[cfg_attr(feature = "serde", serde(deserialize_with = "cow_from_string"))]
     pub name: Cow<'static, str>,
 
-    /// Is this a STRICT table?
+    /// `STRICT`
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "core::ops::Not::not")
     )]
     pub strict: bool,
 
-    /// Is this a WITHOUT ROWID table?
+    /// `WITHOUT ROWID`
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "core::ops::Not::not")
@@ -142,7 +101,7 @@ pub struct Table {
 }
 
 impl Table {
-    /// Create a new table (runtime)
+    /// Creates a plain table.
     #[must_use]
     pub fn new(name: impl Into<Cow<'static, str>>) -> Self {
         Self {
@@ -152,21 +111,21 @@ impl Table {
         }
     }
 
-    /// Set STRICT mode
+    /// Makes the table `STRICT`.
     #[must_use]
     pub const fn strict(mut self) -> Self {
         self.strict = true;
         self
     }
 
-    /// Set WITHOUT ROWID mode
+    /// Makes the table `WITHOUT ROWID`.
     #[must_use]
     pub const fn without_rowid(mut self) -> Self {
         self.without_rowid = true;
         self
     }
 
-    /// Get the table name as a string slice
+    /// Returns the table name.
     #[inline]
     #[must_use]
     pub fn name(&self) -> &str {

@@ -40,9 +40,6 @@ pub struct BuilderInit;
 #[derive(Debug, Clone)]
 pub struct CTEInit;
 
-// =============================================================================
-// Capability marker traits for typestate method gating
-// =============================================================================
 // These allow a single generic impl block per method instead of duplicating
 // across every state that supports it. The impls also name the crate-local
 // `SelectState` (see `state_traits!`), so they do not overlap with

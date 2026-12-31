@@ -65,10 +65,6 @@ pub fn generate(models: &Models) -> TokenStream {
     }
 }
 
-// =============================================================================
-// Select
-// =============================================================================
-
 fn select_models(models: &Models) -> TokenStream {
     let Models {
         vis,
@@ -90,8 +86,6 @@ fn select_models(models: &Models) -> TokenStream {
         .collect();
     let indices = (0..fields.len()).map(syn::Index::from);
 
-    // Debug/Clone/PartialEq/Default exist when every field type has them;
-    // nothing is required of user types (JSON payloads, custom columns).
     let std_impls = |model, types: &[&TokenStream]| {
         let fields: Vec<_> = names
             .iter()
@@ -126,10 +120,6 @@ fn select_models(models: &Models) -> TokenStream {
         }
     }
 }
-
-// =============================================================================
-// Insert
-// =============================================================================
 
 fn insert_model(models: &Models) -> TokenStream {
     let Models {
@@ -365,10 +355,6 @@ fn other_fields<'a>(fields: &'a [ModelField], name: &Ident) -> Vec<&'a Ident> {
         .filter(|field| *field != name)
         .collect()
 }
-
-// =============================================================================
-// Update
-// =============================================================================
 
 fn update_model(models: &Models) -> TokenStream {
     let Models {

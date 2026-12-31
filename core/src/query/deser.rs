@@ -404,10 +404,6 @@ where
     deserializer.deserialize_map(RowVisitor(PhantomData))
 }
 
-// =============================================================================
-// Field decoding helpers for generated row decoders
-// =============================================================================
-
 /// A field value read from a relational query's JSON projection.
 ///
 /// Generated row decoders read a field into `RawJson` before applying the

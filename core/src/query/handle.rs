@@ -266,10 +266,6 @@ where
     }
 }
 
-// =============================================================================
-// The relation's rows as a correlated subquery
-// =============================================================================
-
 impl<'a, V, R, Cols, Cl> RelationHandle<'a, V, R, (), Cols, Cl>
 where
     V: SQLParam + 'a,

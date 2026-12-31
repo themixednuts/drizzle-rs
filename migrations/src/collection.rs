@@ -6,20 +6,11 @@
 //! and `mysql` `collection` modules add typed lookups (`one(...)`,
 //! `for_table(...)`, ...) keyed the way each dialect identifies an entity.
 //!
-//! ## Why a Vec wrapper, not an indexed map
-//!
-//! The serializer emits entities in insertion order (the order the user
-//! declared them), which a `Vec` preserves for free. Duplicate keys are
-//! allowed: [`push`](EntityCollection::push) always succeeds, and callers
-//! de-duplicate when they need to.
-
-// =============================================================================
-// Entity Collection - Typed Operations
-// =============================================================================
+//! Entities keep the order the user declared them in, because snapshots list
+//! them in that order. Duplicate keys are allowed:
+//! [`push`](EntityCollection::push) always succeeds.
 
 /// An insertion-ordered list of DDL entities of one kind.
-///
-/// See the [module docs](self) for why this is a `Vec` and not a map.
 ///
 /// # Examples
 ///
@@ -33,8 +24,6 @@
 /// ```
 #[derive(Debug, Clone)]
 pub struct EntityCollection<T> {
-    // Crate-visible so the per-dialect `impl EntityCollection<...>` blocks
-    // can reach the Vec directly. Not part of the public API.
     pub(crate) entities: Vec<T>,
 }
 

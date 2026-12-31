@@ -1,5 +1,5 @@
-//! Regression tests for PostgreSQL migration generation: statement order,
-//! column alters and other cases that once produced SQL PostgreSQL rejects.
+//! Tests of PostgreSQL migration generation: statement order, column alters
+//! and other cases where the obvious SQL is one that PostgreSQL rejects.
 //! `migrations/tests/postgres_migration_apply.rs` runs the same kinds of
 //! migrations against a real server.
 

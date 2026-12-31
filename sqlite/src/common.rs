@@ -10,30 +10,26 @@ use drizzle_core::{SQLIndexInfo, SQLSchemaType, TableRef};
 /// of schema object.
 #[derive(Debug, Clone)]
 pub enum SQLiteSchemaType {
-    /// A regular table
+    /// A table.
     Table(&'static TableRef),
-    /// A view
+    /// A view.
     View(&'static dyn SQLViewInfo),
-    /// An index
+    /// An index.
     Index(&'static dyn SQLIndexInfo),
-    /// A trigger
+    /// A trigger.
     Trigger,
 }
 
 impl SQLSchemaType for SQLiteSchemaType {}
-
-//------------------------------------------------------------------------------
-// Number Type
-//------------------------------------------------------------------------------
 
 /// A number that is either an integer or a floating-point value.
 ///
 /// Defaults to `Integer(0)`.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 pub enum Number {
-    /// Integer value
+    /// An integer.
     Integer(i64),
-    /// Floating point value
+    /// A floating-point number.
     Real(f64),
 }
 
@@ -57,10 +53,6 @@ impl From<f64> for Number {
 
 // Join types live in drizzle-core; re-exported here for `SQLite` users.
 pub use drizzle_core::{Join, JoinType};
-
-//------------------------------------------------------------------------------
-// Tests
-//------------------------------------------------------------------------------
 
 #[cfg(any(feature = "turso", feature = "libsql", feature = "rusqlite"))]
 #[cfg(test)]

@@ -17,42 +17,30 @@
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "UPPERCASE"))]
 pub enum SQLiteType {
-    /// `SQLite` INTEGER type - stores signed integers up to 8 bytes.
+    /// `INTEGER`: signed integers of up to 8 bytes.
     ///
-    /// See: <https://sqlite.org/datatype3.html#integer_datatype>
-    ///
-    /// Supports: primary keys, autoincrement, enums (discriminant storage)
+    /// Also holds booleans (0 and 1) and enums stored by discriminant. The only
+    /// type that can be `AUTOINCREMENT`.
     Integer,
 
-    /// `SQLite` TEXT type - stores text in UTF-8, UTF-16BE, or UTF-16LE encoding.
+    /// `TEXT`: a string.
     ///
-    /// See: <https://sqlite.org/datatype3.html#text_datatype>
-    ///
-    /// Supports: enums (variant name storage), JSON (`#[column(json)]`)
+    /// Also holds JSON (`#[column(json)]`) and enums stored by variant name.
     Text,
 
-    /// `SQLite` BLOB type - stores binary data exactly as input.
-    ///
-    /// See: <https://sqlite.org/datatype3.html#blob_datatype>
-    ///
-    /// Used for byte arrays and UUIDs.
+    /// `BLOB`: bytes, stored exactly as given. Also holds UUIDs.
     Blob,
 
-    /// `SQLite` REAL type - stores floating point values as 8-byte IEEE floating point numbers.
-    ///
-    /// See: <https://sqlite.org/datatype3.html#real_datatype>
+    /// `REAL`: an 8-byte IEEE floating-point number.
     Real,
 
-    /// `SQLite` NUMERIC type - stores values as INTEGER, REAL, or TEXT depending on the value.
-    ///
-    /// See: <https://sqlite.org/datatype3.html#numeric_datatype>
+    /// `NUMERIC`: stored as INTEGER, REAL or TEXT, depending on the value.
     Numeric,
 
-    /// `SQLite` ANY type - no type affinity, can store any type of data.
-    /// This holds in STRICT tables; elsewhere `SQLite` gives a column declared
-    /// `ANY` `NUMERIC` affinity. The default.
+    /// `ANY`: any value, stored as given. The default.
     ///
-    /// See: <https://sqlite.org/stricttables.html>
+    /// This holds in STRICT tables. Elsewhere `SQLite` gives a column declared
+    /// `ANY` `NUMERIC` affinity.
     #[default]
     Any,
 }
@@ -96,7 +84,7 @@ impl SQLiteType {
         } else if name.eq_ignore_ascii_case("number") || name.eq_ignore_ascii_case("numeric") {
             Some(Self::Numeric)
         } else if name.eq_ignore_ascii_case("boolean") {
-            Some(Self::Integer) // Store booleans as integers (0/1)
+            Some(Self::Integer)
         } else if name.eq_ignore_ascii_case("any") {
             Some(Self::Any)
         } else {

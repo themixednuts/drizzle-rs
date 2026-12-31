@@ -1,4 +1,4 @@
-//! Infer a deterministic generator from column metadata.
+//! Picks a generator for a column from its metadata.
 
 use crate::generator::{Generator, GeneratorKind, RngCore, SeedValue};
 use drizzle_core::{ColumnDialect, ColumnRef, EnumVariantRef};
@@ -9,7 +9,7 @@ use crate::generator::{numeric::IntGen, special::BlobGen, string::TextGen};
 #[cfg(feature = "mysql")]
 use drizzle_types::mysql::MySQLTypeCategory;
 
-/// Build the most specific generator supported by the column domain.
+/// The most specific generator whose values the column accepts.
 ///
 /// Order: integer primary keys count up; enum columns pick one of their
 /// variants; MySQL's declared domains (ranges, inline `ENUM`/`SET` labels,

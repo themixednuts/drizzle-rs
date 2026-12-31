@@ -7,7 +7,6 @@ use syn::{Attribute, DataEnum, Error, Fields, Ident};
 use super::string_literal;
 use crate::common::enum_utils::has_helper_attribute;
 
-/// Generate the driver-neutral implementation for an inline MySQL `ENUM`.
 pub fn generate_enum_impl(
     name: &Ident,
     data: &DataEnum,

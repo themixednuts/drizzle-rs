@@ -1,4 +1,4 @@
-//! Detached prepared statements for the blocking MySQL adapter.
+//! Prepared statements for the blocking MySQL adapter.
 
 use drizzle_core::{
     error::Result,
@@ -13,7 +13,8 @@ use crate::builder::prepared::PreparedStatement as SharedPreparedStatement;
 
 use super::{execute_request, initialize_session, query_first_request, query_request};
 
-/// A reusable prepared MySQL statement borrowing its SQL values.
+/// A query prepared for this driver: rendered once, ready to run many times with
+/// new placeholder values. It borrows the values embedded in the query.
 pub type PreparedStatement<'q, Marker = (), DecodedRow = (), Grouped = ()> =
     SharedPreparedStatement<
         'q,
@@ -25,7 +26,8 @@ pub type PreparedStatement<'q, Marker = (), DecodedRow = (), Grouped = ()> =
     >;
 
 impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grouped> {
-    /// Executes the prepared statement and returns normalized mutation metadata.
+    /// Binds `params`, runs the statement, and returns the affected-row count
+    /// and the last insert id.
     ///
     /// # Errors
     ///
@@ -41,9 +43,7 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
         execute_request(connection, sql, &values)
     }
 
-    /// Executes the prepared query and decodes every returned row.
-    ///
-    /// Rows are fully materialized before this method returns.
+    /// Binds `params`, runs the query, and decodes every row.
     ///
     /// # Errors
     ///
@@ -68,7 +68,7 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
             .decode_all(|row| <Marker as DecodeSelectedRef<_, R>>::decode(row))
     }
 
-    /// Executes the prepared query and decodes its first row.
+    /// Binds `params`, runs the query, and decodes its first row.
     ///
     /// Returns `None` when no row matches.
     ///

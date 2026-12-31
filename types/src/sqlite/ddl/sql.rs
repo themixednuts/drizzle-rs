@@ -25,10 +25,6 @@ fn quote_ident(ident: &str) -> String {
     format!("`{}`", ident.replace('`', "``"))
 }
 
-// =============================================================================
-// Table SQL Generation
-// =============================================================================
-
 /// A table and the entities that belong to it, for rendering
 /// `CREATE TABLE`.
 ///
@@ -145,7 +141,6 @@ impl<'a> TableSql<'a> {
             .map(Column::name)
             .collect();
 
-        // Column definitions
         for column in self.columns {
             let is_entity_inline_pk = self.primary_key.as_ref().is_some_and(|pk| {
                 pk.columns.len() == 1
@@ -168,7 +163,6 @@ impl<'a> TableSql<'a> {
             ));
         }
 
-        // Composite or named primary key
         if let Some(pk) = &self.primary_key
             && (pk.columns.len() > 1 || pk.name_explicit)
         {
@@ -188,12 +182,10 @@ impl<'a> TableSql<'a> {
             lines.push(format!("\tPRIMARY KEY({cols})"));
         }
 
-        // Foreign keys
         for fk in self.foreign_keys {
             lines.push(format!("\t{}", fk.to_constraint_sql()));
         }
 
-        // Multi-column unique constraints
         for unique in self
             .unique_constraints
             .iter()
@@ -207,7 +199,6 @@ impl<'a> TableSql<'a> {
             ));
         }
 
-        // Check constraints
         for check in self.check_constraints {
             lines.push(format!(
                 "\tCONSTRAINT {} CHECK({})",
@@ -219,7 +210,6 @@ impl<'a> TableSql<'a> {
         sql.push_str(&lines.join(",\n"));
         sql.push_str("\n)");
 
-        // Table options
         let mut options = Vec::new();
         if self.table.without_rowid {
             options.push("WITHOUT ROWID");
@@ -241,10 +231,6 @@ impl<'a> TableSql<'a> {
         format!("DROP TABLE {};", quote_ident(self.table.name()))
     }
 }
-
-// =============================================================================
-// Column SQL Generation
-// =============================================================================
 
 impl Column {
     /// Renders the column definition as used inside `CREATE TABLE`, such as
@@ -322,10 +308,6 @@ impl Column {
     }
 }
 
-// =============================================================================
-// Generated Column SQL
-// =============================================================================
-
 impl Generated {
     /// Renders ` GENERATED ALWAYS AS (expr) STORED` (or `VIRTUAL`), with a
     /// leading space.
@@ -343,10 +325,6 @@ impl Generated {
         format!(" GENERATED ALWAYS AS {expression} {gen_type}")
     }
 }
-
-// =============================================================================
-// Foreign Key SQL Generation
-// =============================================================================
 
 impl ForeignKey {
     /// Renders `CONSTRAINT name FOREIGN KEY (...)` with the
@@ -388,8 +366,6 @@ impl ForeignKey {
     /// existing table without recreating it.
     #[must_use]
     pub fn add_fk_sql(&self) -> String {
-        // SQLite doesn't support ADD CONSTRAINT for foreign keys directly
-        // This would require table recreation
         format!(
             "-- SQLite requires table recreation to add foreign keys\n-- FK: {} on {}",
             self.name(),
@@ -408,10 +384,6 @@ impl ForeignKey {
         )
     }
 }
-
-// =============================================================================
-// Index SQL Generation
-// =============================================================================
 
 impl Index {
     /// Renders `CREATE [UNIQUE] INDEX ... ON table(...)`, with the partial
@@ -436,7 +408,6 @@ impl Index {
         );
 
         if let Some(where_clause) = self.where_clause.as_ref() {
-            // Remove trailing semicolon to add WHERE
             sql.pop();
             let _ = write!(sql, " WHERE {where_clause};");
         }
@@ -464,10 +435,6 @@ impl IndexColumnDef {
     }
 }
 
-// =============================================================================
-// View SQL Generation
-// =============================================================================
-
 impl View {
     /// Renders `CREATE VIEW name AS definition;`, or a SQL comment when the
     /// view has no definition.
@@ -485,10 +452,6 @@ impl View {
         format!("DROP VIEW {};", quote_ident(self.name()))
     }
 }
-
-// =============================================================================
-// Table-level utilities
-// =============================================================================
 
 impl Table {
     /// Renders `DROP TABLE ...;`.
@@ -508,10 +471,6 @@ impl Table {
     }
 }
 
-// =============================================================================
-// Primary Key SQL Generation
-// =============================================================================
-
 impl PrimaryKey {
     /// Renders `CONSTRAINT name PRIMARY KEY(...)`.
     #[must_use]
@@ -526,10 +485,6 @@ impl PrimaryKey {
     }
 }
 
-// =============================================================================
-// Unique Constraint SQL Generation
-// =============================================================================
-
 impl UniqueConstraint {
     /// Renders `CONSTRAINT name UNIQUE(...)`.
     #[must_use]
@@ -539,10 +494,6 @@ impl UniqueConstraint {
         format!("CONSTRAINT {} UNIQUE({})", quote_ident(self.name()), cols)
     }
 }
-
-// =============================================================================
-// Check Constraint SQL Generation
-// =============================================================================
 
 impl CheckConstraint {
     /// Renders `CONSTRAINT name CHECK(expression)`.

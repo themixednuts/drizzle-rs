@@ -221,10 +221,6 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-// =============================================================================
-// Snapshot history
-// =============================================================================
-
 /// The format 10 snapshots of a folder by id, in folder-name order.
 struct History {
     order: Vec<String>,
@@ -401,10 +397,6 @@ fn entity_type_of_key(delta: &Value) -> Option<String> {
     let key = delta.get("key")?.as_str()?;
     Some(key.split_once('\0')?.0.to_string())
 }
-
-// =============================================================================
-// Entity state
-// =============================================================================
 
 /// The entity types this crate reads, with drizzle-kit's identity fields.
 /// The identity of an entity is the JSON array of these fields, and its key
@@ -958,10 +950,6 @@ fn collision(error: io::Error, snapshot: &Value) -> io::Error {
         id_of(snapshot)
     ))
 }
-
-// =============================================================================
-// Writing
-// =============================================================================
 
 /// The snapshot format this crate writes for `PostgreSQL`.
 pub(crate) const WRITE_VERSION: &str = "10";

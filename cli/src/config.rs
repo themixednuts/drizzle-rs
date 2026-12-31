@@ -10,7 +10,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// Default config file name, looked up in the current directory.
+/// The config file the CLI looks for in the current directory.
 pub const CONFIG_FILE: &str = "drizzle.config.toml";
 
 /// Casing for Rust identifiers written by `introspect` / `pull`.
@@ -105,17 +105,13 @@ impl std::str::FromStr for DateTimeCrate {
 /// The `[introspect]` config section.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 pub struct IntrospectConfig {
-    /// Casing mode for introspected identifiers
+    /// Casing of the generated Rust identifiers (default `camel`).
     #[serde(default)]
     pub casing: IntrospectCasing,
     /// Crate for PostgreSQL date and time column types (default `chrono`)
     #[serde(default)]
     pub datetime: DateTimeCrate,
 }
-
-// ============================================================================
-// Entities Filter (matching drizzle-kit)
-// ============================================================================
 
 /// The `entities.roles` filter (PostgreSQL).
 ///
@@ -166,19 +162,16 @@ impl RolesFilter {
                 include,
                 exclude,
             } => {
-                // Check provider exclusions
                 if let Some(p) = provider
                     && is_provider_role(p, role_name)
                 {
                     return false;
                 }
-                // Check explicit exclude list
                 if let Some(excl) = exclude
                     && excl.iter().any(|e| e == role_name)
                 {
                     return false;
                 }
-                // Check explicit include list (if specified, only include those)
                 if let Some(incl) = include {
                     return incl.iter().any(|i| i == role_name);
                 }
@@ -188,7 +181,7 @@ impl RolesFilter {
     }
 }
 
-/// Check if a role belongs to a provider's built-in roles
+/// Whether `role_name` is one of the provider's built-in roles.
 fn is_provider_role(provider: &str, role_name: &str) -> bool {
     match provider {
         "supabase" => matches!(
@@ -229,20 +222,16 @@ fn is_provider_role(provider: &str, role_name: &str) -> bool {
 /// The `entities` filter: which database entities `push` and `pull` touch.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 pub struct EntitiesFilter {
-    /// Roles filter (`PostgreSQL` only)
+    /// Roles filter (PostgreSQL only)
     #[serde(default)]
     pub roles: RolesFilter,
 }
-
-// ============================================================================
-// Extensions Filter (PostgreSQL only)
-// ============================================================================
 
 /// A PostgreSQL extension for `extensionsFilters`; its objects are skipped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Extension {
-    /// `PostGIS` spatial extension
+    /// PostGIS.
     Postgis,
 }
 
@@ -261,10 +250,6 @@ impl std::fmt::Display for Extension {
         f.write_str(self.as_str())
     }
 }
-
-// ============================================================================
-// Dialect
-// ============================================================================
 
 /// The `dialect` config value.
 ///
@@ -346,57 +331,42 @@ impl From<Dialect> for drizzle_types::Dialect {
     }
 }
 
-// ============================================================================
-// Driver
-// ============================================================================
-
 /// The `driver` config value: which Rust driver the CLI connects with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Driver {
-    /// rusqlite - synchronous `SQLite` driver
+    /// `rusqlite`: SQLite, blocking.
     Rusqlite,
-    /// libsql - `LibSQL` driver (local embedded)
+    /// `libsql`: a local libSQL database.
     Libsql,
-    /// turso - Turso cloud driver (remote)
+    /// `turso`: a remote Turso database.
     Turso,
-    /// postgres-sync - synchronous `PostgreSQL` driver
+    /// `postgres-sync`: PostgreSQL, blocking.
     PostgresSync,
-    /// tokio-postgres - async `PostgreSQL` driver
+    /// `tokio-postgres`: PostgreSQL, async.
     TokioPostgres,
-    /// mysql-sync - blocking MySQL driver
+    /// `mysql-sync`: MySQL, blocking.
     MysqlSync,
-    /// mysql-async - Tokio MySQL driver
+    /// `mysql-async`: MySQL, async.
     MysqlAsync,
-    /// d1-http - Cloudflare D1 over the HTTP API
+    /// `d1-http`: Cloudflare D1 over its HTTP API.
     ///
-    /// Targets a remote D1 database via the Cloudflare REST API. Requires
-    /// `accountId`, `databaseId`, and `token` in `dbCredentials`. For deploying
-    /// to a Worker binding at runtime use the `d1` driver feature on the
-    /// drizzle crate itself — this CLI driver is for schema ops (generate /
-    /// push / pull / migrate) against a live D1 instance from your dev box.
+    /// Needs `accountId`, `databaseId` and `token` in `dbCredentials`. A Worker
+    /// uses the `d1` feature of the `drizzle` crate instead.
     D1Http,
-    /// durable-sqlite - Cloudflare Durable Objects `SQLite` storage
+    /// `durable-sqlite`: the SQLite storage of Cloudflare Durable Objects.
     ///
-    /// DOs run `SQLite` embedded inside the Worker runtime. There's no remote
-    /// endpoint to push to from the CLI, so this driver is schema-only:
-    /// `generate` produces SQL migrations and a bundled `migrations.js` index
-    /// (like drizzle-kit's `bundle: true`) that the Worker imports at build
-    /// time to apply migrations inside `DurableObject::new()`.
+    /// The CLI cannot reach a Durable Object, so only `generate` and the other
+    /// commands without a database work. `generate` also writes `migrations.js`,
+    /// for Workers that migrate from JavaScript.
     DurableSqlite,
-    /// aws-data-api - AWS RDS Data API (Aurora Serverless `PostgreSQL`)
+    /// `aws-data-api`: PostgreSQL on Aurora Serverless, over the RDS Data API.
     ///
-    /// Runs SQL through the AWS RDS Data API instead of a direct TCP
-    /// connection. Requires `database`, `secretArn` (AWS Secrets Manager ARN
-    /// holding the DB password), and `resourceArn` (Aurora cluster ARN) in
-    /// `dbCredentials`. The AWS region comes from the standard SDK chain
-    /// (env vars, `~/.aws/config`, EC2/ECS metadata) — drizzle-kit takes no
-    /// region field and we match that.
-    ///
-    /// At the Rust layer this would route through the `aws-sdk-rdsdata` crate,
-    /// which isn't yet wired into drizzle-rs — this driver is currently
-    /// recognized by the CLI for config parity, but operations return a
-    /// pointed `UnsupportedForDriver` error.
+    /// Needs `database`, `secretArn` and `resourceArn` in `dbCredentials`; the
+    /// region comes from the AWS SDK's usual sources. The CLI reads this config,
+    /// but every command that needs the database fails with
+    /// [`UnsupportedForDriver`](crate::error::CliError::UnsupportedForDriver) or
+    /// a similar error.
     AwsDataApi,
 }
 
@@ -437,9 +407,6 @@ impl Driver {
     #[must_use]
     pub const fn valid_for(dialect: Dialect) -> &'static [Self] {
         match dialect {
-            // D1 and Durable Objects are both SQLite-dialect — they only differ
-            // in how you reach the database at runtime, so the generator/parser
-            // path is identical to plain rusqlite.
             Dialect::Sqlite => &[Self::Rusqlite, Self::D1Http, Self::DurableSqlite],
             Dialect::Turso => &[Self::Libsql, Self::Turso],
             Dialect::Postgresql => &[Self::PostgresSync, Self::TokioPostgres, Self::AwsDataApi],
@@ -518,25 +485,21 @@ impl std::str::FromStr for Extension {
     }
 }
 
-// ============================================================================
-// Credentials
-// ============================================================================
-
 /// Resolved `dbCredentials`, with env vars read and values validated.
 ///
 /// `Debug` output redacts secrets.
 #[derive(Clone)]
 pub enum Credentials {
-    /// Local `SQLite` file
+    /// A local SQLite file.
     Sqlite { path: Box<str> },
 
-    /// Turso/LibSQL
+    /// A libSQL file or a Turso database.
     Turso {
         url: Box<str>,
         auth_token: Option<Box<str>>,
     },
 
-    /// `PostgreSQL`
+    /// PostgreSQL.
     Postgres(PostgresCreds),
 
     /// MySQL
@@ -544,9 +507,7 @@ pub enum Credentials {
 
     /// Cloudflare D1 over the HTTP API.
     ///
-    /// Used by the CLI to hit the Cloudflare REST endpoint for schema ops
-    /// (push/pull/migrate). The drizzle runtime itself uses the worker
-    /// `D1Database` binding — not these credentials.
+    /// A Worker uses its `D1Database` binding, not these.
     D1 {
         account_id: Box<str>,
         database_id: Box<str>,
@@ -555,9 +516,8 @@ pub enum Credentials {
 
     /// AWS RDS Data API (Aurora Serverless `PostgreSQL`).
     ///
-    /// The region isn't stored here — the AWS SDK pulls it from the standard
-    /// credential chain (env vars, `~/.aws/config`, instance metadata). This
-    /// matches drizzle-kit's TypeScript config exactly.
+    /// The AWS SDK finds the region itself (environment variables,
+    /// `~/.aws/config`, or instance metadata).
     AwsDataApi {
         database: Box<str>,
         secret_arn: Box<str>,
@@ -581,8 +541,7 @@ pub enum PostgresCreds {
     },
 }
 
-/// MySQL credentials. Both Rust adapters consume the same resolved shape;
-/// [`Driver`] selects the concrete connection effect later.
+/// MySQL credentials: a URL or host fields.
 #[derive(Clone)]
 pub enum MySQLCreds {
     /// `url = "mysql://..."`.
@@ -813,10 +772,6 @@ impl PostgresCreds {
     }
 }
 
-// ============================================================================
-// Schema path(s)
-// ============================================================================
-
 /// The `schema` config value: one path/glob or a list (default
 /// `src/schema.rs`).
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -873,12 +828,9 @@ pub struct MigrationsOpts {
     pub schema: Option<String>,
     /// Migration folder name prefix (default `timestamp`).
     pub prefix: Option<MigrationPrefix>,
-    /// Emit a `migrations.js` index at the root of the migrations output folder.
-    ///
-    /// Matches drizzle-kit's `bundle: true` behavior. The file statically
-    /// `import`s each `migration.sql` so JS bundlers (Metro for Expo/React
-    /// Native, Cloudflare Workers for Durable Objects `SQLite`) can embed the
-    /// SQL text at build time. Harmless for Rust-only consumers.
+    /// Whether `generate` also writes `migrations.js`, which imports every
+    /// `migration.sql` so that JavaScript bundlers can embed them (default
+    /// `false`, or `true` for the `durable-sqlite` driver).
     #[serde(default)]
     pub bundle: Option<bool>,
 }
@@ -899,19 +851,11 @@ pub enum MigrationPrefix {
     None,
 }
 
-// ============================================================================
-// Raw credentials (serde parsing helper)
-// ============================================================================
-
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(untagged)]
 enum RawCreds {
-    /// Cloudflare D1 HTTP API credentials — `{ accountId, databaseId, token }`.
-    ///
-    /// Listed before the more generic `Url` / `Host` variants so that serde's
-    /// untagged matching prefers the fully-specified D1 shape when all three
-    /// fields are present. (Untagged enums try variants top-to-bottom and pick
-    /// the first that deserializes cleanly.)
+    /// Cloudflare D1: `{ accountId, databaseId, token }`. Stands before `Url` and
+    /// `Host`, because serde takes the first variant that fits.
     D1 {
         #[serde(rename = "accountId")]
         account_id: ConfigValue,
@@ -919,12 +863,8 @@ enum RawCreds {
         database_id: ConfigValue,
         token: ConfigValue,
     },
-    /// AWS RDS Data API credentials — `{ database, secretArn, resourceArn }`.
-    ///
-    /// Also listed before `Url`/`Host` so the fully-specified shape wins in the
-    /// untagged match. Note that `database` is also a field name on the Host
-    /// shape, but the combination with `secretArn` + `resourceArn` uniquely
-    /// identifies this variant.
+    /// AWS RDS Data API: `{ database, secretArn, resourceArn }`. Stands before
+    /// `Host`, which has a `database` field too.
     AwsDataApi {
         database: ConfigValue,
         #[serde(rename = "secretArn")]
@@ -976,10 +916,6 @@ impl SslVal {
     }
 }
 
-// ============================================================================
-// DatabaseConfig - Per-database configuration
-// ============================================================================
-
 /// Settings for one database: the top level of a single-database config,
 /// or one `[databases.<name>]` table.
 ///
@@ -987,7 +923,7 @@ impl SslVal {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DatabaseConfig {
-    /// Database dialect (required)
+    /// SQL dialect (required).
     pub dialect: Dialect,
 
     /// Schema file paths or glob patterns, relative to the config file.
@@ -998,15 +934,16 @@ pub struct DatabaseConfig {
     #[serde(default = "default_out")]
     pub out: PathBuf,
 
-    /// Whether to use SQL breakpoints in migrations (default: true)
+    /// Whether migration files have `--> statement-breakpoint` lines (default
+    /// `true`).
     #[serde(default = "yes")]
     pub breakpoints: bool,
 
-    /// Database driver for Rust connections
+    /// Driver to connect with; chosen from the credentials when absent.
     #[serde(default)]
     pub driver: Option<Driver>,
 
-    /// Database credentials
+    /// The `[dbCredentials]` section, as written.
     #[serde(default)]
     db_credentials: Option<RawCreds>,
 
@@ -1014,27 +951,27 @@ pub struct DatabaseConfig {
     #[serde(default)]
     pub tables_filter: Option<Filter>,
 
-    /// Schema name filter (`PostgreSQL` only)
+    /// Schema name filter (PostgreSQL only)
     #[serde(default)]
     pub schema_filter: Option<Filter>,
 
-    /// Extensions filter (`PostgreSQL` only, e.g., `["postgis"]`)
+    /// Extensions filter (PostgreSQL only, e.g., `["postgis"]`)
     #[serde(default)]
     pub extensions_filters: Option<Vec<Extension>>,
 
-    /// Entities filter (roles, etc.)
+    /// Which entities `push` and `pull` touch.
     #[serde(default)]
     pub entities: Option<EntitiesFilter>,
 
-    /// Introspection configuration
+    /// The `[introspect]` section.
     #[serde(default)]
     pub introspect: Option<IntrospectConfig>,
 
-    /// Verbose output
+    /// Whether `push` prints its SQL (default `false`).
     #[serde(default)]
     pub verbose: bool,
 
-    /// Migration table configuration
+    /// The `[migrations]` section: tracking table and folder names.
     #[serde(default)]
     pub migrations: Option<MigrationsOpts>,
 }
@@ -1049,15 +986,13 @@ const fn yes() -> bool {
 
 impl DatabaseConfig {
     fn normalize_paths(&mut self, base_dir: &Path) {
-        // Resolve `out` relative to the config file directory for predictable behavior,
-        // especially when `--config` points at a file outside the current working directory.
+        // `out` is relative to the config file, which `--config` may name in another
+        // directory.
         if self.out.is_relative() {
             self.out = base_dir.join(&self.out);
         }
 
-        // Normalize schema patterns:
-        // - Resolve relative patterns relative to config dir
-        // - Use forward slashes to avoid glob escaping issues on Windows
+        // So are schema patterns. Forward slashes, because glob reads `\` as an escape.
         let base = base_dir.to_string_lossy().replace('\\', "/");
         let base = base.trim_end_matches('/').to_string();
 
@@ -1083,7 +1018,6 @@ impl DatabaseConfig {
     }
 
     fn validate(&self, name: &str) -> Result<(), Error> {
-        // Check driver compatibility
         if let Some(d) = self.driver
             && !d.is_valid_for(self.dialect)
         {
@@ -1093,12 +1027,10 @@ impl DatabaseConfig {
             });
         }
 
-        // Validate credentials if present
         if let Some(ref raw) = self.db_credentials {
             self.validate_creds(raw, name)?;
         }
 
-        // PostgreSQL-only settings
         if self.dialect != Dialect::Postgresql {
             if self.schema_filter.is_some() {
                 return Err(Error::InvalidConfig(
@@ -1123,8 +1055,8 @@ impl DatabaseConfig {
     fn validate_creds(&self, raw: &RawCreds, _name: &str) -> Result<(), Error> {
         let err = |msg: &str| Error::InvalidCredentials(msg.into());
 
-        // Enforce dialect/shape pairing. Without this, serde can parse a "host" form for
-        // any dialect, and later `credentials()` would silently return None.
+        // serde accepts any of these shapes for any dialect. Without this check,
+        // `credentials()` would return `None` and hide the mistake.
         match (self.dialect, raw) {
             (
                 Dialect::Postgresql | Dialect::Mysql,
@@ -1138,9 +1070,7 @@ impl DatabaseConfig {
             _ => {}
         }
 
-        // D1-specific shape requires dialect=sqlite AND driver=d1-http. Paired
-        // together so users can't accidentally point a rusqlite driver at D1
-        // credentials (or vice versa).
+        // The D1 shape and the `d1-http` driver go together.
         if let RawCreds::D1 { .. } = raw {
             if self.dialect != Dialect::Sqlite {
                 return Err(err(
@@ -1154,18 +1084,13 @@ impl DatabaseConfig {
             }
         }
 
-        // Conversely, if the user picked driver = d1-http but didn't supply the
-        // D1 shape, flag it early — otherwise `credentials()` would silently
-        // return None and the CLI would fail much later with a confusing error.
         if self.driver == Some(Driver::D1Http) && !matches!(raw, RawCreds::D1 { .. }) {
             return Err(err(
                 "driver = \"d1-http\" requires dbCredentials with accountId, databaseId, and token",
             ));
         }
 
-        // AWS Data API shape requires dialect=postgresql AND driver=aws-data-api.
-        // Matches drizzle-kit's shape exactly: { database, secretArn, resourceArn }.
-        // Region isn't part of the config — the AWS SDK resolves it from env.
+        // The AWS shape and the `aws-data-api` driver go together too.
         if let RawCreds::AwsDataApi { .. } = raw {
             if self.dialect != Dialect::Postgresql {
                 return Err(err(
@@ -1179,7 +1104,6 @@ impl DatabaseConfig {
             }
         }
 
-        // And the inverse — driver=aws-data-api must use the AwsDataApi shape.
         if self.driver == Some(Driver::AwsDataApi) && !matches!(raw, RawCreds::AwsDataApi { .. }) {
             return Err(err(
                 "driver = \"aws-data-api\" requires dbCredentials with database, secretArn, and resourceArn",
@@ -1276,7 +1200,6 @@ impl DatabaseConfig {
             return Ok(None);
         };
 
-        // Helper to resolve an optional ConfigValue
         let resolve_opt = |opt: &Option<ConfigValue>| -> Result<Option<Box<str>>, Error> {
             match opt.as_ref() {
                 None => Ok(None),
@@ -1285,9 +1208,7 @@ impl DatabaseConfig {
         };
 
         let creds = match (self.dialect, raw) {
-            // Cloudflare D1 HTTP — only valid with dialect=sqlite (enforced by
-            // validate_creds). Keeps the driver field out of this arm since
-            // validate_creds already guaranteed driver = d1-http.
+            // `validate_creds` has checked that the dialect and the driver fit.
             (
                 Dialect::Sqlite,
                 RawCreds::D1 {
@@ -1300,8 +1221,6 @@ impl DatabaseConfig {
                 database_id: database_id.resolve()?.into_boxed_str(),
                 token: token.resolve()?.into_boxed_str(),
             },
-            // AWS RDS Data API — only valid with dialect=postgresql (enforced
-            // by validate_creds).
             (
                 Dialect::Postgresql,
                 RawCreds::AwsDataApi {
@@ -1314,20 +1233,16 @@ impl DatabaseConfig {
                 secret_arn: secret_arn.resolve()?.into_boxed_str(),
                 resource_arn: resource_arn.resolve()?.into_boxed_str(),
             },
-            // SQLite
             (Dialect::Sqlite, RawCreds::Url { url, .. }) => Credentials::Sqlite {
                 path: url.resolve()?.into_boxed_str(),
             },
-            // Turso
             (Dialect::Turso, RawCreds::Url { url, auth_token }) => Credentials::Turso {
                 url: url.resolve()?.into_boxed_str(),
                 auth_token: resolve_opt(auth_token)?,
             },
-            // PostgreSQL URL
             (Dialect::Postgresql, RawCreds::Url { url, .. }) => {
                 Credentials::Postgres(PostgresCreds::Url(url.resolve()?.into_boxed_str()))
             }
-            // MySQL URL
             (
                 Dialect::Mysql,
                 RawCreds::Url {
@@ -1335,7 +1250,6 @@ impl DatabaseConfig {
                     auth_token: None,
                 },
             ) => Credentials::MySQL(MySQLCreds::Url(url.resolve()?.into_boxed_str())),
-            // PostgreSQL Host
             (
                 Dialect::Postgresql,
                 RawCreds::Host {
@@ -1357,7 +1271,6 @@ impl DatabaseConfig {
                     .map_or(Ok(PostgresSslMode::Disable), SslVal::postgres_mode)
                     .map_err(Error::InvalidCredentials)?,
             }),
-            // MySQL Host
             (
                 Dialect::Mysql,
                 RawCreds::Host {
@@ -1506,14 +1419,8 @@ impl DatabaseConfig {
             .unwrap_or("drizzle")
     }
 
-    /// Should a bundled `migrations.js` index be emitted alongside `migration.sql`?
-    ///
-    /// Resolution order:
-    /// 1. Explicit `[migrations] bundle = true/false` in the config wins.
-    /// 2. Otherwise, auto-enable for `driver = "durable-sqlite"` since Durable
-    ///    Objects need the JS index to import migrations at Worker build time
-    ///    (there's no other way to ship SQL into a DO).
-    /// 3. Otherwise, default to `false`.
+    /// Whether `generate` writes `migrations.js`: `[migrations] bundle` when set,
+    /// else `true` for the `durable-sqlite` driver only.
     #[must_use]
     pub fn bundle_enabled(&self) -> bool {
         if let Some(explicit) = self.migrations.as_ref().and_then(|m| m.bundle) {
@@ -1523,11 +1430,7 @@ impl DatabaseConfig {
     }
 }
 
-// ============================================================================
-// Main Configuration - Wrapper for single/multi-database modes
-// ============================================================================
-
-/// Internal format for multi-database config
+/// The shape of a config with `[databases.<name>]` tables.
 #[derive(Debug, Clone, Deserialize)]
 struct MultiDbConfig {
     databases: HashMap<String, DatabaseConfig>,
@@ -1560,7 +1463,7 @@ struct MultiDbConfig {
 pub struct Config {
     /// Named database configurations
     databases: HashMap<String, DatabaseConfig>,
-    /// Whether this is a single-database config (for backwards compat)
+    /// Whether the file has its database at the top level.
     is_single: bool,
 }
 
@@ -1628,7 +1531,6 @@ impl Config {
     fn load_from_str(content: &str, path: &Path) -> Result<Self, Error> {
         let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
 
-        // Try multi-database format first
         if let Ok(multi) = toml::from_str::<MultiDbConfig>(content)
             && !multi.databases.is_empty()
         {
@@ -1643,7 +1545,6 @@ impl Config {
             return Ok(config);
         }
 
-        // Fall back to single-database format
         let db_config: DatabaseConfig =
             toml::from_str(content).map_err(|e| Error::Parse(path.into(), e))?;
 
@@ -1695,7 +1596,6 @@ impl Config {
     pub fn database(&self, name: Option<&str>) -> Result<&DatabaseConfig, Error> {
         name.map_or_else(
             || {
-                // Get default
                 if self.is_single {
                     self.databases.get(DEFAULT_DB).ok_or(Error::NoDatabases)
                 } else if self.databases.len() == 1 {
@@ -1708,7 +1608,6 @@ impl Config {
             },
             |name| {
                 if self.is_single {
-                    // For single-db config, accept any name
                     self.databases.get(DEFAULT_DB).ok_or(Error::NoDatabases)
                 } else {
                     self.databases
@@ -1727,10 +1626,6 @@ impl Config {
     pub fn default_database(&self) -> Result<&DatabaseConfig, Error> {
         self.database(None)
     }
-
-    // ========================================================================
-    // Backwards compatibility - delegate to default database
-    // ========================================================================
 
     /// Returns the default database's dialect (single-database shortcut).
     #[must_use]
@@ -1853,10 +1748,6 @@ pub fn resolve_schema_patterns<'a>(
     Ok(files)
 }
 
-// ============================================================================
-// Errors
-// ============================================================================
-
 /// Errors from loading or using a config file.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -1940,10 +1831,6 @@ impl From<ConfigValueError> for Error {
         }
     }
 }
-
-// ============================================================================
-// Tests
-// ============================================================================
 
 #[cfg(test)]
 mod tests {
@@ -2411,10 +2298,6 @@ mod tests {
         );
     }
 
-    // ========================================================================
-    // Cloudflare: D1 HTTP and Durable Objects SQLite
-    // ========================================================================
-
     #[test]
     fn d1_http_credentials_parse() {
         let cfg = Config::load_from_str(
@@ -2617,10 +2500,6 @@ mod tests {
         assert!(!Driver::Rusqlite.is_codegen_only());
         assert!(!Driver::AwsDataApi.is_codegen_only());
     }
-
-    // ========================================================================
-    // AWS RDS Data API (Aurora Serverless PostgreSQL)
-    // ========================================================================
 
     #[test]
     fn aws_data_api_credentials_parse() {

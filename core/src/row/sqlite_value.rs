@@ -2,28 +2,23 @@
 //!
 //! `rusqlite::Row`, `libsql::Row`, `turso::Row` and `drizzle-sqlite`'s
 //! `SQLiteRow` each fetch a cell as a tagged union of integer, real, text,
-//! blob or null. Each implements [`SQLiteValueRow`] to turn its cell into a [`SQLiteCell`];
-//! the leaf [`FromDrizzleRow`] impls for every Rust target type (`i64`,
-//! `f64`, `String`, `Vec<u8>`, `bool`, `uuid::Uuid`, chrono and serde
-//! types, `Option<T>`) are blanket impls here, keyed on
-//! `R: SQLiteValueRow`.
+//! blob or null. Each implements [`SQLiteValueRow`] to turn its cell into a
+//! [`SQLiteCell`]; the leaf [`FromDrizzleRow`] impls for every Rust target
+//! type are blanket impls here, keyed on `R: SQLiteValueRow`.
 //!
-//! ## NULL probes
+//! # NULL probes
 //!
-//! `Option<T>::from_row_at` only needs to know whether a cell is NULL — it
-//! shouldn't pay the cost of materialising a large `Text`/`Blob` value into
-//! an owned [`SQLiteCell`] just to throw it away. The trait therefore
-//! exposes a dedicated [`SQLiteValueRow::is_null_at`] method with a
-//! `cell_at`-based default impl. Drivers that can probe NULL without
-//! allocating (e.g. `rusqlite::Row::get_ref`) override it.
+//! `Option<T>::from_row_at` asks [`SQLiteValueRow::is_null_at`] whether a cell
+//! is NULL before it reads the cell. The default implementation calls
+//! `cell_at`, which copies a `Text` or `Blob` cell. A driver that can look at a
+//! cell without a copy (`rusqlite::Row::get_ref`) overrides it.
 
 use crate::conv::{checked_float_to_int, parse_bool_text, parse_number_text};
 use crate::error::DrizzleError;
 use crate::prelude::{String, ToString, Vec, format};
 use crate::row::FromDrizzleRow;
 
-/// SQLite-flavored cell value. The union of the four storage classes plus NULL,
-/// matching what `libsql::Value` and `turso::Value` already expose.
+/// The value of one SQLite cell: one of the four storage classes, or NULL.
 #[derive(Debug, Clone)]
 pub enum SQLiteCell {
     Null,
@@ -40,34 +35,34 @@ impl SQLiteCell {
     }
 }
 
-/// Implemented by SQLite-flavored row types whose cells live in a tagged
-/// union (`rusqlite::ValueRef`, `libsql::Value`, `turso::Value`). Drivers
-/// normalize one cell into a [`SQLiteCell`]; the shared blanket impls below
-/// take care of every target type.
+/// A SQLite driver's row. The driver turns one cell into a [`SQLiteCell`]; the
+/// blanket [`FromDrizzleRow`] impls in this module do the rest.
 pub trait SQLiteValueRow {
-    /// Fetch the column at `offset` and normalize it into a [`SQLiteCell`].
-    /// Errors should reflect driver-side I/O / range failures — `Ok(Null)`
-    /// is the standard "NULL was here" outcome, not an error.
+    /// Reads the cell at the 0-based column `offset`. A NULL is
+    /// `Ok(SQLiteCell::Null)`.
+    ///
+    /// # Errors
+    ///
+    /// When the driver cannot read the cell, such as for an `offset` past the
+    /// last column.
     fn cell_at(&self, offset: usize) -> Result<SQLiteCell, DrizzleError>;
 
-    /// Return `true` if the column at `offset` is NULL.
+    /// Whether the cell at `offset` is NULL.
     ///
-    /// The default implementation materialises the cell and inspects its
-    /// tag. Drivers that can probe NULL without allocating (e.g.
-    /// `rusqlite::Row::get_ref`) should override this — the `Option<T>`
-    /// blanket calls `is_null_at` on every fetch, so avoiding the
-    /// materialisation matters for large `Text` / `Blob` columns.
+    /// Reading an `Option<T>` calls this for every cell. The default reads the
+    /// whole cell; override it when the driver can tell without copying text
+    /// or a blob.
+    ///
+    /// # Errors
+    ///
+    /// The same as for [`cell_at`](Self::cell_at).
     #[inline]
     fn is_null_at(&self, offset: usize) -> Result<bool, DrizzleError> {
         Ok(self.cell_at(offset)?.is_null())
     }
 }
 
-// =============================================================================
-// Integer types
-// =============================================================================
-
-/// Produce the IEEE 754 `f64` representation of an `i64`, matching `i as f64`
+/// Returns the IEEE 754 `f64` representation of an `i64`, matching `i as f64`
 /// semantics without using a precision-losing `as` cast.
 ///
 /// Splits `i` into a sign-extended high `i32` half and an unsigned low `u32`
@@ -157,20 +152,13 @@ impl<R: SQLiteValueRow> FromDrizzleRow<R> for i64 {
     }
 }
 
-// =============================================================================
-// Float types
-// =============================================================================
-
 impl<R: SQLiteValueRow> FromDrizzleRow<R> for f64 {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         match row.cell_at(offset)? {
             SQLiteCell::Real(r) => Ok(r),
-            // SQLite's NUMERIC affinity allows an integer to come back from a
-            // column declared REAL; preserve the existing libsql behavior of
-            // accepting that and round-tripping via the exact `i64_to_f64`
-            // helper. (turso used a decimal-string parse for the same idea —
-            // this is the more correct path.)
+            // A column of NUMERIC affinity gives an integer back for a float
+            // without a fraction.
             SQLiteCell::Integer(i) => Ok(i64_to_f64(i)),
             SQLiteCell::Null => Err(DrizzleError::ConversionError(
                 "unexpected NULL for float".into(),
@@ -184,8 +172,8 @@ impl<R: SQLiteValueRow> FromDrizzleRow<R> for f32 {
     const COLUMN_COUNT: usize = 1;
     fn from_row_at(row: &R, offset: usize) -> Result<Self, DrizzleError> {
         let v = f64::from_row_at(row, offset)?;
-        // Decimal-string round-trip matches IEEE-754 round-to-nearest
-        // semantics and avoids the lossy `as` cast.
+        // Parsing the decimal text rounds to the nearest `f32`, as an `as` cast
+        // does, without the lint against one.
         let f: Self = format!("{v}")
             .parse()
             .map_err(|e: core::num::ParseFloatError| {
@@ -199,10 +187,6 @@ impl<R: SQLiteValueRow> FromDrizzleRow<R> for f32 {
         Ok(f)
     }
 }
-
-// =============================================================================
-// Bool, String, Vec<u8>
-// =============================================================================
 
 impl<R: SQLiteValueRow> FromDrizzleRow<R> for bool {
     const COLUMN_COUNT: usize = 1;
@@ -248,10 +232,6 @@ impl<R: SQLiteValueRow> FromDrizzleRow<R> for Vec<u8> {
     }
 }
 
-// =============================================================================
-// Option<T>: NULL-aware wrapper
-// =============================================================================
-
 /// A multi-column `T` (a select model in a LEFT JOIN) is absent only when
 /// every one of its columns is NULL: a matched row may hold NULL in any
 /// nullable column, the first included.
@@ -269,10 +249,6 @@ where
         Ok(None)
     }
 }
-
-// =============================================================================
-// Feature-gated types
-// =============================================================================
 
 #[cfg(feature = "uuid")]
 impl<R: SQLiteValueRow> FromDrizzleRow<R> for uuid::Uuid {

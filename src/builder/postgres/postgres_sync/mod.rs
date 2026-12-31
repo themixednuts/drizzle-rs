@@ -58,8 +58,8 @@
 //!
 //! # Savepoints
 //!
-//! Savepoints nest inside transactions — a failed savepoint rolls back
-//! without aborting the outer transaction.
+//! A savepoint nests inside a transaction. When it fails, only its own changes
+//! roll back.
 //!
 //! ```no_run
 //! # use drizzle::postgres::prelude::*;
@@ -73,7 +73,7 @@
 //! db.transaction(TransactionConfig::default(), |tx| {
 //!     tx.insert(user).values([InsertUser::new("Alice")]).execute()?;
 //!
-//!     // This savepoint fails — only its changes roll back
+//!     // This savepoint fails, so only its changes roll back.
 //!     let _: Result<(), _> = tx.savepoint(|stx| {
 //!         stx.insert(user).values([InsertUser::new("Bad")]).execute()?;
 //!         Err(drizzle::error::DrizzleError::Other("oops".into()))
@@ -544,9 +544,9 @@ impl<Schema> Drizzle<Schema> {
     /// applied. Migrations that already ran are skipped. An advisory lock
     /// keeps concurrent `migrate` calls from overlapping.
     ///
-    /// This differs from drizzle-orm, whose PostgreSQL `migrate` runs all
-    /// pending migrations in one transaction, so a failure there leaves none
-    /// of them applied.
+    /// `drizzle migrate` does the same. drizzle-orm differs: its PostgreSQL
+    /// `migrate` runs all pending migrations in one transaction, so a failure
+    /// there leaves none of them applied.
     ///
     /// Each `--> statement-breakpoint` chunk of a migration file runs whole,
     /// through the simple query protocol, as drizzle-orm runs it.
@@ -554,19 +554,15 @@ impl<Schema> Drizzle<Schema> {
     /// Load the migrations with [`include_migrations!`](crate::include_migrations)
     /// or [`MigrationDir`](drizzle_migrations::MigrationDir).
     ///
-    /// # Two-phase tracking on the CONCURRENTLY path
+    /// # `CONCURRENTLY`
     ///
-    /// A migration containing `CREATE/DROP INDEX CONCURRENTLY` cannot run
-    /// inside a transaction, so it executes autocommit statement-by-statement.
-    /// That path uses two-phase tracking: the tracking row is inserted with
-    /// `applied_at` NULL *before* the statements run (marking the migration
-    /// **dirty**) and updated to set `applied_at` after they succeed. A crash
-    /// in between leaves a dirty row instead of an untracked partial schema,
-    /// and the next `migrate()` says which migration was interrupted rather
-    /// than re-running its DDL. See [`Self::migrate_with_repair`].
-    ///
-    /// Non-concurrent migrations keep the single-transaction flow (statements
-    /// and tracking insert commit together), which is already atomic.
+    /// PostgreSQL cannot run `CREATE INDEX CONCURRENTLY` or `DROP INDEX
+    /// CONCURRENTLY` in a transaction, so a migration that has one runs
+    /// statement by statement, each committed by itself. Its tracking row is
+    /// inserted first, with `applied_at` `NULL`, which marks the migration as
+    /// dirty, and gets its `applied_at` after the last statement. When the run is
+    /// interrupted in between, the next `migrate` fails and names the migration;
+    /// [`migrate_with_repair`](Self::migrate_with_repair) finishes it.
     ///
     /// # Errors
     ///
@@ -585,13 +581,11 @@ impl<Schema> Drizzle<Schema> {
     /// Finishes any interrupted migration, then applies pending ones like
     /// [`migrate`](Self::migrate).
     ///
-    /// For each migration marked dirty by the two-phase CONCURRENTLY flow in
-    /// [`Self::migrate`], this introspects the live catalogs and classifies
-    /// every statement: `CREATE TABLE`, `CREATE [UNIQUE] INDEX [CONCURRENTLY]`,
-    /// `CREATE VIEW` and `CREATE TYPE ... AS ENUM` statements whose object
-    /// already exists with a matching definition are skipped, and the rest are
-    /// executed. Anything that cannot be proven either way aborts with a list
-    /// of what needs manual resolution.
+    /// For each dirty migration, every statement is checked against the live
+    /// catalogs. A `CREATE TABLE`, `CREATE INDEX` or `CREATE TYPE ... AS ENUM`
+    /// whose object already exists with the same definition is skipped, and the
+    /// rest run. An existing view needs a manual check, since the catalogs do not
+    /// keep its text as written.
     ///
     /// # Errors
     ///
@@ -772,10 +766,9 @@ impl<Schema> Drizzle<Schema> {
     /// Like [`introspect`](Self::introspect), but reads only the named
     /// schemas (and the roles and privileges, which belong to none).
     ///
-    /// Prefer it when other sessions may be changing other schemas at the
-    /// same time: some catalog functions PostgreSQL offers (such as
-    /// `pg_get_indexdef`) are not MVCC-safe and fail when a relation they
-    /// reach is dropped concurrently, which this keeps out of reach.
+    /// Prefer it when other sessions may be changing other schemas: some catalog
+    /// functions, such as `pg_get_indexdef`, fail when an object they read is
+    /// dropped at the same time.
     ///
     /// # Errors
     ///
@@ -864,9 +857,8 @@ impl<Schema> Drizzle<Schema> {
         renames: &drizzle_migrations::RenameHints,
     ) -> drizzle_core::error::Result<()> {
         let desired = schema.to_snapshot();
-        // Scope introspection to only our schemas. pg_get_indexdef() /
-        // pg_get_expr() call relation_open() which is not MVCC-protected
-        // and will fail if a concurrent session drops objects.
+        // Read only the schemas this push is about: some catalog functions fail when
+        // another session drops the object they read.
         let target_schemas: Vec<String> = match &desired {
             drizzle_migrations::schema::Snapshot::Postgres(pg) => pg.schema_names(),
             drizzle_migrations::schema::Snapshot::Sqlite(_)

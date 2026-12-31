@@ -40,7 +40,7 @@ use drizzle_core::prepared::prepare_render;
 /// `insert`, `update`, `delete`, `with`), plus `savepoint` for nested
 /// rollback points. It commits or rolls back when the closure returns.
 ///
-/// If a savepoint future is cancelled or its cleanup fails, every later
+/// If a savepoint future is canceled or its cleanup fails, every later
 /// query on the transaction returns `DrizzleError::TransactionError`.
 #[derive(Debug)]
 pub struct Transaction<'conn, Schema = ()> {
@@ -99,7 +99,7 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
     /// If it returns `Err`, the savepoint is rolled back.
     /// The outer transaction is unaffected either way.
     ///
-    /// Savepoints can be nested — each level gets its own savepoint name.
+    /// Savepoints can be nested. Each level gets its own savepoint name.
     ///
     /// # Examples
     ///
@@ -208,10 +208,6 @@ crate::builder::run::query_methods! {
     /// match many.
     get;
 }
-
-// =============================================================================
-// Query API: transaction-scoped find_many / find_first
-// =============================================================================
 
 #[cfg(feature = "query")]
 use crate::builder::sqlite::common;

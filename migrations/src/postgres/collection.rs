@@ -13,11 +13,6 @@ use crate::traits::EntityKind;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-// =============================================================================
-// Per-entity-type lookup helpers
-// =============================================================================
-
-// Schema-specific operations
 impl EntityCollection<Schema> {
     /// Finds the entity named `name`.
     #[must_use]
@@ -26,7 +21,6 @@ impl EntityCollection<Schema> {
     }
 }
 
-// Enum-specific operations
 impl EntityCollection<Enum> {
     /// Finds the entity `name` in `schema`.
     #[must_use]
@@ -37,7 +31,6 @@ impl EntityCollection<Enum> {
     }
 }
 
-// Sequence-specific operations
 impl EntityCollection<Sequence> {
     /// Finds the entity `name` in `schema`.
     #[must_use]
@@ -48,7 +41,6 @@ impl EntityCollection<Sequence> {
     }
 }
 
-// Role-specific operations
 impl EntityCollection<Role> {
     /// Finds the entity named `name`.
     #[must_use]
@@ -57,7 +49,6 @@ impl EntityCollection<Role> {
     }
 }
 
-// Policy-specific operations
 impl EntityCollection<Policy> {
     /// Finds the entity `name` on `schema.table`.
     #[must_use]
@@ -76,7 +67,6 @@ impl EntityCollection<Policy> {
     }
 }
 
-// Table-specific operations
 impl EntityCollection<Table> {
     /// Finds the entity `name` in `schema`.
     #[must_use]
@@ -87,7 +77,6 @@ impl EntityCollection<Table> {
     }
 }
 
-// Column-specific operations
 impl EntityCollection<Column> {
     /// Finds the entity `name` on `schema.table`.
     #[must_use]
@@ -106,7 +95,6 @@ impl EntityCollection<Column> {
     }
 }
 
-// Index-specific operations
 impl EntityCollection<Index> {
     /// Finds the entity `name` in `schema`.
     #[must_use]
@@ -125,7 +113,6 @@ impl EntityCollection<Index> {
     }
 }
 
-// ForeignKey-specific operations
 impl EntityCollection<ForeignKey> {
     /// Finds the entity `name` in `schema`.
     #[must_use]
@@ -144,7 +131,6 @@ impl EntityCollection<ForeignKey> {
     }
 }
 
-// PrimaryKey-specific operations
 impl EntityCollection<PrimaryKey> {
     /// Finds the entity `name` in `schema`.
     #[must_use]
@@ -162,7 +148,6 @@ impl EntityCollection<PrimaryKey> {
     }
 }
 
-// UniqueConstraint-specific operations
 impl EntityCollection<UniqueConstraint> {
     /// Finds the entity `name` in `schema`.
     #[must_use]
@@ -181,7 +166,6 @@ impl EntityCollection<UniqueConstraint> {
     }
 }
 
-// CheckConstraint-specific operations
 impl EntityCollection<CheckConstraint> {
     /// Finds the entity `name` in `schema`.
     #[must_use]
@@ -200,7 +184,6 @@ impl EntityCollection<CheckConstraint> {
     }
 }
 
-// View-specific operations
 impl EntityCollection<View> {
     /// Finds the entity `name` in `schema`.
     #[must_use]
@@ -210,10 +193,6 @@ impl EntityCollection<View> {
             .find(|v| v.schema == schema && v.name == name)
     }
 }
-
-// =============================================================================
-// PostgreSQL DDL - Main Collection Type
-// =============================================================================
 
 /// A PostgreSQL schema as one entity collection per kind.
 #[derive(Debug, Clone, Default)]
@@ -280,7 +259,6 @@ impl PostgresDDL {
             PostgresEntity::UniqueConstraint(u) => self.uniques.push(u),
             PostgresEntity::CheckConstraint(c) => self.checks.push(c),
             PostgresEntity::View(v) => self.views.push(v),
-            // Privileges are not yet tracked in the DDL collection.
             PostgresEntity::Privilege(_) => {}
         }
     }
@@ -292,7 +270,6 @@ impl PostgresDDL {
     pub fn to_entities(&self) -> Vec<PostgresEntity> {
         let mut entities = Vec::new();
 
-        // Push in logical order
         for e in self.schemas.list() {
             entities.push(PostgresEntity::Schema(e.clone()));
         }
@@ -347,11 +324,6 @@ impl PostgresDDL {
     }
 }
 
-// =============================================================================
-// Diff Types
-// =============================================================================
-
-// Re-export shared DiffType from traits module
 pub use crate::traits::DiffType;
 
 /// One created, dropped, or altered entity.
@@ -364,18 +336,18 @@ pub struct EntityDiff {
     /// Entity key: the name, qualified as `schema.name` (or deeper) where
     /// the entity kind needs it.
     pub name: String,
-    /// Always empty today; compare [`left`](Self::left) and
+    /// Always empty; compare [`left`](Self::left) and
     /// [`right`](Self::right) to see what changed.
     pub changes: HashMap<String, (String, String)>,
-    /// Original entity (for drop/alter)
+    /// The old entity; `None` for a create.
     pub left: Option<PostgresEntity>,
-    /// New entity (for create/alter)
+    /// The new entity; `None` for a drop.
     pub right: Option<PostgresEntity>,
 }
 
 /// Schemas that take part in the diff: `public` always exists in
 /// `PostgreSQL`, so it is never created or dropped (drizzle-kit filters it
-/// the same way). Older snapshots may still carry a `public` entity.
+/// the same way). A snapshot may still list it.
 fn diffable_schemas(ddl: &PostgresDDL) -> Vec<Schema> {
     ddl.schemas
         .list()
@@ -505,7 +477,7 @@ fn diff_table_entities(left: &PostgresDDL, right: &PostgresDDL, diffs: &mut Vec<
     );
 }
 
-/// Compute diff between two DDL collections
+/// Returns the entities that `right` adds, drops or changes from `left`.
 #[must_use]
 pub fn diff_ddl(left: &PostgresDDL, right: &PostgresDDL) -> Vec<EntityDiff> {
     let mut diffs = Vec::new();
@@ -514,7 +486,6 @@ pub fn diff_ddl(left: &PostgresDDL, right: &PostgresDDL) -> Vec<EntityDiff> {
     diffs
 }
 
-/// Helper to diff a single entity type
 fn diff_entity_type<T: Clone + PartialEq>(
     left: &[T],
     right: &[T],
@@ -538,7 +509,6 @@ fn diff_entity_type_with<T: Clone>(
     let left_map: HashMap<String, &T> = left.iter().map(|e| (key_fn(e), e)).collect();
     let right_map: HashMap<String, &T> = right.iter().map(|e| (key_fn(e), e)).collect();
 
-    // Find dropped
     for left_entity in left {
         let key = key_fn(left_entity);
         if !right_map.contains_key(&key) {
@@ -553,7 +523,6 @@ fn diff_entity_type_with<T: Clone>(
         }
     }
 
-    // Find created
     for right_entity in right {
         let key = key_fn(right_entity);
         if !left_map.contains_key(&key) {
@@ -568,7 +537,6 @@ fn diff_entity_type_with<T: Clone>(
         }
     }
 
-    // Find altered
     for left_entity in left {
         let key = key_fn(left_entity);
         if let Some(right_entity) = right_map.get(&key)
@@ -578,7 +546,7 @@ fn diff_entity_type_with<T: Clone>(
                 diff_type: DiffType::Alter,
                 kind,
                 name: key,
-                changes: HashMap::new(), // Rely on left/right for details
+                changes: HashMap::new(),
                 left: Some(to_entity(left_entity)),
                 right: Some(to_entity(right_entity)),
             });
@@ -632,9 +600,8 @@ fn normalize_type_schema_for_compare(column: &mut Column) {
     }
 }
 
-/// Fill unset identity sequence options with `PostgreSQL`'s defaults so a
-/// schema-defined identity (options omitted) compares equal to the same
-/// column introspected from the database (options materialized).
+/// Fills unset identity options with PostgreSQL's defaults. A schema leaves
+/// them out, while introspection reports every one.
 fn normalize_identity_for_compare(column: &mut Column) {
     use super::grammar::IdentityDefaults;
 
@@ -756,8 +723,7 @@ pub(crate) fn normalize_check_expression(value: &str) -> String {
 fn strip_outer_parens(value: &str) -> Option<&str> {
     let trimmed = value.trim();
     let inner = trimmed.strip_prefix('(')?.strip_suffix(')')?;
-    // Ensure the leading paren matches the trailing one — `(a) AND (b)`
-    // must not become `a) AND (b`.
+    // The two parentheses must match: `(a) AND (b)` has no outer pair.
     let mut depth = 0_i32;
     for ch in inner.chars() {
         match ch {
@@ -774,17 +740,11 @@ fn strip_outer_parens(value: &str) -> Option<&str> {
     Some(inner.trim())
 }
 
-/// Compare views with normalized definitions (whitespace collapsed, trailing
-/// semicolon removed) so cosmetic formatting differences don't trigger a
-/// drop-and-recreate.
+/// Whether two views are the same apart from whitespace and a trailing
+/// semicolon in the definition.
 ///
-/// Note: `pg_get_viewdef` re-qualifies column references, so an introspected
-/// definition can still differ textually from the schema's definition even
-/// when semantically identical. drizzle-kit handles this by skipping the
-/// definition comparison entirely in *push* mode; our diff engine has no
-/// push/generate distinction yet, so we keep comparing (a definition edit in
-/// the schema must still produce a migration) and only normalize
-/// conservatively.
+/// PostgreSQL also rewrites a definition when it stores it. A push handles that
+/// in [`align_push_insensitive_fields`](PostgresSnapshot::align_push_insensitive_fields).
 fn views_equivalent(left: &View, right: &View) -> bool {
     let mut left = left.clone();
     let mut right = right.clone();
@@ -831,9 +791,8 @@ pub(crate) fn indexes_equivalent(left: &Index, right: &Index) -> bool {
     left == right
 }
 
-/// Compare sequences with unset options normalized to `PostgreSQL`'s
-/// defaults, so a schema-defined `CREATE SEQUENCE` with no options compares
-/// equal to its introspected counterpart (which materializes every option).
+/// Compares sequences with unset options filled with PostgreSQL's defaults,
+/// because introspection reports every option.
 fn sequences_equivalent(left: &Sequence, right: &Sequence) -> bool {
     let mut left = left.clone();
     let mut right = right.clone();
@@ -866,8 +825,7 @@ pub(crate) fn foreign_keys_equivalent(left: &ForeignKey, right: &ForeignKey) -> 
     left.on_update = normalize_fk_action(left.on_update.as_deref());
     right.on_delete = normalize_fk_action(right.on_delete.as_deref());
     right.on_update = normalize_fk_action(right.on_update.as_deref());
-    // `name_explicit` is provenance metadata (introspection always says true,
-    // macros say false for default names), not DDL semantics.
+    // Whether the name was spelled out does not change the constraint.
     left.name_explicit = false;
     right.name_explicit = false;
     left == right
@@ -876,7 +834,6 @@ pub(crate) fn foreign_keys_equivalent(left: &ForeignKey, right: &ForeignKey) -> 
 pub(crate) fn pks_equivalent(left: &PrimaryKey, right: &PrimaryKey) -> bool {
     let mut left = left.clone();
     let mut right = right.clone();
-    // See foreign_keys_equivalent: name_explicit is provenance, not DDL.
     left.name_explicit = false;
     right.name_explicit = false;
     left == right
@@ -885,7 +842,6 @@ pub(crate) fn pks_equivalent(left: &PrimaryKey, right: &PrimaryKey) -> bool {
 pub(crate) fn uniques_equivalent(left: &UniqueConstraint, right: &UniqueConstraint) -> bool {
     let mut left = left.clone();
     let mut right = right.clone();
-    // See foreign_keys_equivalent: name_explicit is provenance, not DDL.
     left.name_explicit = false;
     right.name_explicit = false;
     left == right

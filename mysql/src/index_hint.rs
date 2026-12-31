@@ -14,17 +14,17 @@ mod index_hint_private {
     pub trait List<'a, Table> {}
 }
 
-/// Marker for a MySQL `USE INDEX` hint.
+/// The type-level marker of a `USE INDEX` hint.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct UseIndex;
 
-/// Marker for a MySQL `FORCE INDEX` hint.
+/// The type-level marker of a `FORCE INDEX` hint.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ForceIndex;
 
-/// Marker for a MySQL `IGNORE INDEX` hint.
+/// The type-level marker of a `IGNORE INDEX` hint.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct IgnoreIndex;
@@ -50,7 +50,7 @@ impl IndexHintKind for IgnoreIndex {
     const SQL: &'static str = "IGNORE INDEX ";
 }
 
-/// One or more generated indexes belonging to the same MySQL table.
+/// One index of `Table`, or a tuple of up to eight.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a list of `{Table}` indexes",
     label = "an index hint names one or more indexes of the hinted table",

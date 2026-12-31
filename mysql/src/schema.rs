@@ -265,9 +265,11 @@ pub fn create_statements(items: &[(MySQLSchemaType, &'static str)]) -> Result<Ve
     Ok(statements)
 }
 
-/// The `AUTO_INCREMENT` column of the table, if no key starts with it; a foreign
-/// key gets an index. InnoDB then needs an index that does when it creates the table; MyISAM can count
-/// within the columns before it.
+/// The `AUTO_INCREMENT` column of the table, if no key starts with it. A foreign
+/// key counts, because it gets an index.
+///
+/// InnoDB creates such a table only together with an index that starts with the
+/// column. MyISAM does not need one: it can count within the columns before it.
 fn unkeyed_auto_increment(table: &TableRef) -> Option<&'static str> {
     if let TableDialect::MySQL {
         engine: Some(engine),

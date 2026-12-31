@@ -5,10 +5,6 @@ use crate::alloc_prelude::*;
 #[cfg(feature = "serde")]
 use crate::serde_helpers::{cow_from_string, cow_option_from_string};
 
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
-
 /// A table definition that can be built in a `const`. Columns and
 /// constraints are separate entities that name the table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -17,17 +13,17 @@ pub struct TableDef {
     pub schema: &'static str,
     /// Table name
     pub name: &'static str,
-    /// Create as an UNLOGGED table?
+    /// `UNLOGGED`
     pub is_unlogged: bool,
-    /// Create as a TEMPORARY table?
+    /// `TEMPORARY`
     pub is_temporary: bool,
-    /// Parent table for INHERITS clause.
+    /// `INHERITS` parent table, which may be schema-qualified (`app.parent`)
     pub inherits: Option<&'static str>,
-    /// Tablespace for the table.
+    /// `TABLESPACE`
     pub tablespace: Option<&'static str>,
-    /// Is Row-Level Security enabled?
+    /// Whether row-level security is enabled
     pub is_rls_enabled: bool,
-    /// Table comment emitted through COMMENT ON TABLE.
+    /// Table comment, emitted as `COMMENT ON TABLE`
     pub comment: Option<&'static str>,
 }
 
@@ -138,10 +134,6 @@ impl Default for TableDef {
     }
 }
 
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
-
 /// A table, as stored in migration snapshots.
 ///
 /// The flags are `Option<bool>` to match the snapshot format; `None` means
@@ -158,21 +150,21 @@ pub struct Table {
     #[cfg_attr(feature = "serde", serde(deserialize_with = "cow_from_string"))]
     pub name: Cow<'static, str>,
 
-    /// Create as an UNLOGGED table?
+    /// `UNLOGGED`
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub is_unlogged: Option<bool>,
 
-    /// Create as a TEMPORARY table?
+    /// `TEMPORARY`
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub is_temporary: Option<bool>,
 
-    /// Parent table for INHERITS clause.
+    /// `INHERITS` parent table, which may be schema-qualified (`app.parent`)
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -183,7 +175,7 @@ pub struct Table {
     )]
     pub inherits: Option<Cow<'static, str>>,
 
-    /// Tablespace for the table.
+    /// `TABLESPACE`
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -194,14 +186,14 @@ pub struct Table {
     )]
     pub tablespace: Option<Cow<'static, str>>,
 
-    /// Is Row-Level Security enabled?
+    /// Whether row-level security is enabled
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub is_rls_enabled: Option<bool>,
 
-    /// Table comment emitted through COMMENT ON TABLE.
+    /// Table comment, emitted as `COMMENT ON TABLE`
     #[cfg_attr(
         feature = "serde",
         serde(

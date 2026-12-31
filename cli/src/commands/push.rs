@@ -65,7 +65,6 @@ pub struct PushOptions {
 pub fn run(config: &Config, db_name: Option<&str>, opts: &PushOptions) -> Result<(), CliError> {
     let db = config.database(db_name)?;
 
-    // CLI flags override config
     let verbose = opts.verbose || db.verbose;
     let explain = opts.explain;
     let effective_dialect = overrides::resolve_dialect(db, opts.dialect);
@@ -90,7 +89,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &PushOptions) -> Result
     };
     println!("  {}: {}", output::label("Driver"), connection.driver);
 
-    // Parse schema files
     let parse_result = crate::snapshot::parse_schema_files(db, opts.schema.as_deref())?;
 
     if parse_result.tables.is_empty() && parse_result.indexes.is_empty() {
@@ -108,7 +106,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &PushOptions) -> Result
         parse_result.indexes.len()
     );
 
-    // Build snapshot from parsed schema (use config dialect)
     let dialect = effective_dialect.to_base();
     let mut desired_snapshot = Snapshot::from_parse_result(&parse_result, dialect);
 
@@ -131,9 +128,7 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &PushOptions) -> Result
     };
     crate::db::apply_snapshot_filters(&mut desired_snapshot, effective_dialect, &filters)?;
 
-    // Compute push plan (DB snapshot -> desired snapshot). Ambiguous renames
-    // are asked about (or read from hints) first; `--force` does not skip
-    // them, it only approves data loss.
+    // `--force` only approves data loss; it does not skip the rename questions.
     let plan = crate::db::plan_push_with_renames(
         &connection,
         &desired_snapshot,
@@ -153,7 +148,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &PushOptions) -> Result
         println!();
     }
 
-    // Print SQL plan for explain/verbose
     if explain || verbose {
         if plan.sql_statements.is_empty() {
             println!("{}", output::success("No schema changes detected."));
@@ -169,7 +163,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &PushOptions) -> Result
         println!();
     }
 
-    // Provide explain/dry-run output when requested
     if explain {
         return Ok(());
     }
@@ -179,7 +172,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &PushOptions) -> Result
         return Ok(());
     }
 
-    // Apply plan
     crate::db::apply_push(&connection, &plan, opts.force)?;
 
     println!("{}", output::success("Push complete!"));
@@ -187,7 +179,7 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &PushOptions) -> Result
     Ok(())
 }
 
-/// Emit warnings when `--schemaFilters` / `--extensionsFilters` are supplied
+/// Warns when `--schemaFilters` / `--extensionsFilters` are supplied
 /// against a non-postgres dialect (they'll be ignored).
 fn warn_unsupported_pg_filters(effective_dialect: Dialect, opts: &PushOptions) {
     if effective_dialect == Dialect::Postgresql {
@@ -217,7 +209,7 @@ fn warn_unsupported_pg_filters(effective_dialect: Dialect, opts: &PushOptions) {
     }
 }
 
-/// Print how to configure credentials; the caller reports the failure.
+/// Prints how to configure credentials; the caller reports the failure.
 fn print_missing_credentials_help(effective_dialect: Dialect) {
     println!("Add credentials to your drizzle.config.toml:");
     println!();

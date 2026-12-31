@@ -12,10 +12,6 @@
 /// The SQL dialect a value type or schema targets, known at runtime.
 pub use drizzle_types::Dialect;
 
-// =============================================================================
-// Type-level dialect markers
-// =============================================================================
-
 /// Type-level marker for SQLite.
 ///
 /// Selects SQLite type mappings ([`DialectTypes`],
@@ -43,10 +39,6 @@ pub struct PostgresDialect;
 /// follows the session time zone.
 #[derive(Debug, Clone, Copy)]
 pub struct MySQLDialect;
-
-// =============================================================================
-// DialectTypes — maps conceptual SQL types to dialect-native markers
-// =============================================================================
 
 use crate::types::{Binary, BooleanLike, DataType, Floating, Integral, Temporal, Textual};
 

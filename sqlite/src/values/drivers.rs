@@ -12,10 +12,6 @@ use rusqlite::types::FromSql;
 #[cfg(feature = "turso")]
 use turso::IntoValue;
 
-//------------------------------------------------------------------------------
-// rusqlite implementations
-//------------------------------------------------------------------------------
-
 #[cfg(feature = "rusqlite")]
 impl rusqlite::ToSql for SQLiteValue<'_> {
     fn to_sql(&self) -> ::rusqlite::Result<::rusqlite::types::ToSqlOutput<'_>> {
@@ -86,10 +82,6 @@ impl<'a> From<rusqlite::types::ValueRef<'a>> for SQLiteValue<'a> {
     }
 }
 
-//------------------------------------------------------------------------------
-// turso implementations
-//------------------------------------------------------------------------------
-
 #[cfg(feature = "turso")]
 impl IntoValue for SQLiteValue<'_> {
     fn into_value(self) -> turso::Result<turso::Value> {
@@ -129,10 +121,6 @@ impl<'a> From<&SQLiteValue<'a>> for turso::Value {
         }
     }
 }
-
-//------------------------------------------------------------------------------
-// libsql implementations
-//------------------------------------------------------------------------------
 
 #[cfg(feature = "libsql")]
 impl<'a> From<SQLiteValue<'a>> for libsql::Value {

@@ -139,10 +139,10 @@ macro_rules! attached_builder {
             /// order (`name.bind(value)`). A binding has the placeholder
             /// column's type, so a value of the wrong type does not compile.
             ///
-            /// The PostgreSQL, libsql, and turso drivers already cache
-            /// statements on the plain builder path, so repetition alone is not
-            /// a reason to prepare there. Reach for it to bind by name, or to
-            /// move SQL rendering out of a hot loop.
+            /// Drivers that can reuse a statement already do so for plain
+            /// queries, so repeating a query is no reason to prepare it.
+            /// Prepare it to bind values by name, or to render the SQL only
+            /// once in a hot loop.
             ///
             /// The statement is detached from the handle or transaction:
             /// running it takes an explicit connection. To run it inside a

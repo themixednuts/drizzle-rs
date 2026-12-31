@@ -19,10 +19,6 @@ type FallbackSources<'a, V, A, B> = Coalesce<
     Arg<<B as Expr<'a, V>>::Nullable, <B as ExprSources>::Sources>,
 >;
 
-// =============================================================================
-// COALESCE Function
-// =============================================================================
-
 /// The first non-NULL of two values (`COALESCE(expr, default)`).
 ///
 /// Both arguments must have compatible SQL types; the result has `expr`'s
@@ -150,10 +146,6 @@ where
     SQLExpr::new(SQL::func("COALESCE", sql))
 }
 
-// =============================================================================
-// NULLIF Function
-// =============================================================================
-
 /// NULL when two values are equal, otherwise the first (`NULLIF(a, b)`).
 ///
 /// Both arguments must have compatible SQL types. The result has the first
@@ -205,10 +197,6 @@ where
     ))
 }
 
-// =============================================================================
-// IFNULL / NVL Function
-// =============================================================================
-
 /// The first value, or `default` when it is NULL (`IFNULL(expr, default)`).
 ///
 /// Same typing as [`coalesce`]. `IFNULL` exists on SQLite and MySQL but not on
@@ -259,10 +247,6 @@ where
             .append(into_sql_for::<V, D, E::SQLType>(default)),
     ))
 }
-
-// =============================================================================
-// GREATEST / LEAST
-// =============================================================================
 
 /// How `GREATEST` and `LEAST` treat NULL on a dialect.
 ///

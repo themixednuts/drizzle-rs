@@ -19,8 +19,8 @@ impl SnapshotEntity for MySQLEntity {
 
 /// Current MySQL schema snapshot.
 ///
-/// It uses the drizzle-kit v6 entity-array envelope plus typed drizzle-rs
-/// metadata needed to preserve MySQL table, column, index, and view options.
+/// It has the format of drizzle-kit's v6 snapshots, with additional fields for
+/// table, column, index, and view options that drizzle-kit does not store.
 pub type MySQLSnapshot = Snapshot<MySQLEntity>;
 
 /// A live MySQL snapshot cannot be prepared safely for `push`.
@@ -43,10 +43,9 @@ pub enum PushError {
 impl Snapshot<MySQLEntity> {
     /// Scopes an introspected snapshot to the objects managed by `desired`.
     ///
-    /// MySQL introspection covers the complete selected database. Runtime
-    /// `push` must leave unrelated objects alone, align an explicitly
-    /// qualified schema with that selected database, and reject temporary
-    /// tables whose lifetime cannot survive pooled connection checkout.
+    /// Introspection reads the whole selected database, and a push must leave
+    /// what the schema does not declare alone. If the schema names the selected
+    /// database, the live entities get the same qualifier.
     ///
     /// # Errors
     ///
@@ -120,11 +119,9 @@ impl Snapshot<MySQLEntity> {
     }
 }
 
-/// Load, upgrade, and validate a MySQL snapshot from disk.
+/// Loads, upgrades, and validates a MySQL snapshot from disk.
 ///
-/// The generic snapshot reader cannot inspect dialect-specific legacy shapes.
-/// Keep that compatibility boundary here so callers never deserialize a v5
-/// object as though it were a v6 entity document.
+/// Use this for files instead of [`Snapshot::load`], which does not read v5.
 pub(crate) fn load(path: &Path) -> io::Result<MySQLSnapshot> {
     let contents = std::fs::read_to_string(path)?;
     let value: Value = serde_json::from_str(&contents).map_err(invalid_data)?;

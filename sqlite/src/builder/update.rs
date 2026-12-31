@@ -8,17 +8,9 @@
 use crate::common::SQLiteSchemaType;
 use crate::values::SQLiteValue;
 
-//------------------------------------------------------------------------------
-// Type State Markers
-//------------------------------------------------------------------------------
-
 pub use drizzle_core::builder::{
     UpdateInitial, UpdateReturningSet, UpdateSetClauseSet, UpdateWhereSet,
 };
-
-//------------------------------------------------------------------------------
-// UpdateBuilder Definition
-//------------------------------------------------------------------------------
 
 /// A `SQLite` `UPDATE` being built: a [`QueryBuilder`](super::QueryBuilder)
 /// in one of the `Update*` states.

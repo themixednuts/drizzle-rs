@@ -28,7 +28,7 @@ impl SchemaDiff {
         self.diffs.is_empty()
     }
 
-    /// Get created entities
+    /// The created entities.
     #[must_use]
     pub fn created(&self) -> Vec<&EntityDiff> {
         self.diffs
@@ -37,7 +37,7 @@ impl SchemaDiff {
             .collect()
     }
 
-    /// Get dropped entities
+    /// The dropped entities.
     #[must_use]
     pub fn dropped(&self) -> Vec<&EntityDiff> {
         self.diffs
@@ -46,7 +46,7 @@ impl SchemaDiff {
             .collect()
     }
 
-    /// Get altered entities
+    /// The altered entities.
     #[must_use]
     pub fn altered(&self) -> Vec<&EntityDiff> {
         self.diffs
@@ -55,13 +55,13 @@ impl SchemaDiff {
             .collect()
     }
 
-    /// Get diffs filtered by entity kind
+    /// The differences of one entity kind.
     #[must_use]
     pub fn by_kind(&self, kind: EntityKind) -> Vec<&EntityDiff> {
         self.diffs.iter().filter(|d| d.kind == kind).collect()
     }
 
-    /// Get created tables
+    /// The created tables.
     #[must_use]
     pub fn created_tables(&self) -> Vec<&EntityDiff> {
         self.diffs
@@ -70,7 +70,7 @@ impl SchemaDiff {
             .collect()
     }
 
-    /// Get dropped tables
+    /// The dropped tables.
     #[must_use]
     pub fn dropped_tables(&self) -> Vec<&EntityDiff> {
         self.diffs
@@ -79,7 +79,7 @@ impl SchemaDiff {
             .collect()
     }
 
-    /// Get created schemas
+    /// The created schemas.
     #[must_use]
     pub fn created_schemas(&self) -> Vec<&EntityDiff> {
         self.diffs
@@ -99,7 +99,7 @@ pub fn diff_snapshots(prev_ddl: &[PostgresEntity], cur_ddl: &[PostgresEntity]) -
     SchemaDiff { diffs }
 }
 
-/// Compare two `PostgreSQL` DDL collections directly
+/// Returns the entity-level differences between two DDL collections.
 #[must_use]
 pub fn diff_collections(prev: &PostgresDDL, cur: &PostgresDDL) -> SchemaDiff {
     SchemaDiff {
@@ -113,18 +113,14 @@ pub fn diff_full_snapshots(prev: &PostgresSnapshot, cur: &PostgresSnapshot) -> S
     diff_snapshots(&prev.ddl, &cur.ddl)
 }
 
-// =============================================================================
-// Migration Diff Result
-// =============================================================================
-
-/// A schema rename operation
+/// A schema renamed from `from` to `to`.
 #[derive(Debug, Clone)]
 pub struct SchemaRename {
     pub from: String,
     pub to: String,
 }
 
-/// A table rename operation
+/// A table renamed from `from` to `to`.
 #[derive(Debug, Clone)]
 pub struct TableRename {
     pub schema: String,
@@ -132,7 +128,7 @@ pub struct TableRename {
     pub to: String,
 }
 
-/// A column rename operation
+/// A column of `table` renamed from `from` to `to`.
 #[derive(Debug, Clone)]
 pub struct ColumnRename {
     pub schema: String,
@@ -141,14 +137,13 @@ pub struct ColumnRename {
     pub to: String,
 }
 
-/// Result of computing a migration diff
+/// A migration's statements, with its warnings and renames.
 #[derive(Debug, Clone, Default)]
 pub struct MigrationDiff {
-    /// Generated SQL statements
+    /// The migration's SQL statements.
     pub sql_statements: Vec<String>,
-    /// Renames that occurred (for tracking in snapshot)
+    /// The renames, as [`prepare_migration_renames`] encodes them.
     pub renames: Vec<String>,
-    /// Warning messages
     pub warnings: Vec<String>,
     /// Implicitly named constraints and indexes that keep the name they
     /// already have in the database instead of the newly derived one (see
@@ -198,8 +193,9 @@ pub struct PreservedName {
 
 /// Computes the migration (diff plus SQL) between two PostgreSQL DDL states.
 ///
-/// Schema, table, and column renames are inferred heuristically; use rename
-/// hints ([`DiffOptions`](crate::DiffOptions)) for the rest.
+/// This guesses renames: a dropped and a created schema, table or column that
+/// are otherwise identical count as one renamed.
+/// [`diff_with`](crate::diff_with) never guesses.
 #[must_use]
 pub fn compute_migration(prev: &PostgresDDL, cur: &PostgresDDL) -> MigrationDiff {
     compute_migration_with_inference(prev, cur, true)
@@ -216,10 +212,8 @@ pub fn compute_migration_with_inference(
     cur: &PostgresDDL,
     infer_renames: bool,
 ) -> MigrationDiff {
-    // Heuristic rename detection (non-interactive):
-    // - detect exact schema/table renames before normal diffing
-    // - detect simple column renames: one dropped + one created column in the same table
-    //   with identical column properties (type/nullability/default/etc).
+    // Schemas and tables first, so that columns are compared under the new
+    // names.
     let mut prev_normalized = prev.clone();
     let mut schema_renames: Vec<SchemaRename> = Vec::new();
     let mut table_renames: Vec<TableRename> = Vec::new();
@@ -453,9 +447,7 @@ fn table_fingerprint(schema: &str, table: &str, ddl: &PostgresDDL) -> TableFinge
         .into_iter()
         .map(|c| TableColumnFingerprint {
             name: c.name.to_string(),
-            // Use the diff engine's normalization so `int4` vs `INTEGER`
-            // spellings fingerprint identically and renames are detected
-            // instead of degrading to DROP + CREATE.
+            // Normalized, so that `int4` and `INTEGER` count as the same type.
             sql_type: crate::postgres::collection::normalize_column_type_for_compare(c),
             not_null: c.not_null,
         })
@@ -695,9 +687,7 @@ fn detect_and_apply_column_renames(
         if let (Some(prev_col), Some(cur_col)) = (prev_col, cur_col) {
             let mut prev_cmp = prev_col.clone();
             prev_cmp.name.clone_from(&cur_col.name);
-            // Use the diff engine's equivalence (type aliases, default-cast
-            // stripping) so `int4` vs `INTEGER` or `'x'::text` vs `'x'`
-            // spellings still register as a rename.
+            // The spelling of the type and the default does not matter.
             if crate::postgres::collection::columns_equivalent(&prev_cmp, cur_col) {
                 out.push(ColumnRename {
                     schema: schema.clone(),
@@ -715,9 +705,6 @@ fn detect_and_apply_column_renames(
     }
 }
 
-/// Keeps default-named keys, foreign keys and indexes across a table or
-/// column rename (drizzle-kit `preserveEntityNames`).
-///
 /// Keeps the database's name for implicitly named constraints and indexes
 /// whose definition did not change (drizzle-kit's `preserveEntityNames`).
 ///
@@ -1059,14 +1046,12 @@ fn apply_table_rename(ddl: &mut PostgresDDL, schema: &str, from: &str, to: &str)
 
 fn apply_column_rename(ddl: &mut PostgresDDL, schema: &str, table: &str, from: &str, to: &str) {
     let to = to.to_string();
-    // Columns
     for c in ddl.columns.list_mut().iter_mut() {
         if c.schema.as_ref() == schema && c.table.as_ref() == table && c.name.as_ref() == from {
             c.name = to.clone().into();
         }
     }
 
-    // PKs
     for pk in ddl
         .pks
         .list_mut()
@@ -1080,7 +1065,6 @@ fn apply_column_rename(ddl: &mut PostgresDDL, schema: &str, table: &str, from: &
         }
     }
 
-    // Uniques
     for u in ddl
         .uniques
         .list_mut()
@@ -1094,7 +1078,6 @@ fn apply_column_rename(ddl: &mut PostgresDDL, schema: &str, table: &str, from: &
         }
     }
 
-    // FKs (both table side and referenced side)
     for fk in ddl.fks.list_mut().iter_mut() {
         if fk.schema.as_ref() == schema && fk.table.as_ref() == table {
             for col in fk.columns.to_mut().iter_mut() {
@@ -1112,7 +1095,6 @@ fn apply_column_rename(ddl: &mut PostgresDDL, schema: &str, table: &str, from: &
         }
     }
 
-    // Indexes
     for idx in ddl
         .indexes
         .list_mut()
@@ -1127,7 +1109,7 @@ fn apply_column_rename(ddl: &mut PostgresDDL, schema: &str, table: &str, from: &
     }
 }
 
-/// Prepare rename tracking strings for snapshot storage
+/// Encodes renames as strings for a snapshot's `renames` list.
 #[must_use]
 pub fn prepare_migration_renames(
     schema_renames: &[SchemaRename],

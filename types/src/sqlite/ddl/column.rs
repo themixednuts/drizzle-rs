@@ -5,28 +5,24 @@ use crate::alloc_prelude::*;
 #[cfg(feature = "serde")]
 use crate::serde_helpers::{cow_from_string, cow_option_from_string};
 
-// =============================================================================
-// Generated Column Types
-// =============================================================================
-
 /// Whether a generated column is `STORED` or `VIRTUAL`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 pub enum GeneratedType {
-    /// Stored generated column
+    /// `STORED`: computed on write and stored.
     #[default]
     Stored,
-    /// Virtual generated column
+    /// `VIRTUAL`: computed when read.
     Virtual,
 }
 
 /// The `GENERATED ALWAYS AS (...)` part of a [`ColumnDef`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GeneratedDef {
-    /// SQL expression for generation
+    /// SQL expression that computes the value
     pub expression: &'static str,
-    /// Generation type: stored or virtual
+    /// `STORED` or `VIRTUAL`
     pub gen_type: GeneratedType,
 }
 
@@ -65,20 +61,16 @@ impl GeneratedDef {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct Generated {
-    /// SQL expression for generation
+    /// SQL expression that computes the value
     #[cfg_attr(
         feature = "serde",
         serde(rename = "as", deserialize_with = "cow_from_string")
     )]
     pub expression: Cow<'static, str>,
-    /// Generation type: stored or virtual
+    /// `STORED` or `VIRTUAL`
     #[cfg_attr(feature = "serde", serde(rename = "type"))]
     pub gen_type: GeneratedType,
 }
-
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
 
 /// How a [`ColumnDef`] is a primary key: plain `PRIMARY KEY` or
 /// `PRIMARY KEY AUTOINCREMENT`. A `None` in the `primary_key` field means it
@@ -280,10 +272,6 @@ impl Default for ColumnDef {
     }
 }
 
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
-
 /// A table column, as stored in migration snapshots.
 ///
 /// The boolean constraints are `Option<bool>` to match the snapshot format;
@@ -307,22 +295,22 @@ pub struct Column {
     )]
     pub sql_type: Cow<'static, str>,
 
-    /// Is this column NOT NULL?
+    /// `NOT NULL`
     #[cfg_attr(feature = "serde", serde(default))]
     pub not_null: bool,
 
-    /// Is this column AUTOINCREMENT?
+    /// `AUTOINCREMENT`
     #[cfg_attr(feature = "serde", serde(default))]
     pub autoincrement: Option<bool>,
 
-    /// Is this column a PRIMARY KEY?
+    /// `PRIMARY KEY`
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub primary_key: Option<bool>,
 
-    /// Is this column UNIQUE?
+    /// `UNIQUE`
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -348,9 +336,9 @@ pub struct Column {
     )]
     pub collate: Option<Cow<'static, str>>,
 
-    /// Ordinal position within the table (cid, 0-based).
+    /// Ordinal position within the table (`PRAGMA table_info`'s `cid`, 0-based).
     ///
-    /// This is primarily populated by introspection and used for stable codegen ordering.
+    /// Introspection sets it, so generated code keeps the database's order.
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
@@ -455,7 +443,6 @@ impl Default for Column {
 impl From<ColumnDef> for Column {
     fn from(def: ColumnDef) -> Self {
         let mut col = def.into_column();
-        // Handle generated conversion at runtime
         if let Some(generated_def) = def.generated {
             col.generated = Some(generated_def.into_generated());
         }

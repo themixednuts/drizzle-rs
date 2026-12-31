@@ -31,11 +31,9 @@
 //! - [`include_migrations!`] embeds a migrations folder at compile time.
 //! - [`test`] (`#[drizzle::test]`) is internal to drizzle's own test suite.
 //!
-//! Top-level table, view and column attribute keys are case-insensitive:
-//! `#[column(primary)]` and `#[column(PRIMARY)]` mean the same thing. Write
-//! index attributes, the arguments nested inside `foreign_key(...)`,
-//! `unique(...)` and `check(...)`, and the view `query(...)` DSL in
-//! lowercase.
+//! Attribute keys are case-insensitive: `#[column(primary)]` and
+//! `#[column(PRIMARY)]` mean the same. The clauses and functions of a view's
+//! `query(...)` are lowercase.
 //!
 //! # Examples
 //!
@@ -77,12 +75,8 @@
 //! # fn main() {}
 //! ```
 
-// Rationale for crate-level clippy allow:
-//   `too_many_lines`: this crate is dominated by proc-macro code-generation
-//   functions built around a single cohesive `quote!` expansion. The line
-//   count reflects the size of the generated code, not the algorithmic
-//   complexity of the function — splitting them produces indirection without
-//   reducing cognitive load. The 100-line clippy default is a poor proxy here.
+// Most functions here are one `quote!` expansion, whose length says nothing about
+// their complexity.
 #![allow(clippy::too_many_lines)]
 // Built with no dialect (for example as a dependency of `drizzle` with default
 // features), every dialect module is compiled out and the shared helpers they
@@ -112,7 +106,7 @@ mod mysql;
 use proc_macro::TokenStream;
 use syn::parse_macro_input;
 
-/// Derive a `SQLite` column type for a fieldless enum.
+/// Derives a `SQLite` column type for a fieldless enum.
 ///
 /// The enum decides its own storage:
 ///
@@ -121,11 +115,11 @@ use syn::parse_macro_input;
 /// | Any variant has an explicit discriminant (`High = 10`), or the enum has an integer `#[repr]` | `INTEGER` | the discriminant |
 /// | Otherwise | `TEXT` | the variant name, exactly as written |
 ///
-/// Mark the column with `#[column(enum)]` in a [`SQLiteTable`]. The column
-/// attribute does not pick the storage. An `integer` or `text` marker next to
-/// `enum` only restates it, and the table fails to compile if it disagrees.
+/// Mark the column with `#[column(enum)]` in a [`SQLiteTable`]. An `integer` or
+/// `text` key next to `enum` only restates the storage: the table fails to
+/// compile if it disagrees.
 ///
-/// It needs at least one variant, and every variant must be a unit variant.
+/// The enum needs at least one variant, and only unit variants.
 ///
 /// # Deriving more than one dialect
 ///
@@ -166,11 +160,8 @@ use syn::parse_macro_input;
 ///   previous one, as in Rust; duplicate values are a compile error.
 /// - `SQLEnumVariants`, `SchemaItemTables` and `ExprSources`.
 ///
-/// `SQLite`-specific:
-///
-/// - The `SQLite` column, value and row conversions (`ToSQL`, `TryFrom<SQLiteValue>`,
-///   and conversions for each enabled driver), so the enum works as a column
-///   type, a bound parameter, and a selected value.
+/// `SQLite`-specific: column, value and row conversions, so the enum works as a
+/// column type, a bound parameter, and a selected value.
 ///
 /// # Examples
 ///
@@ -241,10 +232,8 @@ pub fn sqlite_enum_derive(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     let name = &input.ident;
 
-    // Check if this is an enum or tuple struct
     match &input.data {
         Data::Enum(data) => {
-            // Check if the enum has any variants
             if data.variants.is_empty() {
                 return quote! {
                     compile_error!("#[derive(SQLiteEnum)] requires at least one variant");
@@ -252,7 +241,6 @@ pub fn sqlite_enum_derive(input: TokenStream) -> TokenStream {
                 .into();
             }
 
-            // Generate implementation for enum
             match crate::sqlite::r#enum::generate_enum_impl(name, data, &input.attrs) {
                 Ok(ts) => ts.into(),
                 Err(e) => e.to_compile_error().into(),
@@ -265,7 +253,7 @@ pub fn sqlite_enum_derive(input: TokenStream) -> TokenStream {
     }
 }
 
-/// Define a `SQLite` table from a struct.
+/// Defines a `SQLite` table from a struct.
 ///
 /// Each named field becomes a column. The macro replaces the struct with a
 /// zero-sized table handle whose fields are column handles, and generates the
@@ -283,7 +271,7 @@ pub fn sqlite_enum_derive(input: TokenStream) -> TokenStream {
 /// | `without_rowid` | Create a [WITHOUT ROWID table](https://sqlite.org/withoutrowid.html). Needs a primary key and rules out `autoincrement`. |
 /// | `unique(a, b)` or `unique(columns(a, b), name = "...")` | Table-level `UNIQUE` constraint over the named fields. |
 /// | `check(expr = "a < b", name = "...")` | Table-level `CHECK` constraint. The expression is raw SQL. |
-/// | `foreign_key(columns(a, b), references(Parent, x, y), name = "...", on_delete = "CASCADE", on_update = "...", initially_deferred, relation = "...", many_to_many = "...")` | Composite foreign key from fields `a, b` to `Parent`'s fields `x, y`. `name` defaults to `fk_{table}_{a}_{b}_{parent}_{x}_{y}_fk`. The actions are SQL text, such as `"SET NULL"`. `relation` and `many_to_many` name its relations (see [Relations](#relations)). |
+/// | `foreign_key(columns(a, b), references(Parent, x, y), name = "...", on_delete = "CASCADE", on_update = "...", initially_deferred, relation = "...", many_to_many = "...")` | Composite foreign key from fields `a, b` to `Parent`'s fields `x, y`. `name` defaults to `fk_{table}_{a}_{b}_{parent}_{x}_{y}_fk`. `relation` and `many_to_many` name its relations (see [Relations](#relations)). |
 /// | `primary_key(name = "...")` | Name the primary key formed by the `primary` fields (default `{table}_pk`). The key is then written as a table constraint, even on one field; an `INTEGER` key still aliases the rowid, but cannot use `autoincrement`. |
 ///
 /// # Column attributes
@@ -299,12 +287,12 @@ pub fn sqlite_enum_derive(input: TokenStream) -> TokenStream {
 /// | `enum` | The field's type derives [`SQLiteEnum`]; the enum decides `TEXT` or `INTEGER` storage. |
 /// | `json` | Store a `serde` type as JSON `TEXT` (needs the `serde` feature). |
 /// | `name = "col"` | SQL column name. Defaults to the field name in `snake_case`. |
-/// | `default = value` | SQL `DEFAULT` clause. A string literal becomes a SQL string and `true`/`false` become `1`/`0`. A path or call is written as SQL in parentheses (`CURRENT_TIME`, `CURRENT_DATE` and `CURRENT_TIMESTAMP` stay bare). |
+/// | `default = value` | SQL `DEFAULT` clause. A string literal becomes a SQL string and `true`/`false` become `1`/`0`. A path or call is written as SQL in parentheses (`CURRENT_TIME`, `CURRENT_DATE` and `CURRENT_TIMESTAMP` stay bare). On an `enum` column, write the variant: `Role::Member`. |
 /// | `default_fn = path` | Rust function called to fill the field when an insert model is created. Cannot be combined with `default`. |
 /// | `references = Table::column` | Foreign key to another table's column. |
 /// | `fk_name = "..."` | Name of that foreign key constraint (default `fk_{table}_{column}_{target_table}_{target_column}_fk`). Needs `references`. |
-/// | `on_delete = ACTION`, `on_update = ACTION` | Referential action for `references`: `CASCADE`, `SET_NULL`, `SET_DEFAULT`, `RESTRICT` or `NO_ACTION`. |
-/// | `initially_deferred` | Leaves the check of the column's foreign key until the transaction commits. Needs `references`. |
+/// | `on_delete = ACTION`, `on_update = ACTION` | Referential action for `references`: `CASCADE`, `SET_NULL`, `SET_DEFAULT`, `RESTRICT` or `NO_ACTION`, bare or as a string. `SET_NULL` needs an `Option` field. |
+/// | `initially_deferred` | Checks the column's foreign key when the transaction commits, not after each statement. Needs `references`. |
 /// | `relation = "name"` | Name of the reverse accessor the referenced table gets through this column (see [Relations](#relations)). Needs `references`. |
 /// | `many_to_many = "name"` | Name of the many-to-many accessor the referenced table gets through this link table; also makes a table with two foreign keys a link (see [Relations](#relations)). Needs `references`. |
 /// | `collate = NOCASE` | Column collation: `BINARY`, `NOCASE`, `RTRIM`, or any name as a string. |
@@ -323,8 +311,8 @@ pub fn sqlite_enum_derive(input: TokenStream) -> TokenStream {
 ///
 /// # Nullability
 ///
-/// `Option<T>` makes a column nullable. Every other field gets `NOT NULL`.
-/// There is no `not_null` attribute.
+/// `Option<T>` makes a column nullable. Every other field gets `NOT NULL`, except
+/// an `INTEGER` primary key, which is never NULL anyway.
 ///
 /// # Generated items
 ///
@@ -344,8 +332,7 @@ pub fn sqlite_enum_derive(input: TokenStream) -> TokenStream {
 /// `default`, `default_fn` or `generated` value, or is an `INTEGER` primary
 /// key of a rowid table (which `SQLite` fills from the rowid).
 ///
-/// Row conversions for `SelectUsers` are generated for every enabled driver
-/// (`rusqlite`, `libsql`, `turso`).
+/// Row conversions for `SelectUsers` are generated for every enabled driver.
 ///
 /// # Relations
 ///
@@ -537,7 +524,7 @@ pub fn SQLiteTable(attr: TokenStream, item: TokenStream) -> TokenStream {
     ))
 }
 
-/// Define a `SQLite` view from a struct.
+/// Defines a `SQLite` view from a struct.
 ///
 /// Each named field is a column of the view. The view is queried like a
 /// table: the macro generates the same column handles, `Select*` models and
@@ -637,7 +624,7 @@ pub fn SQLiteView(attr: TokenStream, item: TokenStream) -> TokenStream {
     ))
 }
 
-/// Define a `SQLite` index on one or more columns of a table.
+/// Defines a `SQLite` index on one or more columns of a table.
 ///
 /// Apply it to a tuple struct whose fields name the indexed columns as
 /// `Table::column`. All columns must belong to the same table. Add the index
@@ -707,12 +694,12 @@ pub fn SQLiteIndex(attr: TokenStream, item: TokenStream) -> TokenStream {
     expanded(crate::sqlite::index::expand(attrs, &input))
 }
 
-/// Derive row decoding for a custom result struct on `SQLite` drivers.
+/// Derives row decoding for a custom result struct on `SQLite` drivers.
 ///
 /// Use it for query results that are not a whole table row, such as a join
-/// or a few chosen columns. For each enabled driver (`rusqlite`, `libsql`,
-/// `turso`) the struct gets `TryFrom<&Row>` and the row-decoding traits the
-/// query builder uses, so `.all()` and `.get()` can return it.
+/// or a few chosen columns. For each enabled driver the struct gets
+/// `TryFrom<&Row>` and the row-decoding traits the query builder uses, so
+/// `.all()` and `.get()` can return it.
 ///
 /// # Attributes
 ///
@@ -725,32 +712,29 @@ pub fn SQLiteIndex(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// A struct with named fields also gets a selector, `Struct::Select`. Pass it
 /// to `select(...)` and it selects each field's column, aliased to the field
-/// name. The query is checked against it when it runs: every table the
-/// struct reads must be in the query, and a field read from an outer-joined
-/// table must be an `Option<T>`.
+/// name. The call that runs the query compiles only if every table the struct
+/// reads is in the query and every field read from an outer-joined table is an
+/// `Option<T>`.
 ///
 /// Without `#[from]` or `#[column]`, the selector selects the bare field
 /// names (`"name"`), which suits single-table queries and views.
 ///
 /// # Decoding
 ///
-/// - When the query builder decodes a row, named fields are read by column
-///   name with `rusqlite` and `libsql` if the struct uses no `#[from]` or
-///   `#[column]`, and by position otherwise. `turso` rows carry no column
-///   names, so `turso` always reads by position.
+/// - A query builder reads named fields by column name if the struct uses no
+///   `#[from]` or `#[column]` and starts at the row's first column, and by
+///   position otherwise.
 /// - Raw queries (`db.all(sql!(...))`) and `TryFrom<&Row>` read named fields
-///   by name with `rusqlite` and `libsql`, unless the struct is a part of a
-///   tuple, and by position with `turso`.
+///   by name, unless the struct is a part of a tuple.
+/// - `turso` rows carry no column names, so `turso` always reads by position.
 /// - Tuple structs decode by position (field 0 is column 0) and get no
 ///   selector.
-/// - `Option<T>` fields accept `NULL`.
-/// - Each field type must be readable by the driver: `rusqlite` uses its own
-///   `FromSql` trait, `libsql` and `turso` use drizzle's `SQLite` value
-///   conversion. Integers, floats, `bool` (`0` is false, anything else
-///   true), `String`, `Vec<u8>` and [`SQLiteEnum`] types work with all three.
+/// - Each field type must implement `FromSQLiteValue`, as integers, floats,
+///   `bool` (`0` is false, anything else true), `String`, `Vec<u8>` and
+///   [`SQLiteEnum`] types do. `Option<T>` also accepts `NULL`.
 ///
-/// The derive reads each value directly, so table-owned JSON codecs do not
-/// run. Select into the table's `Select*` model when you need them.
+/// The derive does not see the table's `#[column(json)]` keys. Select a JSON
+/// column into the table's `Select*` model.
 ///
 /// # Examples
 ///
@@ -833,7 +817,7 @@ pub fn sqlite_from_row_derive(input: TokenStream) -> TokenStream {
     }
 }
 
-/// Derive row decoding for a custom result struct on `PostgreSQL` drivers.
+/// Derives row decoding for a custom result struct on `PostgreSQL` drivers.
 ///
 /// The `PostgreSQL` counterpart of [`SQLiteFromRow`], with the same
 /// attributes and the same `Struct::Select` selector:
@@ -848,11 +832,10 @@ pub fn sqlite_from_row_derive(input: TokenStream) -> TokenStream {
 /// the two drivers share. No conversion is generated for `aws-data-api`
 /// rows.
 ///
-/// When the query builder decodes a row, named fields are read by column
-/// name if the struct uses no `#[from]` or `#[column]` and starts at the
-/// row's first column, and by position otherwise. Raw queries
-/// (`db.all(sql!(...))`) and `TryFrom<&Row>` read named fields by name, unless
-/// the struct is a part of a tuple. Tuple structs decode by position.
+/// Rows are decoded as for [`SQLiteFromRow`](SQLiteFromRow#decoding): a query
+/// builder reads by name only for a struct without `#[from]` and `#[column]`,
+/// raw queries and `TryFrom<&Row>` read named fields by name unless the struct
+/// is a part of a tuple, and tuple structs decode by position.
 ///
 /// # Examples
 ///
@@ -903,7 +886,7 @@ pub fn postgres_from_row_derive(input: TokenStream) -> TokenStream {
     }
 }
 
-/// Derive a `SQLite` schema: the set of tables, indexes and views an
+/// Derives a `SQLite` schema: the set of tables, indexes and views an
 /// application uses.
 ///
 /// Apply it to a struct with named fields, one per table ([`SQLiteTable`]),
@@ -1020,7 +1003,7 @@ pub fn sqlite_schema_derive(input: TokenStream) -> TokenStream {
     ))
 }
 
-/// Derive a `PostgreSQL` schema: the set of database objects an application
+/// Derives a `PostgreSQL` schema: the set of database objects an application
 /// uses.
 ///
 /// Apply it to a struct with named fields, one per table
@@ -1094,7 +1077,7 @@ pub fn postgres_schema_derive(input: TokenStream) -> TokenStream {
     ))
 }
 
-/// Build a SQL fragment from a template with embedded expressions.
+/// Builds a SQL fragment from a template with embedded expressions.
 ///
 /// Text in the template is copied as raw SQL. Each `{...}` is a Rust
 /// expression that implements `ToSQL`: a table renders as its quoted name, a
@@ -1152,7 +1135,7 @@ pub fn sql(input: TokenStream) -> TokenStream {
     }
 }
 
-/// Embed a migrations folder in the binary and return `Vec<Migration>`.
+/// Embeds a migrations folder in the binary and returns `Vec<Migration>`.
 ///
 /// The argument is a string literal: the path to the folder that
 /// `drizzle generate` writes, relative to the crate's `Cargo.toml`. Each
@@ -1177,11 +1160,9 @@ pub fn sql(input: TokenStream) -> TokenStream {
 ///
 /// # Rebuilding after `drizzle generate`
 ///
-/// Every embedded `migration.sql` is tracked, so editing one rebuilds the
-/// crate. A *new* migration folder is not: a procedural macro cannot ask the
-/// compiler to watch a directory. Add a build script whose `main` prints
-/// this line, so that generating a migration rebuilds the crate that embeds
-/// them:
+/// Editing an embedded `migration.sql` rebuilds the crate. A new migration folder
+/// does not, because a procedural macro cannot ask Cargo to watch a directory.
+/// Print this line in a build script to have it watched:
 ///
 /// ```rust
 /// // In build.rs, inside `fn main`:
@@ -1196,7 +1177,7 @@ pub fn include_migrations(input: TokenStream) -> TokenStream {
     }
 }
 
-/// Run one test body against every enabled database driver.
+/// Runs one test body against every enabled database driver.
 ///
 /// **Internal to drizzle's own test suite.** The expansion calls helpers in
 /// that suite's `crate::common::helpers` module (connection setup, `TestDb`,
@@ -1242,7 +1223,7 @@ pub fn test(args: TokenStream, item: TokenStream) -> TokenStream {
     crate::drizzle_test::attribute_impl(args, item)
 }
 
-/// Derive a `PostgreSQL` column type for a fieldless enum.
+/// Derives a `PostgreSQL` column type for a fieldless enum.
 ///
 /// The enum decides its own storage:
 ///
@@ -1269,6 +1250,9 @@ pub fn test(args: TokenStream, item: TokenStream) -> TokenStream {
 /// must implement `Default`, so derive `Default` on enums you list there.
 /// Text and integer enums create no type and are not listed.
 ///
+/// The type is named after the enum, in quotes, so PostgreSQL keeps its case:
+/// `CREATE TYPE "Mood" ...`, or `"app"."Mood"` in another schema than `public`.
+///
 /// # Attributes
 ///
 /// | Attribute | Meaning |
@@ -1285,11 +1269,6 @@ pub fn test(args: TokenStream, item: TokenStream) -> TokenStream {
 /// `#[sqlite_enum]` when `SQLiteEnum` is among them, otherwise
 /// `#[postgres_enum]` (with or without options). The marked derive generates
 /// them and the others leave them out.
-///
-/// The SQL type name is the enum's name, quoted (`CREATE TYPE "Mood" ...`),
-/// so `PostgreSQL` keeps its case, and schema-qualified outside `public`
-/// (`"app"."Mood"`) — the same spelling migrations generate. Columns refer
-/// to it the same way.
 ///
 /// # Generated impls
 ///
@@ -1380,10 +1359,8 @@ pub fn postgres_enum_derive(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     let name = &input.ident;
 
-    // Check if this is an enum
     match &input.data {
         Data::Enum(data) => {
-            // Check if the enum has any variants
             if data.variants.is_empty() {
                 return quote! {
                     compile_error!("#[derive(PostgresEnum)] requires at least one variant");
@@ -1391,7 +1368,6 @@ pub fn postgres_enum_derive(input: TokenStream) -> TokenStream {
                 .into();
             }
 
-            // Generate implementation for enum
             match crate::postgres::r#enum::generate_enum_impl(name, data, &input.attrs) {
                 Ok(ts) => ts.into(),
                 Err(e) => e.to_compile_error().into(),
@@ -1404,7 +1380,7 @@ pub fn postgres_enum_derive(input: TokenStream) -> TokenStream {
     }
 }
 
-/// Define a `PostgreSQL` table from a struct.
+/// Defines a `PostgreSQL` table from a struct.
 ///
 /// Each named field becomes a column. The macro replaces the struct with a
 /// zero-sized table handle whose fields are column handles, and generates the
@@ -1421,7 +1397,7 @@ pub fn postgres_enum_derive(input: TokenStream) -> TokenStream {
 /// | `name = "users"` | SQL table name. Defaults to the struct name in `snake_case`. |
 /// | `schema = "auth"` | Create the table in this schema. Defaults to `public`. SQL names a `public` table without its schema. |
 /// | `unlogged` | `CREATE UNLOGGED TABLE`: faster writes, not crash-safe. |
-/// | `temporary` | `CREATE TEMPORARY TABLE`. |
+/// | `temporary` | `CREATE TEMPORARY TABLE`. Not with `schema` or `unlogged`. |
 /// | `inherits = "parent"` | Inherit from a parent table. |
 /// | `tablespace = "name"` | Create the table in a tablespace. |
 /// | `rls` | Enable row-level security (see [`PostgresPolicy`]). |
@@ -1441,17 +1417,17 @@ pub fn postgres_enum_derive(input: TokenStream) -> TokenStream {
 /// | `serial`, `smallserial`, `bigserial` | Auto-incrementing column. The field must be `i32`, `i16` or `i64` respectively. |
 /// | `identity`, `identity(always)`, `identity(by_default)` | `GENERATED ... AS IDENTITY` (`always` when no mode is given). Sequence options may follow the mode: `identity(always, start = 100, increment = 10, min_value = 1, max_value = 1000, cache = 5, cycle)`. |
 /// | `varchar(n)`, `char(n)` | `VARCHAR(n)` / `CHAR(n)` instead of `TEXT`, on a `String` field. |
-/// | `numeric(p, s)` | At most `p` digits, `s` of them after the point, in a `rust_decimal::Decimal` field, whose column is otherwise `NUMERIC`. |
-/// | `timestamp(p)`, `timestamptz(p)`, `time(p)` | Fractional-second precision `p` (0 to 6) of a field whose type already maps to `TIMESTAMP` / `TIMESTAMPTZ` / `TIME`, like drizzle-orm's `{ precision }`. |
-/// | `enum` | The field's type derives [`PostgresEnum`]; the enum decides native enum or `integer` storage. |
+/// | `numeric(p)`, `numeric(p, s)` | At most `p` digits, `s` of them (default 0) after the point, on a `rust_decimal::Decimal` field. Without the key the column is an unlimited `NUMERIC`. |
+/// | `timestamp(p)`, `timestamptz(p)`, `time(p)` | Fractional-second precision `p` (0 to 6) of a field whose type already maps to `TIMESTAMP` / `TIMESTAMPTZ` / `TIME`. |
+/// | `enum` | The field's type derives [`PostgresEnum`]; the enum decides whether the column has a native enum, text or integer type. |
 /// | `json`, `jsonb` | Store a `serde` type as `JSON` / `JSONB` (needs the `serde` feature). |
 /// | `name = "col"` | SQL column name. Defaults to the field name in `snake_case`. |
-/// | `default = value` | SQL `DEFAULT` clause. A string literal becomes a SQL string, `true`/`false` become `TRUE`/`FALSE`, and a path or call such as `now()` is written as SQL. Not allowed on identity or generated columns. |
+/// | `default = value` | SQL `DEFAULT` clause. A string literal becomes a SQL string, `true`/`false` become `TRUE`/`FALSE`, and a path or call such as `now()` is written as SQL. On an `enum` column, write the variant: `Mood::Happy`. Not allowed on identity or generated columns. |
 /// | `default_fn = path` | Rust function called to fill the field when an insert model is created. Cannot be combined with `default`. |
 /// | `references = Table::column` | Foreign key to another table's column. |
 /// | `fk_name = "..."` | Name of that foreign key constraint (default `{table}_{column}_fkey`). Needs `references`. |
-/// | `on_delete = ACTION`, `on_update = ACTION` | Referential action for `references`: `CASCADE`, `SET_NULL`, `SET_DEFAULT`, `RESTRICT` or `NO_ACTION`. |
-/// | `deferrable`, `initially_deferred` | Make the column's foreign key deferrable. Needs `references`. |
+/// | `on_delete = ACTION`, `on_update = ACTION` | Referential action for `references`: `CASCADE`, `SET_NULL`, `SET_DEFAULT`, `RESTRICT` or `NO_ACTION`, bare or as a string. `SET_NULL` needs an `Option` field. |
+/// | `deferrable`, `initially_deferred` | Makes the column's foreign key deferrable: a transaction can put off the check until it commits, or does so by default with `initially_deferred`. Needs `references`. |
 /// | `relation = "name"` | Name of the reverse accessor the referenced table gets through this column (see [Relations](#relations)). Needs `references`. |
 /// | `many_to_many = "name"` | Name of the many-to-many accessor the referenced table gets through this link table; also makes a table with two foreign keys a link (see [Relations](#relations)). Needs `references`. |
 /// | `collate = "C"` | Column collation, written quoted in the DDL. |
@@ -1491,8 +1467,7 @@ pub fn postgres_enum_derive(input: TokenStream) -> TokenStream {
 /// A column is required in `InsertUsers::new` unless it is nullable, has a
 /// `default` or `default_fn`, or is a serial, identity or generated column.
 ///
-/// Row conversions are generated for every enabled driver (`postgres-sync`,
-/// `tokio-postgres`, `aws-data-api`).
+/// Row conversions are generated for every enabled driver.
 ///
 /// # Relations
 ///
@@ -1598,7 +1573,7 @@ pub fn PostgresTable(attr: TokenStream, item: TokenStream) -> TokenStream {
     ))
 }
 
-/// Define a `PostgreSQL` view or materialized view from a struct.
+/// Defines a `PostgreSQL` view or materialized view from a struct.
 ///
 /// Each named field is a column of the view. The view is queried like a
 /// table: the macro generates the same column handles, `Select*` models and
@@ -1680,7 +1655,7 @@ pub fn PostgresView(attr: TokenStream, item: TokenStream) -> TokenStream {
     ))
 }
 
-/// Define a `PostgreSQL` index on one or more columns of a table.
+/// Defines a `PostgreSQL` index on one or more columns of a table.
 ///
 /// Apply it to a tuple struct whose fields name the indexed columns as
 /// `Table::column`. All columns must belong to the same table. Add the index
@@ -1692,7 +1667,7 @@ pub fn PostgresView(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// |---|---|
 /// | `unique` | Create a `UNIQUE` index. |
 /// | `name = "..."` | SQL index name. Defaults to the struct name in `snake_case`, with `_idx` appended unless it already ends in `_idx` or `_index`. |
-/// | `concurrent` | `CREATE INDEX CONCURRENTLY`, which does not block writes. |
+/// | `concurrent` | `CREATE INDEX CONCURRENTLY`, which does not block writes. PostgreSQL rejects it in a transaction. |
 /// | `method = "gin"` | Index method: `btree`, `hash`, `gin`, `gist`, `spgist` or `brin`. |
 /// | `where = "..."` | Partial index predicate, as raw SQL. Column names inside the string are not checked. |
 ///
@@ -1751,7 +1726,7 @@ pub fn PostgresIndex(attr: TokenStream, item: TokenStream) -> TokenStream {
     expanded(crate::postgres::index::expand(attrs, &input))
 }
 
-/// Define a `PostgreSQL` row-level security policy on a table.
+/// Defines a `PostgreSQL` row-level security policy on a table.
 ///
 /// Apply it to a tuple struct holding exactly one table type. Policies apply
 /// only once row-level security is on, so mark the table `rls`, and add the
@@ -1760,7 +1735,7 @@ pub fn PostgresIndex(attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// # Attributes
 ///
-/// Keys are case-insensitive; all values are string literals.
+/// All values are string literals.
 ///
 /// | Attribute | Meaning |
 /// |---|---|
@@ -1810,7 +1785,7 @@ pub fn PostgresPolicy(attr: TokenStream, item: TokenStream) -> TokenStream {
     expanded(crate::postgres::policy::expand(attrs, &input))
 }
 
-/// Derive a `MySQL` inline `ENUM` column type for a fieldless enum.
+/// Derives a `MySQL` inline `ENUM` column type for a fieldless enum.
 ///
 /// The column stores the variant names, as written and in declaration order:
 /// `ENUM('Draft', 'Published')`. Mark the column with `#[column(enum)]` in a
@@ -1883,7 +1858,7 @@ pub fn mysql_enum_derive(input: TokenStream) -> TokenStream {
     }
 }
 
-/// Define a `MySQL` table from a struct.
+/// Defines a `MySQL` table from a struct.
 ///
 /// Each named field becomes a column. The macro replaces the struct with a
 /// zero-sized table handle whose fields are column handles, and generates the
@@ -1925,12 +1900,12 @@ pub fn mysql_enum_derive(input: TokenStream) -> TokenStream {
 /// | `json` | A `JSON` column. A `serde` payload type needs the `serde` feature. |
 /// | SQL type keys | Override the SQL type inferred from the Rust type. Integers: `tinyint`, `smallint`, `mediumint`, `int` (or `integer`), `bigint`. Numbers: `decimal(p, s)` (or `numeric`), `float`, `double`, `real`. All but `numeric` have an `_unsigned` form such as `int_unsigned`; an integer's signedness must match the Rust type. Text: `char(n)`, `varchar(n)`, `tinytext`, `text`, `mediumtext`, `longtext`. Bytes: `binary(n)`, `varbinary(n)`, `bit(n)`, `tinyblob`, `blob`, `mediumblob`, `longblob`. Others: `bool` (or `boolean`), `date`, `time(p)`, `datetime(p)`, `timestamp(p)`, `year`. |
 /// | `name = "col"` | SQL column name. Defaults to the field name in `snake_case`. |
-/// | `default = value` | SQL `DEFAULT` clause. A literal is written as SQL (`true` becomes `TRUE`), in parentheses on `TEXT`, `BLOB` and `JSON` columns. A path or call is written in parentheses, except `CURRENT_TIMESTAMP` on `DATETIME`/`TIMESTAMP` columns. |
+/// | `default = value` | SQL `DEFAULT` clause. A literal is written as SQL (`true` becomes `TRUE`), in parentheses on `TEXT`, `BLOB` and `JSON` columns. A path or call is written in parentheses, except `CURRENT_TIMESTAMP` on `DATETIME`/`TIMESTAMP` columns. On an `enum` column, write the variant: `Status::Draft`. |
 /// | `default_fn = path` | Rust function called to fill the field when an insert model is created. Cannot be combined with `default`. |
 /// | `on_update = "CURRENT_TIMESTAMP"` | Column `ON UPDATE` clause, given as a string. Only on `DATETIME` and `TIMESTAMP` columns. |
 /// | `references = Table::column` | Foreign key to another table's column. |
 /// | `fk_name = "..."` | Name of the foreign key constraint. Needs `references`. |
-/// | `on_delete = ACTION`, `on_update = ACTION` | Referential action for `references`, as a bare identifier: `CASCADE`, `SET_NULL`, `RESTRICT` or `NO_ACTION`. InnoDB rejects `SET_DEFAULT`. |
+/// | `on_delete = ACTION`, `on_update = ACTION` | Referential action for `references`: `CASCADE`, `SET_NULL`, `RESTRICT` or `NO_ACTION`, bare or as a string. `SET_NULL` needs an `Option` field. InnoDB rejects `SET_DEFAULT`. |
 /// | `relation = "name"` | Name of the reverse accessor the referenced table gets through this column (see [Relations](#relations)). Needs `references`. |
 /// | `many_to_many = "name"` | Name of the many-to-many accessor the referenced table gets through this link table; also makes a table with two foreign keys a link (see [Relations](#relations)). Needs `references`. |
 /// | `charset = "..."` (or `character_set`), `collate = "..."` | Column character set and collation, on character, text, `ENUM` and `SET` columns. |
@@ -1964,7 +1939,7 @@ pub fn mysql_enum_derive(input: TokenStream) -> TokenStream {
 /// # Relations
 ///
 /// `references = Table::column` declares a foreign key. With the `query`
-/// feature it and table-level `FOREIGN_KEY(...)` also generate relation
+/// feature it and table-level `foreign_key(...)` also generate relation
 /// accessors: forward and reverse ones, one-to-one and many-to-many. They are
 /// named as for [`SQLiteTable`](SQLiteTable#relations).
 ///
@@ -2010,7 +1985,7 @@ pub fn MySQLTable(attr: TokenStream, item: TokenStream) -> TokenStream {
     ))
 }
 
-/// Define a `MySQL` view from a struct.
+/// Defines a `MySQL` view from a struct.
 ///
 /// Each named field is a column of the view. The view is queried like a
 /// table: the macro generates the same column handles, `Select*` models and
@@ -2083,15 +2058,13 @@ pub fn MySQLView(attr: TokenStream, item: TokenStream) -> TokenStream {
     ))
 }
 
-/// Define a `MySQL` index on one or more columns of a table.
+/// Defines a `MySQL` index on one or more columns of a table.
 ///
 /// Apply it to a tuple struct whose fields name the indexed columns as
 /// `Table::column`. All columns must belong to the same table. Add the index
 /// to a [`MySQLSchema`] so `db.create()` and migrations include it.
 ///
 /// # Attributes
-///
-/// Keys are case-insensitive.
 ///
 /// | Attribute | Meaning |
 /// |---|---|
@@ -2159,7 +2132,7 @@ pub fn MySQLIndex(attr: TokenStream, item: TokenStream) -> TokenStream {
     expanded(crate::mysql::index::expand(attrs, &input))
 }
 
-/// Derive a `MySQL` schema: the set of tables, indexes and views an
+/// Derives a `MySQL` schema: the set of tables, indexes and views an
 /// application uses.
 ///
 /// Apply it to a struct with named fields, one per table ([`MySQLTable`]),
@@ -2236,7 +2209,7 @@ pub fn mysql_schema_derive(input: TokenStream) -> TokenStream {
     expanded(crate::common::schema::expand::<crate::mysql::MySQL>(&input))
 }
 
-/// Derive row decoding for a custom result struct on `MySQL`.
+/// Derives row decoding for a custom result struct on `MySQL`.
 ///
 /// The `MySQL` counterpart of [`SQLiteFromRow`], with the same attributes and
 /// the same `Struct::Select` selector:

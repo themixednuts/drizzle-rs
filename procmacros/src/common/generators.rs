@@ -33,14 +33,11 @@ pub fn name_scope_in_table(kind: &str, table: &impl ToTokens, name: &str) -> Tok
 /// Implements `Debug`, `Clone`, `PartialEq` and `Default` for a generated
 /// model struct, bounded on its field types instead of required of them.
 ///
-/// `#[derive(..)]` on a struct with concrete field types demands every trait
-/// of every field where the struct is defined, so a model with a JSON payload
-/// or a custom column type forced those traits onto user types (and each
-/// dialect worked around it differently). Here each impl carries
-/// `where for<'__drizzle> FieldTy: Trait` bounds. The higher-ranked form keeps
-/// rustc from checking the bounds at the definition, so the model gets a
-/// trait exactly when all of its field types implement it, and nothing is
-/// required of user types.
+/// A `#[derive]` would demand the traits of every field's type, so a JSON payload
+/// or a custom column type would have to implement them all. These impls have
+/// `where for<'__drizzle> FieldTy: Trait` bounds instead. The higher-ranked form
+/// keeps rustc from checking them at the definition, so the model has a trait
+/// exactly when all of its fields do.
 pub fn model_std_impls(ident: &Ident, fields: &[(&Ident, TokenStream)]) -> TokenStream {
     let names: Vec<&Ident> = fields.iter().map(|(name, _)| *name).collect();
     let types: Vec<&TokenStream> = fields.iter().map(|(_, ty)| ty).collect();

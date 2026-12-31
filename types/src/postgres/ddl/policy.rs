@@ -6,10 +6,6 @@ use crate::alloc_prelude::*;
 #[cfg(feature = "serde")]
 use crate::serde_helpers::{cow_from_string, cow_option_from_string, cow_option_vec_from_strings};
 
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
-
 /// A row-level security policy that can be built in a `const`.
 ///
 /// Clause values are SQL as written: `as_clause` is `PERMISSIVE` or
@@ -46,9 +42,9 @@ pub struct PolicyDef {
     pub for_clause: Option<&'static str>,
     /// `TO` role names; `public` means `PUBLIC`
     pub to: Option<&'static [&'static str]>,
-    /// USING expression
+    /// `USING` expression
     pub using: Option<&'static str>,
-    /// WITH CHECK expression
+    /// `WITH CHECK` expression
     pub with_check: Option<&'static str>,
 }
 
@@ -131,10 +127,6 @@ impl PolicyDef {
     }
 }
 
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
-
 /// A policy, as stored in migration snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -152,7 +144,7 @@ pub struct Policy {
     #[cfg_attr(feature = "serde", serde(deserialize_with = "cow_from_string"))]
     pub name: Cow<'static, str>,
 
-    /// AS clause (PERMISSIVE/RESTRICTIVE)
+    /// `AS` clause: `PERMISSIVE` (the default when `None`) or `RESTRICTIVE`
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -164,7 +156,7 @@ pub struct Policy {
     )]
     pub as_clause: Option<Cow<'static, str>>,
 
-    /// FOR clause (ALL/SELECT/INSERT/UPDATE/DELETE)
+    /// `FOR` clause: `ALL`, `SELECT`, `INSERT`, `UPDATE` or `DELETE`
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -176,7 +168,7 @@ pub struct Policy {
     )]
     pub for_clause: Option<Cow<'static, str>>,
 
-    /// TO roles
+    /// `TO` role names; `public` means `PUBLIC`
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -187,7 +179,7 @@ pub struct Policy {
     )]
     pub to: Option<Vec<Cow<'static, str>>>,
 
-    /// USING expression
+    /// `USING` expression
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -198,7 +190,7 @@ pub struct Policy {
     )]
     pub using: Option<Cow<'static, str>>,
 
-    /// WITH CHECK expression
+    /// `WITH CHECK` expression
     #[cfg_attr(
         feature = "serde",
         serde(

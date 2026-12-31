@@ -63,7 +63,6 @@ pub fn run(
 ) -> Result<(), CliError> {
     let db = config.database(db_name)?;
 
-    // CLI flags override config
     let effective_casing = opts
         .casing
         .unwrap_or_else(|| db.effective_introspect_casing());
@@ -141,7 +140,6 @@ pub fn run(
     };
     println!("  {}: {}", output::label("Driver"), connection.driver);
 
-    // Run introspection
     let result = crate::db::run_introspection(
         &connection,
         effective_out,
@@ -158,7 +156,7 @@ pub fn run(
     Ok(())
 }
 
-/// Print how to configure credentials; the caller reports the failure.
+/// Prints how to configure credentials; the caller reports the failure.
 fn print_missing_credentials_help(effective_dialect: Dialect) {
     println!("Add credentials to your drizzle.config.toml:");
     println!();
@@ -216,7 +214,6 @@ pub(crate) fn summary_lines(
     lines
 }
 
-/// Print the final summary after introspection completes.
 fn print_introspection_summary(result: &crate::db::IntrospectResult, init_metadata: bool) {
     println!();
     for line in summary_lines(

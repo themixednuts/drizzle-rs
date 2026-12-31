@@ -169,8 +169,8 @@ impl<S, Item> ValidateSchemaItemForeignKeys<S> for Item where
 
 /// Something that can be the target of `ON CONFLICT (...)` for `Table`.
 ///
-/// Generated for primary-key and unique columns, the primary key itself,
-/// unique constraints, and unique indexes. Passing anything else to
+/// Generated for the primary key and each unique constraint, as a column or a
+/// tuple of columns, and for unique indexes. Passing anything else to
 /// `.on_conflict(...)` is a compile error.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a valid conflict target for table `{Table}`",
@@ -191,7 +191,8 @@ pub trait ConflictTarget<Table>: Copy {
 /// A named constraint usable as `ON CONFLICT ON CONSTRAINT "name"`
 /// (PostgreSQL only).
 ///
-/// Generated for unique columns and unique constraints that have a name.
+/// Generated for the primary key and each unique constraint, as a column or a
+/// tuple of columns.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a named constraint on table `{Table}`",
     label = "ON CONSTRAINT requires a named unique or exclusion constraint"

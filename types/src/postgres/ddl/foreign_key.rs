@@ -5,30 +5,26 @@
 
 use crate::alloc_prelude::*;
 
-// =============================================================================
-// Shared Types
-// =============================================================================
-
-/// Foreign key referential action
+/// Foreign key `ON DELETE` / `ON UPDATE` action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum ReferentialAction {
-    /// No action (default)
+    /// `NO ACTION` (the default)
     #[default]
     NoAction,
-    /// Restrict deletion
+    /// `RESTRICT`
     Restrict,
-    /// Cascade changes
+    /// `CASCADE`
     Cascade,
-    /// Set to NULL
+    /// `SET NULL`
     SetNull,
-    /// Set to default value
+    /// `SET DEFAULT`
     SetDefault,
 }
 
 impl ReferentialAction {
-    /// Returns the SQL representation.
+    /// Returns the SQL keywords, such as `"SET NULL"`.
     #[must_use]
     pub const fn as_sql(&self) -> &'static str {
         match self {
@@ -55,10 +51,6 @@ impl ReferentialAction {
     }
 }
 
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
-
 /// A foreign key definition that can be built in a `const`.
 ///
 /// # Examples
@@ -83,9 +75,9 @@ pub struct ForeignKeyDef {
     pub table: &'static str,
     /// Constraint name
     pub name: &'static str,
-    /// Whether the constraint name was explicitly specified
+    /// Whether the user gave the constraint name (rather than it being generated)
     pub name_explicit: bool,
-    /// Source columns
+    /// Referencing columns
     pub columns: &'static [Cow<'static, str>],
     /// Referenced schema name
     pub schema_to: &'static str,
@@ -93,13 +85,13 @@ pub struct ForeignKeyDef {
     pub table_to: &'static str,
     /// Referenced columns
     pub columns_to: &'static [Cow<'static, str>],
-    /// ON DELETE action
+    /// `ON DELETE` action
     pub on_delete: Option<ReferentialAction>,
-    /// ON UPDATE action
+    /// `ON UPDATE` action
     pub on_update: Option<ReferentialAction>,
-    /// Whether the constraint is DEFERRABLE
+    /// `DEFERRABLE`
     pub deferrable: bool,
-    /// Whether the constraint is INITIALLY DEFERRED
+    /// `INITIALLY DEFERRED`: checked when the transaction commits
     pub initially_deferred: bool,
 }
 
@@ -123,7 +115,7 @@ impl ForeignKeyDef {
         }
     }
 
-    /// Set source columns
+    /// Sets the referencing columns.
     #[must_use]
     pub const fn columns(self, cols: &'static [Cow<'static, str>]) -> Self {
         Self {
@@ -132,7 +124,7 @@ impl ForeignKeyDef {
         }
     }
 
-    /// Set referenced table and columns
+    /// Sets the referenced table and columns.
     #[must_use]
     pub const fn references(
         self,
@@ -148,7 +140,7 @@ impl ForeignKeyDef {
         }
     }
 
-    /// Set ON DELETE action
+    /// Sets the `ON DELETE` action.
     #[must_use]
     pub const fn on_delete(self, action: ReferentialAction) -> Self {
         Self {
@@ -157,7 +149,7 @@ impl ForeignKeyDef {
         }
     }
 
-    /// Set ON UPDATE action
+    /// Sets the `ON UPDATE` action.
     #[must_use]
     pub const fn on_update(self, action: ReferentialAction) -> Self {
         Self {
@@ -166,7 +158,7 @@ impl ForeignKeyDef {
         }
     }
 
-    /// Mark the constraint DEFERRABLE.
+    /// Makes the constraint `DEFERRABLE`.
     #[must_use]
     pub const fn deferrable(self) -> Self {
         Self {
@@ -175,7 +167,8 @@ impl ForeignKeyDef {
         }
     }
 
-    /// Mark the constraint DEFERRABLE INITIALLY DEFERRED.
+    /// Makes the constraint `DEFERRABLE INITIALLY DEFERRED`: it is checked when
+    /// the transaction commits.
     #[must_use]
     pub const fn initially_deferred(self) -> Self {
         Self {
@@ -185,7 +178,7 @@ impl ForeignKeyDef {
         }
     }
 
-    /// Mark the name as explicitly specified
+    /// Marks the name as given by the user.
     #[must_use]
     pub const fn explicit_name(self) -> Self {
         Self {
@@ -226,10 +219,6 @@ impl Default for ForeignKeyDef {
     }
 }
 
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
-
 /// A foreign key, as stored in migration snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForeignKey {
@@ -242,10 +231,10 @@ pub struct ForeignKey {
     /// Constraint name
     pub name: Cow<'static, str>,
 
-    /// Whether the constraint name was explicitly specified
+    /// Whether the user gave the constraint name (rather than it being generated)
     pub name_explicit: bool,
 
-    /// Source columns
+    /// Referencing columns
     pub columns: Cow<'static, [Cow<'static, str>]>,
 
     /// Referenced schema name
@@ -257,16 +246,16 @@ pub struct ForeignKey {
     /// Referenced columns
     pub columns_to: Cow<'static, [Cow<'static, str>]>,
 
-    /// ON UPDATE action
+    /// `ON UPDATE` action
     pub on_update: Option<Cow<'static, str>>,
 
-    /// ON DELETE action
+    /// `ON DELETE` action
     pub on_delete: Option<Cow<'static, str>>,
 
-    /// Whether the constraint is DEFERRABLE
+    /// `DEFERRABLE`
     pub deferrable: bool,
 
-    /// Whether the constraint is INITIALLY DEFERRED
+    /// `INITIALLY DEFERRED`: checked when the transaction commits
     pub initially_deferred: bool,
 }
 
@@ -321,28 +310,29 @@ impl ForeignKey {
         }
     }
 
-    /// Set ON DELETE action
+    /// Sets the `ON DELETE` action.
     #[must_use]
     pub fn on_delete(mut self, action: impl Into<Cow<'static, str>>) -> Self {
         self.on_delete = Some(action.into());
         self
     }
 
-    /// Set ON UPDATE action
+    /// Sets the `ON UPDATE` action.
     #[must_use]
     pub fn on_update(mut self, action: impl Into<Cow<'static, str>>) -> Self {
         self.on_update = Some(action.into());
         self
     }
 
-    /// Mark the constraint DEFERRABLE.
+    /// Makes the constraint `DEFERRABLE`.
     #[must_use]
     pub const fn deferrable(mut self) -> Self {
         self.deferrable = true;
         self
     }
 
-    /// Mark the constraint DEFERRABLE INITIALLY DEFERRED.
+    /// Makes the constraint `DEFERRABLE INITIALLY DEFERRED`: it is checked when
+    /// the transaction commits.
     #[must_use]
     pub const fn initially_deferred(mut self) -> Self {
         self.deferrable = true;
@@ -397,10 +387,6 @@ impl From<ForeignKeyDef> for ForeignKey {
         def.into_foreign_key()
     }
 }
-
-// =============================================================================
-// Serde Implementation
-// =============================================================================
 
 #[cfg(feature = "serde")]
 mod serde_impl {

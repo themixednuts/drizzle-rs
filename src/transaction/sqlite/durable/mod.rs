@@ -111,10 +111,6 @@ impl<Schema> Transaction<Schema> {
     crate::builder::sqlite::common::sqlite_pragma_method!(transaction [] []);
 }
 
-// =============================================================================
-// Terminal methods on TransactionBuilder (execute / all / get)
-// =============================================================================
-
 impl<Schema> run::Runner for Transaction<Schema> {
     fn storage(&self) -> &::worker::SqlStorage {
         self.conn.sql()
@@ -131,10 +127,6 @@ crate::builder::run::query_methods! {
     /// match many.
     get;
 }
-
-// =============================================================================
-// Query API: transaction-scoped find_many / find_first
-// =============================================================================
 
 #[cfg(feature = "query")]
 use crate::builder::sqlite::common;

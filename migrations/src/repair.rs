@@ -1,40 +1,28 @@
-//! Statement-level reconciliation for interrupted ("dirty") migrations.
+//! Repair of interrupted ("dirty") migrations, statement by statement.
 //!
-//! On engines and code paths without reliable transactional DDL, a process
-//! killed part-way through a migration leaves some statements applied and the
-//! rest not. Two-phase tracking (see
-//! [`Migrations::record_migration_started_sql`](crate::Migrations::record_migration_started_sql))
-//! records that fact as a tracking row with a `NULL` `applied_at`, and the next
-//! `migrate()` refuses to continue rather than blindly re-running DDL that
-//! would fail with `table already exists`.
+//! Outside a transaction, a process killed during a migration leaves some
+//! statements applied and the rest not. The tracking table then has a row with
+//! `applied_at` and `created_at` both `NULL` (see
+//! [`Migrations::record_migration_started_sql`](crate::Migrations::record_migration_started_sql)),
+//! and the next `migrate()` refuses to continue.
 //!
-//! This module turns that stalemate into a plan. Given the migration's
-//! statements and a snapshot of the *live* database objects
-//! ([`Catalog`]), [`plan`] classifies each statement:
+//! [`plan`] compares the statements with the live database objects
+//! ([`Catalog`]) and puts each in one of three classes:
 //!
-//! * **Skip** — introspection proves the statement's effect is already
-//!   present (`CREATE TABLE` whose table exists with the same columns,
-//!   `CREATE [UNIQUE] INDEX` whose index exists over the same columns,
-//!   `CREATE VIEW` whose stored definition matches (SQLite only; the
-//!   PostgreSQL catalog carries no view text, so an existing view there is
-//!   unresolvable), `CREATE TYPE ... AS ENUM` with the same labels).
-//! * **Execute** — the object provably does not exist yet, so the statement
-//!   (and everything after it) still has to run.
-//! * **Unresolvable** — the statement is not a provable `CREATE` (an `ALTER`,
-//!   `INSERT`, `DROP`, data backfill, or anything unparseable) *and* it sits
-//!   inside the region that may already have run. Repair refuses to guess and
-//!   asks for manual resolution.
+//! * **Skip**: the statement has run. This takes proof: a `CREATE TABLE` whose
+//!   table has the same columns, a `CREATE [UNIQUE] INDEX` whose index has the
+//!   same columns, a `CREATE TYPE ... AS ENUM` with the same labels, or, on
+//!   SQLite, a `CREATE VIEW` with the same definition. The PostgreSQL catalog
+//!   carries no view text, so an existing view there is unresolvable.
+//! * **Execute**: the object does not exist. Statements run in order, so
+//!   neither this one nor any after it has run.
+//! * **Unresolvable**: the statement may have run, and nothing proves it. That
+//!   is any other statement (`ALTER`, `INSERT`, `DROP`, ...) before the first
+//!   one to execute. A person has to decide.
 //!
-//! Statements are ordered, so the classification is a two-phase walk: while
-//! still inside the proven-applied prefix an unclassifiable statement is fatal
-//! (it might or might not have run); once a statement is proven *missing*,
-//! everything after it is known not to have run and is simply executed.
-//!
-//! The database-facing half is deliberately data-only: drivers run the
-//! constant queries in [`sqlite`] / [`postgres`], fold the rows into a
-//! [`Catalog`] with that module's [`catalog`](sqlite::catalog) constructor,
-//! and hand it to [`plan`]. Nothing here touches a connection, so the whole
-//! planner is unit-testable and shared by every driver.
+//! Nothing here touches a connection. A driver runs the queries in [`sqlite`]
+//! or [`postgres`] and turns the rows into a [`Catalog`] with that module's
+//! `catalog` function. MySQL has no such queries.
 
 use crate::migrator::{Migration, MigratorError, quote_identifier};
 use drizzle_types::Dialect;
@@ -44,7 +32,7 @@ use drizzle_types::Dialect;
 pub enum ObjectKind {
     /// Base table.
     Table,
-    /// Index (unique or not — see [`CatalogObject::unique`]).
+    /// Index, unique or not (see [`CatalogObject::unique`]).
     Index,
     /// View.
     View,
@@ -57,7 +45,6 @@ pub enum ObjectKind {
 /// A single object observed in the live database.
 #[derive(Debug, Clone)]
 pub struct CatalogObject {
-    /// What kind of object this is.
     pub kind: ObjectKind,
     /// Schema the object lives in (`main` for `SQLite`).
     pub schema: Option<String>,
@@ -78,12 +65,10 @@ pub struct CatalogObject {
 /// Snapshot of the live database objects repair needs to reason about.
 #[derive(Debug, Clone)]
 pub struct Catalog {
-    /// The database's dialect.
     pub dialect: Dialect,
     /// The schemas in which a name without one is looked up, in order. The
     /// first is where a statement creates its object: `main` in `SQLite`.
     pub search_path: Vec<String>,
-    /// Every observed object.
     pub objects: Vec<CatalogObject>,
 }
 
@@ -150,14 +135,14 @@ impl Catalog {
     }
 }
 
-/// What a migration statement creates, when that is decidable from its text.
+/// What a migration statement creates, as far as its text tells.
+///
+/// `schema` is `None` for a name without one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StatementTarget {
     /// `CREATE TABLE [IF NOT EXISTS] <name> (<columns>)`.
     Table {
-        /// Qualifying schema, when the statement carries one.
         schema: Option<String>,
-        /// Table name.
         name: String,
         /// Declared column names, in order (table constraints excluded).
         columns: Vec<String>,
@@ -167,27 +152,21 @@ pub enum StatementTarget {
         /// Schema of the index. `PostgreSQL` makes an index in the schema of
         /// its table, and `SQLite` takes the schema before the index's name.
         schema: Option<String>,
-        /// Index name.
         name: String,
         /// Name of the table, without its schema.
         table: String,
-        /// Whether the index is unique.
         unique: bool,
         /// Leading token of each indexed element, in order.
         columns: Vec<String>,
     },
     /// `CREATE VIEW <name> AS ...`.
     View {
-        /// Qualifying schema, when the statement carries one.
         schema: Option<String>,
-        /// View name.
         name: String,
     },
     /// `CREATE TYPE <name> AS ENUM (<values>)`.
     Enum {
-        /// Qualifying schema, when the statement carries one.
         schema: Option<String>,
-        /// Type name.
         name: String,
         /// Enum labels, in declaration order.
         values: Vec<String>,
@@ -210,14 +189,14 @@ impl StatementTarget {
 pub enum Disposition {
     /// Introspection proves the effect is already present.
     Skip {
-        /// Human-readable justification, surfaced in `--repair` output.
+        /// Why, for the output of `--repair`.
         reason: String,
     },
     /// The statement still has to run.
     Execute,
-    /// Repair cannot prove anything; a human has to resolve it.
+    /// Repair cannot tell whether the statement has run; a person has to.
     Unresolvable {
-        /// Why the statement could not be reconciled.
+        /// Why repair cannot tell.
         reason: String,
     },
 }
@@ -227,9 +206,7 @@ pub enum Disposition {
 pub struct Step {
     /// Zero-based index into the migration's statement list.
     pub index: usize,
-    /// The statement SQL.
     pub sql: String,
-    /// What repair decided.
     pub disposition: Disposition,
 }
 
@@ -238,7 +215,7 @@ pub struct Step {
 pub struct Plan {
     /// Migration tag (folder name) being repaired.
     pub tag: String,
-    /// Dialect controls identifier quoting in manual recovery instructions.
+    /// How to quote identifiers in the instructions for a manual repair.
     pub dialect: Dialect,
     /// Per-statement decisions, in statement order.
     pub steps: Vec<Step>,
@@ -326,7 +303,7 @@ impl Plan {
 
 /// Classifies every statement of `migration` against the live database.
 ///
-/// See the [module docs](self) for the two-phase walk this implements.
+/// The [module docs](self) explain the classes.
 ///
 /// # Examples
 ///
@@ -359,8 +336,7 @@ impl Plan {
 pub fn plan(migration: &Migration, catalog: &Catalog) -> Plan {
     let dialect = catalog.dialect;
     let mut steps = Vec::new();
-    // True while every statement so far was proven already-applied. Once a
-    // statement is proven *missing*, nothing after it can have run.
+    // Whether every statement so far has run.
     let mut in_applied_prefix = true;
 
     for (index, sql) in migration.statements().iter().enumerate() {
@@ -571,10 +547,6 @@ fn single_line(sql: &str) -> String {
     }
 }
 
-// =============================================================================
-// Statement classification
-// =============================================================================
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Tok {
     /// Unquoted identifier or keyword, already lowercased.
@@ -613,7 +585,7 @@ impl Tok {
     }
 }
 
-/// Tokenize SQL far enough to recognize `CREATE` headers.
+/// Tokenizes SQL far enough to recognize `CREATE` headers.
 ///
 /// Comments are dropped; quoted identifiers and string literals keep their
 /// inner text; everything else becomes a lowercased word or a punctuation
@@ -631,7 +603,6 @@ fn tokenize(sql: &str) -> Vec<Tok> {
             continue;
         }
 
-        // Comments
         if ch == '-' && bytes.get(index + 1) == Some(&'-') {
             while index < bytes.len() && bytes[index] != '\n' {
                 index += 1;
@@ -650,7 +621,6 @@ fn tokenize(sql: &str) -> Vec<Tok> {
             continue;
         }
 
-        // Quoted identifiers and string literals
         if let Some((closing, is_string)) = match ch {
             '"' => Some(('"', false)),
             '`' => Some(('`', false)),
@@ -749,8 +719,7 @@ const CONSTRAINT_KEYWORDS: [&str; 8] = [
 ///
 /// Returns [`StatementTarget::Unclassified`] for anything that is not a
 /// `CREATE TABLE` / `CREATE [UNIQUE] INDEX` / `CREATE VIEW` /
-/// `CREATE TYPE ... AS ENUM`. Being conservative here is the point: repair only
-/// ever skips statements it can prove.
+/// `CREATE TYPE ... AS ENUM`.
 #[must_use]
 pub fn classify_statement(dialect: Dialect, sql: &str) -> StatementTarget {
     let tokens = tokenize(sql);
@@ -765,7 +734,6 @@ pub fn classify_statement(dialect: Dialect, sql: &str) -> StatementTarget {
     loop {
         match tokens.get(index) {
             Some(t) if t.is_word("or") => {
-                // OR REPLACE
                 index += 2;
             }
             Some(t) if t.is_word("unique") => {
@@ -950,7 +918,7 @@ impl ConcurrentIndex {
     }
 }
 
-/// Read `name` or `schema.name` starting at `index`.
+/// Reads `name` or `schema.name` starting at `index`.
 ///
 /// Returns the parts plus the index just past the name.
 fn read_qualified_name(tokens: &[Tok], index: usize) -> Option<(Option<String>, String, usize)> {
@@ -962,8 +930,7 @@ fn read_qualified_name(tokens: &[Tok], index: usize) -> Option<(Option<String>, 
     Some((None, first, index + 1))
 }
 
-/// Split the parenthesized list at `index` and return the leading token of each
-/// entry. `skip_constraints` drops table-constraint entries.
+/// The leading token of each entry of the parenthesized list at `index`. `skip_constraints` drops table-constraint entries.
 fn read_paren_list_heads(
     tokens: &[Tok],
     index: usize,
@@ -1038,10 +1005,6 @@ fn read_enum_values(tokens: &[Tok], index: usize) -> Option<Vec<String>> {
     None
 }
 
-// =============================================================================
-// Per-dialect introspection
-// =============================================================================
-
 /// `SQLite` introspection for repair.
 pub mod sqlite {
     use super::{Catalog, CatalogObject, ObjectKind, StatementTarget, classify_statement};
@@ -1049,18 +1012,14 @@ pub mod sqlite {
 
     /// Every user object plus its stored DDL text.
     ///
-    /// Columns: `type`, `name`, `sql` (nullable — auto-indexes have none).
+    /// Columns: `type`, `name`, `sql` (NULL for automatic indexes).
     pub const OBJECTS_QUERY: &str = "SELECT type, name, sql FROM sqlite_master \
          WHERE type IN ('table', 'index', 'view', 'trigger') AND name NOT LIKE 'sqlite_%'";
 
-    /// Fold [`OBJECTS_QUERY`] rows into a [`Catalog`] snapshot.
+    /// Turns the rows of [`OBJECTS_QUERY`] into a [`Catalog`].
     ///
-    /// `SQLite` stores the original `CREATE` text, so each object carries both
-    /// its DDL and the column list parsed back out of it — repair can then
-    /// compare either the text or the structure.
-    ///
-    /// Unknown `type` values are skipped so future object kinds do not break
-    /// the snapshot.
+    /// Each object has its stored `CREATE` text and the columns read from it.
+    /// Rows of an unknown `type` are left out.
     #[must_use]
     pub fn catalog(rows: &[(String, String, Option<String>)]) -> Catalog {
         let mut catalog = Catalog::new(Dialect::SQLite, vec!["main".to_string()]);
@@ -1100,20 +1059,12 @@ pub mod sqlite {
 
 /// `PostgreSQL` introspection for repair.
 ///
-/// # Why base catalogs instead of `information_schema` / `pg_indexes`
+/// The queries read base catalogs only. `information_schema` and `pg_indexes`
+/// call functions such as `pg_get_indexdef` for each row, and these fail with
+/// `could not open relation with OID ...` when another session drops an object
+/// meanwhile.
 ///
-/// Those views call reconstruction and privilege functions
-/// (`pg_get_indexdef`, `has_table_privilege`) row by row. If another session
-/// drops an object mid-scan the function raises
-/// `could not open relation with OID …` and the whole scan fails rather than
-/// just omitting the row. Repair runs against a database in an unknown state,
-/// often alongside other work, so every query here reads base catalogs only,
-/// and casts `name` columns to `text` so no domain type reaches the decoder.
-///
-/// Every query filters user schemas with
-/// `n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT
-/// LIKE 'pg\_%'` (the second clause drops `pg_toast` / `pg_temp_N` /
-/// `pg_toast_temp_N`).
+/// Schemas named `information_schema` or `pg_*` are left out.
 pub mod postgres {
     use super::{Catalog, CatalogObject, ObjectKind};
     use drizzle_types::Dialect;
@@ -1165,10 +1116,8 @@ pub mod postgres {
     /// Indexed column names in index order.
     /// Columns: `schema`, `index`, `column`.
     ///
-    /// Expression elements have no `pg_attribute` row and are therefore
-    /// omitted, which makes an expression index look shorter than the
-    /// statement that creates it — repair then refuses to skip it instead of
-    /// wrongly proving it. That is the safe direction.
+    /// Expressions are missing, so repair does not take an index with one for
+    /// proof.
     pub const INDEX_COLUMNS_QUERY: &str = "SELECT n.nspname::text, c.relname::text, a.attname::text \
          FROM pg_catalog.pg_index i \
          JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid \
@@ -1211,7 +1160,7 @@ pub mod postgres {
         pub enums: Vec<(String, String, String)>,
     }
 
-    /// Folds catalog rows into a [`Catalog`] snapshot.
+    /// Turns the rows of the queries into a [`Catalog`].
     #[must_use]
     pub fn catalog(rows: &CatalogRows) -> Catalog {
         /// Member names belonging to `(schema, owner)`, in row order.
@@ -1253,8 +1202,7 @@ pub mod postgres {
                 kind: ObjectKind::Index,
                 schema: Some(schema.clone()),
                 name: name.clone(),
-                // PostgreSQL keeps no DDL text we can safely read mid-repair,
-                // so index equivalence is decided by the column list alone.
+                // Indexes are compared by their columns alone.
                 sql: None,
                 members: members_of(&rows.index_columns, schema, name),
                 unique: *unique,

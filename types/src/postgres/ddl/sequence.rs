@@ -7,28 +7,26 @@ use crate::alloc_prelude::*;
 #[cfg(feature = "serde")]
 use crate::serde_helpers::{cow_from_string, cow_option_from_string};
 
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
-
 /// A sequence definition that can be built in a `const`.
+///
+/// Numbers are SQL literals stored as strings, so they can hold any `bigint`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SequenceDef {
     /// Schema name
     pub schema: &'static str,
     /// Sequence name
     pub name: &'static str,
-    /// Increment value (as string for const compatibility)
+    /// `INCREMENT BY`
     pub increment_by: Option<&'static str>,
-    /// Minimum value (as string)
+    /// `MINVALUE`
     pub min_value: Option<&'static str>,
-    /// Maximum value (as string)
+    /// `MAXVALUE`
     pub max_value: Option<&'static str>,
-    /// Start value (as string)
+    /// `START WITH`
     pub start_with: Option<&'static str>,
-    /// Cache size
+    /// `CACHE`
     pub cache_size: Option<i32>,
-    /// Cycle flag
+    /// `CYCLE`
     pub cycle: Option<bool>,
 }
 
@@ -48,7 +46,7 @@ impl SequenceDef {
         }
     }
 
-    /// Set increment value
+    /// Sets `INCREMENT BY`.
     #[must_use]
     pub const fn increment_by(self, value: &'static str) -> Self {
         Self {
@@ -57,7 +55,7 @@ impl SequenceDef {
         }
     }
 
-    /// Set minimum value
+    /// Sets `MINVALUE`.
     #[must_use]
     pub const fn min_value(self, value: &'static str) -> Self {
         Self {
@@ -66,7 +64,7 @@ impl SequenceDef {
         }
     }
 
-    /// Set maximum value
+    /// Sets `MAXVALUE`.
     #[must_use]
     pub const fn max_value(self, value: &'static str) -> Self {
         Self {
@@ -75,7 +73,7 @@ impl SequenceDef {
         }
     }
 
-    /// Set start value
+    /// Sets `START WITH`.
     #[must_use]
     pub const fn start_with(self, value: &'static str) -> Self {
         Self {
@@ -84,7 +82,7 @@ impl SequenceDef {
         }
     }
 
-    /// Set cache size
+    /// Sets `CACHE`.
     #[must_use]
     pub const fn cache_size(self, value: i32) -> Self {
         Self {
@@ -93,7 +91,7 @@ impl SequenceDef {
         }
     }
 
-    /// Set cycle flag
+    /// Sets `CYCLE`.
     #[must_use]
     pub const fn cycle(self, value: bool) -> Self {
         Self {
@@ -136,10 +134,6 @@ impl Default for SequenceDef {
     }
 }
 
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
-
 /// A sequence, as stored in migration snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -153,7 +147,7 @@ pub struct Sequence {
     #[cfg_attr(feature = "serde", serde(deserialize_with = "cow_from_string"))]
     pub name: Cow<'static, str>,
 
-    /// Increment value
+    /// `INCREMENT BY`
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -164,7 +158,7 @@ pub struct Sequence {
     )]
     pub increment_by: Option<Cow<'static, str>>,
 
-    /// Minimum value
+    /// `MINVALUE`
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -175,7 +169,7 @@ pub struct Sequence {
     )]
     pub min_value: Option<Cow<'static, str>>,
 
-    /// Maximum value
+    /// `MAXVALUE`
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -186,7 +180,7 @@ pub struct Sequence {
     )]
     pub max_value: Option<Cow<'static, str>>,
 
-    /// Start value
+    /// `START WITH`
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -197,14 +191,14 @@ pub struct Sequence {
     )]
     pub start_with: Option<Cow<'static, str>>,
 
-    /// Cache size
+    /// `CACHE`
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub cache_size: Option<i32>,
 
-    /// Cycle flag
+    /// `CYCLE`
     #[cfg_attr(
         feature = "serde",
         serde(default, skip_serializing_if = "Option::is_none")

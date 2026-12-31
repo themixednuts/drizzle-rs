@@ -5,32 +5,28 @@ use syn::{
     parse::{Parse, ParseStream},
 };
 
-/// Input for the sql! procedural macro
+/// The arguments of `sql!`.
 pub enum SqlInput {
-    /// String literal input: sql!("SELECT * FROM {table}")
+    /// `sql!("SELECT * FROM {table}")`
     StringLiteral(LitStr),
-    /// Printf-style input: sql!("SELECT * FROM {} WHERE {} = {}", table, column, value)
+    /// `sql!("SELECT * FROM {} WHERE {} = {}", table, column, value)`
     Printf { template: LitStr, args: Vec<Expr> },
 }
 
 impl Parse for SqlInput {
     fn parse(input: ParseStream) -> Result<Self> {
-        // Only parse string literals
         let template = input.parse::<LitStr>()?;
 
-        // Check if there are comma-separated arguments after the template
         if input.peek(syn::Token![,]) {
-            input.parse::<syn::Token![,]>()?; // consume comma
+            input.parse::<syn::Token![,]>()?;
 
             let mut args = Vec::new();
 
-            // Parse first argument
             if !input.is_empty() {
                 args.push(input.parse::<Expr>()?);
 
-                // Parse remaining arguments
                 while input.peek(syn::Token![,]) {
-                    input.parse::<syn::Token![,]>()?; // consume comma
+                    input.parse::<syn::Token![,]>()?;
                     if !input.is_empty() {
                         args.push(input.parse::<Expr>()?);
                     }
@@ -44,13 +40,12 @@ impl Parse for SqlInput {
     }
 }
 
-/// A parsed segment of the SQL template
+/// A piece of the template.
 #[derive(Clone)]
 enum SqlSegment {
-    /// Raw SQL text that becomes `SQL::raw()`
+    /// Text, which becomes `SQL::raw(...)`.
     Text(String),
-    /// An expression inside {braces} that should have .`to_sql()` called on it
-    /// (boxed: `syn::Expr` dwarfs the `Text` variant)
+    /// An expression in braces, or a positional argument.
     Expression(Box<Expr>),
 }
 
@@ -63,8 +58,7 @@ impl std::fmt::Debug for SqlSegment {
     }
 }
 
-/// Parse the template string into text and expression segments
-/// If `positional_args` is provided, empty braces {} will be replaced with the arguments
+/// Splits the template. Each `{}` takes the next of `positional_args`.
 fn parse_template_with_args(
     template: &str,
     positional_args: Option<&[Expr]>,
@@ -77,20 +71,17 @@ fn parse_template_with_args(
     while let Some(ch) = chars.next() {
         match ch {
             '{' => {
-                // Check for escaped brace {{
                 if chars.peek() == Some(&'{') {
-                    chars.next(); // consume second {
+                    chars.next();
                     current_text.push('{');
                     continue;
                 }
 
-                // Add any accumulated text as a text segment (preserve exact spacing)
                 if !current_text.is_empty() {
                     segments.push(SqlSegment::Text(current_text.clone()));
                     current_text.clear();
                 }
 
-                // Parse the expression inside braces
                 let mut expr_content = String::new();
                 let mut brace_count = 1;
 
@@ -118,7 +109,6 @@ fn parse_template_with_args(
                     ));
                 }
 
-                // Handle empty braces for positional arguments
                 if expr_content.is_empty() {
                     if let Some(args) = positional_args {
                         if arg_index >= args.len() {
@@ -140,7 +130,6 @@ fn parse_template_with_args(
                         ));
                     }
                 } else {
-                    // Named expression - parse it
                     let expr: Expr = syn::parse_str(&expr_content).map_err(|e| {
                         syn::Error::new(
                             Span::call_site(),
@@ -152,9 +141,8 @@ fn parse_template_with_args(
                 }
             }
             '}' => {
-                // Check for escaped brace }}
                 if chars.peek() == Some(&'}') {
-                    chars.next(); // consume second }
+                    chars.next();
                     current_text.push('}');
                     continue;
                 }
@@ -168,12 +156,10 @@ fn parse_template_with_args(
         }
     }
 
-    // Add any remaining text (preserve exact spacing)
     if !current_text.is_empty() {
         segments.push(SqlSegment::Text(current_text));
     }
 
-    // Check if we used all positional arguments
     if let Some(args) = positional_args
         && arg_index != args.len()
     {
@@ -190,12 +176,10 @@ fn parse_template_with_args(
     Ok(segments)
 }
 
-/// Parse the template string into text and expression segments (convenience wrapper)
 fn parse_template(template: &str) -> Result<Vec<SqlSegment>> {
     parse_template_with_args(template, None)
 }
 
-/// Generate the `TokenStream` for the sql! macro implementation
 pub fn sql_impl(input: SqlInput) -> Result<TokenStream> {
     let segments = match input {
         SqlInput::StringLiteral(template) => {
@@ -214,7 +198,6 @@ pub fn sql_impl(input: SqlInput) -> Result<TokenStream> {
         });
     }
 
-    // Generate code for each segment
     let mut segment_tokens = Vec::new();
 
     for segment in segments {
@@ -234,12 +217,10 @@ pub fn sql_impl(input: SqlInput) -> Result<TokenStream> {
         }
     }
 
-    // If we only have one segment, return it directly
     if segment_tokens.len() == 1 {
         return Ok(segment_tokens.into_iter().next().expect("checked len == 1"));
     }
 
-    // Chain multiple segments together with .append()
     let mut iter = segment_tokens.into_iter();
     let mut result = iter.next().expect("segment_tokens is non-empty");
 

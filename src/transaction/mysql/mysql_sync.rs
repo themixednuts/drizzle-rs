@@ -100,10 +100,9 @@ pub(crate) fn start_transaction<C: TransactionConnection>(
         return connection.start_drizzle_transaction(options(config));
     }
 
-    // mysql 28.0.0 unwraps the server result for WITH CONSISTENT SNAPSHOT.
-    // Obtain its RAII transaction wrapper first, return that temporary
-    // transaction to an idle state, then issue the real transaction setup
-    // through fallible Queryable calls.
+    // `mysql` 28.0.0 panics when the server rejects WITH CONSISTENT SNAPSHOT.
+    // So take its transaction wrapper with default options, end that
+    // transaction, and start the real one with plain statements.
     let mut transaction = connection.start_drizzle_transaction(TxOpts::default())?;
     transaction.query_drop("ROLLBACK")?;
     if let Some(isolation) = config.isolation() {
@@ -116,9 +115,10 @@ pub(crate) fn start_transaction<C: TransactionConnection>(
     Ok(transaction)
 }
 
-/// A scoped blocking MySQL transaction.
+/// An open MySQL transaction, passed to the closure given to `transaction`.
 ///
-/// Dropping an active value delegates rollback to the upstream driver.
+/// It has the same query methods as the database handle, plus `savepoint`. It
+/// commits or rolls back when the closure returns.
 pub struct Transaction<'connection, Schema = ()> {
     transaction: RefCell<Option<DriverTransaction<'connection>>>,
     schema: Schema,
@@ -176,7 +176,7 @@ impl<'connection, Schema> Transaction<'connection, Schema> {
         Ok(())
     }
 
-    /// Borrows the schema attached to this transaction.
+    /// Returns the schema value the database handle was created with.
     #[must_use]
     pub const fn schema(&self) -> &Schema {
         &self.schema
@@ -223,10 +223,10 @@ impl<'connection, Schema> Transaction<'connection, Schema> {
             .map_err(crate::builder::mysql::mysql_sync::driver_error)
     }
 
-    /// Runs a nested unit using a MySQL savepoint.
+    /// Runs `body` inside a savepoint nested in this transaction.
     ///
-    /// Returning `Ok` releases the savepoint. Returning `Err` rolls it back
-    /// without ending the surrounding transaction.
+    /// If `body` returns `Ok`, the savepoint is released; if it returns `Err`, it
+    /// is rolled back. The surrounding transaction stays usable either way.
     ///
     /// # Errors
     ///
@@ -245,7 +245,8 @@ impl<'connection, Schema> Transaction<'connection, Schema> {
 
     crate::builder::mysql::driver_common::mysql_variable_method!([] [] self);
 
-    /// Creates a typed relational query scoped to this transaction.
+    /// Starts a relational query inside this transaction. It sees the
+    /// transaction's uncommitted writes.
     #[cfg(feature = "query")]
     pub fn query<'db, 'q, Table>(
         &'db self,

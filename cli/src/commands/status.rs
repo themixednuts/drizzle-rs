@@ -8,7 +8,7 @@ use crate::config::Config;
 use crate::error::CliError;
 use crate::output;
 
-/// Run the status command.
+/// Runs `drizzle status`: lists the migration folders and their snapshots.
 ///
 /// # Errors
 ///
@@ -28,7 +28,6 @@ pub fn run(config: &Config, db_name: Option<&str>) -> Result<(), CliError> {
     let out_dir = db.migrations_dir();
     let journal_path = db.journal_path();
 
-    // Check if migrations directory exists
     if !out_dir.exists() {
         println!("  {}", output::warning("No migrations directory found."));
         println!("  Run 'drizzle generate' to create your first migration.");
@@ -49,11 +48,9 @@ pub fn run(config: &Config, db_name: Option<&str>) -> Result<(), CliError> {
         return Ok(());
     }
 
-    // Display migration entries
     println!("  {} migration folder(s):\n", entries.len());
 
     for (i, (tag, migration_path, snapshot_path)) in entries.iter().enumerate() {
-        // Migration is in {out}/{tag}/migration.sql
         let sql_exists = migration_path.exists();
         let snapshot_exists = snapshot_path.exists();
 
