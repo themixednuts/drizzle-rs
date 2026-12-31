@@ -56,6 +56,13 @@
 //! | `drizzle import <folder>` | Write the Rust schema of a TypeScript drizzle-orm project from its drizzle-kit snapshots | no |
 //! | `drizzle new` | Build a schema file interactively | no |
 
+// `rusqlite` and `libsql` each bundle SQLite, and a binary has room for one.
+// The linker keeps the copy it meets first. That must be libSQL's: it has all
+// that `rusqlite` needs, but not the other way round, and then both are linked
+// and clash. rustc links the crates that the code names first last.
+#[cfg(feature = "rusqlite")]
+extern crate rusqlite as _;
+
 pub mod codegen;
 pub mod commands;
 pub mod config;

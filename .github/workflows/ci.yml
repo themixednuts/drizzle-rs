@@ -362,6 +362,12 @@ jobs:
         # feature unifies with every other driver.
         run: cargo test --workspace --all-features --no-run
 
+      - name: Test the CLI with every driver
+        # The release binaries and `sqlite-all` link rusqlite and libsql
+        # together, which depends on the order of the crates. With --workspace
+        # the order is another one, so select the CLI alone.
+        run: cargo test -p drizzle-cli --all-features
+
       - name: Run all-feature library and driver-neutral contracts
         run: |
           cargo test --workspace --all-features --lib -- --test-threads=1
