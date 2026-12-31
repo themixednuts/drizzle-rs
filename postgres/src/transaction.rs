@@ -259,8 +259,8 @@ impl TransactionConfig {
         self.snapshot
     }
 
-    /// Whether wire-protocol adapters should preserve the legacy
-    /// server-default behavior of `PostgresTransactionType::ReadCommitted`.
+    /// Whether the drivers leave the isolation level to the server: none is
+    /// set, or it comes from `PostgresTransactionType::ReadCommitted`.
     #[doc(hidden)]
     #[must_use]
     pub const fn uses_server_default_isolation(&self) -> bool {

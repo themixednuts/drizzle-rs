@@ -66,8 +66,8 @@
 //!
 //! # Savepoints
 //!
-//! Savepoints nest inside transactions. A failed savepoint rolls back
-//! without aborting the outer transaction.
+//! A savepoint nests inside a transaction. When it fails, only its own changes
+//! roll back.
 //!
 //! ```no_run
 //! # use drizzle::sqlite::prelude::*;
@@ -101,13 +101,10 @@
 //!
 //! # Statement caching
 //!
-//! The connection runner carries a single-slot statement cache: it holds the
-//! most recently used [`libsql::Statement`] and reuses it when the next query
-//! renders the same SQL. That shape suits the loop-over-one-query pattern
-//! without pinning statements for every query a connection has ever seen.
+//! The handle keeps the statement it ran last and reuses it when the next query
+//! has the same SQL, which suits a loop over one query.
 //!
-//! Transactions are **not** cached — they run through `Transaction::query` /
-//! `execute`, which prepare per call.
+//! Queries in a transaction prepare their statement each time.
 
 pub(crate) mod prepared;
 pub(crate) mod run;
@@ -521,7 +518,7 @@ async fn verify_sqlite_foreign_keys(conn: &libsql::Connection) -> drizzle_core::
     Ok(())
 }
 
-/// Read `sqlite_master` into a repair [`Catalog`](drizzle_migrations::repair::Catalog).
+/// Reads `sqlite_master` into a repair [`Catalog`](drizzle_migrations::repair::Catalog).
 async fn introspect_catalog(
     conn: &libsql::Connection,
 ) -> drizzle_core::error::Result<drizzle_migrations::repair::Catalog> {
@@ -541,7 +538,8 @@ async fn introspect_catalog(
     Ok(drizzle_migrations::repair::sqlite::catalog(&master_rows))
 }
 
-/// Reject or reconcile interrupted migrations. Returns the repaired tags.
+/// Finishes interrupted migrations, or fails when there are some and `repair`
+/// is off. Returns the repaired tags.
 async fn repair_dirty_migrations(
     conn: &libsql::Connection,
     set: &drizzle_migrations::Migrations,

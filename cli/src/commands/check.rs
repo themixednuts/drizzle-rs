@@ -48,7 +48,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &CheckOptions) -> Resul
     let mut warnings = Vec::new();
     let mut has_errors = false;
 
-    // Basic info
     println!("  {}: {}", output::label("Dialect"), effective_dialect);
     if let Some(driver) = db.driver {
         println!("  {}: {}", output::label("Driver"), driver);
@@ -56,7 +55,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &CheckOptions) -> Resul
     println!("  {}: {}", output::label("Schema"), db.schema_display());
     println!("  {}: {}", output::label("Output"), effective_out.display());
 
-    // Schema files
     println!();
     print!("  {} Schema files... ", output::label("Checking"));
     match db.schema_files() {
@@ -73,7 +71,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &CheckOptions) -> Resul
         }
     }
 
-    // Migrations dir
     println!();
     print!("  {} Migrations... ", output::label("Checking"));
     let dir = &effective_out;
@@ -106,7 +103,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &CheckOptions) -> Resul
         warnings.push("Migrations directory doesn't exist yet");
     }
 
-    // Credentials
     println!();
     print!("  {} Credentials... ", output::label("Checking"));
     match db.credentials() {
@@ -125,7 +121,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &CheckOptions) -> Resul
         }
     }
 
-    // Summary
     println!();
     if has_errors {
         println!("{}", output::error("Configuration has errors."));
@@ -232,8 +227,7 @@ fn print_credentials(creds: &Credentials) {
             println!("    Token: ****");
         }
         Credentials::AwsDataApi { database, .. } => {
-            // Mask both ARNs — drizzle-kit flags both secretArn and resourceArn
-            // as secrets. The database name is fine to show.
+            // Both ARNs count as secrets, as in drizzle-kit. The database name does not.
             println!("    {}: {database}", output::label("AWS Data API"));
             println!("    SecretArn:   ****");
             println!("    ResourceArn: ****");

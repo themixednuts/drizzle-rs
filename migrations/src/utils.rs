@@ -2,10 +2,6 @@
 
 use std::collections::HashMap;
 
-// =============================================================================
-// Hash Function
-// =============================================================================
-
 const DICTIONARY: &[u8; 62] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 /// Returns a deterministic `len`-character alphanumeric hash of `input`
@@ -36,10 +32,6 @@ pub fn hash(input: &str, len: usize) -> String {
 
     result.into_iter().rev().collect()
 }
-
-// =============================================================================
-// String Utilities
-// =============================================================================
 
 /// Removes every leading and trailing `c`.
 #[must_use]
@@ -323,12 +315,11 @@ fn find_last_top_level_as(item: &str) -> Option<usize> {
     found
 }
 
-/// Convert a database-reported SQL default into the Rust-like expression
-/// accepted by `#[column(DEFAULT = ...)]`.
+/// Converts the SQL of a default into the expression for
+/// `#[column(default = ...)]`.
 ///
-/// SQL string literals become Rust string literals so the schema macro can
-/// distinguish them from unquoted SQL keywords and function calls. PostgreSQL
-/// casts are removed because the column type already supplies that context.
+/// SQL string literals become Rust ones, and PostgreSQL casts are left out (see
+/// [`postgres_casts_are_redundant`]).
 pub(crate) fn default_expression(sql: &str) -> Option<String> {
     default_expression_with(sql, false)
 }
@@ -452,13 +443,12 @@ pub(crate) fn strip_postgres_casts(sql: &str) -> String {
 
 /// Whether every `::type` cast in the PostgreSQL expression `sql` can be
 /// left out without changing what the expression means, as generated code
-/// leaves them out (drizzle-orm#6493). That holds for a cast of a literal
+/// leaves them out. That holds for a cast of a literal
 /// that is the whole expression (the column type then gives the literal its
 /// type), for a number cast to a numeric type, and for a string cast to a
 /// text type or `regclass` (a bare string literal resolves to text, and the
-/// sequence functions take only `regclass`), as well as for an interval
-/// added to `now()`. Any other cast may pick a
-/// different function or operator, or none: `md5(random()::text)` has no
+/// sequence functions take only `regclass`), as well as for an interval added to
+/// `now()`. Any other cast may pick a different function or operator, or none: `md5(random()::text)` has no
 /// `md5(double precision)`, and `trunc('…'::macaddr)` cannot choose between
 /// the `trunc` overloads without it.
 pub(crate) fn postgres_casts_are_redundant(sql: &str) -> bool {
@@ -642,7 +632,7 @@ pub(crate) fn unsupported_default_comment(indent: &str, sql: &str) -> String {
     )
 }
 
-/// Split a leading SQL string literal (`'it''s'`) into its unescaped value and
+/// Splits a leading SQL string literal (`'it''s'`) into its unescaped value and
 /// the remaining input. Returns `None` when the literal is unterminated.
 fn sql_string_literal(input: &str, backslash_escapes: bool) -> Option<(String, &str)> {
     let mut value = String::new();
@@ -696,7 +686,7 @@ const TYPE_NAME_CONTINUATIONS: &[&str] = &[
     "to",
 ];
 
-/// Skip the type name following a `::` cast, including schema qualification,
+/// Skips the type name following a `::` cast, including schema qualification,
 /// quoted identifiers, type modifiers (`numeric(10,2)`), array suffixes and
 /// multi-word spellings such as `timestamp(3) without time zone`.
 fn skip_cast_type(input: &str) -> &str {
@@ -751,7 +741,7 @@ fn skip_identifier(input: &str) -> &str {
     &input[end..]
 }
 
-/// Skip a type modifier list and any array dimension suffixes.
+/// Skips a type modifier list and any array dimension suffixes.
 fn skip_type_suffixes(input: &str) -> &str {
     let mut rest = input;
     if rest.starts_with('(') {
@@ -797,8 +787,7 @@ pub enum EscapeMode {
 /// is not a number.
 #[must_use]
 pub fn number_for_ts(value: &str) -> (NumberMode, String) {
-    // `i64::MAX` is not exactly representable in f64 (it rounds up to 2^63),
-    // so use literal bounds directly to avoid lossy `as f64` casts.
+    // As literals, because `i64::MAX as f64` rounds up to 2^63.
     const I64_MIN_F64: f64 = -9_223_372_036_854_775_808.0;
     const I64_MAX_F64: f64 = 9_223_372_036_854_775_807.0;
 
@@ -838,10 +827,6 @@ pub fn parse_params(type_str: &str) -> Vec<String> {
     Vec::new()
 }
 
-// =============================================================================
-// Resolver Types
-// =============================================================================
-
 /// Created, deleted, and renamed items from a rename resolver.
 #[derive(Debug, Clone)]
 pub struct ResolverResult<T> {
@@ -862,10 +847,6 @@ pub struct Rename<T> {
     pub to: T,
 }
 
-// =============================================================================
-// Inspect Utility
-// =============================================================================
-
 /// Formats a map as `{ k: 'v', ... }` for debug output (empty string when
 /// empty).
 #[must_use]
@@ -883,10 +864,6 @@ where
 
     format!("{{ {} }}", pairs.join(", "))
 }
-
-// =============================================================================
-// Migration Rename Tracking
-// =============================================================================
 
 /// Encodes renames as `table:from:to` and `column:table:from:to` strings
 /// for a snapshot's `renames` list.

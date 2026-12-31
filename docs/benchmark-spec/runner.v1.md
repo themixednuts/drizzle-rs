@@ -197,7 +197,7 @@ library one.
 
 A family is **the set of targets claiming to be directly comparable**. It usually
 maps one-to-one onto the database engine, but it splits when the harness cannot
-honestly be equalised.
+honestly be equalized.
 
 `sqlite-ts` is the worked example. `bun-sqlite` and `drizzle-orm-sqlite` run
 `bun:sqlite` — a synchronous API on a single-threaded runtime — so a pool of 8
@@ -690,7 +690,7 @@ the same offered load for every target, so it orders. "How far does it keep
 scaling" is the curve's per-rung `sustained` flags. "Throughput at the
 upstream benchmark's fixed load" is `summary.primary.rps`.
 `summary.primary.latency` is the whole-ramp, queue-inclusive aggregate and
-should be labelled as such wherever it is shown.
+should be labeled as such wherever it is shown.
 
 ## 6b. Host and Topology
 

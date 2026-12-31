@@ -26,8 +26,10 @@ A type-safe SQL query builder and ORM for Rust, inspired by Drizzle ORM.
   - [Insert](#insert)
   - [Update](#update)
   - [JSON Columns](#json-columns)
+  - [Dates and Times on SQLite](#dates-and-times-on-sqlite)
 - [Querying](#querying)
   - [Select](#select)
+    - [Combining Conditions](#combining-conditions)
     - [Ordering, Limiting, Pagination](#ordering-limiting-pagination)
     - [Group By](#group-by)
   - [Insert](#insert-1)
@@ -72,8 +74,9 @@ cargo install drizzle-cli --locked --features sqlite-all   # or postgres-all, my
 ```
 
 Individual driver features (`rusqlite`, `postgres-sync`, `mysql-async`, ...)
-work too. Without a driver, `generate` still works, but `migrate`, `push`, and
-`introspect` stop with a "No driver available" error.
+work too. Without a driver, `generate` still works, but commands that open the
+database (`migrate`, `push`, `introspect`, `seed`) stop with a "No driver
+available" error.
 
 See [Feature Flags](#feature-flags) for every driver and optional column type.
 
@@ -188,20 +191,22 @@ Use `let (db, ()) = Drizzle::new(conn)` to run queries with no schema.
 | `cidr`, `geo-types`, `bit-vec` | PostgreSQL network, geometric, and bit-string types |
 | `math` | SQLite math functions (see [Expressions](#expressions)) |
 | `tracing`, `profiling` | Query spans and puffin profiling scopes |
+| `sqlite`, `postgres`, `mysql` | The schema macros and query builders without a driver; each driver enables its own |
+| `std` (default), `alloc` | Turn `std` off for `no_std`, which leaves the schema macros and query builders; `alloc` alone enables no driver or migrations |
 
 > [!NOTE]
 > `rusqlite` and `libsql` both link a copy of SQLite, and a binary keeps only one. With both features on, `rusqlite` runs on libSQL's fork.
 
 ## Migrations
 
-You have two workflows for keeping migration files in sync with your schema. Pick one — both produce the same committed SQL; the difference is whether you regenerate by hand or let `cargo` do it.
+You have two workflows for keeping migration files in sync with your schema. Both produce the same committed SQL. The difference is whether you regenerate by hand or let `cargo` do it.
 
 | Workflow | Generate migrations | Best for |
 |---|---|---|
-| **Manual** | Run `drizzle generate` yourself | Teams that want explicit control over when migrations are produced |
-| **Automatic** | Regenerated when watched schema/config inputs change during `cargo build` | Solo dev or small teams who want schema and migrations to stay in lockstep |
+| **Manual** | Run `drizzle generate` yourself | Teams that decide when a migration is made |
+| **Automatic** | Regenerated when watched schema/config inputs change during `cargo build` | One developer or a small team whose migrations should follow every schema change |
 
-Both workflows apply migrations the same way — either with the CLI at deploy time, or from your app at startup. For local iteration without committed files at all, see [Push (Dev Only)](#push-dev-only).
+Both workflows apply migrations the same way: either with the CLI at deploy time, or from your app at startup. For local iteration without committed files at all, see [Push (Dev Only)](#push-dev-only).
 
 ### Manual: Generate with the CLI
 
@@ -226,12 +231,12 @@ If a change could be a rename, `drizzle generate` asks (or, without a terminal, 
 
 ### Automatic: Generate from `build.rs`
 
-Add `drizzle-migrations` as a build dependency, then point it at your existing `drizzle.config.toml`. Migration files regenerate themselves whenever your schema changes — you commit them the same way as the manual workflow, you just never run `drizzle generate` by hand.
+Add `drizzle-migrations` as a build dependency, then point it at your existing `drizzle.config.toml`. Migration files regenerate themselves whenever your schema changes. You commit them as in the manual workflow, but never run `drizzle generate` by hand.
 
 ```toml
 [build-dependencies]
 drizzle = { version = "0.6", features = ["rusqlite"] }
-drizzle-migrations = "0.3"
+drizzle-migrations = "0.6"
 rusqlite = { version = "0.39", features = ["bundled"] }
 ```
 
@@ -254,7 +259,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### Applying Migrations
 
-Once migration files exist, apply them one of three ways. They all use the same SQL files and tracking table — pick whichever fits your environment.
+Once migration files exist, apply them one of three ways. They all use the same SQL files and tracking table.
 
 **At deploy time, with the CLI:**
 
@@ -306,14 +311,14 @@ chunk; SQLite takes one statement per chunk). A hand-written file without
 markers is split on top-level semicolons, honoring the dialect's quoting,
 comment, and stored-program syntax.
 
-MySQL DDL implicitly commits, so MySQL migrations do not pretend to be
-transactional. The CLI takes a database-scoped advisory lock, writes a durable
-dirty marker before the first statement, and marks the migration complete only
-after every statement succeeds. If a migration fails or is interrupted, inspect
-the partially applied DDL before retrying; automatic MySQL repair is deliberately
-unsupported because the server may already have committed some statements.
+MySQL commits DDL implicitly, so its migrations do not run in a transaction. The
+CLI and `db.migrate` take a database-scoped advisory lock, mark the migration as
+started before the first statement, and as applied after the last. If a migration
+fails or is interrupted, fix the schema and the tracking row by hand before you
+retry. There is no automatic repair on MySQL, because the server may have
+committed some of the statements.
 
-**During `cargo build`, by extending the `build.rs` from above.** Set `DRIZZLE_MIGRATE=1` in your dev environment and your local database stays in lockstep with the schema:
+**During `cargo build`, by extending the `build.rs` from above.** Set `DRIZZLE_MIGRATE=1` in your dev environment, and each build also updates your local database:
 
 ```text
 use drizzle::sqlite::rusqlite::Drizzle;
@@ -334,7 +339,7 @@ if std::env::var("DRIZZLE_MIGRATE").is_ok() {
 }
 ```
 
-`cfg.tracking()` returns the same `Tracking` value the runtime path uses — just sourced from `drizzle.config.toml` instead of hardcoded.
+`cfg.tracking()` returns the `Tracking` value that `drizzle.config.toml` describes.
 
 `migrate` creates the tracking schema/table if needed and skips migrations that have already been applied. Without `DRIZZLE_MIGRATE`, `cargo build` only generates files and never touches the database.
 
@@ -359,7 +364,7 @@ db.push(&schema)?;
 `push` skips migration files entirely and applies the live schema diff directly.
 
 > [!CAUTION]
-> `push` is for local iteration only. It bypasses the migration tracking table and offers no audit trail. Never run it against a production database.
+> `push` is for local iteration only. It bypasses the migration tracking table and leaves no record of the change. Never run it against a production database.
 
 ## Porting from drizzle-orm (TypeScript)
 
@@ -424,9 +429,10 @@ Snapshots describe the database, not the TypeScript around it:
   Use `#[column(default_fn = path)]` or set them in code.
 - `customType()`: the column keeps its SQL type; give it a Rust type that
   implements the dialect's column trait (`DrizzlePostgresColumn` and friends).
-- PostgreSQL sequences, `numeric` and `interval` columns, and index ordering
-  (`.desc()`, `.nullsFirst()`) have no Rust schema equivalent yet; the import
-  warns about each one, and `drizzle generate` would drop or change them.
+- PostgreSQL sequences, `interval` columns, and the ordering (`.desc()`,
+  `.nullsFirst()`) and operator classes of index columns have no Rust schema
+  equivalent. The import warns about each one, and `drizzle generate` would drop
+  or change them.
 
 ### Schema Cheat Sheet
 
@@ -437,20 +443,21 @@ Snapshots describe the database, not the TypeScript around it:
 | `text('created_at')` with a different key | a field plus `#[column(name = "created_at")]` |
 | `.notNull()` / nullable | a plain field / `Option<T>` |
 | `.primaryKey()` | `#[column(primary)]` |
-| `primaryKey({ columns: [t.a, t.b], name })` | `#[column(primary)]` on each field; on PostgreSQL `#[PostgresTable(primary_key(name = "..."))]` |
+| `primaryKey({ columns: [t.a, t.b], name })` | `#[column(primary)]` on each field; `#[...Table(primary_key(name = "..."))]` names the constraint (SQLite and PostgreSQL) |
 | `integer().primaryKey({ autoIncrement: true })` | `#[column(primary, autoincrement)]` (SQLite), `#[column(primary, auto_increment)]` (MySQL) |
 | `serial()`, `bigserial()` | `#[column(serial)]` on `i32`, `#[column(bigserial)]` on `i64` (PostgreSQL); `#[column(serial)]` on `u64` (MySQL) |
 | `.generatedAlwaysAsIdentity({ startWith: 100 })` | `#[column(identity(always, start = 100))]`, `identity(by_default)` |
 | `.default('member')`, `.defaultNow()`, `` .default(sql`...`) `` | `#[column(default = "member")]`, `#[column(default = now())]`, `#[column(default = expression)]` |
 | `.unique()` | `#[column(unique)]` |
 | `unique('name').on(t.a, t.b)` | `#[...Table(unique(columns(a, b), name = "name"))]` |
-| `.references(() => users.id, { onDelete: 'cascade' })` | `#[column(references = Users::id, on_delete = CASCADE)]`; on PostgreSQL `fk_name = "..."` keeps a constraint name |
-| `foreignKey({ columns, foreignColumns, name })` | `#[...Table(foreign_key(columns(a, b), references(Parent, x, y), on_delete = "CASCADE"))]`; `name = "..."` on PostgreSQL and MySQL |
+| `.references(() => users.id, { onDelete: 'cascade' })` | `#[column(references = Users::id, on_delete = CASCADE)]`; `fk_name = "..."` names the constraint |
+| `foreignKey({ columns, foreignColumns, name })` | `#[...Table(foreign_key(columns(a, b), references(Parent, x, y), on_delete = CASCADE))]`; `name = "..."` names the constraint |
 | `index('name').on(t.a)`, `uniqueIndex(...)` | `#[SQLiteIndex] pub struct UsersEmailIdx(Users::email);` and `#[PostgresIndex(unique)]`, `#[MySQLIndex(unique)]`; `where = "..."` for partial indexes |
 | ``check('name', sql`...`)`` | `#[...Table(check(name = "name", expr = "..."))]` or `#[column(check = "...")]` |
 | ``.generatedAlwaysAs(sql`...`)`` | `#[column(generated(stored, "expr"))]` or `generated(virtual, "expr")` |
 | `pgEnum('role', ['admin', 'member'])` | `#[derive(PostgresEnum)]` on an enum whose name and variants are the SQL type and values, and `#[column(enum)]` on the field; `#[postgres_enum(schema = "auth")]` for another schema |
-| `mysqlEnum('role', [...])` | `#[derive(MySQLEnum)]` and `#[column(ENUM)]` |
+| `mysqlEnum('role', [...])` | `#[derive(MySQLEnum)]` and `#[column(enum)]` |
+| `numeric({ precision: 10, scale: 2 })` | `#[column(numeric(10, 2))]` on a `rust_decimal::Decimal` (PostgreSQL) |
 | `text({ enum: [...] })` | `#[derive(SQLiteEnum)]` (SQLite) or `#[derive(PostgresEnum)]` with `#[postgres_enum(text)]` (PostgreSQL), and `#[column(enum)]`; or keep a `String` |
 | `json()`, `jsonb()` | `#[column(json)]` / `#[column(jsonb)]` with a `serde` type (`serde_json::Value` maps to `JSONB`) |
 | `pgView('v').as(...)`, `sqliteView`, `mysqlView` | `#[PostgresView(definition = "...")]` (`materialized` for `pgMaterializedView`), `#[SQLiteView(...)]`, `#[MySQLView(...)]` on a struct with the view's columns |
@@ -639,7 +646,7 @@ let names: Vec<(i64, String)> = db
     .from(users)
     .all()?;
 
-// Multiple conditions — a tuple is an AND of its elements
+// A tuple is an AND of its elements
 let active_adults: Vec<SelectUsers> = db
     .select(())
     .from(users)
@@ -696,8 +703,8 @@ let posts: Vec<(i64, i64)> = db
 # fn main() {}
 ```
 
-Elements may be `Option`s — `None` contributes nothing, which makes dynamic
-filters composable:
+Elements may be `Option`s. `None` adds nothing, which suits filters that are
+optional at runtime:
 
 ```rust
 # #[cfg(feature = "rusqlite")]
@@ -724,11 +731,10 @@ let rows: Vec<SelectUsers> = db
 # fn main() {}
 ```
 
-When every element is absent the list renders as its operator's identity:
-`TRUE` for a tuple or `all` (matches everything, like an absent `WHERE`) and
-`FALSE` for `any` (matches nothing, so a fully-optional `any` fails closed).
+When every element is `None`, a tuple or `all` is `TRUE` and matches every row,
+and `any` is `FALSE` and matches none.
 
-Bare tuples hold up to 8 conditions; `all`/`any` and nesting cover longer lists.
+A list holds up to 8 conditions. Nest lists for more.
 
 #### Ordering, Limiting, Pagination
 
@@ -877,8 +883,8 @@ struct UserWithPost {
     #[column(Users::id)]
     user_id: i64,
     name: String,
-    // LEFT JOIN — every Posts column must be Option<T> in case the user has no
-    // posts. A non-Option field here is a compile error.
+    // A LEFT JOIN leaves the Posts columns NULL for a user without posts, so
+    // they must be Option<T>. Another type is a compile error.
     #[column(Posts::id)]
     post_id: Option<i64>,
     #[column(Posts::content)]
@@ -907,7 +913,7 @@ let rows: Vec<UserWithPost> = db
 
 ### Subqueries & Set Operations
 
-`SELECT` builders are expressions — pass them directly into comparisons or `IN`:
+`SELECT` builders are expressions. Pass them directly to comparisons or `IN`:
 
 ```rust
 # #[cfg(feature = "rusqlite")]
@@ -1007,12 +1013,11 @@ Aggregate functions and common SQL expressions:
 # use drizzle::core::expr::{coalesce, count, max};
 # use readme::*;
 # let (db, Schema { users, .. }) = readme::database()?;
-// Aggregates
-// Aggregates without GROUP BY always return one row, so `get` returns it
+// Aggregates without GROUP BY always return one row
 let total: (i64,) = db.select((count(users.id),)).from(users).get()?;
 let oldest: (Option<i64>,) = db.select((max(users.age),)).from(users).get()?;
 
-// Coalesce — first non-null value
+// The first value that is not NULL
 let rows: Vec<(String,)> = db
     .select((coalesce(users.email, "unknown"),))
     .from(users)
@@ -1025,12 +1030,20 @@ let rows: Vec<(String,)> = db
 
 Available in `drizzle::core::expr`:
 
-- **Comparisons** — `eq`, `neq`, `gt`, `gte`, `lt`, `lte`
-- **Boolean** — `and`, `or`, `not`, `all`, `any` (and tuples, which mean AND)
-- **Aggregates** — `count`, `sum`, `avg`, `min`, `max`
-- **Null handling** — `coalesce`, `is_null`, `is_not_null`
-- **Strings** — `upper`, `lower`, `length`
-- **Math** — `abs`, `round`, `sign`, `mod_`; `ceil`, `floor`, `trunc`, `sqrt`, `power`, `exp`, `ln`, `log`, `log10`, `log2`, `pi` (see the SQLite note below)
+- **Comparisons**: `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `between`, `like`, `is_distinct_from`
+- **Boolean**: `and`, `or`, `not`, `all`, `any` (and tuples, which mean AND)
+- **Sets**: `in_array`, `in_subquery`, `exists`, and their `not_` forms
+- **Aggregates**: `count`, `count_distinct`, `sum`, `avg`, `min`, `max`, `string_agg`, `group_concat`, `json_agg`, ...
+- **Window functions**: `row_number`, `rank`, `lag`, `lead`, `first_value`, ... with `.over(window())`
+- **Null handling**: `coalesce`, `ifnull`, `nullif`, `is_null`, `is_not_null`
+- **Conditionals**: `case`
+- **Strings**: `upper`, `lower`, `length`, `trim`, `substr`, `replace`, `concat`, ...
+- **Dates**: `now`, `current_timestamp`, `date_trunc`, `extract`, `strftime`, ...
+- **Math**: `abs`, `round`, `sign`, `mod_`; `ceil`, `floor`, `trunc`, `sqrt`, `power`, `exp`, `ln`, `log`, `log10`, `log2`, `pi` (see the SQLite note below)
+- **Raw SQL**: `raw`
+
+Some exist only on the databases that have the function; the
+[module docs](https://docs.rs/drizzle-core/latest/drizzle_core/expr/) say which.
 
 The ordering helpers `asc` and `desc` are in `drizzle::core`, not
 `drizzle::core::expr`.
@@ -1085,7 +1098,7 @@ let ages: Vec<(f64,)> = db
 
 ## Relational Queries
 
-Requires the `query` feature. Fetches a table with its relations in a single query — no manual joins.
+Requires the `query` feature. Fetches a table with its relations in one query, without joins of your own.
 
 Relation methods are generated from foreign keys. Given `Posts.author_id → Users.id`, `posts.author()` is the forward (many-to-one) and `users.author_posts()` the reverse (one-to-many). [Relation Names](#relation-names) explains how the names are chosen.
 
@@ -1343,7 +1356,7 @@ let tagged = db.query(posts).with(posts.author()).with(posts.tags()).find_many()
 
 ### Selecting Specific Columns
 
-`.columns(...)` / `.omit(...)` return `PartialSelectUsers` — same shape as `SelectUsers`, but every field is `Option<T>`:
+`.columns(...)` / `.omit(...)` return `PartialSelectUsers`, which has the fields of `SelectUsers` as `Option<T>`:
 
 ```rust
 # #[cfg(all(feature = "rusqlite", feature = "query"))]
@@ -1369,7 +1382,7 @@ for u in &users {
 
 ### Result Types
 
-`.with(users.author_posts())` returns `UsersWithAuthorPosts` — base columns via deref, relation data on fields like `user.author_posts`:
+`.with(users.author_posts())` returns `UsersWithAuthorPosts`. It dereferences to the row, and has the relation in a field such as `user.author_posts`:
 
 ```rust
 # #[cfg(all(feature = "rusqlite", feature = "query"))]
@@ -1389,7 +1402,7 @@ fn print_user_posts(user: &UsersWithAuthorPosts) {
 ## Transactions
 
 > [!TIP]
-> Transactions auto-rollback on error or panic. Return `Ok(value)` to commit, `Err(...)` to rollback. No manual cleanup needed.
+> Return `Ok(value)` to commit and `Err(...)` to roll back. A panic rolls back too.
 
 ```rust
 # #[cfg(feature = "rusqlite")]
@@ -1416,7 +1429,7 @@ db.transaction(TransactionConfig::Deferred, |tx| {
 # fn main() {}
 ```
 
-Savepoints nest inside transactions — a failed savepoint rolls back without aborting the outer transaction:
+Savepoints nest inside transactions. A failed savepoint rolls back, and the outer transaction goes on:
 
 ```rust
 # #[cfg(feature = "rusqlite")]
@@ -1457,8 +1470,8 @@ let count = db.transaction(TransactionConfig::Deferred, |tx| {
 ```
 
 Cloudflare D1 is the exception: the platform exposes no transaction handles, so
-the D1 driver has no `transaction` method. Its `batch` method submits several
-statements that D1 applies atomically.
+the D1 driver has no `transaction` method. Its `batch` method sends several
+statements, which D1 applies atomically.
 
 ## Connection Settings
 
@@ -1567,7 +1580,7 @@ let find = db
 
 let alice: Vec<SelectUsers> = find.all(db.conn(), [name.bind("Alice")])?;
 let bob: Vec<SelectUsers> = find.all(db.conn(), [name.bind("Bob")])?;
-// name.bind(42) — compile error: Integer is not compatible with Text
+// name.bind(42) does not compile: Integer is not compatible with Text
 # Ok(())
 # }
 # #[cfg(not(feature = "rusqlite"))]
@@ -1601,7 +1614,7 @@ stmt.execute(db.conn(), [new_name.bind("New Name"), target.bind(1)])?;
 # fn main() {}
 ```
 
-Use `.prepare().into_owned()` to convert a prepared statement into a self-contained value that can be stored or moved freely.
+Use `.prepare().into_owned()` to convert a prepared statement into a value that borrows nothing, so you can store it.
 
 ## Seeding
 
@@ -1644,8 +1657,9 @@ Two things in the SQLite examples do not carry over: `autoincrement` (use
 `serial`, `bigserial`, `smallserial`, or `identity(...)` columns) and
 `TransactionConfig::Deferred`, which is a SQLite transaction mode.
 
-PostgreSQL's `TransactionConfig::default()` uses server defaults. Its
-typestated builder keeps `DEFERRABLE` on the combination where it has meaning:
+PostgreSQL's `TransactionConfig::default()` uses the server's defaults. Its
+builder offers `deferrable()` only after `serializable()` and `read_only()`,
+since PostgreSQL ignores it anywhere else:
 
 ```rust
 # #[cfg(feature = "postgres")]
@@ -1694,16 +1708,13 @@ let (mut db, Schema { accounts }) = Drizzle::new(client);
 ## MySQL
 
 MySQL uses the same `select`, `insert`, `update`, `delete`, prepared-statement,
-relational-query, transaction, migration, and seed workflows as the other
-dialects. Migration generation, push, and apply are available through the
-Drizzle CLI, and both adapters expose `migrate(&migrations, Tracking::MYSQL)`.
-MySQL applies each statement in autocommit mode because its DDL can commit
-implicitly. A failed migration stays marked as interrupted until you reconcile
-the partial schema and its tracking row manually. Enable
+relational-query, transaction, migration, and seed API as the other dialects.
+[Applying Migrations](#applying-migrations) says what is different when a
+migration fails. Enable
 `mysql-sync` for the blocking [`mysql`](https://crates.io/crates/mysql)
 client or `mysql-async` for [`mysql_async`](https://crates.io/crates/mysql_async).
-The driver crates remain explicit dependencies because your application creates
-and owns the connection or pool.
+Add the client crate yourself too, because your application creates and owns the
+connection or pool.
 
 ```toml
 [dependencies]
@@ -1760,7 +1771,7 @@ let options = mysql_async::Opts::from_url(
 )?;
 let pool = mysql_async::Pool::new(options);
 let (db, ()) = Drizzle::new(pool);
-// Calls on a pool-backed adapter are async and check out one connection per operation.
+// On a pool, each operation checks out a connection.
 db.disconnect().await?;
 # Ok(())
 # }
@@ -1768,8 +1779,8 @@ db.disconnect().await?;
 # fn main() {}
 ```
 
-Start the documented MySQL 8.4 container and run the complete adapter matrix or
-the runnable blocking example:
+In this repository, start the MySQL 8.4 container, then run the MySQL tests or
+the blocking example:
 
 ```bash
 just mysql-up
@@ -1777,27 +1788,21 @@ just test-mysql
 cargo run --example mysql --features mysql-sync
 ```
 
-`DRIZZLE_MYSQL_URL` overrides the example and test URL. First-class support
-targets Oracle MySQL 8.0.31 or newer; CI runs both MySQL 8.0.31 and 8.4. MariaDB
-and SingleStore compatibility are not promised. TLS configuration belongs to
-the upstream `mysql`/`mysql_async` options supplied to Drizzle. The workspace
-enables their native-TLS backends, and Drizzle neither disables certificate
-validation nor silently changes the caller's transport policy.
+`DRIZZLE_MYSQL_URL` overrides their URL. drizzle supports Oracle MySQL 8.0.31 or
+newer; CI runs 8.0.31 and 8.4. MariaDB and SingleStore are untested. Configure TLS
+in the `mysql` or `mysql_async` options; drizzle enables the native-TLS backend
+of both and does not change your settings.
 
 Before its first typed query on a connection, the adapter sets the session time
 zone to UTC and removes `NO_UNSIGNED_SUBTRACTION` and `REAL_AS_FLOAT` from the
-session SQL mode. Those invariants keep temporal decoding, unsigned arithmetic,
-and `REAL` columns consistent with the Rust types; using `conn_mut()` causes
-them to be restored before the next Drizzle query.
+session SQL mode, so that times, unsigned arithmetic and `REAL` columns match the
+Rust types. After `conn_mut()`, it does so again before the next query.
 
 Transactions use `TransactionConfig` for isolation level, access mode, and
-consistent snapshots. The typestated builder only exposes `.snapshot()` after
-`.repeatable_read()`. Runtime-derived values can use the enum setters instead.
-The blocking adapter takes a closure synchronously; the async connection and
-pool adapters expose the same transaction configuration on their async methods.
-MySQL upserts use the native
-`.on_duplicate_key_update(...)` builder (or `.ignore()`), not PostgreSQL's
-`.on_conflict(...)` spelling.
+consistent snapshots. Its builder offers `.snapshot()` only after
+`.repeatable_read()`. For values known only at runtime, use the enum setters.
+Upserts use `.on_duplicate_key_update(...)` (or `.ignore()`) instead of
+`.on_conflict(...)`.
 
 ```rust,no_run
 # #[cfg(feature = "mysql-sync")]
@@ -1825,20 +1830,19 @@ db.transaction(config, |tx| {
 # fn main() {}
 ```
 
-Transactions stay scoped to the callback. Returning `Ok` commits; returning
-`Err` rolls back. Dropping or cancelling an async transaction future also
-prevents the active transaction from being reused without rollback.
+When the future of an async transaction is dropped before it ends, the
+transaction is rolled back before the connection runs anything else.
 
-The type surface deliberately leaves unsupported SQL unavailable:
+MySQL differs from the other dialects in these ways:
 
-- MySQL mutations return `MySQLMutationResult` metadata, not SQL `RETURNING` rows.
-- Full joins and partial-index predicates are rejected; MySQL does not support them.
+- `insert`, `update` and `delete` return a `MySQLMutationResult`, since MySQL has no `RETURNING`.
+- Full joins and partial indexes (`where`) do not compile, since MySQL has neither.
 - `.offset(n)` without an explicit limit renders a `LIMIT` of `i64::MAX`
   first, because MySQL has no standalone `OFFSET` syntax. (MySQL's manual
   suggests `18446744073709551615`, but after a `UNION` that value overflows and
   the query returns no rows.)
-- String concatenation uses `concat(...)`; the builder never emits `||`, whose
-  default MySQL meaning is logical OR.
+- String concatenation renders as `CONCAT(...)`, never `||`, which means OR in
+  MySQL by default.
 
 See [`examples/mysql.rs`](https://github.com/themixednuts/drizzle-rs/blob/main/examples/mysql.rs) for the complete blocking example.
 
@@ -1859,9 +1863,9 @@ Other useful commands:
 
 | Command | Description |
 |---------|-------------|
-| `drizzle new` | Interactive schema builder |
+| `drizzle new` | Write a schema file from prompts, or from JSON with `--json` |
 | `drizzle status` | List local migration folders and whether each has a snapshot (it does not read the database; use `drizzle migrate --plan` for that) |
-| `drizzle check` | Validate config |
+| `drizzle check` | Validate the config, the schema paths and the migrations folder |
 | `drizzle export` | Print schema as raw SQL |
 | `drizzle up` | Upgrade migration snapshots to the latest format (drizzle-kit's format 10 for PostgreSQL) |
 | `drizzle import <folder>` | Write the Rust schema of a drizzle-orm (TypeScript) project from its drizzle-kit snapshots (see [Porting from drizzle-orm](#porting-from-drizzle-orm-typescript)) |
@@ -1903,7 +1907,7 @@ drizzle push --hints-file hints.json
 
 `rename` turns a drop plus a create into a rename; `create` keeps them separate. Identifiers are `[name]` for schemas, `[schema, name]` for tables, views, and enums, and `[schema, table, name]` for columns, indexes, and constraints (`unique`, `check`, `primary_key`, `foreign key`). SQLite and MySQL use `public` as the schema, as drizzle-kit does. A column's table is its new name. Hints that match nothing in the current diff are ignored, so one file can be reused. If a schema, enum, table, or column question has no hint, the command changes nothing: it prints each unresolved decision with the hints that would answer it and exits with code 2. An unhinted index, constraint, or view is dropped and created, which loses no data.
 
-The Rust API never guesses either. `drizzle_migrations::diff` and `diff_with`, `build::run`, and the drivers' `db.push` stop with `MigrationError::UnansweredRenames` when a schema, enum, table, or column may have been renamed, and the error gives the hint for each answer:
+The Rust API does not guess either. `drizzle_migrations::diff` and `diff_with`, `build::run`, and the drivers' `db.push` stop with `MigrationError::UnansweredRenames` when a schema, enum, table, or column may have been renamed, and the error gives the hint for each answer:
 
 ```text
 cannot tell a rename from a drop plus a create, and guessing wrong loses data. Answer each question with a hint on `RenameHints` or `DiffOptions` (the `drizzle` CLI asks them interactively):

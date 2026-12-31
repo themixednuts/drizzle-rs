@@ -16,7 +16,8 @@ const fn fnv1a_extend(mut state: u64, bytes: &[u8]) -> u64 {
     state
 }
 
-/// Deterministically derive a 64-bit seed for `table.column`.
+/// Derives the seed of a column's RNG: an FNV-1a hash of `table.column`, plus
+/// `seed`.
 #[cfg(test)]
 pub const fn column_seed(table: &str, column: &str, seed: u64) -> u64 {
     column_seed_inner(table, column, seed)
@@ -30,17 +31,15 @@ const fn column_seed_inner(table: &str, column: &str, seed: u64) -> u64 {
     state.wrapping_add(seed)
 }
 
-/// Create a deterministic RNG for a specific table + column combination.
-///
-/// Uses a const FNV-1a hash for `"table.column"`, then adds the user seed.
-/// This ensures each column gets a unique but reproducible value sequence.
+/// The RNG of one column, seeded with [`column_seed`]. Each column has its own, so
+/// adding a column does not change the values of the others.
 #[cfg(test)]
 pub fn column_rng(table: &str, column: &str, seed: u64) -> StdRng {
     StdRng::seed_from_u64(column_seed(table, column, seed))
 }
 
-/// Create a deterministic column RNG, adding the namespace only when the
-/// active schema contains an otherwise ambiguous table name.
+/// [`column_rng`] for a table that may need its schema in the hash, which is so
+/// when the active schema has two tables of that name.
 pub(crate) fn table_column_rng(
     table: TableId,
     column: &str,

@@ -27,10 +27,6 @@ type InSubquerySources<'a, V, L, S, M> = (
     Arg<<S as Expr<'a, V>>::Nullable, <S as ExprSources>::Sources>,
 );
 
-// =============================================================================
-// InSubqueryLhs — marker-parameterized trait for single exprs and tuples
-// =============================================================================
-
 /// Marker: the left side of `IN (subquery)` is one expression.
 #[doc(hidden)]
 pub enum Single {}
@@ -105,10 +101,6 @@ macro_rules! impl_in_subquery_lhs_tuple {
 }
 
 with_col_sizes!(impl_in_subquery_lhs_tuple);
-
-// =============================================================================
-// IN Array
-// =============================================================================
 
 /// Membership in a list of values (`expr IN (v1, v2, ...)`).
 ///
@@ -354,10 +346,6 @@ where
             .append(subquery.into_sql().parens()),
     )
 }
-
-// =============================================================================
-// EXISTS
-// =============================================================================
 
 /// A complete `SELECT` statement, accepted by [`exists`] and [`not_exists`].
 ///

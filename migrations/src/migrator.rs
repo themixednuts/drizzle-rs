@@ -76,13 +76,12 @@ pub(crate) fn quote_identifier(dialect: Dialect, identifier: &str) -> String {
 /// the tracking table and is used to detect drift and to match legacy rows.
 #[derive(Debug, Clone)]
 pub struct Migration {
-    /// Migration tag (folder name)
     tag: String,
-    /// Unique hash identifying this migration (computed from SQL content)
+    /// SHA-256 of the SQL file, in hex.
     hash: String,
-    /// Timestamp or folder millis for ordering
+    /// See [`Migration::created_at`].
     created_at: i64,
-    /// SQL statements to execute (pre-split if breakpoints were used)
+    /// The statements, split.
     sql: Vec<String>,
     /// The file contents, kept only when they had no breakpoints and were
     /// split without knowing the dialect, so [`Migrations`] can re-split
@@ -90,13 +89,15 @@ pub struct Migration {
     unsplit: Option<String>,
 }
 
-/// SQLite statements prepared for execution by a runtime adapter.
+/// A SQLite migration, split into what a driver does before its transaction and
+/// what it runs inside it.
 ///
-/// Built by [`Migration::sqlite_execution`]. Generated table rebuilds carry `PRAGMA foreign_keys=OFF/ON` sentinels.
-/// SQLite ignores those pragmas inside a transaction, so adapters must apply
-/// the connection setting before opening their transaction and restore it
-/// after completion. The sentinels are excluded from
-/// [`SqliteMigrationExecution::statements`].
+/// Built by [`Migration::sqlite_execution`]. A generated table rebuild sits
+/// between `PRAGMA foreign_keys=OFF` and `ON`, which SQLite ignores inside a
+/// transaction. The driver must turn enforcement off before it opens the
+/// transaction when [`suspends_foreign_keys`](Self::suspends_foreign_keys) is
+/// `true`, and restore it afterward. [`statements`](Self::statements) leaves
+/// the pragmas out.
 #[derive(Debug, Clone, Copy)]
 pub struct SqliteMigrationExecution<'a> {
     statements: &'a [String],
@@ -104,7 +105,7 @@ pub struct SqliteMigrationExecution<'a> {
 }
 
 impl<'a> SqliteMigrationExecution<'a> {
-    /// Whether the adapter must disable foreign-key enforcement before its
+    /// Whether the driver must turn foreign-key enforcement off before its
     /// transaction and restore it afterward.
     #[inline]
     #[must_use]
@@ -122,7 +123,7 @@ impl<'a> SqliteMigrationExecution<'a> {
         })
     }
 
-    /// Where the adapter must save the live triggers, and which, so that the
+    /// Where the driver must save the live triggers, and which, so that the
     /// migration's table rebuilds do not lose them. `None` when nothing is
     /// rebuilt.
     ///
@@ -137,7 +138,7 @@ impl<'a> SqliteMigrationExecution<'a> {
     }
 }
 
-/// Invalid SQLite foreign-key suspension sentinels in a migration.
+/// The `PRAGMA foreign_keys` statements of a SQLite migration do not pair up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum SqliteMigrationExecutionError {
     /// `PRAGMA foreign_keys=OFF` appears again before the matching `ON`.
@@ -157,11 +158,10 @@ pub enum SqliteMigrationExecutionError {
 /// Result of a successful `migrate(...)` call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MigrateOutcome {
-    /// The database was already in sync with the local migration set — no
-    /// migrations were applied.
+    /// Every migration was already applied.
     UpToDate,
-    /// Pending migrations ran successfully. `tags` contains the folder names
-    /// of each applied migration, in execution order.
+    /// These migrations ran. `tags` has their folder names, in execution
+    /// order.
     Applied { tags: Vec<String> },
 }
 
@@ -352,22 +352,22 @@ impl Migration {
 
     /// Returns the SQL statements, already split.
     ///
-    /// SQLite transaction-owning adapters must use [`Self::sqlite_execution`]
-    /// instead so foreign-key suspension sentinels are handled outside the
-    /// transaction.
+    /// To run a SQLite migration in a transaction, use
+    /// [`sqlite_execution`](Self::sqlite_execution) instead, which takes the
+    /// `PRAGMA foreign_keys` statements out.
     #[inline]
     #[must_use]
     pub fn statements(&self) -> &[String] {
         &self.sql
     }
 
-    /// Validate SQLite foreign-key suspension sentinels and prepare the
-    /// statement stream for a transaction-owning runtime adapter.
+    /// Prepares the migration for a SQLite driver that runs it in a
+    /// transaction.
     ///
     /// # Errors
     ///
-    /// Returns [`SqliteMigrationExecutionError`] when foreign-key suspension
-    /// pragmas are nested, unbalanced, or use an unsupported assignment form.
+    /// Returns [`SqliteMigrationExecutionError`] when the `PRAGMA foreign_keys`
+    /// statements are nested, unbalanced, or set an unsupported value.
     pub fn sqlite_execution(
         &self,
     ) -> Result<SqliteMigrationExecution<'_>, SqliteMigrationExecutionError> {
@@ -524,13 +524,10 @@ fn strip_sql_comments(statement: &str) -> String {
 /// change it.
 #[derive(Debug, Clone)]
 pub struct Migrations {
-    /// Ordered list of migrations
     list: Vec<Migration>,
-    /// Database dialect
     dialect: Dialect,
-    /// Migrations table name
     table: String,
-    /// Migrations schema (`PostgreSQL` only)
+    /// Schema of the tracking table (PostgreSQL only).
     schema: Option<String>,
 }
 
@@ -597,11 +594,8 @@ impl Migrations {
 
     /// Returns the migrations whose name is not in `applied_names`.
     ///
-    /// Mirrors drizzle-orm's beta.19 `getMigrationsToRun`: a local migration is
-    /// pending if its `name` (folder name) does not appear in the DB's
-    /// migrations table. This is resilient to same-second `created_at`
-    /// collisions and re-applies out-of-order migrations (e.g. after a
-    /// branch merge) instead of silently skipping them.
+    /// Names decide, not timestamps, as in drizzle-orm. So an older migration
+    /// that arrives late (for example with a merged branch) still runs.
     ///
     /// `applied_names` should contain the non-null `name` column values from
     /// the migrations tracking table, typically loaded via
@@ -679,11 +673,9 @@ impl Migrations {
 
     /// Returns the `GET_LOCK` name used to serialize MySQL migration runners.
     ///
-    /// `GET_LOCK` names are limited to 64 characters. A SHA-256 prefix keeps
-    /// the name stable per database and tracking table without leaking a long
-    /// qualified identifier into that limit. MySQL lock names are server-wide,
-    /// so including the selected database prevents unrelated databases from
-    /// serializing each other's migrations.
+    /// The name is a hash, because `GET_LOCK` takes at most 64 characters.
+    /// MySQL locks are server-wide, so the hash includes `database`:
+    /// migrations of different databases do not wait for each other.
     #[must_use]
     pub fn mysql_advisory_lock_name(&self, database: &str) -> String {
         use std::fmt::Write as _;
@@ -820,9 +812,9 @@ impl Migrations {
     /// Returns the `INSERT` that records `migration` as *started* (phase 1 of two-phase
     /// tracking on non-transactional paths).
     ///
-    /// The row is written with both `applied_at` and `created_at` explicitly
-    /// `NULL`, which marks the migration **dirty**: its statements are about
-    /// to run but have not been confirmed. The `NULL` `created_at` is what
+    /// The row has `applied_at` and `created_at` both `NULL`, which marks the
+    /// migration **dirty**: its statements are about to run but have not been
+    /// confirmed. The `NULL` `created_at` is what
     /// identifies the marker: drizzle-orm always writes `created_at`, but its
     /// own v0 → v1 tracking upgrade leaves `applied_at` `NULL` on every row it
     /// upgrades, so `applied_at IS NULL` alone cannot tell an interrupted
@@ -832,9 +824,8 @@ impl Migrations {
     /// behind, which is exactly the signal
     /// [`Migrations::interrupted_migration_error`] reports.
     ///
-    /// Transactional paths must keep using
-    /// [`Migrations::record_migration_sql`] — a single insert inside the same
-    /// transaction as the statements is already atomic.
+    /// In a transaction, use [`Migrations::record_migration_sql`] instead: one
+    /// insert beside the statements is already atomic.
     ///
     /// `applied_at` is written explicitly because the `PostgreSQL` column
     /// carries `DEFAULT CURRENT_TIMESTAMP`; omitting it would silently mark
@@ -897,11 +888,11 @@ impl Migrations {
     /// Returns the `DELETE` that drops a migration's dirty marker, for a
     /// non-transactional run whose *first* statement failed.
     ///
-    /// Nothing can have been applied then, and a dirty row would demand a
-    /// pointless repair. The exception is `PostgreSQL`'s `CREATE INDEX
-    /// CONCURRENTLY` and `DROP INDEX CONCURRENTLY`, which can leave an invalid
-    /// index: the row stays while there is one that the statement can have
-    /// left. Never touches a completed row.
+    /// Nothing was applied then, so there is nothing to repair. The exception
+    /// is `PostgreSQL`'s `CREATE INDEX CONCURRENTLY` and `DROP INDEX
+    /// CONCURRENTLY`, which can leave an invalid index: the row stays while
+    /// there is one that the statement can have left. Never touches a
+    /// completed row.
     #[must_use]
     pub fn clear_migration_started_sql(&self, migration: &Migration) -> String {
         let table = self.table_ident();
@@ -1073,10 +1064,10 @@ impl Migrations {
     /// A row counts as applied when it has a non-null `name` and is not a
     /// two-phase dirty marker:
     ///
-    /// * `name IS NULL` — written before the v0 → v1 tracking-table upgrade
-    ///   (which backfills `name`), so it cannot be matched to a local
-    ///   migration.
-    /// * `applied_at IS NULL AND created_at IS NULL` — a **dirty marker**: the
+    /// * `name IS NULL`: a row of a tracking table that has not been upgraded
+    ///   (see [`tracking_upgrade_sql`](Self::tracking_upgrade_sql)). It cannot
+    ///   be matched to a local migration.
+    /// * `applied_at IS NULL AND created_at IS NULL`: a **dirty marker**. The
     ///   migration started but was never confirmed complete. Reporting it as
     ///   applied would silently skip a half-applied migration. See
     ///   [`Migrations::dirty_names_sql`].
@@ -1128,8 +1119,8 @@ impl Migrations {
     /// Returns the `SELECT` that loads interrupted ("dirty") migration names.
     ///
     /// These are named rows whose `applied_at` and `created_at` are both
-    /// `NULL` — a migration that started on a non-transactional path and never
-    /// reported completion. Rows where only `applied_at` is `NULL` come from
+    /// `NULL`: the migration started outside a transaction and never reported
+    /// completion. Rows where only `applied_at` is `NULL` come from
     /// drizzle-orm's tracking-table upgrade and count as applied.
     #[must_use]
     pub fn dirty_names_sql(&self) -> String {
@@ -1150,8 +1141,7 @@ impl Migrations {
     /// Builds the standard [`MigratorError::InterruptedMigration`] for
     /// `dirty_names`, or `None` when it is empty.
     ///
-    /// Every driver calls this after loading
-    /// [`Migrations::dirty_names_sql`] so the message is identical everywhere.
+    /// `dirty_names` are the rows of [`Migrations::dirty_names_sql`].
     #[must_use]
     pub fn interrupted_migration_error<S: AsRef<str>>(
         &self,
@@ -1214,8 +1204,7 @@ impl Migrations {
     /// # Errors
     ///
     /// Returns [`MigratorError::UnrepairableMigration`] when a dirty row names
-    /// a migration that is not present locally — repair cannot reconcile
-    /// statements it does not have.
+    /// a migration that is not present locally.
     pub fn resolve_dirty_migrations<S: AsRef<str>>(
         &self,
         dirty_names: &[S],
@@ -1299,8 +1288,8 @@ pub enum MigratorError {
     #[error("Migration failed: {0}")]
     ExecutionError(String),
 
-    /// A tracking row exists with `applied_at` NULL: the migration started but
-    /// never reported completion. Produced by
+    /// A tracking row has `applied_at` and `created_at` both `NULL`: the
+    /// migration started but never reported completion. Produced by
     /// [`Migrations::interrupted_migration_error`].
     #[error("{0}")]
     InterruptedMigration(String),
@@ -1379,10 +1368,6 @@ fn skip_leading_comments(mut sql: &str) -> &str {
     }
 }
 
-// =============================================================================
-// Helper Functions
-// =============================================================================
-
 /// SHA-256 of the SQL content, as lowercase hex.
 pub(crate) fn compute_hash(sql: &str) -> String {
     let digest = Sha256::digest(sql.as_bytes());
@@ -1411,11 +1396,12 @@ pub(crate) fn split_statements(sql: &str) -> Vec<String> {
 /// A file that contains `--> statement-breakpoint` is split on those markers
 /// only, exactly like drizzle-orm's migrator: each chunk is trimmed, empty
 /// chunks are dropped, and a chunk is not split further (runners execute it
-/// whole), except a chunk that also holds a PostgreSQL `CONCURRENTLY` index
-/// statement (see [`split_concurrent_index_chunk`]). A file without markers (hand-written SQL, or generated with
-/// breakpoints off) is split on top-level semicolons using `dialect`'s
-/// quoting and comment rules; `None` uses rules that are safe across
-/// dialects.
+/// whole). The exception is a chunk that also holds a PostgreSQL `CONCURRENTLY`
+/// index statement (see [`split_concurrent_index_chunk`]).
+///
+/// A file without markers (hand-written SQL, or generated with breakpoints off)
+/// is split on top-level semicolons using `dialect`'s quoting and comment
+/// rules; `None` uses rules that are safe across dialects.
 pub(crate) fn split_statements_for(sql: &str, dialect: Option<Dialect>) -> Vec<String> {
     if sql.contains(STATEMENT_BREAKPOINT) {
         return sql
@@ -1562,7 +1548,7 @@ impl StatementState {
     /// than a `BEGIN ... END` body.
     const END_CONTROL: [&'static str; 5] = ["if", "loop", "while", "repeat", "case"];
 
-    /// Record significant (non-whitespace, non-comment) content that is not
+    /// Records significant (non-whitespace, non-comment) content that is not
     /// an identifier token.
     fn note_significant(&mut self) {
         self.pending_begin = false;
@@ -1570,7 +1556,7 @@ impl StatementState {
         self.at_body_start = false;
     }
 
-    /// Process an identifier token encountered in normal state.
+    /// Processes an identifier token encountered in normal state.
     fn note_token(&mut self, token: &str, rules: SplitRules) {
         let lower = token.to_ascii_lowercase();
         let was_pending_begin = self.pending_begin;
@@ -1669,7 +1655,7 @@ fn skip_block_comment(sql: &str, pos: usize, nested: bool) -> usize {
     sql.len()
 }
 
-/// Parse a starting `PostgreSQL` dollar-quote delimiter at `pos`.
+/// Parses a starting PostgreSQL dollar-quote delimiter at `pos`.
 ///
 /// Returns the full delimiter (`$$` or `$tag$`, where the tag starts with a
 /// letter or `_`), or `None` for anything else such as a `$1` parameter.
@@ -1692,7 +1678,7 @@ fn parse_dollar_tag_start(sql: &str, pos: usize) -> Option<&str> {
     None
 }
 
-/// Split SQL without breakpoints on top-level semicolons.
+/// Splits SQL without breakpoints on top-level semicolons.
 ///
 /// Quotes, comments, dollar-quoted bodies, parenthesized groups, and compound
 /// statement bodies (trigger/procedure/function bodies, `BEGIN ATOMIC`) keep
@@ -1930,7 +1916,7 @@ pub(crate) fn parse_timestamp_from_tag(tag: &str) -> i64 {
     0
 }
 
-/// Parse a `YYYYMMDDHHMMSS` timestamp prefix to UTC milliseconds.
+/// Parses a `YYYYMMDDHHMMSS` timestamp prefix to UTC milliseconds.
 fn parse_timestamp_prefix_to_millis(prefix: &str) -> Option<i64> {
     if prefix.len() != 14 || !prefix.chars().all(|ch| ch.is_ascii_digit()) {
         return None;
@@ -1987,10 +1973,6 @@ const fn days_in_month(year: i32, month: u32) -> u32 {
 const fn is_leap_year(year: i32) -> bool {
     (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
 }
-
-// =============================================================================
-// Macro for embedding migrations
-// =============================================================================
 
 /// Builds a `Vec<Migration>` from `(tag, sql)` pairs.
 ///

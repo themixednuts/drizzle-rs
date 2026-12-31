@@ -5,16 +5,15 @@
 //! `users::Id` and `users::Name`. A column of an alias of the table has the same
 //! type with another source: `users::Id<AliasKey<U>>`.
 //!
-//! These names used to sit beside the table as `UsersName`, where a column
-//! could collide with the user's own types: `User.role` generated `UserRole`,
-//! the natural name for the enum that column stores.
+//! In a module, the names cannot collide with the user's own types: beside the
+//! table, `User.role` would have to be something like `UserRole`, the natural name
+//! of the enum that the column stores.
 //!
 //! Only the struct definitions go inside the module. Their impls stay beside
 //! the table and name them by path, because a table declared inside a
 //! function body is invisible to a nested module.
 //!
-//! Every name here takes the table's span, as the flat names did, so
-//! diagnostics about a column still point at the table.
+//! Every name here takes the table's span, so diagnostics about a column still point at the table.
 
 use drizzle_migrations::attributes::type_name;
 use heck::ToSnakeCase;

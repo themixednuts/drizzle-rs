@@ -47,7 +47,7 @@ pub mod index_hint;
 pub mod result;
 #[doc(hidden)]
 pub mod schema;
-/// Traits implemented by generated MySQL schema types and custom columns.
+/// Traits for `MySQL` tables, columns, enums and custom column types.
 pub mod traits;
 pub mod transaction;
 /// SQL type markers for `MySQL` columns (`Int`, `Varchar`, `Json`, ...),

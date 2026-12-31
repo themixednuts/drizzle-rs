@@ -1,4 +1,4 @@
-//! Describe tables at runtime, for projects without the drizzle schema
+//! Describes tables at runtime, for projects without the drizzle schema
 //! macros.
 //!
 //! With the macros, pass the `#[derive(...Schema)]` struct to

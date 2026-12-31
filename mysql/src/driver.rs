@@ -101,7 +101,7 @@ impl<'row, R: MySQLRowAccess + ?Sized> MySQLRow<'row, R> {
         Ok(self.value_at(offset)?.is_null())
     }
 
-    /// Decodes a custom column through its type-owned codec.
+    /// Decodes a custom column with its [`DrizzleMySQLColumn`] impl.
     ///
     /// # Errors
     ///
@@ -143,11 +143,10 @@ impl<T: DrizzleMySQLColumn> DecodeMySQLValue for T {
     }
 }
 
-/// Decodes a binary value emitted by the MySQL relational JSON projection.
+/// Decodes a binary value of a relational query's JSON.
 ///
-/// This is a macro/runtime seam, not an application-level codec API. The SQL
-/// renderer tags binary values and carries their bytes as hexadecimal text so
-/// MySQL's JSON constructors never reinterpret the binary character set.
+/// The rendered SQL tags binary values and writes their bytes as hexadecimal
+/// text, so MySQL's JSON functions do not reinterpret them.
 #[cfg(feature = "query")]
 #[doc(hidden)]
 pub fn decode_blob<T: DecodeMySQLValue>(projected: &serde_json::Value) -> Result<T, DrizzleError> {
@@ -191,8 +190,8 @@ fn projected_binary(projected: &serde_json::Value) -> Result<Vec<u8>, DrizzleErr
     Ok(bytes)
 }
 
-/// Decodes a text scalar emitted by MySQL's JSON projection using the same
-/// codec as a value returned by the binary protocol.
+/// Decodes a text value of a relational query's JSON, as the same value from a
+/// row would be.
 #[cfg(feature = "query")]
 #[doc(hidden)]
 pub fn decode_text<T: DecodeMySQLValue>(projected: &serde_json::Value) -> Result<T, DrizzleError> {
@@ -202,7 +201,7 @@ pub fn decode_text<T: DecodeMySQLValue>(projected: &serde_json::Value) -> Result
     T::decode(MySQLValue::from(text))
 }
 
-/// Decodes a custom column emitted by MySQL's relational JSON projection.
+/// Decodes a custom column of a relational query's JSON.
 #[cfg(feature = "query")]
 #[doc(hidden)]
 pub fn decode_projected<T: DrizzleMySQLColumn>(

@@ -62,7 +62,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: ExportOptions) -> Resul
         parse_result.views.len(),
     );
 
-    // Build snapshot from parsed schema (use config dialect)
     let dialect = effective_dialect.to_base();
     let snapshot = Snapshot::from_parse_result(&parse_result, dialect);
     if snapshot.is_empty() {
@@ -70,8 +69,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: ExportOptions) -> Resul
         return Ok(());
     }
 
-    // Use the public planner so export has the same validation, dependency
-    // ordering, and SQL rendering call stack as generated migrations.
     let plan = generate_create_plan(&snapshot)?;
     let sql_statements = &plan.statements;
 
@@ -86,7 +83,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: ExportOptions) -> Resul
         sql_statements.join("\n\n")
     };
 
-    // Output to file or stdout
     if let Some(path) = opts.output_path {
         std::fs::write(&path, &sql_content)
             .map_err(|e| CliError::IoError(format!("Failed to write {}: {}", path.display(), e)))?;
@@ -111,7 +107,7 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: ExportOptions) -> Resul
     Ok(())
 }
 
-/// Plan CREATE SQL from an empty snapshot through the shared dialect entrypoint.
+/// Diffs `snapshot` against an empty one, as a first `drizzle generate` does.
 fn generate_create_plan(
     snapshot: &drizzle_migrations::schema::Snapshot,
 ) -> Result<drizzle_migrations::Plan, CliError> {

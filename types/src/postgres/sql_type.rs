@@ -1,6 +1,4 @@
-//! `PostgreSQL` column type definitions
-//!
-//! Defines the core `PostgreSQL` data types for schema definition.
+//! `PostgreSQL` column types ([`PostgreSQLType`]).
 
 use crate::alloc_prelude::String;
 
@@ -22,190 +20,116 @@ use crate::alloc_prelude::String;
 #[derive(Default, Debug, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PostgreSQLType {
-    /// `PostgreSQL` INTEGER type - 32-bit signed integer
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-numeric.html#DATATYPE-INT>
+    /// `INTEGER`: 32-bit signed integer
     Integer,
 
-    /// `PostgreSQL` BIGINT type - 64-bit signed integer
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-numeric.html#DATATYPE-INT>
+    /// `BIGINT`: 64-bit signed integer
     Bigint,
 
-    /// `PostgreSQL` SMALLINT type - 16-bit signed integer
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-numeric.html#DATATYPE-INT>
+    /// `SMALLINT`: 16-bit signed integer
     Smallint,
 
-    /// `PostgreSQL` SERIAL type - auto-incrementing 32-bit integer
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-numeric.html#DATATYPE-SERIAL>
+    /// `SERIAL`: auto-incrementing 32-bit integer
     Serial,
 
-    /// `PostgreSQL` SMALLSERIAL type - auto-incrementing 16-bit integer
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-numeric.html#DATATYPE-SERIAL>
+    /// `SMALLSERIAL`: auto-incrementing 16-bit integer
     Smallserial,
 
-    /// `PostgreSQL` BIGSERIAL type - auto-incrementing 64-bit integer
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-numeric.html#DATATYPE-SERIAL>
+    /// `BIGSERIAL`: auto-incrementing 64-bit integer
     Bigserial,
 
-    /// `PostgreSQL` TEXT type - variable-length character string
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-character.html>
+    /// `TEXT`: variable-length character string
     #[default]
     Text,
 
-    /// `PostgreSQL` VARCHAR type - variable-length character string with limit
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-character.html>
+    /// `VARCHAR`: variable-length character string with a limit
     Varchar,
 
-    /// `PostgreSQL` CHAR type - fixed-length character string
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-character.html>
+    /// `CHAR`: fixed-length character string
     Char,
 
-    /// `PostgreSQL` REAL type - single precision floating-point number
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-numeric.html#DATATYPE-FLOAT>
+    /// `REAL`: single precision floating-point number
     Real,
 
-    /// `PostgreSQL` DOUBLE PRECISION type - double precision floating-point number
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-numeric.html#DATATYPE-FLOAT>
+    /// `DOUBLE PRECISION`: double precision floating-point number
     DoublePrecision,
 
-    /// `PostgreSQL` NUMERIC type - exact numeric with selectable precision
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-numeric.html#DATATYPE-NUMERIC-DECIMAL>
+    /// `NUMERIC`: exact numeric with selectable precision
     Numeric,
 
-    /// `PostgreSQL` BOOLEAN type - true/false
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-boolean.html>
+    /// `BOOLEAN`: true/false
     Boolean,
 
-    /// `PostgreSQL` BYTEA type - binary data
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-binary.html>
+    /// `BYTEA`: binary data
     Bytea,
 
-    /// `PostgreSQL` UUID type - universally unique identifier
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-uuid.html>
+    /// `UUID`: universally unique identifier
     Uuid,
 
-    /// `PostgreSQL` JSON type - JSON data
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-json.html>
+    /// `JSON`: JSON data
     Json,
 
-    /// `PostgreSQL` JSONB type - binary JSON data
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-json.html>
+    /// `JSONB`: binary JSON data
     Jsonb,
 
-    /// `PostgreSQL` TIMESTAMP type - date and time
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-datetime.html>
+    /// `TIMESTAMP`: date and time
     Timestamp,
 
-    /// `PostgreSQL` TIMESTAMPTZ type - date and time with time zone
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-datetime.html>
+    /// `TIMESTAMPTZ`: date and time with time zone
     Timestamptz,
 
-    /// `PostgreSQL` DATE type - calendar date
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-datetime.html>
+    /// `DATE`: calendar date
     Date,
 
-    /// `PostgreSQL` TIME type - time of day
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-datetime.html>
+    /// `TIME`: time of day
     Time,
 
-    /// `PostgreSQL` TIMETZ type - time of day with time zone
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-datetime.html>
+    /// `TIMETZ`: time of day with time zone
     Timetz,
 
-    /// `PostgreSQL` INTERVAL type - time interval
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-datetime.html>
+    /// `INTERVAL`: time interval
     Interval,
 
-    /// `PostgreSQL` INET type - IPv4 or IPv6 host address
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-net-types.html>
+    /// `INET`: IPv4 or IPv6 host address
     Inet,
 
-    /// `PostgreSQL` CIDR type - IPv4 or IPv6 network address
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-net-types.html>
+    /// `CIDR`: IPv4 or IPv6 network address
     Cidr,
 
-    /// `PostgreSQL` MACADDR type - MAC address
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-net-types.html>
+    /// `MACADDR`: MAC address
     MacAddr,
 
-    /// `PostgreSQL` MACADDR8 type - EUI-64 MAC address
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-net-types.html>
+    /// `MACADDR8`: EUI-64 MAC address
     MacAddr8,
 
-    /// `PostgreSQL` POINT type - geometric point
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-geometric.html>
+    /// `POINT`: geometric point
     Point,
 
-    /// `PostgreSQL` LINE type - geometric line (infinite)
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-geometric.html>
+    /// `LINE`: geometric line (infinite)
     Line,
 
-    /// `PostgreSQL` LSEG type - geometric line segment
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-geometric.html>
+    /// `LSEG`: geometric line segment
     Lseg,
 
-    /// `PostgreSQL` BOX type - geometric box
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-geometric.html>
+    /// `BOX`: geometric box
     Box,
 
-    /// `PostgreSQL` PATH type - geometric path
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-geometric.html>
+    /// `PATH`: geometric path
     Path,
 
-    /// `PostgreSQL` POLYGON type - geometric polygon
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-geometric.html>
+    /// `POLYGON`: geometric polygon
     Polygon,
 
-    /// `PostgreSQL` CIRCLE type - geometric circle
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-geometric.html>
+    /// `CIRCLE`: geometric circle
     Circle,
 
-    /// `PostgreSQL` BIT type - fixed-length bit string
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-bit.html>
+    /// `BIT`: fixed-length bit string
     Bit,
 
-    /// `PostgreSQL` BIT VARYING type - variable-length bit string
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-bit.html>
+    /// `BIT VARYING`: variable-length bit string
     Varbit,
 
-    /// `PostgreSQL` custom ENUM type - user-defined enumerated type
-    ///
-    /// See: <https://www.postgresql.org/docs/current/datatype-enum.html>
+    /// A user-defined enum type (`CREATE TYPE ... AS ENUM`), by name
     Enum(String),
 }
 
@@ -258,7 +182,7 @@ impl PostgreSQLType {
             Self::Circle => "CIRCLE",
             Self::Bit => "BIT",
             Self::Varbit => "VARBIT",
-            Self::Enum(name) => name.as_str(), // Custom enum type name
+            Self::Enum(name) => name.as_str(),
         }
     }
 

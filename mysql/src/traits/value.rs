@@ -150,7 +150,7 @@ pub trait DrizzleMySQLColumn: Sized {
     }
 }
 
-/// MySQL JSON representation used for a typed relational projection.
+/// How a relational query writes a column's values to JSON.
 #[cfg(feature = "query")]
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,8 +170,8 @@ pub enum MySQLJsonStorage {
     DateTime,
 }
 
-/// How the relational query API projects a built-in `MySQL` SQL type marker
-/// to JSON. Sealed.
+/// An SQL type marker of a `MySQL` column, with how relational queries write its
+/// values to JSON. Sealed.
 #[doc(hidden)]
 pub trait MySQLColumnType: drizzle_core::types::DataType + private::Sealed {
     #[cfg(feature = "query")]

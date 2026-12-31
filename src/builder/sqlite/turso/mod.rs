@@ -63,8 +63,8 @@
 //!
 //! # Savepoints
 //!
-//! Savepoints nest inside transactions — a failed savepoint rolls back
-//! without aborting the outer transaction.
+//! A savepoint nests inside a transaction. When it fails, only its own changes
+//! roll back.
 //!
 //! ```no_run
 //! # use drizzle::sqlite::turso::Drizzle;
@@ -80,7 +80,7 @@
 //! db.transaction(TransactionConfig::Deferred, async |tx| {
 //!     tx.insert(user).values([InsertUser::new("Alice")]).execute().await?;
 //!
-//!     // This savepoint fails — only its changes roll back
+//!     // This savepoint fails, so only its changes roll back.
 //!     let _: Result<(), _> = tx.savepoint(async |stx| {
 //!         stx.insert(user).values([InsertUser::new("Bad")]).execute().await?;
 //!         Err(drizzle::error::DrizzleError::Other("oops".into()))
@@ -95,7 +95,7 @@
 //!
 //! # Cloning for `tokio::spawn`
 //!
-//! `Drizzle` is cheaply cloneable — the underlying connection is shared.
+//! Clones of a `Drizzle` share its connection.
 //! Move a clone into spawned tasks for concurrent queries.
 //!
 //! ```no_run
@@ -274,31 +274,20 @@ where
 impl<Schema> common::Drizzle<Connection, Schema> {
     /// Applies the migrations that have not run yet.
     ///
-    /// # Two-phase tracking
+    /// # Interrupted runs
     ///
-    /// turso is beta and its crash-recovery guarantees around in-transaction
-    /// DDL are not something to bet a production schema on (0.7 also stopped
-    /// auto-rolling-back on `Drop`, which is why [`Self::transaction`]
-    /// compensates with an explicit rollback). So this path does **not** assume
-    /// that wrapping statements and the tracking insert in one transaction
-    /// makes them atomic. Each pending migration runs as:
+    /// turso does not promise that DDL inside a transaction survives a crash as a
+    /// whole. So each migration runs in three steps:
     ///
-    /// 1. insert the tracking row with `applied_at` NULL (autocommit — the
-    ///    migration is now marked **dirty**);
-    /// 2. run the migration's statements inside an immediate transaction
-    ///    (still worth having: when turso's recovery does work, a crash here
-    ///    rolls the statements back);
-    /// 3. update the row to set `applied_at` (autocommit — the migration is
-    ///    now **applied**).
+    /// 1. Insert the tracking row with `applied_at` `NULL`, which marks the
+    ///    migration as dirty.
+    /// 2. Run its statements in an immediate transaction.
+    /// 3. Set `applied_at`.
     ///
-    /// A process killed between 1 and 3 therefore leaves a dirty row rather
-    /// than an untracked partial schema, and the next `migrate()` reports
-    /// exactly which migration was interrupted instead of blindly re-running
-    /// its DDL. Use [`Self::migrate_with_repair`] to reconcile it.
-    ///
-    /// If step 2 fails on its *first* statement nothing can have been applied,
-    /// so the dirty marker is dropped and the original error is returned
-    /// unchanged.
+    /// When a run stops between 1 and 3, the next `migrate` fails and names the
+    /// interrupted migration instead of running its statements again.
+    /// [`Self::migrate_with_repair`] finishes it. A migration whose first statement
+    /// fails has changed nothing, so its row is removed.
     ///
     /// # Errors
     ///
@@ -315,11 +304,9 @@ impl<Schema> common::Drizzle<Connection, Schema> {
     /// Finishes any interrupted migration, then applies pending ones like
     /// [`migrate`](Self::migrate).
     ///
-    /// For each migration marked dirty by the two-phase flow in
-    /// [`Self::migrate`], this introspects `sqlite_master` and classifies every
-    /// statement: `CREATE TABLE` / `CREATE [UNIQUE] INDEX` / `CREATE VIEW`
-    /// statements whose object already exists with a matching definition are
-    /// skipped, and the rest are executed.
+    /// For each dirty migration, every statement is checked against
+    /// `sqlite_master`. A `CREATE TABLE`, `CREATE INDEX` or `CREATE VIEW` whose
+    /// object already exists with the same definition is skipped, and the rest run.
     ///
     /// # Errors
     ///
@@ -380,14 +367,11 @@ impl<Schema> common::Drizzle<Connection, Schema> {
             }
 
             let migration_result = async {
-                // Phase 1: mark dirty before touching the schema.
                 self.conn
                     .execute(&set.record_migration_started_sql(migration), ())
                     .await
                     .map_err(DrizzleError::from)?;
 
-                // Phase 2: run the statements. The inner transaction is a best
-                // effort — the dirty marker is what makes recovery possible.
                 if let Err(error) = run_migration_statements(&mut self.conn, execution).await {
                     // Failing on the first statement means nothing was applied, so
                     // the marker would only demand a pointless repair.
@@ -409,7 +393,6 @@ impl<Schema> common::Drizzle<Connection, Schema> {
             };
             super::finish_foreign_key_scope(migration_result, restore_result)?;
 
-            // Phase 3: the migration is complete.
             self.conn
                 .execute(&set.record_migration_finished_sql(migration), ())
                 .await
@@ -428,7 +411,7 @@ struct StatementRunError {
     failed_first_statement: bool,
 }
 
-/// Run one migration's statements inside an immediate transaction.
+/// Runs one migration's statements in an immediate transaction.
 async fn run_migration_statements(
     conn: &mut turso::Connection,
     execution: drizzle_migrations::SqliteMigrationExecution<'_>,
@@ -476,9 +459,8 @@ async fn run_migration_statements(
 
     tx.commit().await.map_err(|error| StatementRunError {
         error: DrizzleError::from(error),
-        // The statements ran; only the commit failed. Whether they landed is
-        // exactly the thing turso's recovery does not promise, so keep the
-        // dirty marker.
+        // The statements ran and only the commit failed, so they may or may not
+        // be in the database. Keep the dirty row.
         failed_first_statement: false,
     })
 }
@@ -579,7 +561,7 @@ async fn set_sqlite_foreign_keys(
     Ok(())
 }
 
-/// Read `sqlite_master` into a repair [`Catalog`](drizzle_migrations::repair::Catalog).
+/// Reads `sqlite_master` into a repair [`Catalog`](drizzle_migrations::repair::Catalog).
 async fn introspect_catalog(
     conn: &turso::Connection,
 ) -> drizzle_core::error::Result<drizzle_migrations::repair::Catalog> {
@@ -599,7 +581,8 @@ async fn introspect_catalog(
     Ok(drizzle_migrations::repair::sqlite::catalog(&master_rows))
 }
 
-/// Reject or reconcile interrupted migrations. Returns the repaired tags.
+/// Finishes interrupted migrations, or fails when there are some and `repair`
+/// is off. Returns the repaired tags.
 async fn repair_dirty_migrations(
     conn: &turso::Connection,
     set: &drizzle_migrations::Migrations,

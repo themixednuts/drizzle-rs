@@ -4,7 +4,7 @@
 //!
 //! # Requirements
 //!
-//! - `target_arch = "wasm32"` — D1 bindings only link inside a Worker runtime.
+//! - `target_arch = "wasm32"`: D1 bindings only link inside a Worker runtime.
 //! - The `worker` crate with its `d1` feature.
 //!
 //! Enable the `d1` feature on `drizzle` in your Worker crate:
@@ -17,14 +17,15 @@
 //!
 //! # Migrations
 //!
-//! Run migrations at deploy time with Wrangler, not from the Worker:
+//! Run migrations at deploy time with Wrangler, on the directory `drizzle generate`
+//! writes, not from the Worker:
 //!
 //! ```bash
 //! wrangler d1 migrations apply <DB_NAME>
 //! ```
 //!
-//! pointed at the migrations directory drizzle-rs generated. The Worker
-//! assumes the schema is current and skips runtime migration entirely.
+//! [`Drizzle::migrate`] is for a Worker that creates new databases itself, such as
+//! one per tenant.
 //!
 //! [`Drizzle::migrate`] exists for the rare case where the Worker itself
 //! provisions a new D1 (e.g. tenant-per-database); see that method's docs.
@@ -50,7 +51,7 @@
 //!
 //! #[event(fetch)]
 //! async fn fetch(_req: Request, env: Env, _ctx: Context) -> worker::Result<Response> {
-//!     // Schema is assumed current — applied out-of-band via wrangler.
+//!     // The deployment has already migrated the database.
 //!     let d1 = env.d1("DB")?;
 //!     let (db, AppSchema { user }) = Drizzle::new(d1);
 //!
@@ -74,9 +75,8 @@
 //!
 //! # Notes
 //!
-//! - **No transactions or savepoints.** D1 does not expose `BEGIN`/`COMMIT`.
-//!   Use [`Drizzle::batch`] to submit multiple statements as a single atomic
-//!   unit — D1 wraps a batch in an implicit transaction.
+//! - **No transactions or savepoints.** D1 has no `BEGIN`/`COMMIT`. Use
+//!   [`Drizzle::batch`] to run several statements atomically.
 //! - **The query builder reads rows by position**, as on the native drivers, so
 //!   joined tables may share column names. A row type is a generated `Select*`
 //!   model, a tuple of the selected columns, or a type deriving
@@ -87,18 +87,9 @@
 //!
 //! # Statement caching
 //!
-//! This driver does not keep a statement cache, and there is nothing useful to
-//! cache. `D1Database::prepare` does not parse anything: it builds a JS
-//! statement object inside the Worker, and the SQL text still crosses the HTTP
-//! boundary to D1 on every `run`/`all`/`first`. The parse happens server side,
-//! per request, and D1 hands back no handle that would let a later call skip
-//! it.
-//!
-//! Caching `D1PreparedStatement` values would therefore save a JS object
-//! allocation and nothing else, while adding a per-connection map to a type
-//! that is not `Send`/`Sync`. Batch multiple statements with
-//! [`Drizzle::batch`] instead — that removes whole round trips, which is where
-//! the cost actually is.
+//! None: D1 parses the SQL text of every request, and gives back nothing that a
+//! later request could reuse. To save time, send several statements at once with
+//! [`Drizzle::batch`].
 
 pub(crate) mod prepared;
 pub(crate) mod run;
@@ -247,18 +238,16 @@ impl<Schema> common::Drizzle<D1Database, Schema> {
     ///
     /// # Prefer deploy-time migration
     ///
-    /// For D1, running migrations at runtime is usually the wrong choice —
-    /// every cold start pays a round-trip to check the tracking table, and
-    /// concurrent cold starts on a fresh database can race. Apply migrations
-    /// from your deploy pipeline instead:
+    /// Every cold start would pay a round trip to read the tracking table, and
+    /// several cold starts on a new database can race. Migrate from the deployment
+    /// instead:
     ///
     /// ```bash
     /// wrangler d1 migrations apply <DB_NAME>
     /// ```
     ///
-    /// Reach for this method only when the Worker itself provisions new
-    /// databases (e.g. tenant-per-database setups). Gate it so it runs at
-    /// most once per database rather than on every request.
+    /// Call this method only from a Worker that creates new databases itself, and
+    /// once per database rather than on every request.
     ///
     /// # Errors
     ///
@@ -285,10 +274,8 @@ impl<Schema> common::Drizzle<D1Database, Schema> {
         )?;
         ensure_d1_migration_table(&self.conn, &set).await?;
 
-        // A D1 batch is atomic, so this path never writes a dirty marker
-        // itself — but the same database may have been migrated by a
-        // non-transactional runner (the CLI's HTTP path, another driver), so
-        // refuse to stack migrations on top of an unfinished one.
+        // This path never leaves a dirty row, since a D1 batch is atomic, but the
+        // CLI's HTTP path or another driver may have left one.
         let dirty = self
             .conn
             .prepare(set.dirty_names_sql())
@@ -305,7 +292,6 @@ impl<Schema> common::Drizzle<D1Database, Schema> {
             return Err(DrizzleError::Other(error.to_string().into()));
         }
 
-        // Read already-applied migration names
         let applied = self
             .conn
             .prepare(set.applied_names_sql())
@@ -326,7 +312,6 @@ impl<Schema> common::Drizzle<D1Database, Schema> {
         }
         super::reject_foreign_key_suspending_migrations(pending.iter().copied(), "D1")?;
 
-        // Build all statements (DDL + tracking insert) into a single batch.
         let mut batch: Vec<D1PreparedStatement> = Vec::new();
         let mut applied_tags = Vec::with_capacity(pending.len());
         for migration in &pending {
@@ -473,9 +458,8 @@ async fn ensure_d1_migration_table(
         ));
     }
 
-    // Check whether the `name` column already exists — if yes, nothing else to
-    // do. Otherwise we need to upgrade the legacy (hash, created_at)-only
-    // tracking table.
+    // A tracking table without a `name` column is in drizzle-kit's older format
+    // (hash and created_at only) and gets the missing columns.
     let table_name = set.table_name().replace('\'', "''");
     let pragma_sql = format!("SELECT name FROM pragma_table_info('{}')", table_name);
     let cols = conn.prepare(pragma_sql).all().await.map_err(d1_error)?;
@@ -490,8 +474,8 @@ async fn ensure_d1_migration_table(
         return Ok(());
     }
 
-    // Legacy upgrade: load existing rows, match them to local migrations, then
-    // ALTER TABLE + backfill, all in a single batch for atomicity.
+    // The rows are matched to the local migrations, and one batch adds and fills
+    // the columns.
     #[derive(serde::Deserialize)]
     struct LegacyRow {
         id: Option<i64>,
@@ -563,10 +547,6 @@ async fn ensure_d1_migration_name_index(
     }
     Ok(())
 }
-
-// =============================================================================
-// Terminal methods on DrizzleBuilder (execute / all / get)
-// =============================================================================
 
 crate::builder::run::query_methods! {
     async impl[] DrizzleBuilder<'_>, for<'r> &'r SQLiteRow;

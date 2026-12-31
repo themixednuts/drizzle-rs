@@ -24,63 +24,64 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the value cannot be represented as the target type.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
     fn from_postgres_bool(value: bool) -> Result<Self, DrizzleError>;
 
     /// Converts from a 16-bit integer value.
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the value cannot be represented as the target type.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
     fn from_postgres_i16(value: i16) -> Result<Self, DrizzleError>;
 
     /// Converts from a 32-bit integer value.
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the value cannot be represented as the target type.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
     fn from_postgres_i32(value: i32) -> Result<Self, DrizzleError>;
 
     /// Converts from a 64-bit integer value.
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the value cannot be represented as the target type.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
     fn from_postgres_i64(value: i64) -> Result<Self, DrizzleError>;
 
     /// Converts from a 32-bit float value.
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the value cannot be represented as the target type.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
     fn from_postgres_f32(value: f32) -> Result<Self, DrizzleError>;
 
     /// Converts from a 64-bit float value.
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the value cannot be represented as the target type.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
     fn from_postgres_f64(value: f64) -> Result<Self, DrizzleError>;
 
     /// Converts from a text/string value.
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the value cannot be represented as the target type.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
     fn from_postgres_text(value: &str) -> Result<Self, DrizzleError>;
 
     /// Converts from a binary/bytea value.
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the value cannot be represented as the target type.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
     fn from_postgres_bytes(value: &[u8]) -> Result<Self, DrizzleError>;
 
     /// Converts from NULL. The default returns an error.
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] unless the implementor treats NULL as a valid value.
+    /// Returns [`DrizzleError::ConversionError`] unless `Self` can be NULL, as an
+    /// `Option` can.
     fn from_postgres_null() -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
             "unexpected NULL value".into(),
@@ -91,7 +92,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a UUID.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "uuid")]
     fn from_postgres_uuid(value: uuid::Uuid) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -103,7 +105,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a JSON value.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "serde")]
     fn from_postgres_json(value: serde_json::Value) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -115,7 +118,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a JSONB value.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "serde")]
     fn from_postgres_jsonb(value: serde_json::Value) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -127,7 +131,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent an ARRAY value.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     fn from_postgres_array(_value: Vec<PostgresValue<'_>>) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
             "cannot convert ARRAY to target type".into(),
@@ -138,7 +143,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a DATE.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "chrono")]
     fn from_postgres_date(value: chrono::NaiveDate) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -150,7 +156,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a TIME.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "chrono")]
     fn from_postgres_time(value: chrono::NaiveTime) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -162,7 +169,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a TIMESTAMP.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "chrono")]
     fn from_postgres_timestamp(value: chrono::NaiveDateTime) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -174,7 +182,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a TIMESTAMPTZ.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "chrono")]
     fn from_postgres_timestamptz(
         value: chrono::DateTime<chrono::FixedOffset>,
@@ -188,7 +197,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent an INTERVAL.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "chrono")]
     fn from_postgres_interval(value: chrono::Duration) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -200,7 +210,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a DATE.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "time")]
     fn from_postgres_time_date(value: time::Date) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -212,7 +223,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a TIME.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "time")]
     fn from_postgres_time_time(value: time::Time) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -224,7 +236,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a TIMESTAMP.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "time")]
     fn from_postgres_time_timestamp(value: time::PrimitiveDateTime) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -236,7 +249,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a TIMESTAMPTZ.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "time")]
     fn from_postgres_time_timestamptz(value: time::OffsetDateTime) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -248,7 +262,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent an INTERVAL.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "time")]
     fn from_postgres_time_interval(value: time::Duration) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -260,7 +275,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a DATE.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "jiff")]
     fn from_postgres_jiff_date(value: jiff::civil::Date) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -272,7 +288,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a TIME.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "jiff")]
     fn from_postgres_jiff_time(value: jiff::civil::Time) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -284,7 +301,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a TIMESTAMP.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "jiff")]
     fn from_postgres_jiff_datetime(value: jiff::civil::DateTime) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -296,7 +314,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a TIMESTAMPTZ.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "jiff")]
     fn from_postgres_jiff_timestamp(value: jiff::Timestamp) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -308,7 +327,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent an INET address.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "cidr")]
     fn from_postgres_inet(value: cidr::IpInet) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -320,7 +340,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a CIDR network.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "cidr")]
     fn from_postgres_cidr(value: cidr::IpCidr) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -332,7 +353,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a MAC address.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "cidr")]
     fn from_postgres_macaddr(value: [u8; 6]) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -344,7 +366,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent an 8-byte MAC address.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "cidr")]
     fn from_postgres_macaddr8(value: [u8; 8]) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -356,7 +379,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a POINT.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "geo-types")]
     fn from_postgres_point(value: geo_types::Point<f64>) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -368,7 +392,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a PATH.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "geo-types")]
     fn from_postgres_linestring(value: geo_types::LineString<f64>) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -380,7 +405,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a BOX.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "geo-types")]
     fn from_postgres_rect(value: geo_types::Rect<f64>) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -392,7 +418,8 @@ pub trait FromPostgresValue: Sized {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError::ConversionError`] if the target type cannot represent a bit vector.
+    /// Returns [`DrizzleError::ConversionError`] if `Self` cannot hold the value.
+    /// The default always does.
     #[cfg(feature = "bit-vec")]
     fn from_postgres_bitvec(value: bit_vec::BitVec) -> Result<Self, DrizzleError> {
         Err(DrizzleError::ConversionError(
@@ -407,8 +434,8 @@ pub trait DrizzleRowByIndex {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError`] if the column is out of bounds, the value is NULL for a non-nullable target,
-    /// or the stored value cannot be converted into `T`.
+    /// Returns [`DrizzleError`] if the row has no such column, or `T` cannot
+    /// hold the value or NULL.
     fn get_column<T: FromPostgresValue>(&self, idx: usize) -> Result<T, DrizzleError>;
 }
 
@@ -418,14 +445,10 @@ pub trait DrizzleRowByName: DrizzleRowByIndex {
     ///
     /// # Errors
     ///
-    /// Returns [`DrizzleError`] if the column name is unknown, the value is NULL for a non-nullable target,
-    /// or the stored value cannot be converted into `T`.
+    /// Returns [`DrizzleError`] if the row has no such column, or `T` cannot
+    /// hold the value or NULL.
     fn get_column_by_name<T: FromPostgresValue>(&self, name: &str) -> Result<T, DrizzleError>;
 }
-
-// =============================================================================
-// Primitive implementations
-// =============================================================================
 
 impl FromPostgresValue for bool {
     fn from_postgres_bool(value: bool) -> Result<Self, DrizzleError> {
@@ -473,7 +496,6 @@ impl FromPostgresValue for bool {
     }
 }
 
-// Implements `FromPostgresValue` for integer types.
 macro_rules! impl_from_postgres_value_int {
     ($($ty:ty),+ $(,)?) => {
         $(
@@ -532,7 +554,6 @@ macro_rules! impl_from_postgres_value_int {
     };
 }
 
-// Special case for i16 - no conversion needed
 impl FromPostgresValue for i16 {
     fn from_postgres_bool(value: bool) -> Result<Self, DrizzleError> {
         Ok(Self::from(value))
@@ -575,7 +596,6 @@ impl FromPostgresValue for i16 {
     }
 }
 
-// Special case for i32 - no conversion needed
 impl FromPostgresValue for i32 {
     fn from_postgres_bool(value: bool) -> Result<Self, DrizzleError> {
         Ok(Self::from(value))
@@ -616,7 +636,6 @@ impl FromPostgresValue for i32 {
     }
 }
 
-// Special case for i64 - no conversion needed
 impl FromPostgresValue for i64 {
     fn from_postgres_bool(value: bool) -> Result<Self, DrizzleError> {
         Ok(Self::from(value))
@@ -655,13 +674,12 @@ impl FromPostgresValue for i64 {
     }
 }
 
-// Other integer types that need conversion
 impl_from_postgres_value_int!(i8, u8, u16, u32, u64, isize, usize);
 
 /// Parses an integer via its decimal string form into a float.
 ///
-/// This avoids the `cast_precision_loss` lint for `i32 as f32` / `i64 as f32` /
-/// `i64 as f64` while preserving round-to-nearest semantics.
+/// Parsing rounds to the nearest float, as an `as` cast would, without
+/// tripping the `cast_precision_loss` lint.
 #[inline]
 fn int_to_float<I: core::fmt::Display, F: core::str::FromStr>(value: I) -> Result<F, DrizzleError>
 where
@@ -1132,7 +1150,6 @@ impl FromPostgresValue for Arc<Vec<u8>> {
     }
 }
 
-// Option<T> implementation - handles NULL values
 impl<T: FromPostgresValue> FromPostgresValue for Option<T> {
     fn from_postgres_bool(value: bool) -> Result<Self, DrizzleError> {
         T::from_postgres_bool(value).map(Some)
@@ -1302,14 +1319,6 @@ impl<T: FromPostgresValue> FromPostgresValue for Option<T> {
     }
 }
 
-// =============================================================================
-// Driver-specific DrizzleRow implementations
-// =============================================================================
-
-// Note: postgres::Row is a re-export of tokio_postgres::Row, so we only need
-// to implement for one type. We use tokio_postgres::Row as it's the underlying type.
-// When only postgres-sync is enabled, postgres::Row will be available.
-
 #[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]
 mod postgres_row_impl {
     use super::{
@@ -1317,8 +1326,7 @@ mod postgres_row_impl {
         String, Vec,
     };
 
-    // Helper function to convert a row value to our type
-    // This uses the native driver's try_get functionality
+    /// Reads a column as `T`.
     fn convert_column<T: FromPostgresValue, R: PostgresRowLike>(
         row: &R,
         column: impl ColumnRef,
@@ -1382,9 +1390,8 @@ mod postgres_row_impl {
         DrizzleError::ConversionError(format!("column {} not found", column_label(column)).into())
     }
 
-    /// `PostgreSQL` OID fast-path: when the column's declared type matches a
-    /// known primitive OID, decode directly without running the full fallback
-    /// chain.
+    /// Decodes a column of a common type directly, by its type OID, without
+    /// trying the fallbacks.
     fn try_oid_dispatch<T: FromPostgresValue, R: PostgresRowLike>(
         row: &R,
         column: &impl ColumnRef,
@@ -1435,11 +1442,9 @@ mod postgres_row_impl {
         }
     }
 
-    /// Scalar fallback chain: try each supported primitive / library type in
-    /// priority order, returning the first that decodes successfully.
-    ///
-    /// Returns the first value `T` accepts. A probe whose value `T` rejects
-    /// records its error in `first_error` and the search continues.
+    /// Reads the cell as each scalar type in turn and returns the first value `T`
+    /// accepts. When `T` rejects a value, the error goes to `first_error` and
+    /// the search continues.
     fn try_scalar_fallbacks<T: FromPostgresValue, R: PostgresRowLike>(
         row: &R,
         column: &impl ColumnRef,
@@ -1526,7 +1531,8 @@ mod postgres_row_impl {
         None
     }
 
-    /// Primitive scalar fallbacks: bool / integers / floats / text / bytes.
+    /// The scalar fallbacks without a feature: `bool`, integers, floats, text
+    /// and bytes.
     fn try_scalar_primitives<T: FromPostgresValue, R: PostgresRowLike>(
         row: &R,
         column: &impl ColumnRef,
@@ -1696,8 +1702,7 @@ mod postgres_row_impl {
         None
     }
 
-    /// Array fallback chain: try each supported array element type in priority
-    /// order.
+    /// Reads the cell as an array of each element type in turn.
     fn try_array_fallbacks<T: FromPostgresValue, R: PostgresRowLike>(
         row: &R,
         column: &impl ColumnRef,
@@ -1712,7 +1717,7 @@ mod postgres_row_impl {
             .or_else(|| try_array_text_bytes::<T, R>(row, column))
     }
 
-    /// Primitive array fallbacks: bool / integers / floats (priority order).
+    /// The array fallbacks without a feature: `bool`, integers and floats.
     fn try_array_primitives<T: FromPostgresValue, R: PostgresRowLike>(
         row: &R,
         column: &impl ColumnRef,
@@ -1876,7 +1881,7 @@ mod postgres_row_impl {
         None
     }
 
-    /// Final bytes/text array fallback (lowest priority).
+    /// The last array fallbacks: bytes and text, which many types also decode as.
     fn try_array_text_bytes<T: FromPostgresValue, R: PostgresRowLike>(
         row: &R,
         column: &impl ColumnRef,
@@ -1890,7 +1895,7 @@ mod postgres_row_impl {
         None
     }
 
-    /// Trait for column reference types (index or name)
+    /// How a column is named: by index or by name.
     trait ColumnRef: Copy {
         fn to_index(&self) -> Option<usize>;
         fn to_name(&self) -> Option<&str>;
@@ -1961,8 +1966,7 @@ mod postgres_row_impl {
         Ok(parsed)
     }
 
-    /// Resolve a `ColumnRef` to either an index-based or name-based `try_get` call
-    /// on the underlying driver `Row`, returning `Err(())` when neither key resolves.
+    /// Calls the driver's `try_get` with the index or the name of a `ColumnRef`.
     macro_rules! try_get_typed {
         ($self:ident, $column:ident, $ty:ty) => {
             match ($column.to_index(), $column.to_name()) {
@@ -1973,7 +1977,7 @@ mod postgres_row_impl {
         };
     }
 
-    /// Internal trait to abstract over postgres/tokio-postgres Row types
+    /// The driver row that the conversions read.
     trait PostgresRowLike {
         fn type_oid(&self, column: &impl ColumnRef) -> Option<u32>;
         /// The column's Postgres type name, for error messages.
@@ -2486,10 +2490,6 @@ mod postgres_row_impl {
     }
 }
 
-// =============================================================================
-// UUID support (when feature enabled)
-// =============================================================================
-
 #[cfg(feature = "uuid")]
 impl FromPostgresValue for uuid::Uuid {
     fn from_postgres_bool(_value: bool) -> Result<Self, DrizzleError> {
@@ -2596,10 +2596,6 @@ macro_rules! impl_from_postgres_value_errors {
     };
 }
 
-// =============================================================================
-// PostgresEnum support
-// =============================================================================
-
 impl<T> FromPostgresValue for T
 where
     T: super::PostgresEnum,
@@ -2652,10 +2648,6 @@ where
     }
 }
 
-// =============================================================================
-// ARRAY support
-// =============================================================================
-
 impl FromPostgresValue for Vec<PostgresValue<'_>> {
     impl_from_postgres_value_errors!("ARRAY");
 
@@ -2663,10 +2655,6 @@ impl FromPostgresValue for Vec<PostgresValue<'_>> {
         Ok(value.into_iter().map(PostgresValue::into_owned).collect())
     }
 }
-
-// =============================================================================
-// JSON support (when feature enabled)
-// =============================================================================
 
 #[cfg(feature = "serde")]
 impl FromPostgresValue for serde_json::Value {
@@ -2680,10 +2668,6 @@ impl FromPostgresValue for serde_json::Value {
         Ok(value)
     }
 }
-
-// =============================================================================
-// Chrono support (when feature enabled)
-// =============================================================================
 
 #[cfg(feature = "chrono")]
 impl FromPostgresValue for chrono::NaiveDate {
@@ -2742,10 +2726,6 @@ impl FromPostgresValue for chrono::Duration {
         Ok(value)
     }
 }
-
-// =============================================================================
-// Time crate support (when feature enabled)
-// =============================================================================
 
 #[cfg(feature = "time")]
 impl FromPostgresValue for time::Date {
@@ -2828,10 +2808,6 @@ impl FromPostgresValue for jiff::Timestamp {
     }
 }
 
-// =============================================================================
-// Network types (when feature enabled)
-// =============================================================================
-
 #[cfg(feature = "cidr")]
 impl FromPostgresValue for cidr::IpInet {
     impl_from_postgres_value_errors!("IpInet");
@@ -2849,10 +2825,6 @@ impl FromPostgresValue for cidr::IpCidr {
         Ok(value)
     }
 }
-
-// =============================================================================
-// Geometric types (when feature enabled)
-// =============================================================================
 
 #[cfg(feature = "geo-types")]
 impl FromPostgresValue for geo_types::Point<f64> {
@@ -2881,10 +2853,6 @@ impl FromPostgresValue for geo_types::Rect<f64> {
     }
 }
 
-// =============================================================================
-// Bit string types (when feature enabled)
-// =============================================================================
-
 #[cfg(feature = "bit-vec")]
 impl FromPostgresValue for bit_vec::BitVec {
     impl_from_postgres_value_errors!("BitVec");
@@ -2893,10 +2861,6 @@ impl FromPostgresValue for bit_vec::BitVec {
         Ok(value)
     }
 }
-
-// =============================================================================
-// ArrayVec/ArrayString support (when feature enabled)
-// =============================================================================
 
 #[cfg(feature = "arrayvec")]
 impl<const N: usize> FromPostgresValue for arrayvec::ArrayString<N> {

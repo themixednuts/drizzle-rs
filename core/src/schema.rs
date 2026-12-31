@@ -7,7 +7,7 @@ use core::any::Any;
 /// Schema metadata for a database enum type, such as a PostgreSQL
 /// `CREATE TYPE ... AS ENUM`.
 ///
-/// Implemented by `#[PostgresEnum]`.
+/// Implemented by `#[derive(PostgresEnum)]`.
 pub trait SQLEnumInfo: Any + Send + Sync {
     /// The schema the type is created in, if it is not the default one.
     fn schema(&self) -> Option<&'static str>;

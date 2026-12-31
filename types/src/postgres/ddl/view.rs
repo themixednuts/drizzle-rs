@@ -5,59 +5,44 @@ use crate::alloc_prelude::*;
 #[cfg(feature = "serde")]
 use crate::serde_helpers::{cow_from_string, cow_option_from_string};
 
-// =============================================================================
-// ViewWithOption Types
-// =============================================================================
-
-/// A view WITH options definition that can be built in a `const`.
+/// A view's `WITH (...)` options that can be built in a `const`.
+///
+/// `check_option`, `security_barrier` and `security_invoker` apply to plain
+/// views. The rest are storage parameters of the same name and apply only to
+/// materialized views; see [`CREATE TABLE`](https://www.postgresql.org/docs/current/sql-createtable.html#SQL-CREATETABLE-STORAGE-PARAMETERS)
+/// for their meaning and units.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ViewWithOptionDef {
-    /// CHECK OPTION ('local' | 'cascaded')
+    /// `WITH ... CHECK OPTION`: `local` or `cascaded`
     pub check_option: Option<&'static str>,
-    /// Security barrier flag
+    /// `security_barrier`: the view's own conditions run before the query's
     pub security_barrier: bool,
-    /// Security invoker flag
+    /// `security_invoker`: the view reads with the privileges of the user who
+    /// queries it, not of its owner
     pub security_invoker: bool,
-    /// Fillfactor (for materialized views)
     pub fillfactor: Option<i32>,
-    /// Toast tuple target (for materialized views)
     pub toast_tuple_target: Option<i32>,
-    /// Parallel workers (for materialized views)
     pub parallel_workers: Option<i32>,
-    /// Autovacuum enabled (for materialized views)
     pub autovacuum_enabled: Option<bool>,
-    /// Vacuum index cleanup (for materialized views): 'auto' | 'on' | 'off'
+    /// `auto`, `on` or `off`
     pub vacuum_index_cleanup: Option<&'static str>,
-    /// Vacuum truncate (for materialized views)
     pub vacuum_truncate: Option<bool>,
-    /// Autovacuum vacuum threshold (for materialized views)
     pub autovacuum_vacuum_threshold: Option<i32>,
-    /// Autovacuum vacuum scale factor (for materialized views)
     pub autovacuum_vacuum_scale_factor: Option<i32>,
-    /// Autovacuum vacuum cost delay (for materialized views)
     pub autovacuum_vacuum_cost_delay: Option<i32>,
-    /// Autovacuum vacuum cost limit (for materialized views)
     pub autovacuum_vacuum_cost_limit: Option<i32>,
-    /// Autovacuum freeze min age (for materialized views)
     pub autovacuum_freeze_min_age: Option<i64>,
-    /// Autovacuum freeze max age (for materialized views)
     pub autovacuum_freeze_max_age: Option<i64>,
-    /// Autovacuum freeze table age (for materialized views)
     pub autovacuum_freeze_table_age: Option<i64>,
-    /// Autovacuum multixact freeze min age (for materialized views)
     pub autovacuum_multixact_freeze_min_age: Option<i64>,
-    /// Autovacuum multixact freeze max age (for materialized views)
     pub autovacuum_multixact_freeze_max_age: Option<i64>,
-    /// Autovacuum multixact freeze table age (for materialized views)
     pub autovacuum_multixact_freeze_table_age: Option<i64>,
-    /// Log autovacuum min duration (for materialized views)
     pub log_autovacuum_min_duration: Option<i32>,
-    /// User catalog table (for materialized views)
     pub user_catalog_table: Option<bool>,
 }
 
 impl ViewWithOptionDef {
-    /// Creates a view WITH options definition.
+    /// Creates an empty set of options.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -85,7 +70,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set CHECK OPTION
+    /// Sets `check_option`: `local` or `cascaded`.
     #[must_use]
     pub const fn check_option(self, option: &'static str) -> Self {
         Self {
@@ -94,7 +79,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set security barrier
+    /// Sets `security_barrier`.
     #[must_use]
     pub const fn security_barrier(self) -> Self {
         Self {
@@ -103,7 +88,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set security invoker
+    /// Sets `security_invoker`.
     #[must_use]
     pub const fn security_invoker(self) -> Self {
         Self {
@@ -112,7 +97,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set fillfactor (for materialized views)
+    /// Sets `fillfactor`.
     #[must_use]
     pub const fn fillfactor(self, value: i32) -> Self {
         Self {
@@ -121,7 +106,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set toast tuple target (for materialized views)
+    /// Sets `toast_tuple_target`.
     #[must_use]
     pub const fn toast_tuple_target(self, value: i32) -> Self {
         Self {
@@ -130,7 +115,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set parallel workers (for materialized views)
+    /// Sets `parallel_workers`.
     #[must_use]
     pub const fn parallel_workers(self, value: i32) -> Self {
         Self {
@@ -139,7 +124,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set autovacuum enabled (for materialized views)
+    /// Sets `autovacuum_enabled`.
     #[must_use]
     pub const fn autovacuum_enabled(self, value: bool) -> Self {
         Self {
@@ -148,7 +133,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set vacuum index cleanup (for materialized views): "auto", "on", or "off"
+    /// Sets `vacuum_index_cleanup`: `auto`, `on`, or `off`.
     #[must_use]
     pub const fn vacuum_index_cleanup(self, value: &'static str) -> Self {
         Self {
@@ -157,7 +142,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set vacuum truncate (for materialized views)
+    /// Sets `vacuum_truncate`.
     #[must_use]
     pub const fn vacuum_truncate(self, value: bool) -> Self {
         Self {
@@ -166,7 +151,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set autovacuum vacuum threshold (for materialized views)
+    /// Sets `autovacuum_vacuum_threshold`.
     #[must_use]
     pub const fn autovacuum_vacuum_threshold(self, value: i32) -> Self {
         Self {
@@ -175,7 +160,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set autovacuum vacuum scale factor (for materialized views)
+    /// Sets `autovacuum_vacuum_scale_factor`.
     #[must_use]
     pub const fn autovacuum_vacuum_scale_factor(self, value: i32) -> Self {
         Self {
@@ -184,7 +169,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set autovacuum vacuum cost delay (for materialized views)
+    /// Sets `autovacuum_vacuum_cost_delay`.
     #[must_use]
     pub const fn autovacuum_vacuum_cost_delay(self, value: i32) -> Self {
         Self {
@@ -193,7 +178,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set autovacuum vacuum cost limit (for materialized views)
+    /// Sets `autovacuum_vacuum_cost_limit`.
     #[must_use]
     pub const fn autovacuum_vacuum_cost_limit(self, value: i32) -> Self {
         Self {
@@ -202,7 +187,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set autovacuum freeze min age (for materialized views)
+    /// Sets `autovacuum_freeze_min_age`.
     #[must_use]
     pub const fn autovacuum_freeze_min_age(self, value: i64) -> Self {
         Self {
@@ -211,7 +196,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set autovacuum freeze max age (for materialized views)
+    /// Sets `autovacuum_freeze_max_age`.
     #[must_use]
     pub const fn autovacuum_freeze_max_age(self, value: i64) -> Self {
         Self {
@@ -220,7 +205,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set autovacuum freeze table age (for materialized views)
+    /// Sets `autovacuum_freeze_table_age`.
     #[must_use]
     pub const fn autovacuum_freeze_table_age(self, value: i64) -> Self {
         Self {
@@ -229,7 +214,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set autovacuum multixact freeze min age (for materialized views)
+    /// Sets `autovacuum_multixact_freeze_min_age`.
     #[must_use]
     pub const fn autovacuum_multixact_freeze_min_age(self, value: i64) -> Self {
         Self {
@@ -238,7 +223,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set autovacuum multixact freeze max age (for materialized views)
+    /// Sets `autovacuum_multixact_freeze_max_age`.
     #[must_use]
     pub const fn autovacuum_multixact_freeze_max_age(self, value: i64) -> Self {
         Self {
@@ -247,7 +232,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set autovacuum multixact freeze table age (for materialized views)
+    /// Sets `autovacuum_multixact_freeze_table_age`.
     #[must_use]
     pub const fn autovacuum_multixact_freeze_table_age(self, value: i64) -> Self {
         Self {
@@ -256,7 +241,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set log autovacuum min duration (for materialized views)
+    /// Sets `log_autovacuum_min_duration`.
     #[must_use]
     pub const fn log_autovacuum_min_duration(self, value: i32) -> Self {
         Self {
@@ -265,7 +250,7 @@ impl ViewWithOptionDef {
         }
     }
 
-    /// Set user catalog table (for materialized views)
+    /// Sets `user_catalog_table`.
     #[must_use]
     pub const fn user_catalog_table(self, value: bool) -> Self {
         Self {
@@ -323,12 +308,13 @@ impl Default for ViewWithOptionDef {
     }
 }
 
-/// A view WITH options, as stored in migration snapshots.
+/// A view's `WITH (...)` options, as stored in migration snapshots; see
+/// [`ViewWithOptionDef`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct ViewWithOption {
-    /// CHECK OPTION ('local' | 'cascaded')
+    /// `WITH ... CHECK OPTION`: `local` or `cascaded`
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -339,31 +325,28 @@ pub struct ViewWithOption {
     )]
     pub check_option: Option<Cow<'static, str>>,
 
-    /// Security barrier flag
+    /// `security_barrier`: the view's own conditions run before the query's
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub security_barrier: Option<bool>,
 
-    /// Security invoker flag
+    /// `security_invoker`: the view reads with the privileges of the user who
+    /// queries it, not of its owner
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub security_invoker: Option<bool>,
 
-    /// Fillfactor (for materialized views)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub fillfactor: Option<i32>,
 
-    /// Toast tuple target (for materialized views)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub toast_tuple_target: Option<i32>,
 
-    /// Parallel workers (for materialized views)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub parallel_workers: Option<i32>,
 
-    /// Autovacuum enabled (for materialized views)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub autovacuum_enabled: Option<bool>,
 
-    /// Vacuum index cleanup (for materialized views): 'auto' | 'on' | 'off'
+    /// `auto`, `on` or `off`
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -374,55 +357,42 @@ pub struct ViewWithOption {
     )]
     pub vacuum_index_cleanup: Option<Cow<'static, str>>,
 
-    /// Vacuum truncate (for materialized views)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub vacuum_truncate: Option<bool>,
 
-    /// Autovacuum vacuum threshold (for materialized views)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub autovacuum_vacuum_threshold: Option<i32>,
 
-    /// Autovacuum vacuum scale factor (for materialized views)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub autovacuum_vacuum_scale_factor: Option<i32>,
 
-    /// Autovacuum vacuum cost delay (for materialized views)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub autovacuum_vacuum_cost_delay: Option<i32>,
 
-    /// Autovacuum vacuum cost limit (for materialized views)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub autovacuum_vacuum_cost_limit: Option<i32>,
 
-    /// Autovacuum freeze min age (for materialized views)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub autovacuum_freeze_min_age: Option<i64>,
 
-    /// Autovacuum freeze max age (for materialized views)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub autovacuum_freeze_max_age: Option<i64>,
 
-    /// Autovacuum freeze table age (for materialized views)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub autovacuum_freeze_table_age: Option<i64>,
 
-    /// Autovacuum multixact freeze min age (for materialized views)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub autovacuum_multixact_freeze_min_age: Option<i64>,
 
-    /// Autovacuum multixact freeze max age (for materialized views)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub autovacuum_multixact_freeze_max_age: Option<i64>,
 
-    /// Autovacuum multixact freeze table age (for materialized views)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub autovacuum_multixact_freeze_table_age: Option<i64>,
 
-    /// Log autovacuum min duration (for materialized views)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub log_autovacuum_min_duration: Option<i32>,
 
-    /// User catalog table (for materialized views)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub user_catalog_table: Option<bool>,
 }
@@ -439,10 +409,6 @@ impl From<ViewWithOptionDef> for ViewWithOption {
     }
 }
 
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
-
 /// A view definition that can be built in a `const`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ViewDef {
@@ -452,17 +418,17 @@ pub struct ViewDef {
     pub name: &'static str,
     /// The view's `SELECT` statement (the part after `AS`)
     pub definition: Option<&'static str>,
-    /// Is this a materialized view?
+    /// `MATERIALIZED VIEW`
     pub materialized: bool,
-    /// WITH options
+    /// `WITH (...)` options
     pub with: Option<ViewWithOptionDef>,
     /// Whether this is an existing view (not managed by drizzle)
     pub is_existing: bool,
-    /// WITH NO DATA (for materialized views)
+    /// `WITH NO DATA` (materialized views only)
     pub with_no_data: bool,
-    /// USING clause (for materialized views)
+    /// `USING` access method (materialized views only)
     pub using: Option<&'static str>,
-    /// Tablespace (for materialized views)
+    /// `TABLESPACE` (materialized views only)
     pub tablespace: Option<&'static str>,
 }
 
@@ -483,7 +449,7 @@ impl ViewDef {
         }
     }
 
-    /// Set the view definition
+    /// Sets the view's `SELECT` statement.
     #[must_use]
     pub const fn definition(self, sql: &'static str) -> Self {
         Self {
@@ -492,7 +458,7 @@ impl ViewDef {
         }
     }
 
-    /// Mark as materialized view
+    /// Makes it a materialized view.
     #[must_use]
     pub const fn materialized(self) -> Self {
         Self {
@@ -501,7 +467,7 @@ impl ViewDef {
         }
     }
 
-    /// Set WITH options
+    /// Sets the `WITH (...)` options.
     #[must_use]
     pub const fn with_options(self, options: ViewWithOptionDef) -> Self {
         Self {
@@ -510,7 +476,7 @@ impl ViewDef {
         }
     }
 
-    /// Mark as existing (not managed by drizzle)
+    /// Marks the view as existing outside drizzle's control.
     #[must_use]
     pub const fn existing(self) -> Self {
         Self {
@@ -519,7 +485,7 @@ impl ViewDef {
         }
     }
 
-    /// Set WITH NO DATA
+    /// Creates the materialized view `WITH NO DATA`: it is empty until refreshed.
     #[must_use]
     pub const fn with_no_data(self) -> Self {
         Self {
@@ -528,7 +494,7 @@ impl ViewDef {
         }
     }
 
-    /// Set USING clause
+    /// Sets the `USING` access method of a materialized view.
     #[must_use]
     pub const fn using(self, clause: &'static str) -> Self {
         Self {
@@ -537,7 +503,7 @@ impl ViewDef {
         }
     }
 
-    /// Set tablespace
+    /// Sets the `TABLESPACE` of a materialized view.
     #[must_use]
     pub const fn tablespace(self, space: &'static str) -> Self {
         Self {
@@ -547,9 +513,6 @@ impl ViewDef {
     }
 
     /// Converts to the runtime [`View`].
-    ///
-    /// Note: This method cannot be const because it needs to convert nested Option types
-    /// (with options) which require runtime method calls.
     #[must_use]
     pub fn into_view(self) -> View {
         View {
@@ -571,10 +534,6 @@ impl Default for ViewDef {
         Self::new("public", "")
     }
 }
-
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
 
 /// A view, as stored in migration snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -600,11 +559,11 @@ pub struct View {
     )]
     pub definition: Option<Cow<'static, str>>,
 
-    /// Is this a materialized view?
+    /// `MATERIALIZED VIEW`
     #[cfg_attr(feature = "serde", serde(default))]
     pub materialized: bool,
 
-    /// WITH options
+    /// `WITH (...)` options
     #[cfg_attr(
         feature = "serde",
         serde(skip_serializing_if = "Option::is_none", rename = "with")
@@ -615,11 +574,11 @@ pub struct View {
     #[cfg_attr(feature = "serde", serde(default))]
     pub is_existing: bool,
 
-    /// WITH NO DATA (for materialized views)
+    /// `WITH NO DATA` (materialized views only)
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub with_no_data: Option<bool>,
 
-    /// USING clause (for materialized views)
+    /// `USING` access method (materialized views only)
     #[cfg_attr(
         feature = "serde",
         serde(
@@ -630,7 +589,7 @@ pub struct View {
     )]
     pub using: Option<Cow<'static, str>>,
 
-    /// Tablespace (for materialized views)
+    /// `TABLESPACE` (materialized views only)
     #[cfg_attr(
         feature = "serde",
         serde(

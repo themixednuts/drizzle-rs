@@ -1,9 +1,8 @@
-//! MySQL schema code generation.
+//! Generates Rust schema source (`#[MySQLTable]` structs) from MySQL DDL
+//! entities.
 //!
-//! The generator deliberately targets the public `MySQLTable`, `MySQLIndex`,
-//! `MySQLView`, `MySQLSchema`, and `MySQLEnum` macro surface.  That makes a
-//! generated file useful to both the source parser and a consuming Rust crate
-//! instead of relying on parser-only attributes.
+//! The output uses only the public MySQL macros, so it both compiles in a crate
+//! and parses with [`crate::parser`].
 
 use super::collection::{MySQLDDL, TableEntities, ValidationError};
 use super::ddl::{
@@ -33,7 +32,7 @@ pub struct GeneratedSchema {
     pub indexes: Vec<String>,
     /// Views that were generated.
     pub views: Vec<String>,
-    /// Metadata that the current macro surface cannot represent exactly.
+    /// What the macros cannot express, and so is missing from the code.
     pub warnings: Vec<String>,
 }
 
@@ -180,10 +179,7 @@ struct TypeInfo {
 
 /// Generate Rust declarations that use the public MySQL schema macros.
 ///
-/// A normal migration snapshot has already passed [`MySQLDDL::try_from_entities`].
-/// This function also attempts that normalization so database qualification and
-/// view defaults match the parser/macro snapshot path. Invalid directly-built
-/// DDL and columns without a lossless public macro representation are rejected.
+/// `ddl` is normalized as [`MySQLDDL::try_from_entities`] does.
 ///
 /// # Errors
 ///
@@ -439,8 +435,7 @@ fn generate_table_enums(
             .map(enum_variant_identifier)
             .collect::<Option<Vec<_>>>();
         let Some(variants) = variants else {
-            // `build_name_maps` recorded the diagnostic. Keep this branch
-            // defensive in case the enum representation rule changes.
+            // `build_name_maps` has warned about it.
             continue;
         };
 

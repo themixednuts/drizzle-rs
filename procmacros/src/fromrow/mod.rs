@@ -3,9 +3,9 @@
 //! Each derive gives a result struct `TryFrom<&Row>`, `FromDrizzleRow` and
 //! `RowColumnList` for the dialect's row types (per enabled driver for
 //! `SQLite` and `PostgreSQL`, driver-neutral for `MySQL`). Structs with named
-//! fields also get a `Struct::Select` selector plus the `SelectTableFields`
-//! impl the query builder uses to check, when a query runs, that every table
-//! the struct reads is in scope and that outer-joined fields are `Option`.
+//! fields also get a `Struct::Select` selector and `SelectTableFields`, with which
+//! the compiler checks at the call that runs a query that every table the struct
+//! reads is in scope and that outer-joined fields are `Option`.
 
 use crate::common::column_types::field_key;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
@@ -193,10 +193,6 @@ mod postgres;
 #[cfg(feature = "sqlite")]
 mod sqlite;
 
-// =============================================================================
-// Shared Helper Functions
-// =============================================================================
-
 /// Where a field's column is in the row.
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 enum ColumnAt {
@@ -259,9 +255,7 @@ fn generate_row_impls(
     impls
 }
 
-/// Generate `ToSQL` implementation for `FromRow` structs.
-///
-/// This allows using the struct as a column selector in queries.
+/// The `Struct::Select` selector, whose `ToSQL` writes the struct's columns.
 fn generate_tosql_impl(
     struct_name: &Ident,
     struct_vis: &Visibility,
@@ -382,11 +376,6 @@ fn generate_tosql_impl(
     }
 }
 
-// =============================================================================
-// SQLite FromRow Implementation
-// =============================================================================
-
-/// Generate SQLite-specific `FromRow` implementation
 #[cfg(feature = "sqlite")]
 pub fn generate_sqlite_from_row_impl(input: &DeriveInput) -> Result<TokenStream> {
     let struct_name = &input.ident;
@@ -403,7 +392,6 @@ pub fn generate_sqlite_from_row_impl(input: &DeriveInput) -> Result<TokenStream>
         sqlite::field_value,
     );
 
-    // Generate ToSQL implementation
     let tosql_impl = generate_tosql_impl(
         struct_name,
         &input.vis,
@@ -442,11 +430,6 @@ pub fn generate_sqlite_from_row_impl(input: &DeriveInput) -> Result<TokenStream>
     })
 }
 
-// =============================================================================
-// PostgreSQL FromRow Implementation
-// =============================================================================
-
-/// Generate PostgreSQL-specific `FromRow` implementation (postgres-sync, tokio-postgres)
 #[cfg(feature = "postgres")]
 pub fn generate_postgres_from_row_impl(input: &DeriveInput) -> Result<TokenStream> {
     let struct_name = &input.ident;
@@ -472,7 +455,6 @@ pub fn generate_postgres_from_row_impl(input: &DeriveInput) -> Result<TokenStrea
         postgres::field_value,
     );
 
-    // Generate ToSQL implementation
     let tosql_impl = generate_tosql_impl(
         struct_name,
         &input.vis,
@@ -510,7 +492,6 @@ pub fn generate_postgres_from_row_impl(input: &DeriveInput) -> Result<TokenStrea
     })
 }
 
-/// Generate the driver-neutral selector and checked row decoder for `MySQLFromRow`.
 #[cfg(feature = "mysql")]
 pub fn generate_mysql_from_row_impl(input: &DeriveInput) -> Result<TokenStream> {
     let struct_name = &input.ident;

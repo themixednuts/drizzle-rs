@@ -20,8 +20,9 @@ pub fn index_name(ident: &Ident, dialect: Dialect) -> String {
     }
 }
 
-/// `fields` of the index struct `ident`, if it is a struct, with the table columns they name.
-/// All of them belong to one table, which is returned with them.
+/// `fields` of the index struct `ident`, if it is a struct, with the table
+/// columns they name. All of them belong to one table, which is returned with
+/// them.
 ///
 /// # Errors
 ///

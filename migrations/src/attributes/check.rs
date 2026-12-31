@@ -180,8 +180,8 @@ impl<D: ColumnKeys> TableDeclaration<'_, D> {
     ///
     /// # Errors
     ///
-    /// When there is no column, or a constraint names a field the table does not have, names one
-    /// twice or cannot do what its keys say.
+    /// When there is no column, or a constraint names a field the table does not
+    /// have, names one twice or cannot do what its keys say.
     pub fn check_constraints(&self) -> Result<()> {
         let mut errors = Errors::default();
         if self.columns.is_empty() {

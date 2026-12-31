@@ -2,33 +2,33 @@
 
 use super::Numeric;
 
-/// Compatibility marker for dialects whose arithmetic promotion does not
-/// depend on the operator.
+/// Stands for any operator, for dialects whose arithmetic promotion does not
+/// depend on it.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct ArithmeticOp;
 
-/// Type-level marker for SQL addition.
+/// SQL addition.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct AddOp;
 
-/// Type-level marker for SQL subtraction.
+/// SQL subtraction.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct SubOp;
 
-/// Type-level marker for SQL multiplication.
+/// SQL multiplication.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct MulOp;
 
-/// Type-level marker for SQL division.
+/// SQL division.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct DivOp;
 
-/// Type-level marker for SQL remainder.
+/// SQL remainder.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct RemOp;
@@ -128,8 +128,7 @@ macro_rules! neg_output {
     };
 }
 
-/// Implements the operator-independent compatibility form and every concrete
-/// arithmetic operator for a dialect/type pair.
+/// Implements [`ArithmeticOp`] and every concrete operator for a pair of types.
 macro_rules! arithmetic_output {
     ($lhs:ty, $rhs:ty => $out:ty) => {
         arithmetic_output!($lhs, $rhs => $out; zero_divisor: PropagateNullability);
@@ -171,30 +170,19 @@ macro_rules! arithmetic_output {
 // SQLite arithmetic output
 // =============================================================================
 //
-// SQLite has only 3 numeric storage classes: Integer, Real, Numeric.
-// Integer + Integer → Integer, Real + anything → Real, etc.
 
 use crate::sqlite::types::{Integer, Numeric as SqliteNumeric, Real};
 
-// Integer op Integer → Integer
 arithmetic_output!(Integer, Integer => Integer; zero_divisor: AlwaysNullable);
-// Integer op Real → Real (widens to float)
 arithmetic_output!(Integer, Real => Real; zero_divisor: AlwaysNullable);
-// Integer op Numeric → Numeric
 arithmetic_output!(Integer, SqliteNumeric => SqliteNumeric; zero_divisor: AlwaysNullable);
 
-// Real op Integer → Real
 arithmetic_output!(Real, Integer => Real; zero_divisor: AlwaysNullable);
-// Real op Real → Real
 arithmetic_output!(Real, Real => Real; zero_divisor: AlwaysNullable);
-// Real op Numeric → Real
 arithmetic_output!(Real, SqliteNumeric => Real; zero_divisor: AlwaysNullable);
 
-// Numeric op Integer → Numeric
 arithmetic_output!(SqliteNumeric, Integer => SqliteNumeric; zero_divisor: AlwaysNullable);
-// Numeric op Real → Real (widens to float)
 arithmetic_output!(SqliteNumeric, Real => Real; zero_divisor: AlwaysNullable);
-// Numeric op Numeric → Numeric
 arithmetic_output!(SqliteNumeric, SqliteNumeric => SqliteNumeric; zero_divisor: AlwaysNullable);
 
 // SQLite Any ↔ all SQLite numeric types
@@ -220,57 +208,51 @@ neg_output!(SqliteAny => SqliteAny);
 // PostgreSQL type promotion lattice:
 //   Int2 < Int4 < Int8 < Numeric
 //   Float4 < Float8
-//   Int + Float → Float (cross-family always widens to float)
+//   Int2 + Float4 → Float4; any other Int + Float → Float8
 //   Any integer + Numeric → Numeric
-//   Any float + Numeric → Numeric (Float8)
+//   Any float + Numeric → Float8
 
 use crate::postgres::types::{Float4, Float8, Int2, Int4, Int8, Numeric as PgNumeric};
 
-// --- Int2 (SMALLINT) ---
 arithmetic_output!(Int2, Int2 => Int2);
-arithmetic_output!(Int2, Int4 => Int4); // widens to Int4
-arithmetic_output!(Int2, Int8 => Int8); // widens to Int8
-arithmetic_output!(Int2, Float4 => Float4); // cross-family → float
-arithmetic_output!(Int2, Float8 => Float8); // cross-family → float
+arithmetic_output!(Int2, Int4 => Int4);
+arithmetic_output!(Int2, Int8 => Int8);
+arithmetic_output!(Int2, Float4 => Float4);
+arithmetic_output!(Int2, Float8 => Float8);
 arithmetic_output!(Int2, PgNumeric => PgNumeric);
 
-// --- Int4 (INTEGER) ---
-arithmetic_output!(Int4, Int2 => Int4); // Int4 is wider
+arithmetic_output!(Int4, Int2 => Int4);
 arithmetic_output!(Int4, Int4 => Int4);
-arithmetic_output!(Int4, Int8 => Int8); // widens to Int8
-arithmetic_output!(Int4, Float4 => Float8); // cross-family → Float8 (PG rule)
-arithmetic_output!(Int4, Float8 => Float8); // cross-family → Float8
+arithmetic_output!(Int4, Int8 => Int8);
+arithmetic_output!(Int4, Float4 => Float8);
+arithmetic_output!(Int4, Float8 => Float8);
 arithmetic_output!(Int4, PgNumeric => PgNumeric);
 
-// --- Int8 (BIGINT) ---
-arithmetic_output!(Int8, Int2 => Int8); // Int8 is wider
-arithmetic_output!(Int8, Int4 => Int8); // Int8 is wider
+arithmetic_output!(Int8, Int2 => Int8);
+arithmetic_output!(Int8, Int4 => Int8);
 arithmetic_output!(Int8, Int8 => Int8);
-arithmetic_output!(Int8, Float4 => Float8); // cross-family → Float8
-arithmetic_output!(Int8, Float8 => Float8); // cross-family → Float8
+arithmetic_output!(Int8, Float4 => Float8);
+arithmetic_output!(Int8, Float8 => Float8);
 arithmetic_output!(Int8, PgNumeric => PgNumeric);
 
-// --- Float4 (REAL) ---
-arithmetic_output!(Float4, Int2 => Float4); // float absorbs int
-arithmetic_output!(Float4, Int4 => Float8); // PG: float4 + int4 → float8
-arithmetic_output!(Float4, Int8 => Float8); // PG: float4 + int8 → float8
+arithmetic_output!(Float4, Int2 => Float4);
+arithmetic_output!(Float4, Int4 => Float8);
+arithmetic_output!(Float4, Int8 => Float8);
 arithmetic_output!(Float4, Float4 => Float4);
-arithmetic_output!(Float4, Float8 => Float8); // widens to Float8
+arithmetic_output!(Float4, Float8 => Float8);
 arithmetic_output!(Float4, PgNumeric => Float8);
 
-// --- Float8 (DOUBLE PRECISION) ---
 arithmetic_output!(Float8, Int2 => Float8);
 arithmetic_output!(Float8, Int4 => Float8);
 arithmetic_output!(Float8, Int8 => Float8);
-arithmetic_output!(Float8, Float4 => Float8); // Float8 is wider
+arithmetic_output!(Float8, Float4 => Float8);
 arithmetic_output!(Float8, Float8 => Float8);
 arithmetic_output!(Float8, PgNumeric => Float8);
 
-// --- Numeric (NUMERIC/DECIMAL) ---
 arithmetic_output!(PgNumeric, Int2 => PgNumeric);
 arithmetic_output!(PgNumeric, Int4 => PgNumeric);
 arithmetic_output!(PgNumeric, Int8 => PgNumeric);
-arithmetic_output!(PgNumeric, Float4 => Float8); // PG casts numeric+float → float8
+arithmetic_output!(PgNumeric, Float4 => Float8);
 arithmetic_output!(PgNumeric, Float8 => Float8);
 arithmetic_output!(PgNumeric, PgNumeric => PgNumeric);
 

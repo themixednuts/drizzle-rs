@@ -2,11 +2,8 @@ use core::fmt;
 
 use drizzle_core::{ForeignKeyRef, SQLTableInfo, TableRef};
 
-/// Namespace-aware identity used by the seed planner.
-///
-/// Database/schema names are part of table identity. Keeping this private lets
-/// the public builder stay typed while preventing two equally named tables in
-/// different namespaces from sharing counts, generators, or generated keys.
+/// A table's schema or database and name, so that equally named tables in two
+/// schemas do not share counts, generators or keys.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) struct TableId {
     pub(crate) schema: Option<&'static str>,
@@ -29,8 +26,8 @@ impl TableId {
         Self::new(table.schema(), table.name())
     }
 
-    /// Resolve a foreign-key target. Macro metadata uses an empty target
-    /// schema for an unqualified reference, which means the source namespace.
+    /// The table a foreign key references. An empty target schema in the metadata
+    /// means the schema of `source`.
     pub(crate) fn foreign_target(source: &TableRef, foreign_key: &ForeignKeyRef) -> Self {
         let schema = if foreign_key.target_schema.is_empty() {
             source.schema

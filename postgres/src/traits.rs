@@ -91,8 +91,8 @@ impl PartialEq for Box<dyn PostgresEnum> {
 
 /// A custom Rust type that can be used as a `PostgreSQL` column type.
 ///
-/// `#[derive(PostgresEnum)]` implements it. A field of the type needs
-/// `#[column(enum)]`.
+/// `#[derive(PostgresEnum)]` implements it. Implement it to use a type of your
+/// own as a field of a `#[PostgresTable]`.
 ///
 /// The associated items say how the column is declared (`SQLType`,
 /// `SQL_TYPE`, `NEEDS_CREATE_TYPE`, `SCHEMA`) and how values are read
@@ -146,22 +146,21 @@ impl PartialEq for Box<dyn PostgresEnum> {
 /// # }
 /// ```
 ///
-/// The blanket `From<Self> for PostgresValue` owns the encoded value because
-/// insert/update models may store SQL fragments after the source value is
-/// dropped. Call `encode()` directly when you need an immediate borrowed value.
-/// Override `encode_owned()` when consuming `self` can avoid cloning owned data.
+/// Implementing it also gives `From<T> for PostgresValue`, which goes through
+/// [`encode_owned`](Self::encode_owned).
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be used as a PostgreSQL column type",
     note = "add #[derive(PostgresEnum)] for enum types, or use a supported primitive type"
 )]
 pub trait DrizzlePostgresColumn: Sized {
-    /// Drizzle SQL type marker for this column.
+    /// The SQL type marker of the column.
     ///
     /// Use one of the built-in PostgreSQL markers, such as `Text`, `Int4`,
     /// `Bytea`, `Boolean`, `Numeric`, `Enum`, or `Any`.
     type SQLType: drizzle_core::types::DataType;
 
-    /// Column type used in DDL: `"text"`, `"integer"`, or the native enum type name.
+    /// The column type written into the DDL: `"text"`, `"integer"`, or
+    /// the native enum type's name.
     const SQL_TYPE: &'static str;
 
     /// [`SQL_TYPE`](Self::SQL_TYPE) as `CREATE TABLE` writes it. Native
@@ -174,11 +173,11 @@ pub trait DrizzlePostgresColumn: Sized {
     #[doc(hidden)]
     const IS_EXPRESSION: bool = false;
 
-    /// Whether this requires a `CREATE TYPE` (native PG enum).
+    /// Whether the type needs a `CREATE TYPE`, as native enums do.
     const NEEDS_CREATE_TYPE: bool = false;
 
-    /// Schema the custom type lives in (native PG enums with
-    /// `#[postgres_enum(schema = "...")]`). Defaults to `public`.
+    /// The schema of a type that needs `CREATE TYPE`, such as a native enum with
+    /// `#[postgres_enum(schema = "...")]`.
     const SCHEMA: &'static str = "public";
 
     /// Reads a value from column `idx` of a driver row.
@@ -208,11 +207,10 @@ pub trait DrizzlePostgresColumn: Sized {
     /// Converts the value to a borrowed [`PostgresValue`] for binding.
     fn encode(&self) -> PostgresValue<'_>;
 
-    /// Convert self to an owned `PostgreSQL` value for stored bind parameters.
+    /// Encodes the value as an owned bind parameter.
     ///
-    /// The default implementation owns the borrowed result of [`encode`](Self::encode).
-    /// Override this for wrappers that can move an internal string or byte buffer
-    /// directly into the SQL parameter.
+    /// The default calls [`encode`](Self::encode) and copies the result.
+    /// Override it when the type can move its buffer into the value instead.
     fn encode_owned(self) -> PostgresValue<'static> {
         self.encode().into_owned()
     }

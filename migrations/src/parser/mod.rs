@@ -10,7 +10,7 @@
 //!
 //! # Failure model
 //!
-//! `SchemaParser::parse` never panics and never silently drops items:
+//! [`SchemaParser::parse`] never panics and never silently drops items:
 //!
 //! * Source that fails to parse as Rust records an entry in
 //!   [`ParseResult::errors`] (and produces no entities).
@@ -60,10 +60,6 @@ use drizzle_types::Dialect;
 use drizzle_types::mysql::ddl::{InlineEnum, InlineType};
 pub(crate) use names::split;
 use names::{Imports, Named, ident_text, join, path_text};
-
-// =============================================================================
-// Schema Parser
-// =============================================================================
 
 /// Entry point for parsing drizzle schema source; see [`SchemaParser::parse`].
 pub struct SchemaParser;
@@ -839,12 +835,8 @@ const fn any_type(dialect: Dialect) -> &'static str {
     }
 }
 
-/// MySQL migration snapshots represent one selected database at a time. The
-/// table macro permits a `DATABASE` qualifier because it is needed for normal
-/// query DDL, but a migration diff cannot safely turn that into an implicit
-/// cross-database move. Restrict the parsed *schema selection* to one explicit
-/// database; unqualified tables share the configured/default scope and are
-/// therefore allowed alongside that one name.
+/// Reports an error when the MySQL items name more than one database, because a
+/// snapshot covers one. Items that name none belong to that database.
 fn validate_mysql_database_scope(result: &mut ParseResult) {
     let selected = result.schemas.get(&Dialect::MySQL).map(|schema| {
         schema
@@ -1518,10 +1510,6 @@ fn enum_view(item: &syn::ItemEnum, cx: &CfgContext) -> syn::ItemEnum {
         .collect();
     view
 }
-
-// =============================================================================
-// Tests
-// =============================================================================
 
 #[cfg(test)]
 mod tests {

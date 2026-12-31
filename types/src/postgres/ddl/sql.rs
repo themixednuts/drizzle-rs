@@ -85,10 +85,6 @@ const fn nulls_order_sql(asc: bool, nulls_first: bool) -> &'static str {
     }
 }
 
-// =============================================================================
-// Table SQL Generation
-// =============================================================================
-
 /// A table and the entities that belong to it, for rendering
 /// `CREATE TABLE` and its related statements.
 ///
@@ -218,12 +214,10 @@ impl<'a> TableSql<'a> {
 
         let mut lines = Vec::new();
 
-        // Column definitions
         for column in self.columns {
             lines.push(format!("\t{}", column.to_column_sql()));
         }
 
-        // Primary key
         if let Some(pk) = &self.primary_key {
             let cols = pk
                 .columns
@@ -242,17 +236,14 @@ impl<'a> TableSql<'a> {
             }
         }
 
-        // Foreign keys
         for fk in self.foreign_keys {
             lines.push(format!("\t{}", fk.to_constraint_sql()));
         }
 
-        // Unique constraints
         for unique in self.unique_constraints {
             lines.push(format!("\t{}", unique.to_constraint_sql()));
         }
 
-        // Check constraints
         for check in self.check_constraints {
             lines.push(format!(
                 "\tCONSTRAINT {} CHECK ({})",
@@ -335,20 +326,15 @@ impl<'a> TableSql<'a> {
     }
 }
 
-// =============================================================================
-// Column SQL Generation
-// =============================================================================
-
 impl Column {
     /// Renders the column's type.
     ///
     /// Built-in types render verbatim (`integer`, `varchar(255)`). When
     /// `type_schema` names a non-`public` schema, the custom/enum type name
     /// is quoted and schema-qualified (`"app"."status"`). For `public` the
-    /// schema is elided and the name is only quoted when it needs it (mixed
-    /// case or other non-lowercase characters), so ordinary lowercase enum
-    /// names keep rendering exactly as before. Parenthesized type parameters
-    /// stay outside the quotes; array dimensions are appended.
+    /// schema is left out, and the name is quoted only when it has uppercase
+    /// or other unusual characters. Parenthesized type parameters stay outside
+    /// the quotes; array dimensions are appended.
     #[must_use]
     pub fn type_sql(&self) -> String {
         let mut sql = match self.type_schema.as_deref() {
@@ -395,24 +381,18 @@ impl Column {
     pub fn to_column_sql(&self) -> String {
         let mut sql = format!("{} {}", quote_ident(self.name()), self.type_sql());
 
-        // COLLATE follows the type in the PostgreSQL grammar. Collation
-        // names are double-quoted identifiers (`COLLATE "en_US"`,
-        // `COLLATE "C"`).
         if let Some(collate) = self.collate.as_ref() {
             let _ = write!(sql, " COLLATE {}", quote_ident(collate));
         }
 
-        // Handle identity columns
         if let Some(identity) = &self.identity {
             sql.push_str(&identity.to_sql());
         }
 
-        // Handle generated columns
         if let Some(generated) = &self.generated {
             sql.push_str(&generated.to_sql());
         }
 
-        // Default value (skip if identity or generated - PostgreSQL doesn't allow both)
         if self.identity.is_none()
             && self.generated.is_none()
             && let Some(default) = self.default.as_ref()
@@ -420,7 +400,6 @@ impl Column {
             let _ = write!(sql, " DEFAULT {default}");
         }
 
-        // NOT NULL
         if self.not_null {
             sql.push_str(" NOT NULL");
         }
@@ -449,10 +428,6 @@ impl Column {
     }
 }
 
-// =============================================================================
-// Identity Column SQL
-// =============================================================================
-
 impl Identity {
     /// Renders ` GENERATED ALWAYS AS IDENTITY` (or `BY DEFAULT`), with a
     /// leading space and the sequence options in parentheses when any are
@@ -466,7 +441,6 @@ impl Identity {
 
         let mut sql = format!(" GENERATED {identity_type} AS IDENTITY");
 
-        // Add sequence options if any are specified
         let mut options = Vec::new();
 
         if let Some(increment) = self.increment.as_ref() {
@@ -496,10 +470,6 @@ impl Identity {
     }
 }
 
-// =============================================================================
-// Generated Column SQL
-// =============================================================================
-
 impl Generated {
     /// Renders ` GENERATED ALWAYS AS (expr) STORED` (or `VIRTUAL`), with a
     /// leading space.
@@ -512,10 +482,6 @@ impl Generated {
         format!(" GENERATED ALWAYS AS ({}) {}", self.expression, gen_type)
     }
 }
-
-// =============================================================================
-// Foreign Key SQL Generation
-// =============================================================================
 
 impl ForeignKey {
     /// Renders `CONSTRAINT name FOREIGN KEY (...) REFERENCES table(...)`,
@@ -587,10 +553,6 @@ impl ForeignKey {
         )
     }
 }
-
-// =============================================================================
-// Index SQL Generation
-// =============================================================================
 
 impl Index {
     /// Renders `CREATE [UNIQUE] INDEX [CONCURRENTLY] ... ON table [USING method] (...)`,
@@ -668,10 +630,6 @@ impl IndexColumnDef {
     }
 }
 
-// =============================================================================
-// Enum SQL Generation
-// =============================================================================
-
 impl Enum {
     /// Renders `CREATE TYPE ... AS ENUM (...);`.
     #[must_use]
@@ -718,10 +676,6 @@ impl Enum {
     }
 }
 
-// =============================================================================
-// Sequence SQL Generation
-// =============================================================================
-
 impl Sequence {
     /// Renders `CREATE SEQUENCE ...` with the options that are set.
     #[must_use]
@@ -764,12 +718,8 @@ impl Sequence {
     }
 }
 
-// =============================================================================
-// View SQL Generation
-// =============================================================================
-
-/// Append WITH-options clause for `CREATE VIEW`, returning the uppercased
-/// CHECK OPTION clause (to be emitted after `AS <definition>`), if any.
+/// Appends the `WITH (...)` clause of `CREATE VIEW`. Returns the uppercase
+/// `CHECK OPTION` keyword, if any, which belongs after `AS <definition>`.
 fn append_view_with_options(
     sql: &mut String,
     with_opts: &super::view::ViewWithOption,
@@ -928,10 +878,6 @@ impl View {
     }
 }
 
-// =============================================================================
-// Policy SQL Generation
-// =============================================================================
-
 impl Policy {
     /// Renders `CREATE POLICY ... ON table AS ...` with its `FOR`, `TO`,
     /// `USING` and `WITH CHECK` clauses. `AS` defaults to `PERMISSIVE`.
@@ -996,10 +942,6 @@ impl Policy {
     }
 }
 
-// =============================================================================
-// Table-level utilities
-// =============================================================================
-
 impl Table {
     /// Renders `DROP TABLE ...;`.
     #[must_use]
@@ -1017,10 +959,6 @@ impl Table {
         )
     }
 }
-
-// =============================================================================
-// Primary Key SQL Generation
-// =============================================================================
 
 impl PrimaryKey {
     /// Renders `CONSTRAINT name PRIMARY KEY(...)`.
@@ -1061,10 +999,6 @@ impl PrimaryKey {
     }
 }
 
-// =============================================================================
-// Unique Constraint SQL Generation
-// =============================================================================
-
 impl UniqueConstraint {
     fn constraint_sql(&self, space_before_columns: bool) -> String {
         let cols = self
@@ -1076,7 +1010,6 @@ impl UniqueConstraint {
 
         let separator = if space_before_columns { " " } else { "" };
         let nulls_not_distinct = if self.nulls_not_distinct {
-            // `UNIQUE NULLS NOT DISTINCT ("email")` — PostgreSQL 15+.
             " NULLS NOT DISTINCT"
         } else {
             ""
@@ -1124,10 +1057,6 @@ impl UniqueConstraint {
         )
     }
 }
-
-// =============================================================================
-// Check Constraint SQL Generation
-// =============================================================================
 
 impl CheckConstraint {
     /// Renders `CONSTRAINT name CHECK (expression)`.

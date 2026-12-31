@@ -27,18 +27,17 @@ use filters::{compile_patterns, matches_patterns};
 /// What [`run_migrations`] did.
 #[derive(Debug, Default)]
 pub struct MigrationResult {
-    /// Number of migrations applied
     pub applied_count: usize,
-    /// Tags of applied migrations
+    /// Hashes of the migrations this run applied; their tags on MySQL.
     pub applied_migrations: Vec<String>,
     /// Tags of interrupted migrations reconciled by `--repair`.
     pub repaired_migrations: Vec<String>,
 }
 
-/// Planned migration execution details.
+/// What `migrate` would do.
 #[derive(Debug, Clone)]
 pub struct MigrationPlan {
-    /// Number of already-applied migrations found in the database metadata table.
+    /// Number of migrations the tracking table has as applied.
     pub applied_count: usize,
     /// Number of pending migrations found locally.
     pub pending_count: usize,
@@ -46,10 +45,10 @@ pub struct MigrationPlan {
     pub pending_migrations: Vec<String>,
     /// Total number of non-empty SQL statements in pending migrations.
     pub pending_statements: usize,
-    /// Integrity findings: hash drift between applied rows and local files,
-    /// applied rows with no local migration, duplicate tracking rows, and
-    /// interrupted (dirty) migrations. `--plan` reports these as warnings;
-    /// `--verify` and `--safe` treat any finding as failure.
+    /// What does not fit between the database and the folder: an applied
+    /// migration whose file changed, an applied one without a file, duplicate
+    /// tracking rows, and interrupted migrations. `--plan` prints them as
+    /// warnings; `--verify` and `--safe` fail on any.
     pub findings: Vec<String>,
 }
 
@@ -315,15 +314,16 @@ impl SnapshotFilters {
 /// `desired`.
 ///
 /// The tracking table and anything `filters` excludes are removed from the
-/// live side first; the caller filters `desired`. `breakpoints` is unused.
+/// live side first; the caller filters `desired`. `breakpoints` has no effect.
 /// Each table and column the plan drops is counted in the live database: one
 /// that holds data adds a warning and makes the plan destructive (see
 /// [`PushPlan::destructive`]).
 ///
 /// # Errors
 ///
-/// Returns [`CliError`] if introspecting the live database fails, if applying
-/// the given snapshot filters fails, or if generating the diff SQL fails.
+/// Returns [`CliError`] if introspecting the live database, applying the filters
+/// or planning the change fails. Planning also fails when a schema, enum, table or
+/// column may have been renamed, since nothing here answers that question.
 pub fn plan_push(
     connection: &ResolvedConnection,
     desired: &Snapshot,
@@ -348,7 +348,8 @@ pub fn plan_push(
 /// snapshot, and the diff options, and returns the options to diff with,
 /// typically from
 /// [`renames::resolve_for_command`](crate::commands::renames::resolve_for_command).
-/// [`plan_push`] passes the options through, so the diff infers renames.
+/// [`plan_push`] passes the options through, so a possible rename of a schema,
+/// enum, table or column makes it fail.
 ///
 /// # Errors
 ///
@@ -609,7 +610,6 @@ fn load_migration_set(
 ) -> Result<Migrations, CliError> {
     let tracking = migration_tracking(dialect, migrations_table, migrations_schema);
 
-    // Load migrations from filesystem
     let migrations = drizzle_migrations::MigrationDir::new(migrations_dir)
         .dialect(dialect.to_base())
         .discover()
@@ -689,9 +689,8 @@ pub(crate) fn build_migration_plan(
 ///
 /// Findings (drift, missing-local rows, duplicate tracking rows, interrupted
 /// migrations) are returned rather than raised: `--plan` shows them as
-/// warnings while `--verify`/`--safe` fail on any. A duplicate name in the
-/// LOCAL migration set is still a hard error — the local set is broken and
-/// no comparison against it is meaningful.
+/// warnings while `--verify`/`--safe` fail on any. A duplicate name among the
+/// local migrations is an error, since nothing can be compared with it.
 #[cfg(any(
     feature = "rusqlite",
     feature = "libsql",
@@ -768,15 +767,9 @@ fn escape_sql_literal(value: &str) -> String {
     value.replace('\'', "''")
 }
 
-// ============================================================================
-// Interrupted ("dirty") migration handling
-// ============================================================================
-//
-// A tracking row with a non-null `name` and a NULL `applied_at` means an
-// earlier run recorded a migration as started and never recorded it as
-// finished — the database may hold part of that migration's DDL. Every runner
-// checks for those rows before applying anything; `--repair` additionally
-// reconciles them statement-by-statement against live introspection.
+// A tracking row with a `name` and a NULL `applied_at` is an interrupted ("dirty")
+// migration: it started, and the database may hold part of its changes. Every
+// runner looks for such rows before it applies anything.
 
 #[cfg(any(
     feature = "rusqlite",
@@ -788,8 +781,7 @@ fn migrator_cli_error(error: drizzle_migrations::MigratorError) -> CliError {
     CliError::MigrationError(error.to_string())
 }
 
-/// Turn a dirty-name list into either an error (no `--repair`) or the list of
-/// migrations to reconcile.
+/// The interrupted migrations to repair, or an error naming them unless `repair`.
 #[cfg(any(
     feature = "rusqlite",
     feature = "libsql",
@@ -1466,11 +1458,9 @@ fn push_requires_confirmation(
         || statements
             .iter()
             .any(|statement| statement.to_ascii_uppercase().contains("TRUNCATE"))
-        // MySQL's ALTER TABLE ... MODIFY COLUMN syntax does not say DROP even
-        // when it can truncate, reject, or recode stored values. Every warning
-        // produced by the typed MySQL diff represents one of those risky
-        // structural operations, so it belongs behind the same confirmation
-        // boundary as data loss.
+        // A MySQL `MODIFY COLUMN` can truncate or recode stored values without a
+        // DROP in it. The typed MySQL diff only warns about such changes, so each
+        // warning asks for confirmation.
         || (dialect == Dialect::Mysql && !warnings.is_empty())
 }
 
@@ -1616,10 +1606,6 @@ fn count_query_error(query: &str, error: impl std::fmt::Display) -> CliError {
 pub fn is_local_libsql(url: &str) -> bool {
     url.starts_with("file:") || !url.contains("://")
 }
-
-// ============================================================================
-// SQLite (rusqlite)
-// ============================================================================
 
 #[cfg(feature = "rusqlite")]
 fn execute_sqlite_statements(path: &str, statements: &[String]) -> Result<(), CliError> {
@@ -1959,10 +1945,6 @@ fn query_applied_names_sqlite(
     Ok(names)
 }
 
-// ============================================================================
-// PostgreSQL (postgres - sync)
-// ============================================================================
-
 #[cfg(feature = "tokio-postgres")]
 fn postgres_tls_connector(
     mode: crate::config::PostgresSslMode,
@@ -2009,10 +1991,6 @@ async fn connect_postgres_async(creds: &PostgresCreds) -> Result<tokio_postgres:
         Ok(client)
     }
 }
-
-// ============================================================================
-// PostgreSQL (tokio-postgres - async)
-// ============================================================================
 
 #[cfg(feature = "tokio-postgres")]
 async fn query_postgres_counts(
@@ -2659,33 +2637,22 @@ async fn query_applied_records_libsql(
     Ok(applied)
 }
 
-// ============================================================================
-// Turso (remote)
-// ============================================================================
-
-// ============================================================================
-// Database Introspection
-// ============================================================================
-
 /// What [`run_introspection`] produced.
 #[derive(Debug)]
 pub struct IntrospectResult {
-    /// Generated Rust schema code
+    /// The generated Rust schema.
     pub schema_code: String,
-    /// Number of tables found
     pub table_count: usize,
-    /// Number of indexes found
     pub index_count: usize,
-    /// Number of views found
     pub view_count: usize,
-    /// Any warnings during introspection
+    /// What the schema could not express, and similar notes.
     pub warnings: Vec<String>,
     /// Live MySQL defaults used only while comparing an introspected schema
     /// with a desired schema during push planning.
     pub mysql_catalog_defaults: Option<drizzle_migrations::mysql::MySQLCatalogDefaults>,
-    /// The schema snapshot for migration tracking
+    /// The snapshot of the live schema.
     pub snapshot: Snapshot,
-    /// Path to the generated snapshot file
+    /// Where the snapshot was written.
     pub snapshot_path: std::path::PathBuf,
 }
 
@@ -2718,7 +2685,6 @@ pub fn run_introspection(
 ) -> Result<IntrospectResult, CliError> {
     use drizzle_migrations::naming::generate_migration_tag;
 
-    // Perform introspection
     let mut result = introspect_database(connection)?;
     exclude_tracking_table(&mut result.snapshot, connection.dialect, migrations_table)?;
     apply_snapshot_filters(&mut result.snapshot, connection.dialect, filters)?;
@@ -2731,7 +2697,6 @@ pub fn run_introspection(
         );
     }
 
-    // Write schema file
     let schema_path = out_dir.join("schema.rs");
     if let Some(parent) = schema_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| {
@@ -2758,10 +2723,8 @@ pub fn run_introspection(
         ));
     }
 
-    // Generate migration tag (V3 format: timestamp-based)
     let tag = generate_migration_tag(None);
 
-    // Create migration directory: {out}/{tag}/
     let migration_dir = out_dir.join(&tag);
     std::fs::create_dir_all(&migration_dir).map_err(|e| {
         CliError::Other(format!(
@@ -2771,7 +2734,6 @@ pub fn run_introspection(
         ))
     })?;
 
-    // Generate initial migration SQL by diffing against empty snapshot
     let base_dialect = connection.dialect.to_base();
     let empty_snapshot = Snapshot::empty(base_dialect);
     // Serial columns are stored as `serial`, as drizzle-kit's pull stores
@@ -2815,7 +2777,6 @@ pub fn run_introspection(
         ))
     })?;
 
-    // Update result with path
     result.snapshot_path = snapshot_path;
 
     if init_metadata {
@@ -2824,10 +2785,6 @@ pub fn run_introspection(
 
     Ok(result)
 }
-
-// =============================================================================
-// Init metadata handling
-// =============================================================================
 
 #[allow(unused_variables)] // params consumed inside feature-gated block
 fn apply_init_metadata(
@@ -2894,10 +2851,6 @@ pub(crate) fn validate_init_metadata(
 
     Ok(())
 }
-
-// =============================================================================
-// Init metadata implementations
-// =============================================================================
 
 #[cfg(feature = "rusqlite")]
 fn init_sqlite_metadata(path: &str, set: &Migrations) -> Result<(), CliError> {
@@ -2977,7 +2930,6 @@ async fn init_postgres_metadata(creds: &PostgresCreds, set: &Migrations) -> Resu
     Ok(())
 }
 
-/// Generate migration SQL from snapshot diff (for introspection)
 fn format_migration_sql(sql_statements: &[String], breakpoints: bool) -> String {
     if sql_statements.is_empty() {
         "-- No tables to create (empty database)\n".to_string()
@@ -3015,7 +2967,6 @@ fn regenerate_schema_from_snapshot(
     result.warnings = generated.warnings;
 }
 
-/// Introspect a database and generate schema code
 fn introspect_database(connection: &ResolvedConnection) -> Result<IntrospectResult, CliError> {
     match Backend::resolve(connection)? {
         #[cfg(feature = "rusqlite")]
@@ -3034,10 +2985,6 @@ fn introspect_database(connection: &ResolvedConnection) -> Result<IntrospectResu
         )),
     }
 }
-
-// ============================================================================
-// SQLite Introspection (rusqlite)
-// ============================================================================
 
 #[cfg(any(feature = "rusqlite", feature = "libsql", feature = "turso"))]
 struct SqliteRawData {
@@ -3262,7 +3209,6 @@ fn build_sqlite_ddl(raw: SqliteRawData) -> drizzle_migrations::sqlite::SQLiteDDL
     )
 }
 
-/// Package raw SQLite catalog data + generated code into an [`IntrospectResult`].
 #[cfg(any(feature = "rusqlite", feature = "libsql", feature = "turso"))]
 fn finalize_sqlite_introspection(
     raw: SqliteRawData,
@@ -3309,10 +3255,6 @@ fn introspect_rusqlite(path: &str) -> Result<IntrospectResult, CliError> {
     let raw = query_rusqlite_raw(&conn)?;
     Ok(finalize_sqlite_introspection(raw, path))
 }
-
-// ============================================================================
-// LibSQL Introspection (local)
-// ============================================================================
 
 #[cfg(any(feature = "libsql", feature = "turso"))]
 async fn query_libsql_tables_and_columns(
@@ -3557,14 +3499,6 @@ async fn introspect_libsql(target: LibsqlTarget<'_>) -> Result<IntrospectResult,
     Ok(finalize_sqlite_introspection(raw, target.source()))
 }
 
-// ============================================================================
-// Turso Introspection (remote)
-// ============================================================================
-
-// ============================================================================
-// PostgreSQL Introspection
-// ============================================================================
-
 #[cfg(feature = "tokio-postgres")]
 async fn introspect_postgres(creds: &PostgresCreds) -> Result<IntrospectResult, CliError> {
     let client = connect_postgres_async(creds).await?;
@@ -3606,7 +3540,6 @@ async fn query_postgres_catalog(
     Ok(raw)
 }
 
-/// Package a generated DDL + generated code into an [`IntrospectResult`].
 #[cfg(feature = "tokio-postgres")]
 fn finalize_postgres_introspection(
     ddl: &drizzle_migrations::postgres::collection::PostgresDDL,

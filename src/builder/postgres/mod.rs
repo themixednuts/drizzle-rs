@@ -3,8 +3,7 @@
 #[cfg(feature = "postgres-sync")]
 pub mod postgres_sync;
 
-// `hyperdrive` is the same driver on a different dialer — it compiles this
-// module verbatim and only adds `hyperdrive::connect`.
+// `hyperdrive` is this driver too; it only connects in its own way.
 #[cfg(any(feature = "tokio-postgres", feature = "hyperdrive"))]
 pub mod tokio_postgres;
 

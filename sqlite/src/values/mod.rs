@@ -21,26 +21,23 @@ use drizzle_core::{
     traits::{BorrowedParam, SQLParam},
 };
 
-//------------------------------------------------------------------------------
-// SQLiteValue Definition
-//------------------------------------------------------------------------------
-
 /// A value in one of `SQLite`'s five storage classes.
 ///
 /// Used for bound parameters and for values read from a row. Text and blob
 /// payloads may borrow for `'a`. To keep a value longer, turn it into a
-/// `SQLiteValue<'static>` with [`into_owned`](Self::into_owned). Booleans are stored as `Integer(0)` / `Integer(1)`.
+/// `SQLiteValue<'static>` with [`into_owned`](Self::into_owned). A `bool` is
+/// `Integer(0)` or `Integer(1)`.
 #[derive(Debug, Clone, PartialEq, PartialOrd, Default)]
 pub enum SQLiteValue<'a> {
-    /// Integer value (i64)
+    /// An INTEGER.
     Integer(i64),
-    /// Real value (f64)
+    /// A REAL.
     Real(f64),
-    /// Text value (borrowed or owned string)
+    /// A TEXT.
     Text(Cow<'a, str>),
-    /// Blob value (borrowed or owned binary data)
+    /// A BLOB.
     Blob(Cow<'a, [u8]>),
-    /// NULL value
+    /// NULL.
     #[default]
     Null,
 }
@@ -52,15 +49,15 @@ pub enum SQLiteValue<'a> {
 /// from an existing [`SQLiteValue`].
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Default)]
 pub enum SQLiteValueRef<'a> {
-    /// Integer value (i64)
+    /// An INTEGER.
     Integer(i64),
-    /// Real value (f64)
+    /// A REAL.
     Real(f64),
-    /// Text value
+    /// A TEXT.
     Text(&'a str),
-    /// Blob value
+    /// A BLOB.
     Blob(&'a [u8]),
-    /// NULL value
+    /// NULL.
     #[default]
     Null,
 }

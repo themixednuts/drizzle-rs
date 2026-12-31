@@ -112,7 +112,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: GenerateOptions) -> Res
         println!("  {}: {}", output::label("Driver"), driver);
     }
 
-    // Create output directories if they don't exist
     std::fs::create_dir_all(&out_dir).map_err(|e| CliError::IoError(e.to_string()))?;
 
     let legacy_journal_path = out_dir.join("meta").join("_journal.json");
@@ -123,7 +122,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: GenerateOptions) -> Res
         ));
     }
 
-    // Handle custom migration (empty migration file for manual SQL)
     if opts.custom {
         let bundle = db.bundle_enabled();
         return generate_custom_migration(
@@ -135,7 +133,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: GenerateOptions) -> Res
         );
     }
 
-    // Parse schema files
     let parse_result = crate::snapshot::parse_schema_files(db, opts.schema.as_deref())?;
 
     if parse_result.tables.is_empty() && parse_result.indexes.is_empty() {
@@ -153,10 +150,8 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: GenerateOptions) -> Res
         parse_result.indexes.len()
     );
 
-    // Get dialect from config
     let dialect = effective_dialect.to_base();
 
-    // Build current snapshot from parsed schema (use config dialect, not parser-detected)
     let current_snapshot = Snapshot::from_parse_result(&parse_result, dialect);
 
     // `--fix-conflicts`: set the conflicting migrations aside, and delete
@@ -245,8 +240,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: GenerateOptions) -> Res
         set_aside.delete()?;
     }
 
-    // Regenerate {out_dir}/migrations.js bundle index when enabled.
-    // Auto-enabled for driver = durable-sqlite (see `DatabaseConfig::bundle_enabled`).
     if db.bundle_enabled() {
         write_migrations_js(&out_dir)?;
     }
@@ -260,7 +253,7 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: GenerateOptions) -> Res
     Ok(())
 }
 
-/// Write migration.sql and snapshot.json to `{out_dir}/{tag}/`.
+/// Writes `migration.sql` and `snapshot.json` to `{out_dir}/{tag}/`.
 fn write_migration_files(
     out_dir: &Path,
     migration_tag: &str,
@@ -361,7 +354,7 @@ impl Drop for SetAside {
     }
 }
 
-/// Generate an empty custom migration for manual SQL
+/// Writes a migration folder for hand-written SQL.
 fn generate_custom_migration(
     out_dir: &Path,
     _breakpoints: bool,
@@ -392,7 +385,6 @@ fn generate_custom_migration(
     )
     .map_err(map_migration_error)?;
 
-    // Regenerate {out_dir}/migrations.js bundle index when enabled.
     if bundle {
         write_migrations_js(out_dir)?;
     }
@@ -476,16 +468,12 @@ fn collect_v3_migration_tags(out_dir: &Path) -> Result<Vec<String>, CliError> {
     Ok(tags)
 }
 
-/// Write a `migrations.js` bundle index at the root of the migrations output
-/// folder.
+/// Writes `migrations.js` in the migrations folder: a JavaScript module that
+/// imports the SQL of every migration.
 ///
-/// Mirrors `drizzle-kit`'s `bundle: true` output. JS bundlers (Metro for
-/// Expo/React Native, Cloudflare Workers' bundler for Durable Objects `SQLite`)
-/// require static `import` statements to embed SQL text into the final JS
-/// bundle; this file is the entry point.
-///
-/// Rust-only consumers can ignore it — our [`drizzle_migrations::MigrationDir`]
-/// loader reads the `migration.sql` files directly.
+/// JavaScript bundlers (Metro for Expo, or the one of Cloudflare Workers) need
+/// static `import` statements to embed the SQL. drizzle-kit writes the same file
+/// for `bundle: true`. Rust code does not use it.
 ///
 /// # Errors
 ///
@@ -497,8 +485,7 @@ pub fn write_migrations_js(out_dir: &Path) -> Result<(), CliError> {
     let mut content = String::new();
     for (idx, tag) in tags.iter().enumerate() {
         let import_name = format!("m{idx:04}");
-        // Forward slashes work in JS import specifiers on every platform,
-        // including Windows — they are URL-style paths, not filesystem paths.
+        // An import specifier is a URL path, so it has forward slashes on Windows too.
         let _ = writeln!(
             content,
             "import {import_name} from './{tag}/migration.sql';"
@@ -517,7 +504,6 @@ pub fn write_migrations_js(out_dir: &Path) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Map migration infrastructure errors to CLI errors.
 fn map_migration_error(error: drizzle_migrations::MigrationError) -> CliError {
     match error {
         drizzle_migrations::MigrationError::DialectMismatch => CliError::DialectMismatch,
@@ -535,7 +521,6 @@ fn map_migration_error(error: drizzle_migrations::MigrationError) -> CliError {
     }
 }
 
-/// Generate diff between two snapshots
 fn generate_diff(
     prev: &drizzle_migrations::schema::Snapshot,
     current: &drizzle_migrations::schema::Snapshot,

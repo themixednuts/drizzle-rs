@@ -6,15 +6,7 @@
 
 use crate::values::PostgresValue;
 
-//------------------------------------------------------------------------------
-// Type State Markers
-//------------------------------------------------------------------------------
-
 pub use drizzle_core::builder::{DeleteInitial, DeleteReturningSet, DeleteWhereSet};
-
-//------------------------------------------------------------------------------
-// DeleteBuilder Definition
-//------------------------------------------------------------------------------
 
 /// A `PostgreSQL` `DELETE` being built: a [`QueryBuilder`](super::QueryBuilder)
 /// in one of the `Delete*` states.

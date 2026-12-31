@@ -108,7 +108,7 @@ type Changes = BTreeMap<EntityKey, Option<Value>>;
 /// Loads the baseline for the next migration in `out_dir`.
 ///
 /// With no snapshot it is an empty schema, and with one leaf it is the
-/// newest snapshot (by folder name), as before branch merges were handled.
+/// newest snapshot (by folder name).
 /// With several leaves it is every branch's changes merged onto their
 /// lowest common ancestor, and [`MergeBase::prev_ids`] lists the leaves.
 ///

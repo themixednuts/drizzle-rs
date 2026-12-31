@@ -86,51 +86,43 @@ pub use crate::serde_helpers::{
     cow_from_string, cow_option_from_string, cow_option_vec_from_strings, cow_vec_from_strings,
 };
 
-// =============================================================================
-// Entity Type Constants (for compatibility with migrations)
-// =============================================================================
-
-/// Entity type discriminator for schemas
+/// `entityType` of schemas
 pub const ENTITY_TYPE_SCHEMAS: &str = "schemas";
-/// Entity type discriminator for enums
+/// `entityType` of enums
 pub const ENTITY_TYPE_ENUMS: &str = "enums";
-/// Entity type discriminator for sequences
+/// `entityType` of sequences
 pub const ENTITY_TYPE_SEQUENCES: &str = "sequences";
-/// Entity type discriminator for roles
+/// `entityType` of roles
 pub const ENTITY_TYPE_ROLES: &str = "roles";
-/// Entity type discriminator for policies
+/// `entityType` of policies
 pub const ENTITY_TYPE_POLICIES: &str = "policies";
-/// Entity type discriminator for tables
+/// `entityType` of tables
 pub const ENTITY_TYPE_TABLES: &str = "tables";
-/// Entity type discriminator for columns
+/// `entityType` of columns
 pub const ENTITY_TYPE_COLUMNS: &str = "columns";
-/// Entity type discriminator for indexes
+/// `entityType` of indexes
 pub const ENTITY_TYPE_INDEXES: &str = "indexes";
-/// Entity type discriminator for foreign keys
+/// `entityType` of foreign keys
 pub const ENTITY_TYPE_FKS: &str = "fks";
-/// Entity type discriminator for primary keys
+/// `entityType` of primary keys
 pub const ENTITY_TYPE_PKS: &str = "pks";
-/// Entity type discriminator for unique constraints
+/// `entityType` of unique constraints
 pub const ENTITY_TYPE_UNIQUES: &str = "uniques";
-/// Entity type discriminator for check constraints
+/// `entityType` of check constraints
 pub const ENTITY_TYPE_CHECKS: &str = "checks";
-/// Entity type discriminator for views
+/// `entityType` of views
 pub const ENTITY_TYPE_VIEWS: &str = "views";
-/// Entity type discriminator for privileges
+/// `entityType` of privileges
 pub const ENTITY_TYPE_PRIVILEGES: &str = "privileges";
 
 mod table;
 
-// Re-export Table types
 pub use table::{Table, TableDef};
 
-// =============================================================================
-// Unified Entity Enum
-// =============================================================================
-
-/// Unified `PostgreSQL` DDL entity enum for serialization
+/// Any `PostgreSQL` schema object: one element of a snapshot's `ddl` array.
 ///
-/// Uses internally-tagged enum representation where `entityType` discriminates variants.
+/// With `serde`, the variant is stored in an `entityType` field, using the
+/// `ENTITY_TYPE_*` names (`"tables"`, `"columns"`, ...).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(tag = "entityType"))]

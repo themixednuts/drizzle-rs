@@ -72,12 +72,6 @@ pub trait PostgresValueRow {
         T: FromSql<'a>;
 }
 
-// =============================================================================
-// Leaf-impl macros — bind to a concrete row type to avoid the
-// blanket-over-R coherence trap. Body is uniform: defer to the trait method,
-// which the driver supplies.
-// =============================================================================
-
 /// The raw bytes of a BYTEA, MACADDR or MACADDR8 cell. Their binary wire
 /// formats are the bytes themselves, so a `[u8; N]` reads whichever the
 /// column is declared as.
@@ -246,9 +240,7 @@ macro_rules! impl_postgres_value_row {
         #[cfg(feature = "bit-vec")]
         postgres_leaf_impls!($row_ty; bit_vec::BitVec);
 
-        // `[u8; N]` reads a BYTEA (or MACADDR / MACADDR8) of exactly `N`
-        // bytes. `Option<[u8; N]>`
-        // decodes through the composite `Option<T: NullProbeRow>` impl.
+        // `Option<[u8; N]>` goes through the `Option<T: NullProbeRow>` impl.
         impl<const N: usize> FromDrizzleRow<$row_ty> for [u8; N] {
             const COLUMN_COUNT: usize = 1;
             fn from_row_at(row: &$row_ty, offset: usize) -> Result<Self, DrizzleError> {
@@ -265,10 +257,8 @@ macro_rules! impl_postgres_value_row {
             }
         }
 
-        // Composite multi-column Option<T> — falls through to the driver's
-        // null probe and recurses into T::from_row_at on a non-NULL leading
-        // column. Bound to a concrete row type to coexist with the
-        // `Option<ConcreteT>` leaves above.
+        // Bound to a concrete row type so that it can stand beside the
+        // `Option<ConcreteT>` impls above.
         impl<T> FromDrizzleRow<$row_ty> for Option<T>
         where
             T: NullProbeRow<$row_ty>,
@@ -283,10 +273,6 @@ macro_rules! impl_postgres_value_row {
         }
     };
 }
-
-// =============================================================================
-// Driver adapters — one trait impl + one macro invocation each.
-// =============================================================================
 
 #[cfg(feature = "tokio-postgres")]
 impl PostgresValueRow for ::tokio_postgres::Row {

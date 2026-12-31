@@ -1368,10 +1368,6 @@ pub const HEROES: &[&str] = &[
     "zzzax",
 ];
 
-// =============================================================================
-// Prefix Mode - abstraction for different naming strategies
-// =============================================================================
-
 /// How a migration folder name is prefixed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PrefixMode {
@@ -1414,7 +1410,6 @@ impl FromStr for PrefixMode {
             "supabase" => Self::Supabase,
             "unix" => Self::Unix,
             "none" => Self::None,
-            // "timestamp"
             _ => Self::Timestamp,
         };
 
@@ -1422,18 +1417,12 @@ impl FromStr for PrefixMode {
     }
 }
 
-// =============================================================================
-// V3 Migration Tag Generation (matches drizzle-kit)
-// =============================================================================
-
 /// Returns the current UTC time as `YYYYMMDDHHMMSS` (drizzle-kit V3 prefix).
 #[must_use]
 pub fn generate_timestamp_prefix() -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
-    // Clamp in the (astronomically distant) overflow case so we never wrap
-    // into a negative year.
     timestamp_prefix_from_millis(i64::try_from(now.as_millis()).unwrap_or(i64::MAX))
 }
 
@@ -1492,9 +1481,7 @@ pub fn legacy_migration_folder_name(tag: &str, when_millis: i64) -> String {
 
 /// Returns a Supabase-style prefix.
 ///
-/// Supabase migrations use the same `YYYYMMDDHHMMSS` timestamp format as the
-/// `timestamp` prefix (drizzle-kit parity); sharing the format keeps folder
-/// ordering stable when prefix modes are mixed.
+/// Supabase uses the same `YYYYMMDDHHMMSS` format as the `timestamp` prefix.
 fn generate_supabase_prefix() -> String {
     generate_timestamp_prefix()
 }
@@ -1507,13 +1494,10 @@ fn generate_unix_prefix() -> String {
     format!("{}", now.as_secs())
 }
 
-/// Convert days since Unix epoch to (year, month, day).
+/// Converts days since the Unix epoch to (year, month, day).
 ///
-/// Algorithm from Howard Hinnant's date algorithms. `doe` ("day of era") is
-/// mathematically non-negative — `z - era * 146_097` always lies in
-/// `[0, 146_097)` by construction — so the narrowing conversion to `u32` is
-/// value-preserving. Similarly, `y` fits in `i32` for any plausible
-/// Unix-epoch-derived input.
+/// Howard Hinnant's `civil_from_days`. `doe` (day of era) is in
+/// `[0, 146_097)`, so the conversion to `u32` keeps its value.
 fn days_to_ymd(days: i64) -> (i32, u32, u32) {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;

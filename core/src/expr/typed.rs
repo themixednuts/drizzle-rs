@@ -125,10 +125,6 @@ impl<'a, V: SQLParam, T: DataType, N: Nullability, A: AggregateKind, S> SQLExpr<
     }
 }
 
-// =============================================================================
-// ToSQL Implementation
-// =============================================================================
-
 impl<'a, V: SQLParam, T: DataType, N: Nullability, A: AggregateKind, S> ToSQL<'a, V>
     for SQLExpr<'a, V, T, N, A, S>
 {
@@ -141,10 +137,6 @@ impl<'a, V: SQLParam, T: DataType, N: Nullability, A: AggregateKind, S> ToSQL<'a
     }
 }
 
-// =============================================================================
-// Into<SQL> Implementation - For builder compatibility
-// =============================================================================
-
 impl<'a, V: SQLParam, T: DataType, N: Nullability, A: AggregateKind, S>
     From<SQLExpr<'a, V, T, N, A, S>> for SQL<'a, V>
 {
@@ -152,10 +144,6 @@ impl<'a, V: SQLParam, T: DataType, N: Nullability, A: AggregateKind, S>
         expr.sql
     }
 }
-
-// =============================================================================
-// Expr Implementation
-// =============================================================================
 
 impl<'a, V: SQLParam, T: DataType, N: Nullability, A: AggregateKind, S> Expr<'a, V>
     for SQLExpr<'a, V, T, N, A, S>
@@ -171,10 +159,6 @@ impl<V: SQLParam, T: DataType, N: Nullability, A: AggregateKind, S> super::ExprS
     type Sources = S;
 }
 
-// =============================================================================
-// Convenience Type Aliases
-// =============================================================================
-
 /// A non-null, scalar [`SQLExpr`].
 pub type ScalarExpr<'a, V, T> = SQLExpr<'a, V, T, NonNull, Scalar>;
 
@@ -186,10 +170,6 @@ pub type AggExpr<'a, V, T> = SQLExpr<'a, V, T, NonNull, Agg, Aggregated<()>>;
 
 /// A nullable, aggregate [`SQLExpr`].
 pub type NullableAggExpr<'a, V, T> = SQLExpr<'a, V, T, Null, Agg, Aggregated<()>>;
-
-// =============================================================================
-// Display Implementation
-// =============================================================================
 
 /// Formats the expression like its inner [`SQL`].
 impl<V, T, N, A, S> Display for SQLExpr<'_, V, T, N, A, S>
@@ -214,10 +194,6 @@ where
     type Status = A::Status;
 }
 
-// =============================================================================
-// Deref Implementation
-// =============================================================================
-
 /// Gives direct access to the inner [`SQL`] and its methods, such as
 /// [`SQL::sql`].
 impl<'a, V, T, N, A, S> Deref for SQLExpr<'a, V, T, N, A, S>
@@ -233,10 +209,6 @@ where
         &self.sql
     }
 }
-
-// =============================================================================
-// AsRef Implementation
-// =============================================================================
 
 /// Borrows the inner [`SQL`].
 impl<'a, V, T, N, A, S> AsRef<SQL<'a, V>> for SQLExpr<'a, V, T, N, A, S>

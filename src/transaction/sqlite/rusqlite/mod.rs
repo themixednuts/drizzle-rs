@@ -95,7 +95,7 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
     /// If it returns `Err` or panics, the savepoint is rolled back.
     /// The outer transaction is unaffected either way.
     ///
-    /// Savepoints can be nested — each level gets its own savepoint name.
+    /// Savepoints can be nested. Each level gets its own savepoint name.
     ///
     /// # Examples
     ///
@@ -112,7 +112,7 @@ impl<'conn, Schema> Transaction<'conn, Schema> {
     /// db.transaction(TransactionConfig::Deferred, |tx| {
     ///     tx.insert(user).values([InsertUser::new("Alice")]).execute()?;
     ///
-    ///     // This savepoint fails — only its changes are rolled back
+    ///     // This savepoint fails, so only its changes roll back.
     ///     let _: Result<(), _> = tx.savepoint(|stx| {
     ///         stx.insert(user).values([InsertUser::new("Bad")]).execute()?;
     ///         Err(drizzle::error::DrizzleError::Other("oops".into()))
@@ -194,10 +194,6 @@ crate::builder::run::query_methods! {
     /// match many.
     get;
 }
-
-// =============================================================================
-// Query API: transaction-scoped find_many / find_first
-// =============================================================================
 
 #[cfg(feature = "query")]
 use crate::builder::sqlite::common;

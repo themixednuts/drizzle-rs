@@ -22,17 +22,17 @@ pub enum MySQLValue<'a> {
     /// SQL `NULL`.
     #[default]
     Null,
-    /// Text, binary, decimal, JSON, enum, and set payloads.
+    /// A text, binary, decimal, JSON, enum or set value.
     Bytes(Cow<'a, [u8]>),
-    /// Signed integer payload.
+    /// A signed integer.
     Int(i64),
-    /// Unsigned integer payload.
+    /// An unsigned integer.
     UInt(u64),
-    /// Single-precision floating-point payload.
+    /// A `FLOAT`.
     Float(f32),
-    /// Double-precision floating-point payload.
+    /// A `DOUBLE`.
     Double(f64),
-    /// Date, datetime, or timestamp payload.
+    /// A `DATE`, `DATETIME` or `TIMESTAMP`.
     Date {
         /// Four-digit year.
         year: u16,
@@ -49,7 +49,7 @@ pub enum MySQLValue<'a> {
         /// Fractional seconds in microseconds.
         microseconds: u32,
     },
-    /// Time or duration payload.
+    /// A `TIME`, which is a span of time and may be negative or past 24 hours.
     Time {
         /// Whether the duration is negative.
         negative: bool,

@@ -9,10 +9,6 @@ use crate::types::{Compatible, DataType, Textual};
 use super::{AggregateKind, Expr, NonNull, Null, Nullability, SQLExpr, Scalar};
 use crate::scope::ScopeOnly;
 
-// =============================================================================
-// ALIAS
-// =============================================================================
-
 /// An expression renamed with `AS "name"`; created by [`alias`] or
 /// [`AliasExt::alias`].
 ///
@@ -236,10 +232,6 @@ where
     type Marker = crate::row::SelectCols<(Self,)>;
 }
 
-// =============================================================================
-// TYPEOF
-// =============================================================================
-
 impl DialectSupports<feature::Typeof> for SQLiteDialect {}
 
 /// The storage class of a value as text (`TYPEOF`), on SQLite.
@@ -301,10 +293,6 @@ where
 {
     typeof_(expr)
 }
-
-// =============================================================================
-// CAST
-// =============================================================================
 
 /// The SQL type name [`cast`] writes when given a type marker, such as
 /// `"INTEGER"` for SQLite's `Integer`.
@@ -640,10 +628,6 @@ where
     ))
 }
 
-// =============================================================================
-// STRING CONCATENATION
-// =============================================================================
-
 /// Joins two text values; same as [`concat`](super::concat).
 ///
 /// Renders `left || right` on SQLite and PostgreSQL and `CONCAT(left, right)`
@@ -690,10 +674,6 @@ where
 {
     super::concat(left, right)
 }
-
-// =============================================================================
-// RAW SQL Expression
-// =============================================================================
 
 /// A raw SQL fragment with a declared SQL type, typed as nullable.
 ///
@@ -769,10 +749,6 @@ where
 {
     SQLExpr::new(SQL::raw(sql))
 }
-
-// =============================================================================
-// EXCLUDED (for ON CONFLICT DO UPDATE)
-// =============================================================================
 
 /// A column of the row that failed to insert (`EXCLUDED."column"`); created
 /// by [`excluded`].

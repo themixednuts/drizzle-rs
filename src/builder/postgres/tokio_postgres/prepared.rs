@@ -129,11 +129,10 @@ impl std::fmt::Debug for ClientRegistration {
 
 /// Statement cache for the public `&Client` execution API.
 ///
-/// `tokio-postgres` statements are connection-bound, but a borrowed `Client`
-/// address alone is not a sound cache key — the address can be reused after
-/// the connection is dropped. Caching therefore only applies to clients
-/// registered through [`ClientRegistration`] (i.e. owned by a `Drizzle`),
-/// keyed by their registration id; unregistered clients prepare per call.
+/// A statement belongs to one connection. The address of a `Client` does not
+/// identify it, since a later client can reuse the address. So only clients that a
+/// `Drizzle` owns and registers ([`ClientRegistration`]) use the cache; others
+/// prepare on each call.
 #[derive(Clone, Default)]
 #[doc(hidden)]
 pub struct StatementCache(Arc<Mutex<Vec<CachedStatement>>>);
@@ -377,8 +376,8 @@ impl ClientStatementCache {
         if let Some(statement) = self.lookup(sql, param_types) {
             return Ok(statement);
         }
-        // Concurrent misses may prepare the same statement twice; the loser's
-        // copy is simply dropped (queuing a close), which is harmless.
+        // Two tasks may prepare the same statement at once. One copy is dropped,
+        // which closes it.
         let statement = client.prepare_typed(sql, param_types).await?;
         self.store(sql, param_types, &statement);
         Ok(statement)
@@ -386,12 +385,8 @@ impl ClientStatementCache {
 
     /// Resolves a statement for a query running inside a transaction.
     ///
-    /// Shares the connection's cache rather than keeping a per-transaction one:
-    /// a `Statement` is bound to the *session*, not the transaction, and
-    /// PostgreSQL does not roll back the prepared-statement catalog. A statement
-    /// first prepared inside a transaction therefore stays valid after that
-    /// transaction commits, rolls back, or rolls back to a savepoint, so later
-    /// transactions and the connection runner reuse the same Parse.
+    /// It shares the connection's cache. A statement belongs to the session, not to
+    /// the transaction that prepared it: rolling back does not remove it.
     pub(crate) async fn transaction_statement(
         &self,
         tx: &tokio_postgres::Transaction<'_>,
@@ -495,8 +490,7 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
         let rows = result.with_query(context)?;
 
         let mut results = Vec::with_capacity(rows.len());
-        // Consume rows by value so each decoded row can be dropped immediately.
-        // Iterating by reference keeps the full row buffer live for the entire decode pass.
+        // Take the rows by value, so that each is freed once decoded.
         for row in rows {
             results.push(<Marker as drizzle_core::row::DecodeSelectedRef<&Row, T>>::decode(&row)?);
         }
@@ -510,8 +504,7 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
     ///
     /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
     /// statement's placeholders (missing, duplicated, or extra), an error
-    /// when the query fails, or
-    /// a decode error when the row does not fit `T`.
+    /// when the query fails, or a decode error when the row does not fit `T`.
     ///
     /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
     ///

@@ -1,13 +1,11 @@
 //! Field `#[cfg]` / `#[cfg_attr]` for the table and view attribute macros.
 //!
 //! An attribute macro receives its struct before the compiler evaluates the
-//! `cfg`s on the fields: a field behind a false `#[cfg]` is still there, and
-//! `#[cfg_attr(feature = "x", column(primary))]` is not a `column`
-//! attribute. A derive, though, receives its input with every `cfg`
-//! evaluated. So a table or view macro whose fields carry a `cfg` hands the
-//! struct to the hidden `__DrizzleCfgEval` derive on a carrier struct, and
-//! the derive runs the macro on the evaluated fields. The carrier keeps the
-//! `column` attributes, which the derive registers as its helper.
+//! `cfg`s on the fields; a derive receives it after. So a table or view macro
+//! whose fields carry a `cfg` hands the struct to the hidden `__DrizzleCfgEval`
+//! derive, on a carrier struct, and the derive runs the macro on the evaluated
+//! fields. The carrier keeps the `column` attributes, which the derive registers
+//! as its helper.
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -30,7 +28,7 @@ pub fn has_field_cfg(input: &DeriveInput) -> bool {
         })
 }
 
-/// Re-emit `input` as a carrier struct deriving `__DrizzleCfgEval`, which
+/// Emits `input` as a carrier struct deriving `__DrizzleCfgEval`, which
 /// runs `macro_name` with `args` on the struct once its `cfg`s are
 /// evaluated. The struct's own attributes travel with the arguments; the
 /// carrier fields keep only `cfg`, `doc` and `column`.

@@ -41,12 +41,16 @@ pub enum PgTypeCategory {
     Cidr,
     MacAddr,
     MacAddr8,
+    /// pgvector's `vector`.
     Vector,
+    /// pgvector's `halfvec`.
     HalfVec,
+    /// pgvector's `sparsevec`.
     SparseVec,
     Bit,
     Point,
     Line,
+    /// PostGIS `geometry(point, ...)`.
     Geometry,
     Serial,
     SmallSerial,
@@ -56,7 +60,6 @@ pub enum PgTypeCategory {
 }
 
 impl PgTypeCategory {
-    /// Helper: case-insensitive prefix check
     fn starts_with_ci(s: &str, prefix: &str) -> bool {
         s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix)
     }
@@ -83,7 +86,7 @@ impl PgTypeCategory {
         Some(body[..end].trim())
     }
 
-    /// Match serial and integer types (checked before generic numeric).
+    /// Matches serial and integer types (checked before generic numeric).
     fn match_serial_or_integer(normalized: &str) -> Option<Self> {
         if Self::starts_with_ci(normalized, "smallserial") {
             return Some(Self::SmallSerial);
@@ -106,7 +109,7 @@ impl PgTypeCategory {
         None
     }
 
-    /// Match numeric, real, double and boolean types.
+    /// Matches numeric, real, double and boolean types.
     fn match_numeric_or_bool(normalized: &str) -> Option<Self> {
         if Self::starts_with_ci(normalized, "numeric")
             || Self::starts_with_ci(normalized, "decimal")
@@ -125,7 +128,7 @@ impl PgTypeCategory {
         None
     }
 
-    /// Match character and JSON types (order matters: varchar before char, jsonb before json).
+    /// Matches character and JSON types (order matters: varchar before char, jsonb before json).
     fn match_string_or_json(normalized: &str) -> Option<Self> {
         if Self::starts_with_ci(normalized, "varchar")
             || Self::starts_with_ci(normalized, "character varying")
@@ -148,7 +151,7 @@ impl PgTypeCategory {
         None
     }
 
-    /// Match date/time/interval types, honouring an optional "with time zone" suffix.
+    /// Matches date/time/interval types, honoring an optional "with time zone" suffix.
     fn match_datetime(normalized: &str) -> Option<Self> {
         let has_tz = normalized.len() >= 14
             && normalized[normalized.len().saturating_sub(14)..]
@@ -173,7 +176,7 @@ impl PgTypeCategory {
         None
     }
 
-    /// Match network and miscellaneous types.
+    /// Matches network and miscellaneous types.
     fn match_network_or_misc(normalized: &str) -> Option<Self> {
         if Self::starts_with_ci(normalized, "uuid") {
             return Some(Self::Uuid);
@@ -193,7 +196,7 @@ impl PgTypeCategory {
         None
     }
 
-    /// Match vector, bit, and geometric types.
+    /// Matches vector, bit, and geometric types.
     fn match_vector_or_geometric(normalized: &str) -> Option<Self> {
         if Self::starts_with_ci(normalized, "vector") {
             return Some(Self::Vector);

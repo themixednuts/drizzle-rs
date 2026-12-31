@@ -64,10 +64,6 @@ use crate::prelude::*;
 
 use crate::traits::{FromPostgresValue, PostgresEnum};
 
-//------------------------------------------------------------------------------
-// PostgresValue Definition
-//------------------------------------------------------------------------------
-
 /// One `PostgreSQL` value, borrowed for `'a`: a bound parameter or a decoded column.
 ///
 /// Rust values convert into it with `From` (`42_i32.into()`), and it converts
@@ -79,132 +75,123 @@ use crate::traits::{FromPostgresValue, PostgresEnum};
 /// ```
 /// use drizzle_postgres::values::PostgresValue;
 ///
-/// // Integer conversion
 /// let int_val: PostgresValue<'_> = 42i32.into();
 /// assert!(matches!(int_val, PostgresValue::Integer(42)));
 ///
-/// // String conversion
 /// let str_val: PostgresValue<'_> = "hello".into();
 /// assert!(matches!(str_val, PostgresValue::Text(_)));
 ///
-/// // Boolean conversion
 /// let bool_val: PostgresValue<'_> = true.into();
 /// assert!(matches!(bool_val, PostgresValue::Boolean(true)));
 /// ```
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum PostgresValue<'a> {
-    /// SMALLINT values (16-bit signed integer)
+    /// A SMALLINT.
     Smallint(i16),
-    /// INTEGER values (32-bit signed integer)
+    /// An INTEGER.
     Integer(i32),
-    /// BIGINT values (64-bit signed integer)
+    /// A BIGINT.
     Bigint(i64),
-    /// REAL values (32-bit floating point)
+    /// A REAL.
     Real(f32),
-    /// DOUBLE PRECISION values (64-bit floating point)
+    /// A DOUBLE PRECISION.
     DoublePrecision(f64),
-    /// NUMERIC/DECIMAL values
+    /// A NUMERIC.
     #[cfg(feature = "rust-decimal")]
     Numeric(Decimal),
-    /// TEXT, VARCHAR, CHAR values
+    /// A TEXT, VARCHAR or CHAR.
     Text(Cow<'a, str>),
-    /// BYTEA values (binary data)
+    /// A BYTEA.
     Bytea(Cow<'a, [u8]>),
-    /// BOOLEAN values
+    /// A BOOLEAN.
     Boolean(bool),
-    /// UUID values
+    /// A UUID.
     #[cfg(feature = "uuid")]
     Uuid(Uuid),
-    /// JSON values (stored as text in `PostgreSQL`)
+    /// A JSON document, for a `json` column.
     #[cfg(feature = "serde")]
     Json(serde_json::Value),
-    /// JSONB values (stored as binary in `PostgreSQL`)
+    /// A JSON document, for a `jsonb` column.
     #[cfg(feature = "serde")]
     Jsonb(serde_json::Value),
-    /// Native `PostgreSQL` ENUM values
+    /// A value of a native enum type.
     Enum(Box<dyn PostgresEnum>),
 
-    // Date and time types
-    /// DATE values
+    /// A DATE (chrono).
     #[cfg(feature = "chrono")]
     Date(NaiveDate),
-    /// TIME values
+    /// A TIME (chrono).
     #[cfg(feature = "chrono")]
     Time(NaiveTime),
-    /// TIMESTAMP values (without timezone)
+    /// A TIMESTAMP (chrono).
     #[cfg(feature = "chrono")]
     Timestamp(NaiveDateTime),
-    /// TIMESTAMPTZ values (with timezone)
+    /// A TIMESTAMPTZ (chrono).
     #[cfg(feature = "chrono")]
     TimestampTz(DateTime<FixedOffset>),
-    /// INTERVAL values
+    /// An INTERVAL (chrono).
     #[cfg(feature = "chrono")]
     Interval(Duration),
 
-    // Date and time types (time crate)
-    /// DATE values (time crate)
+    /// A DATE (time).
     #[cfg(feature = "time")]
     TimeDate(TimeDate),
-    /// TIME values (time crate)
+    /// A TIME (time).
     #[cfg(feature = "time")]
     TimeTime(TimeTime),
-    /// TIMESTAMP values without timezone (time crate)
+    /// A TIMESTAMP (time).
     #[cfg(feature = "time")]
     TimeTimestamp(PrimitiveDateTime),
-    /// TIMESTAMPTZ values with timezone (time crate)
+    /// A TIMESTAMPTZ (time).
     #[cfg(feature = "time")]
     TimeTimestampTz(OffsetDateTime),
-    /// INTERVAL values (time crate)
+    /// An INTERVAL (time).
     #[cfg(feature = "time")]
     TimeInterval(TimeDuration),
-    /// DATE values (`jiff::civil::Date`)
+    /// A DATE (jiff).
     #[cfg(feature = "jiff")]
     JiffDate(JiffDate),
-    /// TIME values (`jiff::civil::Time`)
+    /// A TIME (jiff).
     #[cfg(feature = "jiff")]
     JiffTime(JiffTime),
-    /// TIMESTAMP values without timezone (`jiff::civil::DateTime`)
+    /// A TIMESTAMP (jiff).
     #[cfg(feature = "jiff")]
     JiffDateTime(JiffDateTime),
-    /// TIMESTAMPTZ values (`jiff::Timestamp`, an instant)
+    /// A TIMESTAMPTZ (jiff).
     #[cfg(feature = "jiff")]
     JiffTimestamp(JiffTimestamp),
 
-    // Network address types
-    /// INET values (host address with optional netmask)
+    /// An INET: a host address with an optional netmask.
     #[cfg(feature = "cidr")]
     Inet(IpInet),
-    /// CIDR values (network specification)
+    /// A CIDR: a network.
     #[cfg(feature = "cidr")]
     Cidr(IpCidr),
-    /// MACADDR values (MAC addresses)
+    /// A MACADDR.
     #[cfg(feature = "cidr")]
     MacAddr([u8; 6]),
-    /// MACADDR8 values (EUI-64 MAC addresses)
+    /// A MACADDR8.
     #[cfg(feature = "cidr")]
     MacAddr8([u8; 8]),
 
-    // Geometric types (native PostgreSQL support via postgres-rs)
-    /// POINT values
+    /// A POINT.
     #[cfg(feature = "geo-types")]
     Point(Point<f64>),
-    /// PATH values (open path from `LineString`)
+    /// A PATH, open.
     #[cfg(feature = "geo-types")]
     LineString(LineString<f64>),
-    /// BOX values (bounding rectangle)
+    /// A BOX.
     #[cfg(feature = "geo-types")]
     Rect(Rect<f64>),
 
-    // Bit string types
-    /// BIT, BIT VARYING values
+    /// A BIT or BIT VARYING.
     #[cfg(feature = "bit-vec")]
     BitVec(BitVec),
 
-    // Array types (using Vec for simplicity)
-    /// Array of any `PostgreSQL` type
+    /// An array.
     Array(Vec<Self>),
 
-    /// NULL value
+    /// NULL.
     #[default]
     Null,
 }
@@ -238,7 +225,6 @@ impl core::fmt::Display for PostgresValue<'_> {
             PostgresValue::Jsonb(json) => json.to_string(),
             PostgresValue::Enum(enum_val) => enum_val.variant_name().to_string(),
 
-            // Date and time types
             #[cfg(feature = "chrono")]
             PostgresValue::Date(date) => date.to_string(),
             #[cfg(feature = "chrono")]
@@ -250,7 +236,6 @@ impl core::fmt::Display for PostgresValue<'_> {
             #[cfg(feature = "chrono")]
             PostgresValue::Interval(dur) => format!("{} seconds", dur.num_seconds()),
 
-            // Date and time types (time crate)
             #[cfg(feature = "time")]
             PostgresValue::TimeDate(date) => date.to_string(),
             #[cfg(feature = "time")]
@@ -270,7 +255,6 @@ impl core::fmt::Display for PostgresValue<'_> {
             #[cfg(feature = "jiff")]
             PostgresValue::JiffTimestamp(ts) => ts.to_string(),
 
-            // Network address types
             #[cfg(feature = "cidr")]
             PostgresValue::Inet(net) => net.to_string(),
             #[cfg(feature = "cidr")]
@@ -286,7 +270,6 @@ impl core::fmt::Display for PostgresValue<'_> {
                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], mac[6], mac[7]
             ),
 
-            // Geometric types
             #[cfg(feature = "geo-types")]
             PostgresValue::Point(point) => format!("({},{})", point.x(), point.y()),
             #[cfg(feature = "geo-types")]
@@ -308,14 +291,12 @@ impl core::fmt::Display for PostgresValue<'_> {
                 )
             }
 
-            // Bit string types
             #[cfg(feature = "bit-vec")]
             PostgresValue::BitVec(bv) => bv
                 .iter()
                 .map(|b| if b { '1' } else { '0' })
                 .collect::<String>(),
 
-            // Array types
             PostgresValue::Array(arr) => {
                 let elements: Vec<String> = arr.iter().map(ToString::to_string).collect();
                 format!("{{{}}}", elements.join(","))
@@ -328,7 +309,7 @@ impl core::fmt::Display for PostgresValue<'_> {
 }
 
 impl PostgresValue<'_> {
-    /// Returns true if this value is NULL.
+    /// Returns whether the value is NULL.
     #[inline]
     #[must_use]
     pub const fn is_null(&self) -> bool {
@@ -416,7 +397,7 @@ impl PostgresValue<'_> {
         }
     }
 
-    /// Returns the bytea value if this is BYTEA.
+    /// Returns the bytes if this is BYTEA.
     #[inline]
     #[must_use]
     pub fn as_bytes(&self) -> Option<&[u8]> {
@@ -988,7 +969,6 @@ impl PostgresValue<'_> {
     }
 }
 
-// Implement core traits required by Drizzle
 impl SQLParam for PostgresValue<'_> {
     const DIALECT: drizzle_core::dialect::Dialect = drizzle_core::dialect::Dialect::PostgreSQL;
     type DialectMarker = drizzle_core::dialect::PostgresDialect;
@@ -1212,7 +1192,6 @@ impl<'a> From<PostgresValue<'a>> for SQL<'a, PostgresValue<'a>> {
     }
 }
 
-// Cow integration for SQL struct
 impl<'a> From<PostgresValue<'a>> for Cow<'a, PostgresValue<'a>> {
     fn from(value: PostgresValue<'a>) -> Self {
         Cow::Owned(value)

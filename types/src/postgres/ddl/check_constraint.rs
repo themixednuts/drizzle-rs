@@ -6,10 +6,6 @@ use crate::alloc_prelude::*;
 #[cfg(feature = "serde")]
 use crate::serde_helpers::cow_from_string;
 
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
-
 /// A named `CHECK` constraint that can be built in a `const`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CheckConstraintDef {
@@ -62,10 +58,6 @@ impl Default for CheckConstraintDef {
         Self::new("public", "", "")
     }
 }
-
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
 
 /// A named `CHECK` constraint, as stored in migration snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]

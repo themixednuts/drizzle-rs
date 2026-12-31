@@ -6,15 +6,7 @@
 
 use crate::values::SQLiteValue;
 
-//------------------------------------------------------------------------------
-// Type State Markers
-//------------------------------------------------------------------------------
-
 pub use drizzle_core::builder::{DeleteInitial, DeleteReturningSet, DeleteWhereSet};
-
-//------------------------------------------------------------------------------
-// DeleteBuilder Definition
-//------------------------------------------------------------------------------
 
 /// A `SQLite` `DELETE` being built: a [`QueryBuilder`](super::QueryBuilder)
 /// in one of the `Delete*` states.

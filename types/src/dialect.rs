@@ -22,18 +22,18 @@
 pub enum Dialect {
     /// `SQLite`, with `?` positional placeholders.
     ///
-    /// Compatible with: rusqlite, libsql, turso
+    /// Drivers: rusqlite, libsql, turso, Cloudflare D1 and Durable Objects.
     #[default]
     SQLite,
 
     /// `PostgreSQL`, with `$1, $2, ...` numbered placeholders.
     ///
-    /// Compatible with: tokio-postgres, postgres
+    /// Drivers: tokio-postgres, postgres, Cloudflare Hyperdrive, AWS Data API.
     PostgreSQL,
 
     /// `MySQL`, with `?` positional placeholders.
     ///
-    /// Compatible with: mysql
+    /// Drivers: mysql, mysql_async.
     MySQL,
 }
 
@@ -66,7 +66,6 @@ impl Dialect {
     /// ```
     #[must_use]
     pub const fn parse(s: &str) -> Option<Self> {
-        // Use eq_ignore_ascii_case for no_std compatibility (no allocation)
         if s.eq_ignore_ascii_case("sqlite")
             || s.eq_ignore_ascii_case("turso")
             || s.eq_ignore_ascii_case("libsql")

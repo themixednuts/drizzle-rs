@@ -16,7 +16,7 @@ pub enum TransactionConfig {
     Exclusive,
 }
 
-/// Backwards-compatible name for [`TransactionConfig`].
+/// Another name for [`TransactionConfig`].
 pub type SQLiteTransactionType = TransactionConfig;
 
 #[cfg(feature = "rusqlite")]
@@ -36,13 +36,12 @@ impl From<::rusqlite::TransactionBehavior> for SQLiteTransactionType {
         match behavior {
             ::rusqlite::TransactionBehavior::Immediate => Self::Immediate,
             ::rusqlite::TransactionBehavior::Exclusive => Self::Exclusive,
-            // Deferred and any future variants default to Deferred.
+            // `Deferred`, and any mode a later version of the driver adds.
             _ => Self::Deferred,
         }
     }
 }
 
-// Convert to libsql::TransactionBehavior
 #[cfg(feature = "libsql")]
 impl From<SQLiteTransactionType> for libsql::TransactionBehavior {
     fn from(tx_type: SQLiteTransactionType) -> Self {
@@ -54,14 +53,12 @@ impl From<SQLiteTransactionType> for libsql::TransactionBehavior {
     }
 }
 
-// Convert from libsql::TransactionBehavior
 #[cfg(feature = "libsql")]
 impl From<libsql::TransactionBehavior> for SQLiteTransactionType {
     fn from(behavior: libsql::TransactionBehavior) -> Self {
         match behavior {
             libsql::TransactionBehavior::Immediate => Self::Immediate,
             libsql::TransactionBehavior::Exclusive => Self::Exclusive,
-            // Deferred and ReadOnly (mapped as closest equivalent) both fall through to Deferred.
             libsql::TransactionBehavior::Deferred | libsql::TransactionBehavior::ReadOnly => {
                 Self::Deferred
             }
@@ -69,7 +66,6 @@ impl From<libsql::TransactionBehavior> for SQLiteTransactionType {
     }
 }
 
-// Convert to turso::TransactionBehavior
 #[cfg(feature = "turso")]
 impl From<SQLiteTransactionType> for turso::transaction::TransactionBehavior {
     fn from(tx_type: SQLiteTransactionType) -> Self {
@@ -81,14 +77,13 @@ impl From<SQLiteTransactionType> for turso::transaction::TransactionBehavior {
     }
 }
 
-// Convert from turso::TransactionBehavior
 #[cfg(feature = "turso")]
 impl From<turso::transaction::TransactionBehavior> for SQLiteTransactionType {
     fn from(behavior: turso::transaction::TransactionBehavior) -> Self {
         match behavior {
             turso::transaction::TransactionBehavior::Immediate => Self::Immediate,
             turso::transaction::TransactionBehavior::Exclusive => Self::Exclusive,
-            // Deferred and any future variants default to Deferred.
+            // `Deferred`, and any mode a later version of the driver adds.
             _ => Self::Deferred,
         }
     }

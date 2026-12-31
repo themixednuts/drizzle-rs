@@ -1,4 +1,4 @@
-//! Primitive conversions into MySQL parameter values.
+//! Conversions of Rust values into [`MySQLValue`].
 
 use super::MySQLValue;
 use crate::prelude::*;

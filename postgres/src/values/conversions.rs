@@ -33,13 +33,7 @@ use bit_vec::BitVec;
 #[cfg(feature = "rust-decimal")]
 use rust_decimal::Decimal;
 
-//------------------------------------------------------------------------------
-// From<T> implementations
-//------------------------------------------------------------------------------
-
-// --- Integer Types ---
-
-// i8 → SMALLINT (PostgreSQL doesn't have a native i8 type)
+// PostgreSQL has no 8-bit integer.
 impl From<i8> for PostgresValue<'_> {
     fn from(value: i8) -> Self {
         PostgresValue::Smallint(i16::from(value))
@@ -52,7 +46,6 @@ impl<'a> From<&'a i8> for PostgresValue<'a> {
     }
 }
 
-// i16 (SMALLINT)
 impl From<i16> for PostgresValue<'_> {
     fn from(value: i16) -> Self {
         PostgresValue::Smallint(value)
@@ -65,7 +58,6 @@ impl<'a> From<&'a i16> for PostgresValue<'a> {
     }
 }
 
-// i32 (INTEGER)
 impl From<i32> for PostgresValue<'_> {
     fn from(value: i32) -> Self {
         PostgresValue::Integer(value)
@@ -78,7 +70,6 @@ impl<'a> From<&'a i32> for PostgresValue<'a> {
     }
 }
 
-// i64 (BIGINT)
 impl From<i64> for PostgresValue<'_> {
     fn from(value: i64) -> Self {
         PostgresValue::Bigint(value)
@@ -91,7 +82,7 @@ impl<'a> From<&'a i64> for PostgresValue<'a> {
     }
 }
 
-// u8 → SMALLINT (PostgreSQL doesn't have unsigned types)
+// PostgreSQL has no unsigned integers, so each takes the next larger signed one.
 impl From<u8> for PostgresValue<'_> {
     fn from(value: u8) -> Self {
         PostgresValue::Smallint(i16::from(value))
@@ -104,7 +95,6 @@ impl<'a> From<&'a u8> for PostgresValue<'a> {
     }
 }
 
-// u16 → INTEGER (cast to larger signed type)
 impl From<u16> for PostgresValue<'_> {
     fn from(value: u16) -> Self {
         PostgresValue::Integer(i32::from(value))
@@ -117,7 +107,6 @@ impl<'a> From<&'a u16> for PostgresValue<'a> {
     }
 }
 
-// u32 → BIGINT (cast to larger signed type since u32 max > i32 max)
 impl From<u32> for PostgresValue<'_> {
     fn from(value: u32) -> Self {
         PostgresValue::Bigint(i64::from(value))
@@ -130,7 +119,7 @@ impl<'a> From<&'a u32> for PostgresValue<'a> {
     }
 }
 
-// u64 → BIGINT (saturating to i64::MAX since u64 max > i64 max)
+// A value past `i64::MAX` becomes `i64::MAX`.
 impl From<u64> for PostgresValue<'_> {
     fn from(value: u64) -> Self {
         PostgresValue::Bigint(i64::try_from(value).unwrap_or(i64::MAX))
@@ -143,7 +132,6 @@ impl<'a> From<&'a u64> for PostgresValue<'a> {
     }
 }
 
-// isize → BIGINT (platform-dependent size)
 impl From<isize> for PostgresValue<'_> {
     fn from(value: isize) -> Self {
         PostgresValue::Bigint(value as i64)
@@ -156,7 +144,7 @@ impl<'a> From<&'a isize> for PostgresValue<'a> {
     }
 }
 
-// usize → BIGINT (platform-dependent size; saturates to i64::MAX on 64-bit targets)
+// A value past `i64::MAX` becomes `i64::MAX`.
 impl From<usize> for PostgresValue<'_> {
     fn from(value: usize) -> Self {
         PostgresValue::Bigint(i64::try_from(value).unwrap_or(i64::MAX))
@@ -169,9 +157,6 @@ impl<'a> From<&'a usize> for PostgresValue<'a> {
     }
 }
 
-// --- Floating Point Types ---
-
-// f32 (REAL)
 impl From<f32> for PostgresValue<'_> {
     fn from(value: f32) -> Self {
         PostgresValue::Real(value)
@@ -184,7 +169,6 @@ impl<'a> From<&'a f32> for PostgresValue<'a> {
     }
 }
 
-// f64 (DOUBLE PRECISION)
 impl From<f64> for PostgresValue<'_> {
     fn from(value: f64) -> Self {
         PostgresValue::DoublePrecision(value)
@@ -211,8 +195,6 @@ impl<'a> From<&'a Decimal> for PostgresValue<'a> {
     }
 }
 
-// --- Boolean ---
-
 impl From<bool> for PostgresValue<'_> {
     fn from(value: bool) -> Self {
         PostgresValue::Boolean(value)
@@ -224,8 +206,6 @@ impl<'a> From<&'a bool> for PostgresValue<'a> {
         PostgresValue::Boolean(*value)
     }
 }
-
-// --- String Types ---
 
 impl<'a> From<&'a str> for PostgresValue<'a> {
     fn from(value: &'a str) -> Self {
@@ -323,8 +303,6 @@ impl<'a> From<&'a Arc<str>> for PostgresValue<'a> {
     }
 }
 
-// --- ArrayString ---
-
 #[cfg(feature = "arrayvec")]
 impl<const N: usize> From<arrayvec::ArrayString<N>> for PostgresValue<'_> {
     fn from(value: arrayvec::ArrayString<N>) -> Self {
@@ -352,8 +330,6 @@ impl<'a> From<&'a compact_str::CompactString> for PostgresValue<'a> {
         PostgresValue::Text(Cow::Borrowed(value.as_str()))
     }
 }
-
-// --- Binary Data ---
 
 impl<'a> From<&'a [u8]> for PostgresValue<'a> {
     fn from(value: &'a [u8]) -> Self {
@@ -409,8 +385,6 @@ impl<'a> From<&'a Arc<Vec<u8>>> for PostgresValue<'a> {
     }
 }
 
-// --- [u8; N] ---
-
 impl<const N: usize> From<[u8; N]> for PostgresValue<'_> {
     fn from(value: [u8; N]) -> Self {
         PostgresValue::Bytea(Cow::Owned(value.to_vec()))
@@ -422,8 +396,6 @@ impl<'a, const N: usize> From<&'a [u8; N]> for PostgresValue<'a> {
         PostgresValue::Bytea(Cow::Borrowed(value))
     }
 }
-
-// --- ArrayVec<u8, N> ---
 
 #[cfg(feature = "arrayvec")]
 impl<const N: usize> From<arrayvec::ArrayVec<u8, N>> for PostgresValue<'_> {
@@ -481,8 +453,6 @@ impl<const N: usize> From<&smallvec::SmallVec<[u8; N]>> for PostgresValue<'_> {
     }
 }
 
-// --- UUID ---
-
 #[cfg(feature = "uuid")]
 impl From<Uuid> for PostgresValue<'_> {
     fn from(value: Uuid) -> Self {
@@ -497,8 +467,6 @@ impl<'a> From<&'a Uuid> for PostgresValue<'a> {
     }
 }
 
-// --- JSON ---
-
 #[cfg(feature = "serde")]
 impl From<serde_json::Value> for PostgresValue<'_> {
     fn from(value: serde_json::Value) -> Self {
@@ -512,8 +480,6 @@ impl<'a> From<&'a serde_json::Value> for PostgresValue<'a> {
         PostgresValue::Json(value.clone())
     }
 }
-
-// --- Date/Time Types ---
 
 #[cfg(feature = "chrono")]
 impl From<NaiveDate> for PostgresValue<'_> {
@@ -598,8 +564,6 @@ impl<'a> From<&'a Duration> for PostgresValue<'a> {
         PostgresValue::Interval(*value)
     }
 }
-
-// --- Date/Time Types (time crate) ---
 
 #[cfg(feature = "time")]
 impl From<TimeDate> for PostgresValue<'_> {
@@ -727,8 +691,6 @@ impl<'a> From<&'a JiffTimestamp> for PostgresValue<'a> {
     }
 }
 
-// --- Network Address Types ---
-
 #[cfg(feature = "cidr")]
 impl From<IpInet> for PostgresValue<'_> {
     fn from(value: IpInet) -> Self {
@@ -756,8 +718,6 @@ impl<'a> From<&'a IpCidr> for PostgresValue<'a> {
         PostgresValue::Cidr(*value)
     }
 }
-
-// --- Geometric Types ---
 
 #[cfg(feature = "geo-types")]
 impl From<Point<f64>> for PostgresValue<'_> {
@@ -801,8 +761,6 @@ impl<'a> From<&'a Rect<f64>> for PostgresValue<'a> {
     }
 }
 
-// --- Bit String Types ---
-
 #[cfg(feature = "bit-vec")]
 impl From<BitVec> for PostgresValue<'_> {
     fn from(value: BitVec) -> Self {
@@ -816,8 +774,6 @@ impl<'a> From<&'a BitVec> for PostgresValue<'a> {
         PostgresValue::BitVec(value.clone())
     }
 }
-
-// --- Array Types ---
 
 impl From<Vec<Self>> for PostgresValue<'_> {
     fn from(value: Vec<Self>) -> Self {
@@ -894,8 +850,6 @@ where
     }
 }
 
-// --- Extended Array Types ---
-
 #[cfg(feature = "uuid")]
 impl From<Vec<uuid::Uuid>> for PostgresValue<'_> {
     fn from(value: Vec<uuid::Uuid>) -> Self {
@@ -938,7 +892,6 @@ impl From<Vec<Decimal>> for PostgresValue<'_> {
     }
 }
 
-// --- Option Types ---
 /// `None` is NULL.
 ///
 /// # Panics
@@ -961,12 +914,6 @@ where
         })
     }
 }
-
-//------------------------------------------------------------------------------
-// TryFrom<PostgresValue> implementations
-//------------------------------------------------------------------------------
-
-// --- Integer Types ---
 
 impl<'a> TryFrom<PostgresValue<'a>> for i16 {
     type Error = DrizzleError;
@@ -1012,8 +959,6 @@ impl<'a> TryFrom<PostgresValue<'a>> for i64 {
         }
     }
 }
-
-// --- Floating Point Types ---
 
 impl<'a> TryFrom<PostgresValue<'a>> for f32 {
     type Error = DrizzleError;
@@ -1097,8 +1042,6 @@ impl<'a> TryFrom<&'a PostgresValue<'a>> for Decimal {
     }
 }
 
-// --- Boolean ---
-
 impl<'a> TryFrom<PostgresValue<'a>> for bool {
     type Error = DrizzleError;
 
@@ -1111,8 +1054,6 @@ impl<'a> TryFrom<PostgresValue<'a>> for bool {
         }
     }
 }
-
-// --- String Types ---
 
 impl<'a> TryFrom<PostgresValue<'a>> for String {
     type Error = DrizzleError;
@@ -1198,8 +1139,6 @@ impl<'a> TryFrom<PostgresValue<'a>> for compact_str::CompactString {
         String::try_from(value).map(Self::new)
     }
 }
-
-// --- Binary Data ---
 
 impl<'a> TryFrom<PostgresValue<'a>> for Vec<u8> {
     type Error = DrizzleError;
@@ -1295,8 +1234,6 @@ impl<'a> TryFrom<&'a PostgresValue<'a>> for &'a [u8] {
     }
 }
 
-// --- UUID ---
-
 #[cfg(feature = "uuid")]
 impl<'a> TryFrom<PostgresValue<'a>> for Uuid {
     type Error = DrizzleError;
@@ -1314,8 +1251,6 @@ impl<'a> TryFrom<PostgresValue<'a>> for Uuid {
     }
 }
 
-// --- JSON ---
-
 #[cfg(feature = "serde")]
 impl<'a> TryFrom<PostgresValue<'a>> for serde_json::Value {
     type Error = DrizzleError;
@@ -1332,8 +1267,6 @@ impl<'a> TryFrom<PostgresValue<'a>> for serde_json::Value {
         }
     }
 }
-
-// --- Date/Time TryFrom implementations ---
 
 #[cfg(feature = "chrono")]
 impl<'a> TryFrom<PostgresValue<'a>> for NaiveDate {
@@ -1423,8 +1356,6 @@ impl<'a> TryFrom<PostgresValue<'a>> for Duration {
         }
     }
 }
-
-// --- Date/Time TryFrom implementations (time crate) ---
 
 #[cfg(feature = "time")]
 impl<'a> TryFrom<PostgresValue<'a>> for TimeDate {
@@ -1560,8 +1491,6 @@ impl<'a> TryFrom<PostgresValue<'a>> for JiffTimestamp {
     }
 }
 
-// --- Network Address TryFrom implementations ---
-
 #[cfg(feature = "cidr")]
 impl<'a> TryFrom<PostgresValue<'a>> for IpInet {
     type Error = DrizzleError;
@@ -1589,8 +1518,6 @@ impl<'a> TryFrom<PostgresValue<'a>> for IpCidr {
         }
     }
 }
-
-// --- Geometric TryFrom implementations ---
 
 #[cfg(feature = "geo-types")]
 impl<'a> TryFrom<PostgresValue<'a>> for Point<f64> {
@@ -1634,8 +1561,6 @@ impl<'a> TryFrom<PostgresValue<'a>> for Rect<f64> {
     }
 }
 
-// --- Bit String TryFrom implementations ---
-
 #[cfg(feature = "bit-vec")]
 impl<'a> TryFrom<PostgresValue<'a>> for BitVec {
     type Error = DrizzleError;
@@ -1649,8 +1574,6 @@ impl<'a> TryFrom<PostgresValue<'a>> for BitVec {
         }
     }
 }
-
-// --- ArrayVec TryFrom implementations ---
 
 #[cfg(feature = "arrayvec")]
 impl<'a, const N: usize> TryFrom<PostgresValue<'a>> for arrayvec::ArrayString<N> {
@@ -1721,8 +1644,6 @@ impl<'a, const N: usize> TryFrom<PostgresValue<'a>> for [u8; N] {
         })
     }
 }
-
-// --- Array TryFrom implementations ---
 
 impl<'a> TryFrom<PostgresValue<'a>> for Vec<PostgresValue<'a>> {
     type Error = DrizzleError;

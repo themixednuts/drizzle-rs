@@ -44,10 +44,6 @@
 #[derive(Debug, Clone, Copy)]
 pub struct ColumnMarker;
 
-//------------------------------------------------------------------------------
-// Primary Key Constraints
-//------------------------------------------------------------------------------
-
 /// Marks this column as the PRIMARY KEY.
 ///
 /// # Examples
@@ -78,10 +74,6 @@ pub const PRIMARY_KEY: ColumnMarker = ColumnMarker;
 /// See: <https://sqlite.org/autoinc.html>
 pub const AUTOINCREMENT: ColumnMarker = ColumnMarker;
 
-//------------------------------------------------------------------------------
-// Index Attributes
-//------------------------------------------------------------------------------
-
 /// The type of the index option constants.
 #[derive(Debug, Clone, Copy)]
 pub struct IndexMarker;
@@ -101,10 +93,6 @@ pub struct IndexMarker;
 ///
 /// See: <https://sqlite.org/partialindex.html>
 pub const WHERE: IndexMarker = IndexMarker;
-
-//------------------------------------------------------------------------------
-// Uniqueness Constraints
-//------------------------------------------------------------------------------
 
 /// Adds a UNIQUE constraint to a column, table, or index.
 ///
@@ -127,10 +115,6 @@ pub const WHERE: IndexMarker = IndexMarker;
 ///
 /// See: <https://sqlite.org/lang_createtable.html#unique_constraints>
 pub const UNIQUE: ColumnMarker = ColumnMarker;
-
-//------------------------------------------------------------------------------
-// Serialization Modes
-//------------------------------------------------------------------------------
 
 /// Stores the field as JSON text, serialized with serde.
 ///
@@ -165,11 +149,8 @@ pub const JSON: ColumnMarker = ColumnMarker;
 /// `text` marker must agree with it, or the table fails to compile.
 pub const ENUM: ColumnMarker = ColumnMarker;
 
-//------------------------------------------------------------------------------
-// Default Value Parameters
-//------------------------------------------------------------------------------
-
-/// Generates a value in Rust for each insert that leaves the column unset.
+/// Fills the field by calling a Rust function when an insert model is created.
+/// A value set on the model afterwards replaces it.
 ///
 /// The function takes no arguments and returns the field type.
 ///
@@ -274,11 +255,10 @@ pub const REFERENCES: ColumnMarker = ColumnMarker;
 /// `Option` (`profile` for a `Profile` table). A column named for a role
 /// rather than the table it references starts the name with the role:
 /// `author_id` gives `users.author_posts()`, while `user_id` gives
-/// `users.posts()`. The name depends on this column alone, so `relation` is needed
-/// only to choose another one.
+/// `users.posts()`.
 ///
-/// The forward relation (on this table) is unchanged; only the reverse
-/// accessor on the referenced table is renamed.
+/// `relation` names only this reverse accessor, not the forward one on this
+/// table.
 ///
 /// # Examples
 /// ```rust
@@ -295,17 +275,18 @@ pub const RELATION: ColumnMarker = ColumnMarker;
 /// Names the many-to-many accessor the referenced table gets through this
 /// link table.
 ///
-/// A table is a link table when it has exactly two foreign keys and its rows
-/// are that pair: the pair is the primary key or a `UNIQUE` constraint, or
-/// the table has no other column besides a single-column primary key, and
-/// neither key is unique on its own. Each referenced table then gets an
-/// accessor to the other one, named after the other column: `post_id` and
-/// `tag_id` in `PostTags` give `posts.tags()` and `tags.posts()`. A link whose
-/// name adds to what it links appends it, so `PostLikes` gives
-/// `users.posts_via_likes()` and never clashes with another link.
+/// A table is a link table when it has exactly two foreign keys, both to other
+/// tables, and its rows are that pair. The pair is the primary key or a unique
+/// constraint, or the only other column is a single-column primary key; neither
+/// key is unique on its own.
 ///
-/// `many_to_many` chooses another name, and makes any table with two foreign keys a
-/// link table.
+/// Each referenced table then gets an accessor to the other one, named after
+/// the other column: `post_id` and `tag_id` in `PostTags` give `posts.tags()`
+/// and `tags.posts()`. A link whose name adds to what it links appends it:
+/// `PostLikes` gives `users.posts_via_likes()`.
+///
+/// `many_to_many` chooses another name, and makes any table with two
+/// foreign keys to other tables a link table.
 ///
 /// # Examples
 /// ```rust
@@ -332,7 +313,10 @@ pub const MANY_TO_MANY: ColumnMarker = ColumnMarker;
 /// Requires a `references` attribute on the same column.
 pub const FK_NAME: ColumnMarker = ColumnMarker;
 
-/// Sets the `ON DELETE` action of a foreign key.
+/// Sets what happens to the rows that reference a deleted row.
+///
+/// Takes [`CASCADE`], [`SET_NULL`], [`SET_DEFAULT`], [`RESTRICT`] or
+/// [`NO_ACTION`] (the default).
 ///
 /// # Examples
 /// ```rust
@@ -342,18 +326,12 @@ pub const FK_NAME: ColumnMarker = ColumnMarker;
 /// # "####;
 /// ```
 ///
-/// ## Supported Actions
-/// - `CASCADE`: Delete rows that reference the deleted row
-/// - `SET_NULL`: Set the column to NULL when referenced row is deleted
-/// - `SET_DEFAULT`: Set the column to its default value
-/// - `RESTRICT`: Prevent deletion if referenced
-/// - `NO_ACTION`: Like `RESTRICT`, but checked at the end of the statement
-///   (the default)
-///
 /// See: <https://sqlite.org/foreignkeys.html#fk_actions>
 pub const ON_DELETE: ColumnMarker = ColumnMarker;
 
-/// Sets the `ON UPDATE` action of a foreign key.
+/// Sets what happens to the rows that reference a row whose key changes.
+///
+/// Takes the same actions as [`ON_DELETE`].
 ///
 /// # Examples
 /// ```rust
@@ -362,14 +340,6 @@ pub const ON_DELETE: ColumnMarker = ColumnMarker;
 /// user_id: i32,
 /// # "####;
 /// ```
-///
-/// ## Supported Actions
-/// - `CASCADE`: Update referencing rows when referenced row is updated
-/// - `SET_NULL`: Set the column to NULL when referenced row is updated
-/// - `SET_DEFAULT`: Set the column to its default value
-/// - `RESTRICT`: Prevent update if referenced
-/// - `NO_ACTION`: Like `RESTRICT`, but checked at the end of the statement
-///   (the default)
 ///
 /// See: <https://sqlite.org/foreignkeys.html#fk_actions>
 pub const ON_UPDATE: ColumnMarker = ColumnMarker;
@@ -388,82 +358,24 @@ pub const ON_UPDATE: ColumnMarker = ColumnMarker;
 /// See: <https://sqlite.org/foreignkeys.html#fk_deferred>
 pub const INITIALLY_DEFERRED: ColumnMarker = ColumnMarker;
 
-//------------------------------------------------------------------------------
-// Referential Action Values
-//------------------------------------------------------------------------------
-
 /// The type of the referential action constants ([`CASCADE`], [`SET_NULL`], ...).
 pub type ReferentialAction = ColumnMarker;
 
-/// `CASCADE`: delete or update the referencing rows too.
-///
-/// # Examples
-/// ```rust
-/// # let _ = r####"
-/// #[column(references = User::id, on_delete = CASCADE)]
-/// user_id: i32,
-/// # "####;
-/// ```
-///
-/// See: <https://sqlite.org/foreignkeys.html#fk_actions>
+/// Deletes the referencing rows, or updates their column to the new key.
 pub const CASCADE: ColumnMarker = ColumnMarker;
 
-/// `SET NULL`: set the referencing columns to NULL.
-///
-/// # Examples
-/// ```rust
-/// # let _ = r####"
-/// #[column(references = User::id, on_delete = SET_NULL)]
-/// user_id: Option<i32>,
-/// # "####;
-/// ```
-///
-/// See: <https://sqlite.org/foreignkeys.html#fk_actions>
+/// Sets the referencing column to NULL. The field must be an `Option<T>`.
 pub const SET_NULL: ColumnMarker = ColumnMarker;
 
-/// `SET DEFAULT`: set the referencing columns to their defaults.
-///
-/// # Examples
-/// ```rust
-/// # let _ = r####"
-/// #[column(references = User::id, on_delete = SET_DEFAULT, default = 0)]
-/// user_id: i32,
-/// # "####;
-/// ```
-///
-/// See: <https://sqlite.org/foreignkeys.html#fk_actions>
+/// Sets the referencing column to its default.
 pub const SET_DEFAULT: ColumnMarker = ColumnMarker;
 
-/// `RESTRICT`: reject the delete or update while rows reference it.
-///
-/// # Examples
-/// ```rust
-/// # let _ = r####"
-/// #[column(references = User::id, on_delete = RESTRICT)]
-/// user_id: i32,
-/// # "####;
-/// ```
-///
-/// See: <https://sqlite.org/foreignkeys.html#fk_actions>
+/// Rejects the delete or update while rows reference the row.
 pub const RESTRICT: ColumnMarker = ColumnMarker;
 
-/// `NO ACTION`: like `RESTRICT`, but checked at the end of the statement.
-/// The default.
-///
-/// # Examples
-/// ```rust
-/// # let _ = r####"
-/// #[column(references = User::id, on_delete = NO_ACTION)]
-/// user_id: i32,
-/// # "####;
-/// ```
-///
-/// See: <https://sqlite.org/foreignkeys.html#fk_actions>
+/// Rejects the delete or update if rows still reference the row at the end of
+/// the statement, or of the transaction for a deferred key. The default.
 pub const NO_ACTION: ColumnMarker = ColumnMarker;
-
-//------------------------------------------------------------------------------
-// Collation Markers
-//------------------------------------------------------------------------------
 
 /// Sets the collation of a text column.
 ///
@@ -485,8 +397,7 @@ pub const NO_ACTION: ColumnMarker = ColumnMarker;
 /// See: <https://sqlite.org/datatype3.html#collation>
 pub const COLLATE: ColumnMarker = ColumnMarker;
 
-/// BINARY collation: bytewise comparison of operands. The default for `BLOB`
-/// columns and any column without an explicit collation.
+/// BINARY collation: compares the bytes. The default.
 pub const BINARY: ColumnMarker = ColumnMarker;
 
 /// NOCASE collation: compares ASCII letters case-insensitively.
@@ -495,10 +406,6 @@ pub const NOCASE: ColumnMarker = ColumnMarker;
 /// RTRIM collation: like `BINARY` but trailing spaces are ignored when
 /// comparing.
 pub const RTRIM: ColumnMarker = ColumnMarker;
-
-//------------------------------------------------------------------------------
-// Name Marker (shared by column and table attributes)
-//------------------------------------------------------------------------------
 
 /// The type of the [`NAME`] constant.
 #[derive(Debug, Clone, Copy)]
@@ -538,10 +445,6 @@ pub struct NameMarker;
 /// # "####;
 /// ```
 pub const NAME: NameMarker = NameMarker;
-
-//------------------------------------------------------------------------------
-// View Attribute Markers
-//------------------------------------------------------------------------------
 
 /// The type of the view option constants.
 #[derive(Debug, Clone, Copy)]
@@ -583,7 +486,8 @@ pub const DEFINITION: ViewMarker = ViewMarker;
 /// ```
 pub const QUERY: ViewMarker = ViewMarker;
 
-/// Marks the view as already existing, so migrations do not create it.
+/// Marks the view as already existing, so migrations do not create it. Such a
+/// view takes no `definition` or `query`.
 ///
 /// # Examples
 /// ```rust
@@ -594,17 +498,14 @@ pub const QUERY: ViewMarker = ViewMarker;
 /// ```
 pub const EXISTING: ViewMarker = ViewMarker;
 
-//------------------------------------------------------------------------------
-// Table Attribute Markers
-//------------------------------------------------------------------------------
-
 /// The type of the table option constants.
 #[derive(Debug, Clone, Copy)]
 pub struct TableMarker;
 
 /// Adds a table-level foreign key, for keys over several columns.
 ///
-/// `on_delete` and `on_update` take the action as a string here.
+/// It takes the same options as [`REFERENCES`], and `name` for the constraint's
+/// name.
 ///
 /// # Examples
 /// ```rust
@@ -612,7 +513,7 @@ pub struct TableMarker;
 /// #[SQLiteTable(foreign_key(
 ///     columns(tenant_id, user_id),
 ///     references(Users, tenant_id, id),
-///     on_delete = "CASCADE"
+///     on_delete = CASCADE
 /// ))]
 /// struct Posts {
 ///     tenant_id: i32,
@@ -664,10 +565,6 @@ pub const STRICT: TableMarker = TableMarker;
 ///
 /// See: <https://sqlite.org/withoutrowid.html>
 pub const WITHOUT_ROWID: TableMarker = TableMarker;
-
-//------------------------------------------------------------------------------
-// Column Type Markers
-//------------------------------------------------------------------------------
 
 /// The type of the column type constants.
 #[derive(Debug, Clone, Copy)]

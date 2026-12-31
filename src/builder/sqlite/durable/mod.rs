@@ -6,7 +6,7 @@
 //!
 //! # Requirements
 //!
-//! - `target_arch = "wasm32"` — bindings only link inside a Worker runtime.
+//! - `target_arch = "wasm32"`: bindings only link inside a Worker runtime.
 //! - The `worker` crate (no extra feature needed for DO SQL).
 //!
 //! Enable the `durable` feature on `drizzle` in your Worker crate:
@@ -19,11 +19,9 @@
 //!
 //! # Quick start
 //!
-//! Build the driver and migrate inside `DurableObject::new`, so the schema is
-//! current before any `fetch` / `alarm` / websocket event is dispatched, and
-//! keep the driver on the object. The constructor is synchronous and runs to
-//! completion before the runtime delivers the first request.
-//! [`examples/durable_object`] is this example as a compiled crate.
+//! Create the handle and migrate in `DurableObject::new`, and keep the handle on the
+//! object. The runtime delivers no event before the constructor returns, so every
+//! event sees the current schema.
 //!
 //! ```ignore
 //! use drizzle::migrations::Tracking;
@@ -97,16 +95,8 @@
 //!
 //! # Statement caching
 //!
-//! This driver does not keep a statement cache because the platform exposes no
-//! statement to cache. A Durable Object's `SqlStorage` surface is
-//! `exec(query, bindings)` and `exec_raw` — there is no prepare step and no
-//! handle that survives a call, so drizzle has no way to hold parse work
-//! across executions. Any reuse happens inside the Durable Object runtime,
-//! below this API and outside drizzle's control.
-//!
-//! `.prepare()` still helps here: it renders the
-//! SQL and fixes the parameter layout once, so a loop re-binds instead of
-//! re-rendering. It just cannot skip the storage engine's own parse.
+//! None: a Durable Object's SQL API takes the SQL text of each call and has no
+//! prepared statements. `.prepare()` still saves rendering the SQL each time.
 
 pub(crate) mod prepared;
 pub(crate) mod run;
@@ -170,9 +160,8 @@ impl<Schema> common::Drizzle<DurableStorage, Schema> {
     /// storage's `transactionSync`, because Durable Object SQL rejects
     /// `BEGIN`.
     ///
-    /// The callback receives a `&Transaction<Schema>` that supports the same
-    /// query-builder surface as `Drizzle` (select / insert / update / delete /
-    /// with) plus [`Transaction::savepoint`] for nested savepoints.
+    /// The [`Transaction`] has the query methods of the handle, plus
+    /// [`Transaction::savepoint`].
     ///
     /// [`Transaction::savepoint`]: crate::transaction::sqlite::durable::Transaction::savepoint
     ///
@@ -231,31 +220,11 @@ where
     ///
     /// # Call this from `DurableObject::new`, not `fetch`
     ///
-    /// Each Durable Object has its own per-instance database, so migrations
-    /// must run at runtime. The right place is the constructor:
-    ///
-    /// ```ignore
-    /// impl DurableObject for Counter {
-    ///     fn new(mut state: State, _env: Env) -> Self {
-    ///         let migrations = drizzle::include_migrations!("./drizzle");
-    ///         let (db, _) = Drizzle::<AppSchema>::new(DurableStorage::new(&mut state));
-    ///         db.migrate(&migrations, drizzle::migrations::Tracking::SQLITE)
-    ///             .expect("durable migrations failed");
-    ///         Self { db }
-    ///     }
-    ///
-    ///     async fn fetch(&self, req: Request) -> worker::Result<Response> {
-    ///         // hot path — no migration work
-    ///     }
-    /// }
-    /// ```
-    ///
-    /// This runs once per instantiation (cold start or after eviction). The
-    /// runtime does not deliver events to an instance whose `new` has not
-    /// returned, so no request can observe a half-migrated database.
-    ///
-    /// Calling `migrate` from `fetch` instead pays a tracking-table
-    /// round-trip on every request and is almost always wrong.
+    /// Each Durable Object has its own database, so it migrates itself. The
+    /// constructor runs once per instantiation (a cold start, or after an
+    /// eviction), and the runtime delivers no event before it returns. In `fetch`,
+    /// `migrate` would read the tracking table on every request. The
+    /// [module docs](self) have an example.
     ///
     /// # Errors
     ///
@@ -284,10 +253,8 @@ where
         )?;
         ensure_durable_migration_table(sql, &set)?;
 
-        // Durable Object storage runs this whole flow in one transaction, so
-        // this path never writes a dirty marker itself. It can still inherit
-        // one from a non-transactional runner against the same SQLite file, and
-        // stacking migrations on an unfinished one is exactly what we refuse.
+        // This path never leaves a dirty row, since it runs in one transaction, but
+        // another driver on the same database may have left one.
         let dirty_cursor = sql.exec(&set.dirty_names_sql(), None).map_err(js_error)?;
         let dirty_names: Vec<String> = dirty_cursor
             .to_array::<AppliedName>()
@@ -299,7 +266,6 @@ where
             return Err(DrizzleError::Other(error.to_string().into()));
         }
 
-        // Read already-applied migration names
         let applied_sql = set.applied_names_sql();
         let applied_cursor = sql.exec(&applied_sql, None).map_err(js_error)?;
         let applied_names: Vec<String> = applied_cursor
@@ -407,7 +373,8 @@ fn ensure_durable_migration_table(
 ) -> drizzle_core::error::Result<()> {
     conn.exec(&set.create_table_sql(), None).map_err(js_error)?;
 
-    // Detect legacy (hash, created_at)-only table and upgrade it in-place.
+    // A tracking table without a `name` column is in drizzle-kit's older format
+    // (hash and created_at only) and gets the missing columns.
     let table_name = set.table_name().replace('\'', "''");
     let pragma_sql = format!("SELECT name FROM pragma_table_info('{}')", table_name);
     let cols_cursor = conn.exec(&pragma_sql, None).map_err(js_error)?;
@@ -421,7 +388,6 @@ fn ensure_durable_migration_table(
         return Ok(());
     }
 
-    // Legacy upgrade: ALTER TABLE ADD COLUMN + backfill via match_applied_migration_metadata.
     #[derive(serde::Deserialize)]
     struct LegacyRow {
         id: Option<i64>,
@@ -472,10 +438,6 @@ fn ensure_durable_migration_table(
     }
     Ok(())
 }
-
-// =============================================================================
-// Terminal methods on DrizzleBuilder (execute / all / get)
-// =============================================================================
 
 crate::builder::run::query_methods! {
     impl[] DrizzleBuilder<'_>, for<'r> &'r SQLiteRow;

@@ -101,21 +101,16 @@
 //! # Ok::<(), drizzle_migrations::MigrationError>(())
 //! ```
 //!
-//! # CLI Usage
+//! # With the CLI
 //!
-//! For generating migrations, use the `drizzle-cli` crate:
+//! The `drizzle-cli` crate generates and runs migrations too:
 //!
 //! ```bash
-//! # Install with the drivers the CLI should connect through
+//! # The features are the drivers that the CLI can connect with.
 //! cargo install drizzle-cli --locked --features sqlite-all   # or postgres-all, mysql-all
 //!
-//! # Initialize config
-//! drizzle init --dialect sqlite
-//!
-//! # Generate migrations
+//! drizzle init --dialect sqlite   # writes drizzle.config.toml
 //! drizzle generate
-//!
-//! # Run migrations
 //! drizzle migrate
 //! ```
 
@@ -145,7 +140,6 @@ pub mod utils;
 pub mod version;
 pub mod writer;
 
-// Core migration types
 pub use config::Tracking;
 pub use dir::MigrationDir;
 pub use journal::{Journal, JournalEntry};
@@ -157,41 +151,32 @@ pub use migrator::{
 pub use naming::{PrefixMode, generate_migration_tag};
 pub use writer::{MigrationError, Writer};
 
-// Version constants
 pub use version::{
     JOURNAL_VERSION, MYSQL_SNAPSHOT_VERSION, ORIGIN_UUID, POSTGRES_SNAPSHOT_VERSION,
     SINGLESTORE_SNAPSHOT_VERSION, SQLITE_SNAPSHOT_VERSION, is_latest_version, is_supported_version,
     needs_upgrade, snapshot_version,
 };
 
-// Upgrade utilities
 pub use upgrade::{latest_version_for_dialect, needs_upgrade_for_dialect, upgrade_to_latest};
 
-// Core traits and dialect markers
 pub use traits::{
     CanUpgrade, Dialect as DialectTrait, DiffResult, DiffType, Entity, EntityKey, EntityKind,
     Mysql, Postgres, Sqlite, Upgradable, V5, V6, V7, V8, Version, Versioned, assert_can_upgrade,
 };
 
-// Shared entity-collection backbone (per-dialect lookup helpers attach
-// in `sqlite::collection` and `postgres::collection`).
 pub use collection::EntityCollection;
 
-// Re-export serde_json for generated code
+// For the code that the macros generate.
 pub use serde_json;
 
-// Schema types
 pub use schema::{Schema, Snapshot};
 
-// Programmatic migration generation
 pub use generate::{
     ColumnRenameHint, ConstraintKind, ConstraintRenameHint, DataLoss, DiffOptions, EnumRenameHint,
     IndexRenameHint, Plan, RenameHints, SchemaRenameHint, TableRenameHint, ViewRenameHint, diff,
     diff_schemas, diff_schemas_with, diff_with,
 };
 
-// Rename-or-create questions (what `drizzle generate`/`push` prompt for)
 pub use renames::{CreateHint, RenameAnswer, RenameKind, RenameQuestion, rename_questions};
 
-// Build-time generation helpers (no CLI)
 pub use build::{BuildError, Config, Output, run};

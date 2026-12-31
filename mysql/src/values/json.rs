@@ -1,8 +1,7 @@
 //! [`Json<T>`] support for MySQL `JSON` columns.
 //!
-//! `Json<T>` owns the MySQL column codec for JSON payloads: it binds the JSON
-//! text as bytes and decodes the bytes MySQL returns, so table macros never
-//! implement [`DrizzleMySQLColumn`] on a payload type.
+//! `Json<T>` binds the JSON text as bytes and decodes the bytes MySQL returns.
+//! It implements [`DrizzleMySQLColumn`], so the payload type need not.
 
 use drizzle_core::error::DrizzleError;
 use drizzle_core::expr::{Expr, NonNull, Nullability, Scalar};

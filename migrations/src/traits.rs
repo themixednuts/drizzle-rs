@@ -9,7 +9,6 @@ use std::fmt;
 use std::hash::Hash;
 use std::marker::PhantomData;
 
-// Import dialect-specific types for associated type definitions
 use crate::mysql::{MySQLDDL, MySQLEntity, MySQLSnapshot, statements::Generator as MySQLGenerator};
 use crate::postgres::{
     PostgresDDL, PostgresSnapshot, ddl::PostgresEntity, statements::Generator as PostgresGenerator,
@@ -17,10 +16,6 @@ use crate::postgres::{
 use crate::sqlite::{
     SQLiteDDL, SQLiteSnapshot, ddl::SqliteEntity, statements::Generator as SqliteGenerator,
 };
-
-// =============================================================================
-// Version System
-// =============================================================================
 
 /// A snapshot format version, as a zero-sized type.
 ///
@@ -66,14 +61,10 @@ impl Version for V8 {
 
 /// Latest SQLite snapshot version.
 pub type SqliteLatest = V7;
-/// Latest PostgreSQL snapshot version.
+/// Latest version of a PostgreSQL snapshot that lists every entity.
 pub type PostgresLatest = V8;
 /// Latest MySQL snapshot version.
 pub type MysqlLatest = V6;
-
-// =============================================================================
-// Upgradable Trait
-// =============================================================================
 
 /// Upgrades a value from snapshot version `From` to version `To`.
 ///
@@ -107,9 +98,7 @@ pub trait Upgradable<From: Version, To: Version> {
     ///
     /// # Errors
     ///
-    /// Returns the implementation's [`Self::Error`] if the upgrade
-    /// transformation fails (e.g., due to an unsupported input format or a
-    /// corrupted snapshot).
+    /// Returns an error if the value cannot be upgraded.
     fn upgrade(self) -> Result<Self::Output, Self::Error>;
 }
 
@@ -141,13 +130,7 @@ where
     From: Version,
     To: Version,
 {
-    // This function exists to provide a clear compile-time error
-    // when an invalid upgrade path is attempted.
 }
-
-// =============================================================================
-// Entity System
-// =============================================================================
 
 /// The kind of a DDL entity (table, column, index, ...).
 ///
@@ -156,7 +139,6 @@ where
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum EntityKind {
-    // Schema-level entities
     /// A PostgreSQL schema (`"schemas"`).
     Schema = 0,
     /// An enum type (`"enums"`).
@@ -166,7 +148,6 @@ pub enum EntityKind {
     /// A role (`"roles"`).
     Role = 3,
 
-    // Table-level entities
     /// A table (`"tables"`).
     Table = 10,
     /// A column (`"columns"`).
@@ -182,7 +163,6 @@ pub enum EntityKind {
     /// A check constraint (`"checks"`).
     CheckConstraint = 16,
 
-    // Other entities
     /// A row-level security policy (`"policies"`).
     Policy = 20,
     /// A view (`"views"`).
@@ -249,11 +229,11 @@ impl fmt::Display for EntityKind {
 /// The key that identifies an entity within a snapshot.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum EntityKey {
-    /// Simple name (e.g., table name, schema name)
+    /// A name, as of a table.
     Simple(String),
-    /// Two-part key (e.g., table.column)
+    /// Two parts, such as table and column.
     Composite2(String, String),
-    /// Three-part key (e.g., schema.table.column for `PostgreSQL`)
+    /// Three parts, such as schema, table and column.
     Composite3(String, String, String),
 }
 
@@ -273,18 +253,12 @@ pub trait Entity: Clone + PartialEq {
     fn key(&self) -> EntityKey;
 }
 
-// =============================================================================
-// Versioned Snapshot
-// =============================================================================
-
 /// A value tagged with a snapshot version `V` at the type level.
 ///
 /// Keeps data of different versions from being mixed up.
 #[derive(Clone, Debug)]
 pub struct Versioned<Data, V: Version> {
-    /// The actual snapshot data
     pub data: Data,
-    /// Phantom marker for version
     _version: PhantomData<V>,
 }
 
@@ -315,10 +289,6 @@ impl<Data, V: Version> Versioned<Data, V> {
     }
 }
 
-// =============================================================================
-// Dialect Trait
-// =============================================================================
-
 /// A database dialect at the type level, with its snapshot, DDL, and
 /// generator types.
 ///
@@ -348,16 +318,12 @@ pub trait Dialect: Sized + 'static {
     /// Current snapshot version.
     type LatestVersion: Version;
 
-    /// Dialect-specific snapshot type
     type Snapshot: Clone + Default + std::fmt::Debug;
 
-    /// Dialect-specific DDL collection type
     type DDL: Clone + Default + std::fmt::Debug;
 
-    /// Dialect-specific entity enum (e.g., `SqliteEntity`, `PostgresEntity`)
     type Entity: Clone + std::fmt::Debug + PartialEq;
 
-    /// Dialect-specific SQL generator
     type Generator: Default;
 
     /// Returns `true` if `version` is between the min and latest versions.
@@ -383,7 +349,7 @@ pub trait Dialect: Sized + 'static {
 
     /// Diffs two snapshots and returns the SQL statements.
     ///
-    /// `breakpoints` is currently ignored by all built-in dialects.
+    /// The built-in dialects ignore `breakpoints`.
     ///
     /// # Errors
     ///
@@ -421,18 +387,13 @@ pub trait Dialect: Sized + 'static {
 /// ```
 pub trait CanUpgrade<From: Version, To: Version>: Dialect {}
 
-// =============================================================================
-// Dialect Operations Trait
-// =============================================================================
-
 /// Statements and warnings from [`Dialect::diff_and_generate`].
 #[derive(Debug, Clone)]
 pub struct DiffResult {
-    /// Generated SQL statements
     pub sql_statements: Vec<String>,
     /// `true` when `sql_statements` is not empty.
     pub has_changes: bool,
-    /// Structural warnings produced while planning the migration.
+    /// Warnings of the diff.
     pub warnings: Vec<String>,
 }
 
@@ -492,10 +453,8 @@ impl Dialect for Sqlite {
     }
 }
 
-// Declare valid SQLite upgrade paths
 impl CanUpgrade<V5, V6> for Sqlite {}
 impl CanUpgrade<V6, V7> for Sqlite {}
-// Transitive: V5 -> V7 requires going through V6
 impl CanUpgrade<V5, V7> for Sqlite {}
 
 /// PostgreSQL dialect marker (snapshot versions 5 to 8).
@@ -531,11 +490,9 @@ impl Dialect for Postgres {
     }
 }
 
-// Declare valid PostgreSQL upgrade paths
 impl CanUpgrade<V5, V6> for Postgres {}
 impl CanUpgrade<V6, V7> for Postgres {}
 impl CanUpgrade<V7, V8> for Postgres {}
-// Transitive paths
 impl CanUpgrade<V5, V7> for Postgres {}
 impl CanUpgrade<V5, V8> for Postgres {}
 impl CanUpgrade<V6, V8> for Postgres {}
@@ -573,10 +530,6 @@ impl Dialect for Mysql {
     }
 }
 impl CanUpgrade<V5, V6> for Mysql {}
-
-// =============================================================================
-// Diff Types
-// =============================================================================
 
 /// The kind of change a diff entry describes.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

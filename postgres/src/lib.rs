@@ -108,7 +108,7 @@ pub mod driver_types {
     /// cannot inspect. Generated code calls
     /// `(&&FieldDecode::<T>::new()).decode_field(row, idx)`: method resolution
     /// tries `ViaColumn` (custom `DrizzlePostgresColumn` types and
-    /// `#[PostgresEnum]`s, decoded through their own codec) before
+    /// `PostgresEnum`s, decoded through their own codec) before
     /// `ViaFromSql` (anything the driver decodes). Both return a decode error
     /// instead of panicking.
     #[cfg(any(feature = "postgres-sync", feature = "tokio-postgres"))]

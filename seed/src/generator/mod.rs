@@ -13,8 +13,7 @@ pub enum SeedValue {
     Default,
     /// SQL `NULL`.
     Null,
-    /// Signed integer IR. Dialects may bind nonnegative values as unsigned,
-    /// but generated values remain limited to `i64::MAX`.
+    /// An integer. A MySQL unsigned column also gets at most `i64::MAX`.
     Integer(i64),
     /// A floating-point number.
     Float(f64),

@@ -108,17 +108,9 @@ pub use window::*;
 use crate::traits::{SQLParam, ToSQL};
 use crate::types::DataType;
 
-// =============================================================================
-// Sealed Trait Pattern
-// =============================================================================
-
 mod private {
     pub trait Sealed {}
 }
-
-// =============================================================================
-// Nullability Markers
-// =============================================================================
 
 /// Type-level marker saying whether an expression can be NULL.
 ///
@@ -183,10 +175,6 @@ impl AcceptsNullability<NonNull> for NonNull {}
 impl AcceptsNullability<NonNull> for Null {}
 impl AcceptsNullability<Null> for Null {}
 
-// =============================================================================
-// Aggregate Kind Markers
-// =============================================================================
-
 /// Type-level marker saying whether an expression is an aggregate.
 ///
 /// Implemented only by [`Scalar`] and [`Agg`]. Query builders use it to check
@@ -230,10 +218,6 @@ impl AggregateKind for Agg {
     type Or<Rhs: AggregateKind> = Self;
     type Status = AllAgg;
 }
-
-// =============================================================================
-// Aggregate Status (for SELECT list validation)
-// =============================================================================
 
 /// SELECT-list status: every selected expression is scalar.
 #[derive(Debug, Clone, Copy, Default)]
@@ -320,10 +304,6 @@ macro_rules! impl_tuple_agg_status {
 }
 
 with_col_sizes!(impl_tuple_agg_status);
-
-// =============================================================================
-// Core Expression Trait
-// =============================================================================
 
 /// The tables an expression reads, as a type-level tree.
 ///

@@ -21,8 +21,8 @@ macro_rules! mutation_builder_methods {
             impl<'a, S, T> $builder<'a, S, $order, T> {
                 /// Adds ORDER BY, which sets the order rows are changed in.
                 ///
-                /// Mostly useful with `limit`. Only columns of the target
-                /// table may be used.
+                /// Mostly useful with `limit`. Only columns of the target table may be
+                /// used.
                 pub fn order_by<O, ScopeProof>(self, order: O) -> $builder<'a, S, $ordered, T>
                 where
                     O: drizzle_core::ToSQL<'a, crate::values::MySQLValue<'a>>
@@ -74,7 +74,7 @@ pub use update::{
     UpdateWhereSet,
 };
 
-/// Type-safe SQL query builder for `MySQL`.
+/// Builds `MySQL` statements as SQL plus bound parameters, without a connection.
 ///
 /// Start with [`QueryBuilder::new`], then call [`select`](Self::select),
 /// [`insert`](Self::insert), [`update`](Self::update),
@@ -82,8 +82,8 @@ pub use update::{
 /// builder in a new state that only offers the clauses that may come next,
 /// so an out-of-order query does not compile. Call [`ToSQL::to_sql`] for the
 /// SQL text and parameters, or `prepare()` for a statement with
-/// placeholders. It does not run queries; the `drizzle` crate's `MySQL`
-/// drivers do.
+/// placeholders. The drivers in the `drizzle` crate wrap this builder to run
+/// the statements.
 ///
 /// # Type parameters
 ///

@@ -2,23 +2,20 @@
 //!
 //! [`QueryBuilder`] builds `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `WITH` and
 //! `REFRESH MATERIALIZED VIEW` statements as SQL text plus bound parameters,
-//! without a connection. The driver integrations in the `drizzle` crate wrap
-//! it to run the statements. Each statement kind has a submodule with its
+//! without a connection. The drivers in the `drizzle` crate wrap it to run the
+//! statements. Each statement kind has a submodule with its
 //! builder states.
 
-// Re-export common enums and traits from core
 pub use drizzle_core::builder::{BuilderInit, CTEInit, ExecutableState};
 pub use drizzle_core::{
     OrderBy, SQL, ToSQL, Token, helpers,
     traits::{SQLSchema, SQLTable},
 };
 
-// Local imports
 use crate::{common::PostgresSchemaType, values::PostgresValue};
 use core::marker::PhantomData;
 use select::StartState;
 
-// Import modules - these provide specific builder types
 pub mod cte;
 pub mod delete;
 pub mod insert;
@@ -26,10 +23,8 @@ pub mod refresh;
 pub mod select;
 pub mod update;
 
-// Re-export CTE types
 pub use cte::{CTEDefinition, CTEView};
 
-// Export state markers for easier use
 pub use delete::{DeleteInitial, DeleteReturningSet, DeleteWhereSet};
 pub use insert::{
     InsertColumnsSet, InsertDoUpdateSet, InsertInitial, InsertOnConflictSet, InsertReturningSet,
@@ -47,7 +42,6 @@ pub use update::{
     UpdateFromSet, UpdateInitial, UpdateReturningSet, UpdateSetClauseSet, UpdateWhereSet,
 };
 
-// Re-export SQLViewInfo for convenience when using refresh_materialized_view
 pub use drizzle_core::traits::SQLViewInfo;
 
 /// Builds `PostgreSQL` statements as SQL plus bound parameters, without a connection.
@@ -58,7 +52,7 @@ pub use drizzle_core::traits::SQLViewInfo;
 /// [`with`](QueryBuilder::with). Each call returns a builder whose type
 /// tracks the clauses added so far, so out-of-order clauses (such as
 /// `.where()` before `.from()`) do not compile. Call `.to_sql()` to get the
-/// statement. The driver crates wrap this builder to run the query.
+/// statement. The drivers in the `drizzle` crate wrap this builder to run it.
 ///
 /// `Schema` is the schema type from `#[derive(PostgresSchema)]`. The other
 /// type parameters are builder state and are inferred.
@@ -100,10 +94,6 @@ pub struct QueryBuilder<
     row: PhantomData<Row>,
     grouped: PhantomData<Grouped>,
 }
-
-//------------------------------------------------------------------------------
-// QueryBuilder Implementation
-//------------------------------------------------------------------------------
 
 impl<'a, Schema, State, Table, Marker, Row, Grouped> ToSQL<'a, PostgresValue<'a>>
     for QueryBuilder<'a, Schema, State, Table, Marker, Row, Grouped>

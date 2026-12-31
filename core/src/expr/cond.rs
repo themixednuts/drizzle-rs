@@ -6,8 +6,7 @@
 //! `and(a, and(b, c))` can be written `(a, b, c)` anywhere a condition is
 //! accepted (for example in `.r#where(...)`). Its SQL type is
 //! [`Conjunction`](crate::types::Conjunction) rather than the dialect's
-//! boolean. Bare tuples work up to 8 elements; use [`all`] or nested tuples
-//! for longer lists.
+//! boolean. A tuple holds up to 8 conditions; nest tuples for longer lists.
 //!
 //! ```rust
 //! # use drizzle_core::dialect::{Dialect, DialectTypes, SQLiteDialect as D};
@@ -77,10 +76,6 @@ mod sealed {
     pub trait Sealed {}
 }
 
-// =============================================================================
-// ConditionSink
-// =============================================================================
-
 /// Collects rendered conditions while a [`ConditionList`] renders.
 /// Internal to the crate.
 #[doc(hidden)]
@@ -100,7 +95,7 @@ impl<'a, V: SQLParam + 'a> ConditionSink<'a, V> {
         }
     }
 
-    /// Append one rendered condition. `None` contributes nothing.
+    /// Appends one rendered condition. `None` contributes nothing.
     pub fn push(&mut self, condition: Option<SQL<'a, V>>) {
         let Some(condition) = condition else { return };
         if self.len > 0 {
@@ -119,14 +114,11 @@ impl<'a, V: SQLParam + 'a> ConditionSink<'a, V> {
     }
 }
 
-// =============================================================================
-// ConditionList
-// =============================================================================
-
 /// A tuple of conditions that [`all`] and [`any`] can combine.
 ///
-/// Implemented for tuples of 1 to 8 elements (16 with the `col16` feature,
-/// which is on by default). Each element is a boolean expression or an
+/// Implemented for tuples of 1 to 8 elements, or 16 with this crate's `col16`
+/// feature. That feature is on by default here, but the `drizzle` crate does not
+/// turn it on. Each element is a boolean expression or an
 /// [`Option`] of one. The list is nullable if any element is nullable, and is
 /// an aggregate if any element is.
 ///
@@ -149,11 +141,11 @@ pub trait ConditionList<'a, V: SQLParam>:
     /// Aggregate kind folded across every element.
     type Aggregate: AggregateKind;
 
-    /// Render every present element into `sink`, consuming the list.
+    /// Renders every present element into `sink`, consuming the list.
     #[doc(hidden)]
     fn push_conditions(self, sink: &mut ConditionSink<'a, V>);
 
-    /// Render every present element into `sink`, borrowing the list.
+    /// Renders every present element into `sink`, borrowing the list.
     #[doc(hidden)]
     fn push_conditions_ref(&self, sink: &mut ConditionSink<'a, V>);
 }
@@ -177,10 +169,6 @@ where
     conditions.push_conditions_ref(&mut sink);
     sink.finish(empty)
 }
-
-// =============================================================================
-// all / any
-// =============================================================================
 
 /// Logical AND of every condition in a tuple.
 ///
@@ -257,10 +245,6 @@ where
 {
     SQLExpr::new(combine(conditions, Token::OR, EMPTY_DISJUNCTION))
 }
-
-// =============================================================================
-// Tuple implementations
-// =============================================================================
 
 /// `ConditionList` for a 1-tuple: the markers are the single element's.
 macro_rules! impl_condition_one {
@@ -373,7 +357,7 @@ macro_rules! impl_condition_tuple_expr {
 
 with_col_sizes_8!(impl_condition_tuple);
 
-// Only the first ladder rung gets an `Expr` impl. `Expr` sits at the centre of
+// Only the first ladder rung gets an `Expr` impl. `Expr` sits at the center of
 // the trait graph — every literal, reference, `Option`, and column competes as
 // a candidate — and adding tuple candidates past arity 8 makes trait selection
 // blow past any usable memory budget while rustc well-formedness-checks the

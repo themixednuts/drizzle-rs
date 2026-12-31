@@ -87,10 +87,9 @@ impl std::fmt::Debug for StatementTransform {
 impl Config {
     /// Creates a config for `dialect` with no schema files.
     ///
-    /// `out_dir` defaults to `./drizzle`, breakpoints are enabled by default,
-    /// and migration tag prefixes default to timestamp mode. Tracking defaults
-    /// to the dialect-appropriate `Tracking::SQLITE`, `Tracking::POSTGRES`, or
-    /// `Tracking::MYSQL` value.
+    /// Defaults: folder `./drizzle`, breakpoints on, timestamp tag prefixes, and
+    /// the dialect's tracking table (`Tracking::SQLITE`, `Tracking::POSTGRES`,
+    /// or `Tracking::MYSQL`).
     #[must_use]
     pub fn new(dialect: Dialect) -> Self {
         Self {
@@ -119,9 +118,8 @@ impl Config {
     /// overrides and a `sqliteRebuildDataPlan` path (relative to the config
     /// file).
     ///
-    /// Anything else in the file is ignored: this loader covers only what
-    /// the build-time generate/migrate flow needs. The CLI's full loader
-    /// handles multi-database configs and filters.
+    /// Anything else in the file is ignored. Only the CLI reads
+    /// multi-database configs and filters.
     ///
     /// # Examples
     ///
@@ -239,50 +237,45 @@ impl Config {
         self
     }
 
-    /// Rewrite the generated statements before they are written to
+    /// Rewrites the generated statements before they are written to
     /// `migration.sql`.
     ///
-    /// This is the supported place for app-level DDL policy — ephemeral
-    /// tables, engine-specific pragmas, `IF NOT EXISTS` conventions, dropping
-    /// statements for objects the app manages itself. Encoding the policy here
-    /// keeps it in version control and re-applies it to every future
-    /// migration; hand-editing generated SQL does neither.
+    /// Use it for rules that every migration must follow, such as extra pragmas
+    /// or leaving out tables that the app creates itself. The callback gets the
+    /// statements in execution order and returns the list to write. When it
+    /// returns an empty list, the run writes nothing and reports
+    /// [`Output::NoChanges`].
     ///
-    /// The callback receives the statements in execution order and returns the
-    /// list to write. Returning an empty list makes the run report
-    /// [`Output::NoChanges`] and write nothing.
-    ///
-    /// The snapshot is **not** transformed: it records the schema the diff was
-    /// computed from, and rewriting it would desynchronize the next diff.
+    /// The snapshot is **not** changed: it records the schema that the next diff
+    /// starts from.
     ///
     /// Cannot be combined with a SQLite rebuild-data plan; [`run`] returns
     /// [`BuildError::SqliteRebuildDataTransformConflict`] if both are set.
     ///
+    /// To rewrite the result of [`diff`](crate::diff), edit
+    /// [`Plan::statements`](crate::Plan::statements) directly.
+    ///
     /// # Examples
     ///
     /// ```rust,no_run
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// use drizzle_migrations::build::{Config, run};
     /// use drizzle_types::Dialect;
     ///
     /// let cfg = Config::new(Dialect::SQLite)
     ///     .file("src/schema.rs")
     ///     .out("./drizzle")
-    ///     // Session-scoped scratch tables are created by the app at startup,
-    ///     // so migrations must not manage them.
+    ///     // The app creates its scratch tables at startup.
     ///     .transform_statements(|statements| {
     ///         statements
     ///             .into_iter()
     ///             .filter(|sql| !sql.contains("`scratch_"))
     ///             .collect()
     ///     });
-    ///
     /// run(&cfg)?;
-    /// # Ok::<(), drizzle_migrations::BuildError>(())
+    /// # Ok(())
+    /// # }
     /// ```
-    ///
-    /// Runtime-generation callers do not need this hook: [`crate::Plan`]
-    /// exposes `statements` as a public `Vec<String>`, so they can rewrite the
-    /// plan directly before executing or writing it.
     #[must_use]
     pub fn transform_statements(
         mut self,
@@ -294,8 +287,9 @@ impl Config {
 
     /// Attaches typed data movement to SQLite table rebuilds in this generation.
     ///
-    /// The plan is validated against both schema snapshots and its exact
-    /// predecessor ID. It does not rewrite generated statements after diffing.
+    /// The plan is used only when the newest snapshot in the output folder is
+    /// its
+    /// [`predecessor_snapshot_id`](crate::sqlite::SqliteRebuildDataPlan::predecessor_snapshot_id).
     #[must_use]
     pub fn sqlite_rebuild_data_plan(mut self, plan: crate::sqlite::SqliteRebuildDataPlan) -> Self {
         self.sqlite_rebuild_data = Some(SqliteRebuildDataSource::Inline(
@@ -358,8 +352,8 @@ impl Config {
     /// via [`Config::from_toml`]), the migrations output directory, and the
     /// SQLite rebuild-data plan file (if any).
     ///
-    /// Split out of [`Config::watch`] so the set is assertable without
-    /// capturing the build script's stdout.
+    /// Separate from [`Config::watch`] so tests can check it without capturing
+    /// stdout.
     fn watch_targets(&self) -> Vec<PathBuf> {
         let mut targets = self.files.clone();
         if let Some(cfg_path) = &self.config_path {
@@ -372,22 +366,16 @@ impl Config {
         targets
     }
 
-    /// Prints `cargo:rerun-if-changed=` for schema files, the TOML config (if
-    /// loaded via [`Config::from_toml`]), the migrations output directory, and
-    /// a SQLite rebuild-data plan file (if one is set), plus
-    /// `cargo:rerun-if-env-changed=` for any env vars referenced by
-    /// `dbCredentials.url`.
+    /// Prints the `cargo:rerun-if-changed=` and `cargo:rerun-if-env-changed=`
+    /// lines that make Cargo rerun `build.rs` when an input of [`run`] changes.
     ///
-    /// The output directory is watched because the previous-snapshot chain
-    /// under it is a diff input: deleting or reverting a migration folder
-    /// changes what [`run`] generates. Without it, cargo sees no watched path
-    /// change, skips the script, replays the cached "generated migration"
-    /// output, and the migration is silently never regenerated. Cargo scans a
-    /// watched directory recursively, and a not-yet-existing one counts as
-    /// changed — the first run creates it, so this converges.
+    /// The inputs are the schema files, the output folder, the TOML config (if
+    /// loaded with [`Config::from_toml`]), the SQLite rebuild-data plan file (if
+    /// set), and the environment variables named in `dbCredentials.url`.
     ///
-    /// Call this once after construction so cargo reruns `build.rs` whenever
-    /// any relevant input changes.
+    /// The output folder is an input because [`run`] diffs against its newest
+    /// snapshot: after a migration folder is deleted, the next build generates
+    /// it again.
     pub fn watch(&self) {
         for path in self.watch_targets() {
             println!("cargo:rerun-if-changed={}", path.display());
@@ -429,9 +417,8 @@ impl Config {
 
     /// Returns the migration tracking table and schema.
     ///
-    /// Defaults to the dialect-appropriate `Tracking::SQLITE`,
-    /// `Tracking::POSTGRES`, or `Tracking::MYSQL`, with overrides applied from
-    /// `[migrations] table = ...` / `schema = ...` in TOML if present.
+    /// This is the dialect's default (see [`Config::new`]) unless the TOML
+    /// config sets `table` or `schema` under `[migrations]`.
     #[inline]
     #[must_use]
     pub fn tracking(&self) -> Tracking {
@@ -448,14 +435,7 @@ fn default_tracking(dialect: Dialect) -> Tracking {
     }
 }
 
-// ============================================================================
-// drizzle.config.toml — minimal shape for build.rs
-// ============================================================================
-
-/// Raw TOML shape — see [`Config::from_toml`] for the user-facing docs.
-///
-/// This deliberately ignores fields the build-time flow doesn't need
-/// (multi-DB, filters, driver, etc.); the CLI's loader covers those.
+/// The keys that [`Config::from_toml`] reads. Unknown keys are ignored.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawConfig {
@@ -507,7 +487,7 @@ pub enum Output {
         /// Path to the written migration folder (under the configured
         /// output folder).
         path: PathBuf,
-        /// Number of SQL statements emitted.
+        /// Number of SQL statements written.
         statement_count: usize,
     },
 }
@@ -623,13 +603,16 @@ fn load_sqlite_rebuild_data_plan(
 /// Writes a new migration folder if the schema changed since the last snapshot.
 ///
 /// Steps: parse the schema files, diff against the newest `snapshot.json`
-/// in the output folder (or an empty schema; after a branch merge left
-/// several open heads, against their merged state — see
-/// [`history::load_merge_base`](crate::history::load_merge_base)), apply any
+/// in the output folder (see
+/// [`history::load_merge_base`](crate::history::load_merge_base) for a folder
+/// with merged branches), apply any
 /// [`transform_statements`](Config::transform_statements) hook, then write
 /// `<out>/<tag>/migration.sql` and `snapshot.json`. Parse and diff warnings
-/// are printed as `cargo:warning=` lines. Returns [`Output::NoChanges`] when
-/// the schema has no tables or indexes, or nothing changed.
+/// are printed as `cargo:warning=` lines.
+///
+/// Returns [`Output::NoChanges`] when nothing changed, and also when the schema
+/// files declare no table and no index. So removing the last table writes no
+/// migration.
 ///
 /// # Examples
 ///
@@ -667,9 +650,8 @@ pub fn run(config: &Config) -> Result<Output, BuildError> {
     for warning in &parse_result.warnings {
         println!("cargo:warning=schema parse: {warning}");
     }
-    // Entities are emitted best-effort even when parsing hit hard errors;
-    // diffing a half-understood schema produces destructive DDL, so fail
-    // loudly instead of quietly reporting "no changes".
+    // The parser returns what it understood along with the errors. A diff of
+    // an incomplete schema would drop the rest.
     if !parse_result.errors.is_empty() {
         return Err(BuildError::SchemaParse(parse_result.errors.join("\n")));
     }
@@ -697,9 +679,8 @@ pub fn run(config: &Config) -> Result<Output, BuildError> {
         generated.snapshot.set_prev_ids(prev_ids);
     }
 
-    // App-level statement policy runs before the emptiness check, so a
-    // transform that filters everything out reports NoChanges instead of
-    // writing an empty migration.
+    // Before the emptiness check, so a transform that removes every statement
+    // reports NoChanges instead of writing an empty migration.
     generated.statements = config.apply_transform(generated.statements);
 
     if generated.is_empty() {
@@ -723,8 +704,6 @@ pub fn run(config: &Config) -> Result<Output, BuildError> {
         generated.statements.join("\n\n")
     };
 
-    // Stage-and-rename so a crash never leaves a torn folder, and an existing
-    // tag is refused instead of silently overwritten.
     let migration_dir =
         crate::writer::publish_migration_directory(&config.out_dir, &tag, |staging| {
             std::fs::write(staging.join("migration.sql"), &sql)

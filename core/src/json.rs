@@ -275,10 +275,6 @@ impl<T: DeserializeOwned> Json<T> {
     }
 }
 
-// =============================================================================
-// Model field conversions
-// =============================================================================
-
 /// A model field value that can hold a JSON payload.
 ///
 /// Dialect crates implement this for their insert and update value types.

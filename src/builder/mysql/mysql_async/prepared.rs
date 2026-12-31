@@ -1,4 +1,4 @@
-//! Detached prepared statements for the Tokio MySQL adapter.
+//! Prepared statements for the async MySQL adapter.
 
 use drizzle_core::{
     error::Result,
@@ -13,18 +13,20 @@ use crate::builder::prepared::PreparedStatement as SharedPreparedStatement;
 
 use super::{execute_request, initialize_session, query_first_request, query_request};
 
-/// A reusable prepared MySQL statement borrowing its SQL values.
+/// A query prepared for this driver: rendered once, ready to run many times with
+/// new placeholder values. It borrows the values embedded in the query.
 pub type PreparedStatement<'q, Marker = (), DecodedRow = (), Grouped = ()> =
     SharedPreparedStatement<'q, MySQLValue<'q>, TokioPreparedAdapter, Marker, DecodedRow, Grouped>;
 
 impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grouped> {
-    /// Executes the prepared statement and returns normalized MySQL mutation metadata.
+    /// Binds `params`, runs the statement, and returns the affected-row count
+    /// and the last insert id.
     ///
-    /// Resolving a pool-like input checks out one connection for this call.
+    /// With a pool, the call checks out one connection.
     ///
     /// # Errors
     ///
-    /// Returns an error if connection resolution, parameter binding, session
+    /// Returns an error if checkout, parameter binding, session
     /// initialization, or statement execution fails.
     pub async fn execute<'b, 'connection, 'transaction, Connection>(
         &'b self,
@@ -45,13 +47,11 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
         execute_request(&mut connection, sql, &values).await
     }
 
-    /// Executes the prepared query and decodes every returned row.
-    ///
-    /// Rows are fully materialized before the resolved connection is released.
+    /// Binds `params`, runs the query, and decodes every row.
     ///
     /// # Errors
     ///
-    /// Returns an error if connection resolution, parameter binding, execution,
+    /// Returns an error if checkout, parameter binding, execution,
     /// or row decoding fails.
     ///
     /// # Compile-time checks
@@ -80,13 +80,13 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
             .decode_all(|row| <Marker as DecodeSelectedRef<_, R>>::decode(row))
     }
 
-    /// Executes the prepared query and decodes its first row.
+    /// Binds `params`, runs the query, and decodes its first row.
     ///
     /// Returns `None` when no row matches.
     ///
     /// # Errors
     ///
-    /// Returns an error when connection resolution, parameter binding,
+    /// Returns an error when checkout, parameter binding,
     /// execution, or decoding fails.
     ///
     /// # Compile-time checks

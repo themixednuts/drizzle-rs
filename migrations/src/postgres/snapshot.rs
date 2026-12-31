@@ -1,16 +1,8 @@
-//! `PostgreSQL` snapshot type matching drizzle-kit format.
+//! [`PostgresSnapshot`], the PostgreSQL snapshot with every entity in one list.
 //!
-//! `PostgresSnapshot` is a type alias of the generic
-//! [`crate::snapshot::Snapshot`] — the CRUD / serde IO surface lives once
-//! in that module. This file supplies:
-//!
-//! * the [`SnapshotEntity`] impl pinning the Postgres dialect / version
-//!   constants used by `Snapshot::new()`;
-//! * Postgres-specific helpers (`scoped_to_tables`, `filter_serial_sequences`,
-//!   `normalize_columns_for_push`, `table_names`, `schema_names`,
-//!   `prepare_for_push`) attached via an `impl Snapshot<PostgresEntity>`
-//!   block, which orphan rules permit because `PostgresEntity` is local.
-//! * the legacy v7 type preserved for reading older snapshots.
+//! The load, save and JSON methods are in [`crate::snapshot`]. This module adds
+//! what only PostgreSQL needs, mostly for comparing a live database with a
+//! schema.
 
 use crate::postgres::ddl::PostgresEntity;
 use crate::postgres::grammar::{extract_nextval_sequence, is_serial_expression};
@@ -20,53 +12,42 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 impl SnapshotEntity for PostgresEntity {
-    // drizzle-kit PG snapshots (and this repo's journal Dialect serde /
-    // upgrade path) use "postgresql", not "postgres". Nothing validates the
-    // string on load, so snapshots written with the old value still
-    // deserialize fine.
+    // drizzle-kit's name for the dialect.
     const DIALECT: &'static str = "postgresql";
     const SNAPSHOT_VERSION: &'static str = POSTGRES_SNAPSHOT_VERSION;
 }
 
-/// `PostgreSQL` schema snapshot (drizzle-kit beta v8 format).
+/// PostgreSQL schema snapshot in drizzle-kit's format 8, which lists every
+/// entity.
 ///
-/// Type alias of [`Snapshot<PostgresEntity>`]; see the generic type's docs
-/// for the field set and IO surface. Postgres-specific filtering and
-/// normalisation methods are attached below.
+/// A migrations folder holds format 10, which stores changes instead;
+/// [`reconstruct`](crate::postgres::reconstruct) turns one into the other.
+/// Fields and file access are on [`Snapshot`].
 pub type PostgresSnapshot = Snapshot<PostgresEntity>;
 
-// =============================================================================
-// Postgres-specific snapshot operations
-// =============================================================================
 //
 // Allowed by orphan rules because `PostgresEntity` is local to this crate;
 // the alias `PostgresSnapshot = Snapshot<PostgresEntity>` resolves to this
 // concrete instantiation.
 
 impl Snapshot<PostgresEntity> {
-    /// Return a new snapshot scoped to only the given tables.
+    /// Returns a snapshot of only `tables`, given as `(schema, table)` pairs.
     ///
-    /// - Schema entities are kept only if referenced by a desired table.
-    /// - Table-scoped entities (Column, Index, FK, PK, Unique, Check,
-    ///   Policy) are kept only when their parent table is in the set.
-    /// - Other global entities (Enum, Sequence, Role, View) pass through.
-    ///
-    /// The set contains `(schema, table_name)` pairs.
+    /// It keeps the columns, indexes, constraints and policies of these tables,
+    /// the schemas they are in, and the enums, sequences and views of those
+    /// schemas. Roles and privileges, which belong to no schema, are all kept.
     #[must_use]
     pub fn scoped_to_tables(&self, tables: &HashSet<(String, String)>) -> Self {
-        // Derive the set of schema names referenced by desired tables
         let schemas: HashSet<&str> = tables.iter().map(|(s, _)| s.as_str()).collect();
 
         let mut scoped = Self::new();
         for entity in &self.ddl {
             match entity {
-                // Schema entities — keep only if referenced by desired tables
                 PostgresEntity::Schema(s) => {
                     if schemas.contains(s.name.as_ref()) {
                         scoped.ddl.push(entity.clone());
                     }
                 }
-                // Table-scoped entities — keep only if table is in desired set
                 PostgresEntity::Table(t) => {
                     if tables.contains(&(t.schema.to_string(), t.name.to_string())) {
                         scoped.ddl.push(entity.clone());
@@ -107,7 +88,6 @@ impl Snapshot<PostgresEntity> {
                         scoped.ddl.push(entity.clone());
                     }
                 }
-                // Schema-scoped global entities — keep only if in relevant schemas
                 PostgresEntity::Sequence(s) => {
                     if schemas.contains(s.schema.as_ref()) {
                         scoped.ddl.push(entity.clone());
@@ -123,14 +103,13 @@ impl Snapshot<PostgresEntity> {
                         scoped.ddl.push(entity.clone());
                     }
                 }
-                // Truly global entities (Role, Privilege)
                 _ => scoped.ddl.push(entity.clone()),
             }
         }
         scoped
     }
 
-    /// Return a new snapshot holding only what lives in `schemas`: those
+    /// Returns a snapshot of only what lives in `schemas`: those
     /// schemas, and the tables, columns, constraints, indexes, policies,
     /// sequences, enums and views in them. Roles and privileges, which
     /// belong to no schema, are kept.
@@ -161,26 +140,20 @@ impl Snapshot<PostgresEntity> {
         scoped
     }
 
-    /// Remove sequences that are owned by serial/bigserial columns.
+    /// Removes the sequences that belong to serial columns.
     ///
-    /// Serial columns auto-create sequences in `PostgreSQL`. These should not
-    /// appear in snapshots used for diffing, otherwise the diff engine will
-    /// try to DROP them (breaking the serial column) or CREATE duplicates.
-    ///
-    /// Superseded: introspection now drops auto-owned sequences at the source
-    /// using `pg_depend` ownership (see `process_sequences`), which — unlike
-    /// this name-pattern heuristic — cannot misclassify a hand-managed
-    /// sequence that happens to be named `*_seq`. Kept for callers holding
-    /// snapshots from other origins.
+    /// PostgreSQL creates and drops them with the column, so a diff must not
+    /// see them. A sequence counts as one when a column of its schema has
+    /// `nextval('<sequence>')` as the default. Introspection by this crate leaves
+    /// them out already, more precisely, by ownership.
     pub fn filter_serial_sequences(&mut self) {
         self.filter_serial_sequences_except(&HashSet::new());
     }
 
-    /// Like [`Self::filter_serial_sequences`], but sequences in `keep` are
-    /// exempt from the name-pattern heuristic — a sequence the desired schema
-    /// explicitly declares is hand-managed, no matter what it's named.
+    /// Like [`filter_serial_sequences`](Self::filter_serial_sequences), but keeps
+    /// the sequences in `keep`, given as `(schema, name)`: those the schema
+    /// declares itself.
     pub fn filter_serial_sequences_except(&mut self, keep: &HashSet<(String, String)>) {
-        // Collect (schema, seq_name) pairs referenced by serial column defaults
         let serial_seqs: HashSet<(String, String)> = self
             .ddl
             .iter()
@@ -208,29 +181,24 @@ impl Snapshot<PostgresEntity> {
         }
     }
 
-    /// Normalize introspected columns for push comparison.
+    /// Brings introspected columns into the form a schema gives them.
     ///
-    /// - Converts `int4 + nextval()` back to `SERIAL` (and analogously for
-    ///   int8→BIGSERIAL, int2→SMALLSERIAL) so the live snapshot matches the
-    ///   desired snapshot that uses serial pseudo-types.
-    /// - Strips `ordinal_position` from all columns (desired snapshots don't
-    ///   have it but introspected ones do).
+    /// - An integer column with a `nextval(...)` default becomes `SERIAL`,
+    ///   `BIGSERIAL` or `SMALLSERIAL`, unless the snapshot lists the sequence.
+    /// - `ordinal_position`, which only introspection knows, is removed.
     pub fn normalize_columns_for_push(&mut self) {
-        // Sequences still present as entities are real standalone sequences
-        // (introspection already dropped serial/identity-owned ones); a
-        // column defaulting to nextval() on one of them is NOT a serial
-        // column and must keep its explicit default.
+        // A sequence that is listed belongs to no column, so a column that reads
+        // from it is not serial and keeps its default.
         let standalone_seqs = self.sequence_names();
 
         for entity in &mut self.ddl {
             if let PostgresEntity::Column(c) = entity {
-                // Strip fields that only appear in introspection
                 c.ordinal_position = None;
-                // pg_catalog is the default for built-in types — clear it
+                // Built-in types have no schema in a schema's snapshot.
                 if c.type_schema.as_deref() == Some("pg_catalog") {
                     c.type_schema = None;
                 }
-                // Detect serial pattern: integer type + nextval() default
+                // An integer with a nextval() default is a serial column.
                 if let Some(ref default) = c.default
                     && is_serial_expression(default, &c.schema)
                     && !extract_nextval_sequence(default)
@@ -251,8 +219,7 @@ impl Snapshot<PostgresEntity> {
         }
     }
 
-    /// Extract the set of `(schema, name)` pairs for sequence entities in
-    /// this snapshot.
+    /// Returns `(schema, name)` of every sequence.
     #[must_use]
     pub fn sequence_names(&self) -> HashSet<(String, String)> {
         self.ddl
@@ -267,11 +234,10 @@ impl Snapshot<PostgresEntity> {
             .collect()
     }
 
-    /// Keep only sequence entities whose `(schema, name)` is in `managed`.
+    /// Keeps only the sequences in `managed`, given as `(schema, name)`.
     ///
-    /// Push uses this to leave hand-managed sequences alone: a live sequence
-    /// the desired schema doesn't declare is unmanaged — dropping it would be
-    /// destructive, and it must not produce a diff at all.
+    /// A push uses it to leave alone the live sequences that the schema does
+    /// not declare.
     pub fn retain_sequences(&mut self, managed: &HashSet<(String, String)>) {
         self.ddl.retain(|e| {
             if let PostgresEntity::Sequence(s) = e {
@@ -282,7 +248,7 @@ impl Snapshot<PostgresEntity> {
         });
     }
 
-    /// Extract the set of `(schema, table_name)` pairs in this snapshot.
+    /// Returns `(schema, name)` of every table.
     #[must_use]
     pub fn table_names(&self) -> HashSet<(String, String)> {
         let mut tables = HashSet::new();
@@ -294,7 +260,7 @@ impl Snapshot<PostgresEntity> {
         tables
     }
 
-    /// Extract the unique schema names referenced by tables in this snapshot.
+    /// Returns the schemas that have a table, sorted.
     #[must_use]
     pub fn schema_names(&self) -> Vec<String> {
         let mut names: Vec<String> = self
@@ -308,23 +274,14 @@ impl Snapshot<PostgresEntity> {
         names
     }
 
-    /// Prepare a live (introspected) snapshot for push comparison against `desired`.
+    /// Prepares an introspected snapshot for the diff of a push to `desired`.
     ///
-    /// Combines four normalization steps into a single call:
-    /// 1. Scope to only tables present in `desired` (avoids DROP for unmanaged tables)
-    /// 2. Drop serial-pattern sequences NOT declared by `desired`. Live
-    ///    introspection already excludes serial/identity-owned sequences via
-    ///    `pg_depend`, but snapshots from other origins may still carry them;
-    ///    a sequence `desired` declares is hand-managed and must survive so
-    ///    the serial detection below leaves its column's default alone.
-    /// 3. Normalize columns (int4+nextval→SERIAL, strip `ordinal_position`) —
-    ///    a nextval() default on a sequence that survives step 2 (a real
-    ///    standalone sequence) is not mistaken for a serial column
-    /// 4. Scope sequences to the ones `desired` declares (unmanaged
-    ///    standalone sequences must be left alone, not dropped)
-    /// 5. Ignore the expression-formatting and derived-name differences
-    ///    drizzle-kit ignores in push mode (see
-    ///    `align_push_insensitive_fields`)
+    /// The result leaves out what the schema does not manage, so a push does
+    /// not drop it: other tables, and the sequences and roles that `desired`
+    /// does not declare. Then it removes the differences that are only
+    /// spelling (see
+    /// [`normalize_columns_for_push`](Self::normalize_columns_for_push) and
+    /// [`align_push_insensitive_fields`](Self::align_push_insensitive_fields)).
     #[must_use]
     pub fn prepare_for_push(&self, desired: &Self) -> Self {
         let tables = desired.table_names();
@@ -338,22 +295,20 @@ impl Snapshot<PostgresEntity> {
         scoped
     }
 
-    /// Ignore, for push, the differences drizzle-kit ignores in push mode.
+    /// Removes the differences that a push ignores, as drizzle-kit does.
     ///
-    /// `PostgreSQL` stores SQL expressions in its own canonical form (view
-    /// definitions, check constraints, policy `USING` / `WITH CHECK`,
-    /// generated columns, partial-index predicates and index expressions
-    /// come back reformatted, re-parenthesized and with added casts), so
-    /// comparing them with the schema's text would rewrite the object on
-    /// every push. Where both sides have such an expression, the live one
-    /// takes the desired text. Constraint and index names the database
-    /// chose are kept the same way when exactly one desired entity with a
-    /// derived name matches (drizzle-kit `preserveEntityNames` in push
-    /// mode).
+    /// PostgreSQL rewrites the SQL expressions it stores: view definitions,
+    /// checks, policies, generated columns, and index predicates and
+    /// expressions. Comparing them as text would recreate the object on every
+    /// push. So where both sides have such an expression, the live one takes
+    /// the text of `desired`. A push therefore does not notice a changed
+    /// expression.
     ///
-    /// [`prepare_for_push`](Self::prepare_for_push) runs this; call it on
-    /// its own to compare a whole live database (no narrowing to `desired`'s
-    /// tables) the way push does.
+    /// A constraint or index also takes the name in `desired` when it differs
+    /// only in name from exactly one entity there with a derived name.
+    ///
+    /// [`prepare_for_push`](Self::prepare_for_push) runs this. Call it alone to
+    /// compare a whole database, without leaving out other tables.
     pub fn align_push_insensitive_fields(&mut self, desired: &Self) {
         use crate::postgres::collection::{
             foreign_keys_equivalent, indexes_equivalent, pks_equivalent, uniques_equivalent,
@@ -532,11 +487,7 @@ impl Snapshot<PostgresEntity> {
     }
 }
 
-// =============================================================================
-// Legacy V7 Snapshot (drizzle-kit stable)
-// =============================================================================
-
-/// Schema metadata for tracking renames (Legacy)
+/// The rename log of a [`SnapshotV7`].
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Meta {
     #[serde(default)]
@@ -547,7 +498,9 @@ pub struct Meta {
     pub columns: HashMap<String, String>,
 }
 
-/// Legacy V7 Snapshot for reading compatibility
+/// A snapshot in the v7 object format of older drizzle-kit versions.
+///
+/// [`upgrade_to_latest`](crate::upgrade_to_latest) converts the JSON of one.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct SnapshotV7 {
@@ -555,7 +508,6 @@ pub struct SnapshotV7 {
     pub dialect: String,
     pub id: String,
     pub prev_id: String,
-    // Using Value for legacy details to avoid redefining all legacy structs
     pub tables: HashMap<String, serde_json::Value>,
     pub enums: HashMap<String, serde_json::Value>,
     pub schemas: HashMap<String, serde_json::Value>,

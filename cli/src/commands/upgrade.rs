@@ -1,16 +1,14 @@
 //! `drizzle up`: upgrades migration folders and snapshots to the current format.
 //!
-//! This command matches drizzle-kit's `up` command and handles two layouts:
+//! It does what drizzle-kit's `up` does, for two layouts:
 //!
-//! * **Legacy stable-kit layout** (flat `NNNN_name.sql` files plus
-//!   `meta/_journal.json` and `meta/NNNN_snapshot.json`): the whole
-//!   directory is converted to the v1-beta layout (`{folder}/migration.sql`
-//!   and `{folder}/snapshot.json`) with every snapshot structurally upgraded
-//!   to the current entity-array format. SQL files are moved verbatim. Folders
-//!   are named like drizzle-kit names them: the UTC `YYYYMMDDHHMMSS` of the
-//!   journal entry's `when`, then the tag without its index
+//! * The older layout (`NNNN_name.sql` files with `meta/_journal.json` and
+//!   `meta/NNNN_snapshot.json`): the whole folder is converted to one folder per
+//!   migration, with `migration.sql` and `snapshot.json`. The SQL is not changed.
+//!   Each folder gets the name drizzle-kit gives it: the UTC `YYYYMMDDHHMMSS` of
+//!   the journal entry's `when`, then the tag without its index
 //!   (`0000_flimsy_shard` becomes `20231114221320_flimsy_shard`).
-//! * **v1-beta layout** with old snapshot versions: each `snapshot.json` is
+//! * One folder per migration, with old snapshots: each `snapshot.json` is
 //!   upgraded in place.
 
 use crate::config::{Config, Dialect as CliDialect};
@@ -47,7 +45,6 @@ pub struct UpgradeOptions {
 pub fn run(config: &Config, db_name: Option<&str>, opts: &UpgradeOptions) -> Result<(), CliError> {
     let db = config.database(db_name)?;
 
-    // CLI flags override config
     let dialect = opts.dialect.unwrap_or(db.dialect).to_base();
     let out_dir = opts.out.as_deref().unwrap_or_else(|| db.migrations_dir());
 
@@ -70,8 +67,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &UpgradeOptions) -> Res
         return Ok(());
     }
 
-    // Legacy stable-kit layout: flat SQL files with a meta/ journal. Convert
-    // the whole directory to the v1-beta folder layout.
     if out_dir.join("meta").join("_journal.json").exists() {
         let converted = convert_legacy_layout(out_dir, dialect)?;
         println!(
@@ -113,10 +108,6 @@ pub fn run(config: &Config, db_name: Option<&str>, opts: &UpgradeOptions) -> Res
     Ok(())
 }
 
-// =============================================================================
-// Legacy layout conversion (flat NNNN_name.sql + meta/)
-// =============================================================================
-
 /// A fully converted legacy journal entry, held in memory until every entry
 /// has converted cleanly.
 struct ConvertedEntry {
@@ -128,21 +119,13 @@ struct ConvertedEntry {
     snapshot_json: String,
 }
 
-/// Convert a legacy drizzle-kit migrations directory to the v1-beta layout.
+/// Converts a folder in the journal layout (see the [module docs](self)), and
+/// returns how many migrations it had.
 ///
-/// For each journal entry, the flat `{tag}.sql` file becomes
-/// `{folder}/migration.sql` (content moved verbatim) and the matching
-/// `meta/{idx}_snapshot.json` becomes `{folder}/snapshot.json`, structurally
-/// upgraded to the current entity-array format. `{folder}` is
-/// [`legacy_migration_folder_name`] of the tag and the entry's `when`, the
-/// name drizzle-kit's `up` gives it and drizzle-orm records once applied.
-///
-/// The conversion is all-or-nothing: every entry is read, upgraded, and
-/// validated in memory first; the new folders are then written; the legacy
-/// flat files and the `meta/` directory are removed only after every write
-/// succeeded. Any failure before that point leaves the directory untouched
-/// (or with extra folders next to the intact legacy files, which a rerun
-/// simply overwrites).
+/// Every entry is read, upgraded and checked in memory first. The new folders are
+/// written next, and the old files are removed only when all of them are written.
+/// An error before that leaves the old files as they were; new folders next to
+/// them are overwritten by the next run.
 pub(crate) fn convert_legacy_layout(out_dir: &Path, dialect: Dialect) -> Result<usize, CliError> {
     let meta_dir = out_dir.join("meta");
     let journal_path = meta_dir.join("_journal.json");
@@ -167,8 +150,6 @@ pub(crate) fn convert_legacy_layout(out_dir: &Path, dialect: Dialect) -> Result<
             CliError::Other(format!("{} has no 'entries' array", journal_path.display()))
         })?;
 
-    // Phase 1: read + upgrade + validate everything in memory. Nothing on
-    // disk is touched until every entry converts cleanly.
     let mut converted: Vec<ConvertedEntry> = Vec::with_capacity(entries.len());
     for entry in entries {
         let tag = entry
@@ -252,8 +233,7 @@ pub(crate) fn convert_legacy_layout(out_dir: &Path, dialect: Dialect) -> Result<
         });
     }
 
-    // Phase 2: write the new folders; the legacy files stay untouched until
-    // every write has succeeded.
+    // Every entry converts, so write the new folders.
     for entry in &converted {
         let folder = out_dir.join(&entry.folder);
         fs::create_dir_all(&folder).map_err(|e| CliError::IoError(e.to_string()))?;
@@ -270,7 +250,7 @@ pub(crate) fn convert_legacy_layout(out_dir: &Path, dialect: Dialect) -> Result<
         );
     }
 
-    // Phase 3: remove the legacy flat files and the meta/ directory.
+    // Only now remove the old files.
     for entry in &converted {
         fs::remove_file(&entry.sql_path).map_err(|e| CliError::IoError(e.to_string()))?;
     }
@@ -285,10 +265,9 @@ pub(crate) fn convert_legacy_layout(out_dir: &Path, dialect: Dialect) -> Result<
     Ok(converted.len())
 }
 
-/// Validate that an upgraded snapshot deserializes as the current typed
-/// snapshot format, then pretty-print the *upgraded document itself* (it may
-/// carry explicit `null`s that keep optional fields loadable — a typed
-/// re-serialization would drop them).
+/// Checks that an upgraded snapshot loads in the current format, and formats the
+/// document itself: writing out the loaded value instead would drop the explicit
+/// `null`s that some fields need.
 fn validated_pretty_snapshot(
     upgraded: &serde_json::Value,
     dialect: Dialect,
@@ -321,10 +300,6 @@ fn latest_version(dialect: Dialect) -> &'static str {
         _ => snapshot_version(dialect),
     }
 }
-
-// =============================================================================
-// In-place upgrades (v1-beta layout with old snapshot versions)
-// =============================================================================
 
 /// Upgrades the `PostgreSQL` snapshots of a migrations folder to drizzle-kit's
 /// format 10, as drizzle-kit's `up` does: the first snapshot becomes a base
@@ -382,11 +357,10 @@ pub(crate) fn upgrade_postgres_folder(out_dir: &Path) -> Result<usize, CliError>
     Ok(changed)
 }
 
-/// Upgrade all snapshots in a migrations folder
+/// Upgrades every snapshot of a migrations folder; returns how many changed.
 fn upgrade_snapshots(out_dir: &Path, dialect: Dialect) -> Result<usize, CliError> {
     let mut upgraded_count = 0;
 
-    // Check for V3 folder-based migrations (each folder has snapshot.json)
     let v3_snapshots = find_v3_snapshots(out_dir)?;
 
     for snapshot_path in v3_snapshots {
@@ -395,8 +369,7 @@ fn upgrade_snapshots(out_dir: &Path, dialect: Dialect) -> Result<usize, CliError
         }
     }
 
-    // Also check for orphaned meta/ folder snapshots (no _journal.json, so
-    // the full layout conversion doesn't apply)
+    // Snapshots can also be left in a meta/ folder without a journal.
     let meta_folder = out_dir.join("meta");
     if meta_folder.exists() {
         let legacy_snapshots = find_legacy_snapshots(&meta_folder)?;
@@ -410,7 +383,7 @@ fn upgrade_snapshots(out_dir: &Path, dialect: Dialect) -> Result<usize, CliError
     Ok(upgraded_count)
 }
 
-/// Find V3 format snapshots (folder/snapshot.json)
+/// The `<tag>/snapshot.json` files.
 fn find_v3_snapshots(out_dir: &Path) -> Result<Vec<std::path::PathBuf>, CliError> {
     let mut snapshots = Vec::new();
 
@@ -433,7 +406,7 @@ fn find_v3_snapshots(out_dir: &Path) -> Result<Vec<std::path::PathBuf>, CliError
     Ok(snapshots)
 }
 
-/// Find legacy format snapshots (meta/*_snapshot.json)
+/// The `meta/*_snapshot.json` files.
 fn find_legacy_snapshots(meta_folder: &Path) -> Result<Vec<std::path::PathBuf>, CliError> {
     let mut snapshots = Vec::new();
 
@@ -456,10 +429,9 @@ fn find_legacy_snapshots(meta_folder: &Path) -> Result<Vec<std::path::PathBuf>, 
     Ok(snapshots)
 }
 
-/// True if the snapshot document already has the current entity-array
-/// structure (a `ddl` array) *and* the latest version stamp. Version alone is
-/// not trusted: historic upgrades stamped the latest version onto documents
-/// that still had the legacy object shape.
+/// Whether the snapshot has the latest version and also the structure of that
+/// version (a `ddl` array): some files name the latest version but have the older
+/// structure.
 fn is_current_format(json: &serde_json::Value, dialect: Dialect) -> bool {
     let version = json
         .get("version")
@@ -469,8 +441,8 @@ fn is_current_format(json: &serde_json::Value, dialect: Dialect) -> bool {
     version == snapshot_version(dialect) && json.get("ddl").is_some_and(serde_json::Value::is_array)
 }
 
-/// Upgrade a single snapshot file if needed
-/// Returns true if the file was upgraded, false if already at latest version
+/// Upgrades one snapshot file. Returns `false` when it is current already, or too
+/// old to convert (then it is skipped with a warning).
 fn upgrade_snapshot_file(path: &Path, dialect: Dialect) -> Result<bool, CliError> {
     let contents = fs::read_to_string(path).map_err(|e| CliError::IoError(e.to_string()))?;
 
@@ -481,7 +453,6 @@ fn upgrade_snapshot_file(path: &Path, dialect: Dialect) -> Result<bool, CliError
         return Ok(false);
     }
 
-    // Get current version
     let version = json
         .get("version")
         .and_then(|v| v.as_str())
@@ -489,7 +460,6 @@ fn upgrade_snapshot_file(path: &Path, dialect: Dialect) -> Result<bool, CliError
 
     let latest_version = snapshot_version(dialect);
 
-    // Check if version is supported for upgrade
     let version_num: u32 = version.parse().unwrap_or(0);
     if !is_supported_version(dialect, version) && version_num > 0 {
         println!(
@@ -513,8 +483,6 @@ fn upgrade_snapshot_file(path: &Path, dialect: Dialect) -> Result<bool, CliError
         ))
     );
 
-    // Upgrade the snapshot and refuse to write anything that doesn't parse
-    // as the current typed format.
     let upgraded = upgrade_to_latest(json, dialect);
     let upgraded_json = validated_pretty_snapshot(&upgraded, dialect).map_err(|e| {
         CliError::Other(format!(

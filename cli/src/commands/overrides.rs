@@ -10,11 +10,7 @@ use crate::config::{
 };
 use crate::error::CliError;
 
-/// CLI overrides for database connection credentials.
-///
-/// Each field maps to a top-level `--{name}` flag. Embedded into commands
-/// that talk to a live database via `#[command(flatten)]` so the connection
-/// surface is defined once and reused across `push`, `introspect`/`pull`.
+/// The connection flags shared by the commands that open a database.
 #[derive(clap::Args, Clone, Default)]
 pub struct ConnectionOverrides {
     /// Rust database driver
@@ -73,10 +69,7 @@ impl std::fmt::Debug for ConnectionOverrides {
     }
 }
 
-/// CLI overrides for snapshot filters (tables/schemas/extensions).
-///
-/// Embedded into commands that read or push a snapshot via
-/// `#[command(flatten)]`. Single source of truth for the filter surface.
+/// The filter flags shared by the commands that read a database.
 #[derive(clap::Args, Debug, Clone, Default)]
 pub struct FilterArgs {
     /// Table name filters
@@ -395,8 +388,7 @@ fn default_driver(dialect: Dialect, credentials: &Credentials) -> Driver {
         }
         (Dialect::Postgresql, _) => Driver::PostgresSync,
         (Dialect::Mysql, _) => Driver::MysqlSync,
-        // Config validation prevents these mismatches. Keep a deterministic
-        // fallback so this remains total for hand-built values in tests.
+        // Loading a config rejects these mismatches.
         (Dialect::Turso, _) => Driver::Turso,
     }
 }

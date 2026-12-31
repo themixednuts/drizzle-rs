@@ -39,7 +39,7 @@ use drizzle_core::prepared::prepare_render;
 /// `insert`, `update`, `delete`, `with`), plus `savepoint` for nested
 /// rollback points. It commits or rolls back when the closure returns.
 ///
-/// If a savepoint future is cancelled or its cleanup fails, every later
+/// If a savepoint future is canceled or its cleanup fails, every later
 /// query on the transaction returns `DrizzleError::TransactionError`.
 pub struct Transaction<Schema = ()> {
     tx: libsql::Transaction,
@@ -221,19 +221,13 @@ crate::builder::run::query_methods! {
     get;
 }
 
-// =============================================================================
-// Query API: transaction-scoped find_many / find_first
-// =============================================================================
-
 #[cfg(feature = "query")]
 use crate::builder::sqlite::common;
 
 #[cfg(feature = "query")]
 impl<Schema> Transaction<Schema> {
     /// Starts a relational query inside this transaction, like the database
-    /// handle's `query`. It sees the transaction's uncommitted writes. Unlike the
-    /// database handle's relational queries, statements are not cached — a
-    /// transaction is short-lived by design.
+    /// handle's `query`. It sees the transaction's uncommitted writes.
     pub fn query<'a, T>(&self, _table: T) -> common::DrizzleQueryBuilder<'_, 'a, &Self, Schema, T>
     where
         T: drizzle_core::query::QueryTable,

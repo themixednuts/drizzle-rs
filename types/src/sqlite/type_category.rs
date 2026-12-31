@@ -35,7 +35,6 @@ pub enum SQLTypeCategory {
     Blob,
 }
 
-/// Integer type affinities
 const INT_AFFINITIES: &[&str] = &[
     "int",
     "integer",
@@ -48,13 +47,10 @@ const INT_AFFINITIES: &[&str] = &[
     "int8",
 ];
 
-/// Real number type affinities
 const REAL_AFFINITIES: &[&str] = &["real", "double", "double precision", "float"];
 
-/// Numeric type affinities
 const NUMERIC_AFFINITIES: &[&str] = &["numeric", "decimal", "boolean", "date", "datetime"];
 
-/// Text type affinities
 const TEXT_AFFINITIES: &[&str] = &[
     "text",
     "character",
@@ -70,7 +66,6 @@ impl SQLTypeCategory {
     /// Classifies a SQL type declaration, ignoring case.
     #[must_use]
     pub fn from_sql_type(sql_type: &str) -> Self {
-        // Helper to check if s starts with prefix followed by '('  (case-insensitive)
         fn starts_with_paren(s: &str, prefix: &str) -> bool {
             if s.len() <= prefix.len() {
                 return false;
@@ -78,40 +73,34 @@ impl SQLTypeCategory {
             s[..prefix.len()].eq_ignore_ascii_case(prefix) && s.as_bytes()[prefix.len()] == b'('
         }
 
-        // Check integer affinities
         for a in INT_AFFINITIES {
             if sql_type.eq_ignore_ascii_case(a) || starts_with_paren(sql_type, a) {
                 return Self::Integer;
             }
         }
 
-        // Check real affinities
         for a in REAL_AFFINITIES {
             if sql_type.eq_ignore_ascii_case(a) || starts_with_paren(sql_type, a) {
                 return Self::Real;
             }
         }
 
-        // Check numeric affinities
         for a in NUMERIC_AFFINITIES {
             if sql_type.eq_ignore_ascii_case(a) || starts_with_paren(sql_type, a) {
                 return Self::Numeric;
             }
         }
 
-        // Check text affinities
         for a in TEXT_AFFINITIES {
             if sql_type.eq_ignore_ascii_case(a) || starts_with_paren(sql_type, a) {
                 return Self::Text;
             }
         }
 
-        // Check blob
         if sql_type.eq_ignore_ascii_case("blob") || starts_with_paren(sql_type, "blob") {
             return Self::Blob;
         }
 
-        // Default to numeric for unknown types
         Self::Numeric
     }
 

@@ -7,19 +7,11 @@ use drizzle_core::{error::DrizzleError, sql::SQL, traits::ToSQL};
 #[cfg(feature = "uuid")]
 use uuid::Uuid;
 
-//------------------------------------------------------------------------------
-// ToSQL Implementation
-//------------------------------------------------------------------------------
-
 impl<'a> ToSQL<'a, Self> for SQLiteValue<'a> {
     fn to_sql(&self) -> SQL<'a, Self> {
         SQL::param(self.clone())
     }
 }
-
-//------------------------------------------------------------------------------
-// From borrowed and `Cow` values
-//------------------------------------------------------------------------------
 
 impl<'a> From<&'a Self> for SQLiteValue<'a> {
     fn from(value: &'a Self) -> Self {
@@ -50,11 +42,6 @@ impl<'a> From<&'a Cow<'a, Self>> for SQLiteValue<'a> {
         }
     }
 }
-
-//------------------------------------------------------------------------------
-// From<T> implementations
-// Macro-based to reduce boilerplate
-//------------------------------------------------------------------------------
 
 /// Integer widths where `i64::from(T)` is infallible.
 macro_rules! impl_from_lossless_int_for_sqlite_value {
@@ -175,8 +162,6 @@ impl From<&f64> for SQLiteValue<'_> {
     }
 }
 
-// --- String Types ---
-
 impl<'a> From<&'a str> for SQLiteValue<'a> {
     fn from(value: &'a str) -> Self {
         SQLiteValue::Text(Cow::Borrowed(value))
@@ -273,8 +258,6 @@ impl<'a> From<&'a Arc<str>> for SQLiteValue<'a> {
     }
 }
 
-// --- ArrayString ---
-
 #[cfg(feature = "arrayvec")]
 impl<const N: usize> From<arrayvec::ArrayString<N>> for SQLiteValue<'_> {
     fn from(value: arrayvec::ArrayString<N>) -> Self {
@@ -300,8 +283,6 @@ impl<'a> From<&'a compact_str::CompactString> for SQLiteValue<'a> {
         SQLiteValue::Text(Cow::Borrowed(value.as_str()))
     }
 }
-
-// --- Binary Data ---
 
 impl<'a> From<&'a [u8]> for SQLiteValue<'a> {
     fn from(value: &'a [u8]) -> Self {
@@ -356,8 +337,6 @@ impl<'a> From<&'a Arc<Vec<u8>>> for SQLiteValue<'a> {
         SQLiteValue::Blob(Cow::Borrowed(value.as_slice()))
     }
 }
-
-// --- ArrayVec<u8, N> ---
 
 #[cfg(feature = "arrayvec")]
 impl<const N: usize> From<arrayvec::ArrayVec<u8, N>> for SQLiteValue<'_> {
@@ -415,15 +394,12 @@ impl<const N: usize> From<&smallvec::SmallVec<[u8; N]>> for SQLiteValue<'_> {
     }
 }
 
-// --- Date and time types ---
 //
 // SQLite has no date type and compares dates as text, so every crate writes
 // the text SQLite's own `CURRENT_TIMESTAMP` and `datetime()` write:
 // `YYYY-MM-DD HH:MM:SS[.fraction]`. An instant is written in UTC, without its
 // offset. Versions before 0.6.0 wrote instants (and `time`'s
 // `PrimitiveDateTime`) with ISO 8601's `T`, which the decoders still read.
-
-// --- chrono ---
 
 #[cfg(feature = "chrono")]
 impl From<chrono::NaiveDate> for SQLiteValue<'_> {
@@ -513,8 +489,6 @@ impl From<&chrono::Duration> for SQLiteValue<'_> {
         )))
     }
 }
-
-// --- time ---
 
 /// `HH:MM:SS`, then the fraction if there is one.
 #[cfg(feature = "time")]
@@ -633,8 +607,6 @@ impl From<&time::Duration> for SQLiteValue<'_> {
     }
 }
 
-// --- jiff ---
-
 #[cfg(feature = "jiff")]
 impl From<jiff::civil::Date> for SQLiteValue<'_> {
     fn from(value: jiff::civil::Date) -> Self {
@@ -691,8 +663,6 @@ impl From<&jiff::Timestamp> for SQLiteValue<'_> {
     }
 }
 
-// --- Decimal (stored as text for lossless round-trip) ---
-
 #[cfg(feature = "rust-decimal")]
 impl From<rust_decimal::Decimal> for SQLiteValue<'_> {
     fn from(value: rust_decimal::Decimal) -> Self {
@@ -706,8 +676,6 @@ impl From<&rust_decimal::Decimal> for SQLiteValue<'_> {
         SQLiteValue::Text(Cow::Owned(value.to_string()))
     }
 }
-
-// --- JSON ---
 
 #[cfg(feature = "serde")]
 impl From<serde_json::Value> for SQLiteValue<'_> {
@@ -723,8 +691,6 @@ impl From<&serde_json::Value> for SQLiteValue<'_> {
     }
 }
 
-// --- UUID ---
-
 #[cfg(feature = "uuid")]
 impl From<Uuid> for SQLiteValue<'_> {
     fn from(value: Uuid) -> Self {
@@ -739,7 +705,6 @@ impl<'a> From<&'a Uuid> for SQLiteValue<'a> {
     }
 }
 
-// --- Option Types ---
 /// `None` is NULL.
 ///
 /// # Panics
@@ -763,7 +728,6 @@ where
     }
 }
 
-// --- Cow integration for SQL struct ---
 impl<'a> From<SQLiteValue<'a>> for Cow<'a, SQLiteValue<'a>> {
     fn from(value: SQLiteValue<'a>) -> Self {
         Cow::Owned(value)
@@ -775,11 +739,6 @@ impl<'a> From<&'a SQLiteValue<'a>> for Cow<'a, SQLiteValue<'a>> {
         Cow::Borrowed(value)
     }
 }
-
-//------------------------------------------------------------------------------
-// TryFrom<SQLiteValue> implementations
-// Uses the FromSQLiteValue trait via convert() for unified conversion logic
-//------------------------------------------------------------------------------
 
 /// Macro to implement `TryFrom`<SQLiteValue> for types implementing `FromSQLiteValue`
 macro_rules! impl_try_from_sqlite_value {
@@ -864,11 +823,6 @@ impl<const N: usize> TryFrom<SQLiteValue<'_>> for smallvec::SmallVec<[u8; N]> {
         value.convert()
     }
 }
-
-//------------------------------------------------------------------------------
-// TryFrom<&SQLiteValue> implementations for borrowing without consuming
-// Uses the FromSQLiteValue trait via convert_ref() for unified conversion logic
-//------------------------------------------------------------------------------
 
 /// Macro to implement `TryFrom`<&`SQLiteValue`> for types implementing `FromSQLiteValue`
 macro_rules! impl_try_from_sqlite_value_ref {
@@ -1011,8 +965,6 @@ impl<const N: usize> TryFrom<&SQLiteValue<'_>> for arrayvec::ArrayVec<u8, N> {
         }
     }
 }
-
-// --- Borrowed reference types (cannot use FromSQLiteValue) ---
 
 impl<'a> TryFrom<&'a SQLiteValue<'a>> for &'a str {
     type Error = DrizzleError;

@@ -107,7 +107,7 @@ impl<D: ColumnKeys> ColumnAttributes<D> {
         let mut attrs = Self::default();
         let keys = [KEYS, ForeignKeyOptions::keys(D::DIALECT), D::KEYS].concat();
         for attr in &field.attrs {
-            // Early versions had an attribute for each type.
+            // A key belongs in `#[column(...)]`, not in an attribute of its own.
             if let Some(key) = attr.path().get_ident().map(ToString::to_string)
                 && keys.iter().any(|known| known.eq_ignore_ascii_case(&key))
             {

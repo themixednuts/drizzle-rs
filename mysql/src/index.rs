@@ -7,10 +7,9 @@ use drizzle_core::SQLIndexInfo;
 use drizzle_core::expr::Expr;
 pub use drizzle_types::mysql::ddl::{IndexAlgorithm, IndexColumn, IndexLock, IndexMethod};
 
-/// SQL type marker accepted by a prefix-length MySQL index key part.
+/// An SQL type of which an index can cover a prefix.
 ///
-/// This trait is public only so `#[MySQLIndex]` can validate generated column
-/// types in downstream crates.
+/// Public only for code emitted by `#[MySQLIndex]`.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not support a MySQL index prefix length",
@@ -18,10 +17,9 @@ pub use drizzle_types::mysql::ddl::{IndexAlgorithm, IndexColumn, IndexLock, Inde
 )]
 pub trait IndexPrefixType {}
 
-/// SQL type marker accepted by a MySQL index key part without a prefix.
+/// An SQL type whose whole values an index can cover.
 ///
-/// This trait is public only so generated custom-column implementations can
-/// preserve the same indexability checks as built-in columns.
+/// Public only for code emitted by `drizzle-macros`.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be used directly in a MySQL index",

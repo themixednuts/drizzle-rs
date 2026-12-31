@@ -91,30 +91,22 @@ pub use sql::TableSql;
 #[cfg(feature = "serde")]
 pub use crate::serde_helpers::{cow_from_string, cow_option_from_string};
 
-// =============================================================================
-// Entity Type Constants (for compatibility with migrations)
-// =============================================================================
-
-/// Entity type discriminator for tables
+/// `entityType` of tables
 pub const ENTITY_TYPE_TABLES: &str = "tables";
-/// Entity type discriminator for columns
+/// `entityType` of columns
 pub const ENTITY_TYPE_COLUMNS: &str = "columns";
-/// Entity type discriminator for indexes
+/// `entityType` of indexes
 pub const ENTITY_TYPE_INDEXES: &str = "indexes";
-/// Entity type discriminator for foreign keys
+/// `entityType` of foreign keys
 pub const ENTITY_TYPE_FKS: &str = "fks";
-/// Entity type discriminator for primary keys
+/// `entityType` of primary keys
 pub const ENTITY_TYPE_PKS: &str = "pks";
-/// Entity type discriminator for unique constraints
+/// `entityType` of unique constraints
 pub const ENTITY_TYPE_UNIQUES: &str = "uniques";
-/// Entity type discriminator for check constraints
+/// `entityType` of check constraints
 pub const ENTITY_TYPE_CHECKS: &str = "checks";
-/// Entity type discriminator for views
+/// `entityType` of views
 pub const ENTITY_TYPE_VIEWS: &str = "views";
-
-// =============================================================================
-// Unified Entity Enum
-// =============================================================================
 
 /// Any `SQLite` schema object: one element of a snapshot's `ddl` array.
 ///
@@ -142,10 +134,6 @@ pub enum SqliteEntity {
     #[cfg_attr(feature = "serde", serde(rename = "views"))]
     View(View),
 }
-
-// =============================================================================
-// Naming Helpers (matching drizzle-kit grammar.ts patterns)
-// =============================================================================
 
 /// Returns the default foreign key name:
 /// `fk_{table}_{columns}_{table_to}_{columns_to}_fk`, with columns joined by `_`.

@@ -69,330 +69,151 @@ fn quote_text(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
-/// Auto-vacuum modes for `SQLite` databases
+/// How the file shrinks when content is deleted.
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_auto_vacuum)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoVacuum {
-    /// Disable auto-vacuum
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::AutoVacuum;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(AutoVacuum::None.to_sql().sql(), "NONE");
-    /// ```
+    /// Deleted pages stay in the file for reuse. The default.
     None,
 
-    /// Enable full auto-vacuum
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::AutoVacuum;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(AutoVacuum::Full.to_sql().sql(), "FULL");
-    /// ```
+    /// Every commit returns unused pages to the file system.
     Full,
 
-    /// Enable incremental auto-vacuum
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::AutoVacuum;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(AutoVacuum::Incremental.to_sql().sql(), "INCREMENTAL");
-    /// ```
+    /// Unused pages are returned when [`Pragma::IncrementalVacuum`] runs.
     Incremental,
 }
 
-/// Journal modes for `SQLite` databases
+/// How the rollback journal works.
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_journal_mode)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JournalMode {
-    /// Delete journal file after each transaction
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::JournalMode;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(JournalMode::Delete.to_sql().sql(), "DELETE");
-    /// ```
+    /// Deletes the rollback journal at the end of each transaction. The default.
     Delete,
 
-    /// Truncate journal file after each transaction
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::JournalMode;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(JournalMode::Truncate.to_sql().sql(), "TRUNCATE");
-    /// ```
+    /// Truncates the rollback journal to zero length instead of deleting it.
     Truncate,
 
-    /// Keep journal file persistent
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::JournalMode;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(JournalMode::Persist.to_sql().sql(), "PERSIST");
-    /// ```
+    /// Keeps the rollback journal and overwrites its header with zeros.
     Persist,
 
-    /// Store journal in memory
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::JournalMode;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(JournalMode::Memory.to_sql().sql(), "MEMORY");
-    /// ```
+    /// Keeps the rollback journal in memory. A crash during a transaction can
+    /// corrupt the database.
     Memory,
 
-    /// Write-Ahead Logging mode
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::JournalMode;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(JournalMode::Wal.to_sql().sql(), "WAL");
-    /// ```
+    /// Appends changes to a write-ahead log, so readers and one writer do not block
+    /// each other.
     Wal,
 
-    /// Disable journaling
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::JournalMode;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(JournalMode::Off.to_sql().sql(), "OFF");
-    /// ```
+    /// Writes no journal. `ROLLBACK` does not work, and a crash can corrupt the
+    /// database.
     Off,
 }
 
-/// Synchronous modes for `SQLite` databases
+/// How often `SQLite` waits for writes to reach the disk.
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_synchronous)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Synchronous {
-    /// No syncing - fastest but least safe
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Synchronous;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(Synchronous::Off.to_sql().sql(), "OFF");
-    /// ```
+    /// Never syncs. A power loss can corrupt the database.
     Off,
 
-    /// Sync at critical moments - good balance
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Synchronous;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(Synchronous::Normal.to_sql().sql(), "NORMAL");
-    /// ```
+    /// Syncs at the most critical moments. In WAL mode a power loss can undo the
+    /// last commits but cannot corrupt the database.
     Normal,
 
-    /// Sync frequently - safest but slower
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Synchronous;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(Synchronous::Full.to_sql().sql(), "FULL");
-    /// ```
+    /// Syncs before every commit completes. The default.
     Full,
 
-    /// Like FULL with additional syncing
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Synchronous;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(Synchronous::Extra.to_sql().sql(), "EXTRA");
-    /// ```
+    /// Like `Full`, and also syncs the directory after deleting a rollback journal.
     Extra,
 }
 
-/// Storage modes for temporary tables and indices
+/// Where temporary tables and indexes are kept.
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_temp_store)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TempStore {
-    /// Use default storage mode
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::TempStore;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(TempStore::Default.to_sql().sql(), "DEFAULT");
-    /// ```
+    /// Uses the place `SQLite` was compiled to use, normally files.
     Default,
 
-    /// Store temporary tables in files
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::TempStore;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(TempStore::File.to_sql().sql(), "FILE");
-    /// ```
+    /// Keeps temporary tables and indexes in a file.
     File,
 
-    /// Store temporary tables in memory
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::TempStore;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(TempStore::Memory.to_sql().sql(), "MEMORY");
-    /// ```
+    /// Keeps temporary tables and indexes in memory.
     Memory,
 }
 
-/// Database locking modes
+/// How long a connection keeps its file locks.
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_locking_mode)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LockingMode {
-    /// Normal locking mode - allows multiple readers
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::LockingMode;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(LockingMode::Normal.to_sql().sql(), "NORMAL");
-    /// ```
+    /// Releases the file locks at the end of each transaction. The default.
     Normal,
 
-    /// Exclusive locking mode - single connection only
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::LockingMode;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(LockingMode::Exclusive.to_sql().sql(), "EXCLUSIVE");
-    /// ```
+    /// Keeps the file locks, so no other connection can use the database.
     Exclusive,
 }
 
-/// Secure delete modes for `SQLite`
+/// Whether deleted content is overwritten.
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_secure_delete)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecureDelete {
-    /// Disable secure delete
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::SecureDelete;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(SecureDelete::Off.to_sql().sql(), "OFF");
-    /// ```
+    /// Leaves deleted content in the file until it is overwritten.
     Off,
 
-    /// Enable secure delete - overwrite deleted data
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::SecureDelete;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(SecureDelete::On.to_sql().sql(), "ON");
-    /// ```
+    /// Overwrites deleted content with zeros.
     On,
 
-    /// Fast secure delete - partial overwriting
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::SecureDelete;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(SecureDelete::Fast.to_sql().sql(), "FAST");
-    /// ```
+    /// Overwrites deleted content only where that needs no extra writes.
     Fast,
 }
 
-/// Encoding types for `SQLite` databases
+/// The text encoding of a database, fixed once it has content.
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_encoding)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Encoding {
-    /// UTF-8 encoding
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Encoding;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(Encoding::Utf8.to_sql().sql(), "'UTF-8'");
-    /// ```
+    /// UTF-8. The default.
     Utf8,
 
-    /// UTF-16 little endian encoding
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Encoding;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(Encoding::Utf16Le.to_sql().sql(), "'UTF-16LE'");
-    /// ```
+    /// UTF-16, little-endian.
     Utf16Le,
 
-    /// UTF-16 big endian encoding
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Encoding;
-    /// # use drizzle_core::ToSQL;
-    /// assert_eq!(Encoding::Utf16Be.to_sql().sql(), "'UTF-16BE'");
-    /// ```
+    /// UTF-16, big-endian.
     Utf16Be,
 }
 
-/// Cache spill settings for `SQLite` databases
+/// Whether a transaction may write dirty pages to the file before it commits.
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_cache_spill)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheSpill {
-    /// Enable or disable cache spilling
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::CacheSpill;
-    /// # use drizzle_core::ToSQL;
-    /// let setting = CacheSpill::Enabled(true);
-    /// assert_eq!(setting.to_sql().sql(), "ON");
-    /// ```
+    /// Turns spilling on or off.
     Enabled(bool),
 
-    /// Set the spill threshold (pages)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::CacheSpill;
-    /// # use drizzle_core::ToSQL;
-    /// let setting = CacheSpill::Pages(1000);
-    /// assert_eq!(setting.to_sql().sql(), "1000");
-    /// ```
+    /// Turns spilling on once the cache holds this many pages.
     Pages(i32),
 }
 
-/// WAL checkpoint modes
+/// How much of the WAL file a checkpoint copies.
 ///
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_wal_checkpoint)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WalCheckpointMode {
-    /// Passive checkpoint
+    /// Copies what it can without waiting for readers or writers.
     Passive,
-    /// Full checkpoint
+    /// Waits for writers, then copies the whole log.
     Full,
-    /// Restart checkpoint
+    /// Like `Full`, and waits for readers, so the next writer starts the log from
+    /// the beginning.
     Restart,
-    /// Truncate checkpoint
+    /// Like `Restart`, and truncates the log file to zero bytes.
     Truncate,
-    /// No checkpoint; only reports the WAL status
+    /// Copies nothing and only reports the log's size.
     Noop,
 }
 
@@ -401,9 +222,9 @@ pub enum WalCheckpointMode {
 /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_writable_schema)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WritableSchema {
-    /// Enable or disable writable schema mode
+    /// Allows or forbids writes to `sqlite_schema`.
     Enabled(bool),
-    /// Reset the `writable_schema` setting
+    /// Forbids the writes and reads the schema again.
     Reset,
 }
 
@@ -412,320 +233,212 @@ pub enum WritableSchema {
 /// Variants are grouped as settings, read-only queries, maintenance
 /// commands, and per-table queries. A setting variant renders an assignment
 /// (`PRAGMA cache_size = -2000`); to read a setting's current value, use
-/// [`Pragma::query`]. Names passed to variants (tables, indexes,
-/// directories) are not quoted or escaped.
+/// [`Pragma::query`]. Table, index and directory names are quoted.
+///
+/// # Examples
+///
+/// ```
+/// # use drizzle_sqlite::pragma::Pragma;
+/// # use drizzle_core::ToSQL;
+/// let pragma = Pragma::CacheSize(-2000);
+/// assert_eq!(pragma.to_sql().sql(), "PRAGMA cache_size = -2000");
+///
+/// let pragma = Pragma::IntegrityCheck(Some("users"));
+/// assert_eq!(pragma.to_sql().sql(), r#"PRAGMA integrity_check("users")"#);
+///
+/// let pragma = Pragma::Optimize(Some(0x10002));
+/// assert_eq!(pragma.to_sql().sql(), "PRAGMA optimize(65538)");
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pragma {
     // Read/Write Configuration Pragmas
-    /// Sets the 32-bit signed big-endian application ID
+    /// Sets the application ID in the database header.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_application_id)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::ApplicationId(12345);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA application_id = 12345");
-    /// ```
     ApplicationId(i32),
 
-    /// Sets the auto-vacuum mode
+    /// Sets the auto-vacuum mode.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_auto_vacuum)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::{Pragma, AutoVacuum};
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::AutoVacuum(AutoVacuum::Full);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA auto_vacuum = FULL");
-    /// ```
     AutoVacuum(AutoVacuum),
 
-    /// Sets the suggested page cache size: pages if positive, KiB if negative
+    /// Sets the page cache size: pages if positive, KiB if negative.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_cache_size)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::CacheSize(-2000);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA cache_size = -2000");
-    /// ```
     CacheSize(i32),
 
-    /// Turns foreign key enforcement on or off
+    /// Turns foreign key enforcement on or off.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_foreign_keys)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::ForeignKeys(true);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA foreign_keys = ON");
-    ///
-    /// let pragma = Pragma::ForeignKeys(false);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA foreign_keys = OFF");
-    /// ```
     ForeignKeys(bool),
 
-    /// Sets the journal mode for databases
+    /// Sets the journal mode.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_journal_mode)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::{Pragma, JournalMode};
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::JournalMode(JournalMode::Wal);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA journal_mode = WAL");
-    /// ```
     JournalMode(JournalMode),
 
-    /// Sets the WAL auto-checkpoint threshold (pages)
+    /// Sets the WAL size in pages that starts an automatic checkpoint.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_wal_autocheckpoint)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::WalAutocheckpoint(1000);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA wal_autocheckpoint = 1000");
-    /// ```
     WalAutocheckpoint(i32),
 
-    /// Sets how often `SQLite` syncs writes to disk
+    /// Sets how often `SQLite` syncs writes to disk.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_synchronous)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::{Pragma, Synchronous};
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::Synchronous(Synchronous::Normal);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA synchronous = NORMAL");
-    /// ```
     Synchronous(Synchronous),
 
-    /// Sets the storage mode used by temporary tables and indices
+    /// Sets where temporary tables and indexes are kept.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_temp_store)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::{Pragma, TempStore};
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::TempStore(TempStore::Memory);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA temp_store = MEMORY");
-    /// ```
     TempStore(TempStore),
 
-    /// Sets the connection's locking mode
+    /// Sets the connection's locking mode.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_locking_mode)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::{Pragma, LockingMode};
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::LockingMode(LockingMode::Exclusive);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA locking_mode = EXCLUSIVE");
-    /// ```
     LockingMode(LockingMode),
 
-    /// Sets the secure-delete setting
+    /// Sets whether deleted content is overwritten.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_secure_delete)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::{Pragma, SecureDelete};
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::SecureDelete(SecureDelete::Fast);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA secure_delete = FAST");
-    /// ```
     SecureDelete(SecureDelete),
 
-    /// Sets the user-version integer
+    /// Sets the user version in the database header.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_user_version)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::UserVersion(42);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA user_version = 42");
-    /// ```
     UserVersion(i32),
 
-    /// Sets the text encoding used by the database
+    /// Sets the text encoding used by the database.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_encoding)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::{Pragma, Encoding};
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::Encoding(Encoding::Utf8);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA encoding = 'UTF-8'");
-    /// ```
     Encoding(Encoding),
 
-    /// Sets the database page size in bytes
+    /// Sets the database page size in bytes.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_page_size)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::PageSize(4096);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA page_size = 4096");
-    /// ```
     PageSize(i32),
 
-    /// Sets the maximum memory map size
+    /// Sets the most bytes of the file read through memory-mapped I/O.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_mmap_size)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::MmapSize(268435456);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA mmap_size = 268435456");
-    /// ```
     MmapSize(i64),
 
-    /// Enable or disable recursive trigger firing
+    /// Allows or forbids triggers to fire themselves.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_recursive_triggers)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::RecursiveTriggers(true);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA recursive_triggers = ON");
-    /// ```
     RecursiveTriggers(bool),
 
-    /// Sets the ANALYZE limit
+    /// Sets how many rows `ANALYZE` reads per index; `0` reads them all.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_analysis_limit)
     AnalysisLimit(i32),
 
-    /// Sets automatic indexing
+    /// Allows or forbids the query planner to build temporary indexes.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_automatic_index)
     AutomaticIndex(bool),
 
-    /// Sets the busy timeout (milliseconds)
+    /// Sets how long to wait for a locked database, in milliseconds.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_busy_timeout)
     BusyTimeout(i32),
 
-    /// Sets cache spill settings
+    /// Sets when a transaction may write dirty pages before it commits.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_cache_spill)
     CacheSpill(CacheSpill),
 
-    /// Sets `case_sensitive_like` (deprecated)
+    /// Sets `case_sensitive_like` (deprecated).
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_case_sensitive_like)
     CaseSensitiveLike(bool),
 
-    /// Enable or disable cell size checking
+    /// Turns extra corruption checks of pages on or off.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_cell_size_check)
     CellSizeCheck(bool),
 
-    /// Enable or disable checkpoint fullfsync
+    /// Turns `F_FULLFSYNC` during checkpoints on or off (macOS only).
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_checkpoint_fullfsync)
     CheckpointFullFsync(bool),
 
-    /// Sets `count_changes` (deprecated)
+    /// Sets `count_changes` (deprecated).
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_count_changes)
     CountChanges(bool),
 
-    /// Sets `data_store_directory` (deprecated)
+    /// Sets `data_store_directory` (deprecated).
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_data_store_directory)
     DataStoreDirectory(&'static str),
 
-    /// Sets `default_cache_size` (deprecated)
+    /// Sets `default_cache_size` (deprecated).
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_default_cache_size)
     DefaultCacheSize(i32),
 
-    /// Sets `defer_foreign_keys`
+    /// Leaves the foreign key checks of the current transaction until it commits.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_defer_foreign_keys)
     DeferForeignKeys(bool),
 
-    /// Sets `empty_result_callbacks` (deprecated)
+    /// Sets `empty_result_callbacks` (deprecated).
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_empty_result_callbacks)
     EmptyResultCallbacks(bool),
 
-    /// Sets `full_column_names` (deprecated)
+    /// Sets `full_column_names` (deprecated).
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_full_column_names)
     FullColumnNames(bool),
 
-    /// Sets fullfsync
+    /// Turns `F_FULLFSYNC` on or off (macOS only).
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_fullfsync)
     FullFsync(bool),
 
-    /// Sets `hard_heap_limit`
+    /// Sets the most heap `SQLite` may allocate, in bytes; `0` is no limit.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_hard_heap_limit)
     HardHeapLimit(i64),
 
-    /// Sets `ignore_check_constraints`
+    /// Turns the skipping of `CHECK` constraints on or off.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_ignore_check_constraints)
     IgnoreCheckConstraints(bool),
 
-    /// Sets `journal_size_limit`
+    /// Sets the size in bytes a journal or WAL file is truncated to; `-1` is no
+    /// limit.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_journal_size_limit)
     JournalSizeLimit(i64),
 
-    /// Sets `legacy_alter_table`
+    /// Sets `legacy_alter_table`.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_legacy_alter_table)
     LegacyAlterTable(bool),
 
-    /// Query `legacy_file_format` (deprecated)
+    /// Reads `legacy_file_format` (deprecated).
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_legacy_file_format)
     LegacyFileFormat,
 
-    /// Sets `max_page_count`
+    /// Sets the most pages the database may grow to.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_max_page_count)
     MaxPageCount(i32),
 
-    /// Sets `query_only`
+    /// Allows or forbids the connection to change the database.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_query_only)
     QueryOnly(bool),
 
-    /// Sets `read_uncommitted`
+    /// Turns shared-cache reads that ignore other connections' locks on or off.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_read_uncommitted)
     ReadUncommitted(bool),
 
-    /// Sets `reverse_unordered_selects`
+    /// Turns the reverse order of `SELECT`s without `ORDER BY` on or off.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_reverse_unordered_selects)
     ReverseUnorderedSelects(bool),
@@ -735,27 +448,29 @@ pub enum Pragma {
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_schema_version)
     SchemaVersion(i32),
 
-    /// Sets `short_column_names` (deprecated)
+    /// Sets `short_column_names` (deprecated).
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_short_column_names)
     ShortColumnNames(bool),
 
-    /// Sets `soft_heap_limit`
+    /// Sets the heap size in bytes past which `SQLite` frees memory; `0` is no
+    /// limit.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_soft_heap_limit)
     SoftHeapLimit(i64),
 
-    /// Sets `temp_store_directory` (deprecated)
+    /// Sets `temp_store_directory` (deprecated).
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_temp_store_directory)
     TempStoreDirectory(&'static str),
 
-    /// Sets threads
+    /// Sets the most helper threads a statement may start.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_threads)
     Threads(i32),
 
-    /// Sets `trusted_schema`
+    /// Allows or forbids schemas to use functions and virtual tables not marked
+    /// safe.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_trusted_schema)
     TrustedSchema(bool),
@@ -765,286 +480,153 @@ pub enum Pragma {
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_writable_schema)
     WritableSchema(WritableSchema),
 
-    /// Sets `parser_trace` (requires `SQLITE_DEBUG`)
+    /// Sets `parser_trace` (requires `SQLITE_DEBUG`).
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_parser_trace)
     ParserTrace(bool),
 
-    /// Sets `vdbe_addoptrace` (requires `SQLITE_DEBUG`)
+    /// Sets `vdbe_addoptrace` (requires `SQLITE_DEBUG`).
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_vdbe_addoptrace)
     VdbeAddoptrace(bool),
 
-    /// Sets `vdbe_debug` (requires `SQLITE_DEBUG`)
+    /// Sets `vdbe_debug` (requires `SQLITE_DEBUG`).
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_vdbe_debug)
     VdbeDebug(bool),
 
-    /// Sets `vdbe_listing` (requires `SQLITE_DEBUG`)
+    /// Sets `vdbe_listing` (requires `SQLITE_DEBUG`).
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_vdbe_listing)
     VdbeListing(bool),
 
-    /// Sets `vdbe_trace` (requires `SQLITE_DEBUG`)
+    /// Sets `vdbe_trace` (requires `SQLITE_DEBUG`).
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_vdbe_trace)
     VdbeTrace(bool),
 
     // Read-Only Query Pragmas
-    /// Return a list of collating sequences
+    /// Lists the collations.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_collation_list)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::CollationList;
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA collation_list");
-    /// ```
     CollationList,
 
-    /// Return compile-time options used when building `SQLite`
+    /// Lists the options `SQLite` was compiled with.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_compile_options)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::CompileOptions;
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA compile_options");
-    /// ```
     CompileOptions,
 
-    /// Return information about attached databases
+    /// Lists the attached databases.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_database_list)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::DatabaseList;
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA database_list");
-    /// ```
     DatabaseList,
 
-    /// Return a list of SQL functions
+    /// Lists the SQL functions.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_function_list)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::FunctionList;
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA function_list");
-    /// ```
     FunctionList,
 
-    /// Return information about tables and views in the schema
+    /// Lists the tables and views.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_table_list)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::TableList;
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA table_list");
-    /// ```
     TableList,
 
-    /// Return extended table information including hidden columns
+    /// Lists a table's columns, hidden and generated ones included.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_table_xinfo)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::TableXInfo("users");
-    /// assert_eq!(pragma.to_sql().sql(), r#"PRAGMA table_xinfo("users")"#);
-    /// ```
     TableXInfo(&'static str),
 
-    /// Return a list of available virtual table modules
+    /// Lists the virtual table modules.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_module_list)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::ModuleList;
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA module_list");
-    /// ```
     ModuleList,
 
-    /// Return the `data_version` counter
+    /// Reads a number that changes when another connection commits.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_data_version)
     DataVersion,
 
-    /// Return the number of free pages in the database file
+    /// Reads the number of unused pages in the file.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_freelist_count)
     FreelistCount,
 
-    /// Return the page count for the database
+    /// Reads the number of pages in the file.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_page_count)
     PageCount,
 
-    /// Return a list of available pragmas
+    /// Lists the PRAGMAs.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_pragma_list)
     PragmaList,
 
-    /// Return statistics (test-only)
+    /// Reads statistics about tables and indexes. For testing `SQLite` only.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_stats)
     Stats,
 
     // Utility Pragmas
-    /// Perform incremental vacuuming
+    /// Returns up to this many unused pages to the file system, or all of them.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_incremental_vacuum)
     IncrementalVacuum(Option<i32>),
 
-    /// Release as much memory as possible
+    /// Frees as much memory as possible.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_shrink_memory)
     ShrinkMemory,
 
-    /// Run a WAL checkpoint
+    /// Copies the WAL file into the database. `None` is a passive checkpoint.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_wal_checkpoint)
     WalCheckpoint(Option<WalCheckpointMode>),
 
-    /// Perform database integrity check
+    /// Looks for corruption in one table, or in the whole database.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_integrity_check)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// // Check entire database
-    /// let pragma = Pragma::IntegrityCheck(None);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA integrity_check");
-    ///
-    /// // Check specific table
-    /// let pragma = Pragma::IntegrityCheck(Some("users"));
-    /// assert_eq!(pragma.to_sql().sql(), r#"PRAGMA integrity_check("users")"#);
-    /// ```
     IntegrityCheck(Option<&'static str>),
 
-    /// Perform faster database integrity check
+    /// Like `IntegrityCheck`, but does not compare indexes with their tables.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_quick_check)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::QuickCheck(None);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA quick_check");
-    ///
-    /// let pragma = Pragma::QuickCheck(Some("users"));
-    /// assert_eq!(pragma.to_sql().sql(), r#"PRAGMA quick_check("users")"#);
-    /// ```
     QuickCheck(Option<&'static str>),
 
-    /// Attempt to optimize the database
+    /// Runs `ANALYZE` where it would help. The number is `SQLite`'s bit mask of
+    /// options.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_optimize)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::Optimize(None);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA optimize");
-    ///
-    /// let pragma = Pragma::Optimize(Some(0x10002));
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA optimize(65538)");
-    /// ```
     Optimize(Option<u32>),
 
-    /// Check foreign key constraints for a table
+    /// Finds the rows of one table, or of all, whose foreign keys match nothing.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_foreign_key_check)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::ForeignKeyCheck(None);
-    /// assert_eq!(pragma.to_sql().sql(), "PRAGMA foreign_key_check");
-    ///
-    /// let pragma = Pragma::ForeignKeyCheck(Some("orders"));
-    /// assert_eq!(pragma.to_sql().sql(), r#"PRAGMA foreign_key_check("orders")"#);
-    /// ```
     ForeignKeyCheck(Option<&'static str>),
 
     // Table-specific Pragmas
-    /// Return information about table columns
+    /// Lists a table's columns, without hidden and generated ones.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_table_info)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::TableInfo("users");
-    /// assert_eq!(pragma.to_sql().sql(), r#"PRAGMA table_info("users")"#);
-    /// ```
     TableInfo(&'static str),
 
-    /// Return information about table indexes
+    /// Lists a table's indexes.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_index_list)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::IndexList("users");
-    /// assert_eq!(pragma.to_sql().sql(), r#"PRAGMA index_list("users")"#);
-    /// ```
     IndexList(&'static str),
 
-    /// Return information about index columns
+    /// Lists an index's key columns.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_index_info)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::IndexInfo("idx_users_email");
-    /// assert_eq!(pragma.to_sql().sql(), r#"PRAGMA index_info("idx_users_email")"#);
-    /// ```
     IndexInfo(&'static str),
 
-    /// Return extended information about index columns
+    /// Lists all of an index's columns, with their sort order and collation.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_index_xinfo)
     IndexXInfo(&'static str),
 
-    /// Return foreign key information for a table
+    /// Lists a table's foreign keys.
     ///
     /// [SQLite Documentation](https://sqlite.org/pragma.html#pragma_foreign_key_list)
-    ///
-    /// # Examples
-    /// ```
-    /// # use drizzle_sqlite::pragma::Pragma;
-    /// # use drizzle_core::ToSQL;
-    /// let pragma = Pragma::ForeignKeyList("orders");
-    /// assert_eq!(pragma.to_sql().sql(), r#"PRAGMA foreign_key_list("orders")"#);
-    /// ```
     ForeignKeyList(&'static str),
 }
 

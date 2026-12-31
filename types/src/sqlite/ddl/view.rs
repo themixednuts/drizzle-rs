@@ -8,10 +8,6 @@ use crate::alloc_prelude::*;
 #[cfg(feature = "serde")]
 use crate::serde_helpers::{cow_from_string, cow_option_from_string};
 
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
-
 /// A view that can be built in a `const`.
 ///
 /// A view with `is_existing` set is managed outside drizzle: it is referenced
@@ -99,10 +95,6 @@ impl Default for ViewDef {
         Self::new("")
     }
 }
-
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
 
 /// A view, as stored in migration snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]

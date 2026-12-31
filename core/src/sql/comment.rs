@@ -1,33 +1,22 @@
-//! sqlcommenter helpers: attach trace or context metadata to queries as SQL
-//! comments.
+//! Comments that attach trace or context metadata to a query.
 //!
-//! Mirrors upstream `drizzle-orm`'s `sql.comment()` / `sqlCommenter()` helpers
-//! so that observability sidecars that parse SQL comments (Google Cloud SQL
-//! Insights, Sqlcommenter, etc.) see the same on-the-wire format.
+//! The format is that of [sqlcommenter](https://google.github.io/sqlcommenter/),
+//! which observability tools such as Google Cloud SQL Insights read, and of
+//! drizzle-orm's `sql.comment()`.
 //!
-//! - [`comment`] wraps a free-form string in `/* ... */`, sanitising any
-//!   embedded `/*` or `*/` sequences so they can't terminate the comment.
-//! - [`comment_tags`] URL-encodes each key/value (matching JS
-//!   `encodeURIComponent`, plus a `'` → `\'` escape), sorts alphabetically,
-//!   joins with `,`, and wraps in `/* ... */`.
+//! - [`comment`] writes free text.
+//! - [`comment_tags`] writes sorted, URL-encoded `key='value'` pairs.
 //!
-//! Both helpers return an empty [`SQL`] fragment when the input reduces to
-//! nothing (empty string, or a map whose values are all empty/skipped).
+//! Both return an empty [`SQL`] fragment when nothing is left to write.
 
 use crate::prelude::*;
 use crate::sql::SQL;
 use crate::traits::SQLParam;
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 
-/// Byte set to percent-encode for `encodeURIComponent` semantics.
-///
-/// `encodeURIComponent` preserves `A-Z a-z 0-9 - _ . ! ~ * ' ( )` and
-/// percent-encodes every other byte of the UTF-8 encoding. `percent-encoding`
-/// works inversely — you enumerate bytes *to* encode — so we start from
-/// `CONTROLS` (0x00-0x1F + 0x7F) and add every printable ASCII byte that is
-/// *not* in the unreserved set.
+/// The bytes that JavaScript's `encodeURIComponent` percent-encodes: every byte
+/// except `A-Z a-z 0-9 - _ . ! ~ * ' ( )`.
 const COMPONENT: &AsciiSet = &CONTROLS
-    // space + ASCII printables that are not in the unreserved set.
     .add(b' ')
     .add(b'"')
     .add(b'#')
@@ -159,19 +148,15 @@ where
     SQL::raw(out)
 }
 
-/// Sanitise a free-form comment string so it can't terminate the enclosing
-/// `/* ... */` block. Replaces `/*` with `/ *` and `*/` with `* /`, in that
-/// order — matching upstream JS behaviour byte-for-byte.
+/// Breaks up `/*` and `*/`, so that the text cannot end the comment. The result
+/// is the same as drizzle-orm's.
 #[inline]
 fn sanitize_string_input(input: &str) -> String {
     input.replace("/*", "/ *").replace("*/", "* /")
 }
 
-/// Sanitise a key or value for a tag-style comment. URL-encodes using
-/// `encodeURIComponent` semantics via [`percent_encoding::utf8_percent_encode`]
-/// against [`COMPONENT`], then escapes any remaining `'` as `\'` (since `'` is
-/// in the unreserved set that `encodeURIComponent` preserves but it would
-/// clash with the surrounding `'...'` wrapping).
+/// Percent-encodes a key or a value of a tag, then escapes `'`, which
+/// `encodeURIComponent` keeps, so that it cannot end the `'...'` around it.
 #[inline]
 fn sanitize_object_element(s: &str) -> String {
     let encoded = utf8_percent_encode(s, COMPONENT).to_string();

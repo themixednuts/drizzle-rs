@@ -17,10 +17,6 @@ pub(super) fn quote_ident(ident: &str) -> String {
     format!("`{}`", ident.replace('`', "``"))
 }
 
-// =============================================================================
-// JSON Statement Types (matching statements.ts)
-// =============================================================================
-
 /// A table with everything `CREATE TABLE` needs inline: columns, primary
 /// key, foreign keys, unique and check constraints.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,10 +34,10 @@ pub struct TableFull {
     pub uniques: Vec<UniqueConstraint>,
     /// Check constraints.
     pub checks: Vec<CheckConstraint>,
-    /// Whether the table has STRICT mode enabled
+    /// `STRICT`.
     #[serde(default)]
     pub strict: bool,
-    /// Whether the table is WITHOUT ROWID
+    /// `WITHOUT ROWID`.
     #[serde(default)]
     pub without_rowid: bool,
 }
@@ -306,10 +302,6 @@ pub struct RenameViewStatement {
     pub to: View,
 }
 
-// =============================================================================
-// Convertor - Statement to SQL (matching convertor.ts)
-// =============================================================================
-
 /// Renders one statement as SQL; some (rebuilds, recreates, view renames)
 /// produce several statements.
 #[must_use]
@@ -343,25 +335,23 @@ pub fn statements_to_sql(statements: &[JsonStatement], breakpoints: bool) -> Str
     }
 }
 
-/// A grouped statement with its corresponding SQL
+/// A statement with the SQL it renders to.
 #[derive(Debug, Clone)]
 pub struct GroupedStatement {
-    /// The JSON statement
     pub json_statement: JsonStatement,
-    /// The generated SQL statements
     pub sql_statements: Vec<String>,
 }
 
-/// Result of converting JSON statements to SQL
+/// The SQL of a list of statements; returned by [`from_json`].
 #[derive(Debug, Clone)]
 pub struct ConversionResult {
-    /// All SQL statements flattened
+    /// Every SQL statement, in order.
     pub sql_statements: Vec<String>,
-    /// Statements grouped with their JSON source
+    /// The same SQL, grouped by the statement it comes from.
     pub grouped_statements: Vec<GroupedStatement>,
 }
 
-/// Convert JSON statements to SQL with grouping information
+/// Renders `statements`, keeping which SQL comes from which.
 #[must_use]
 pub fn from_json(statements: Vec<JsonStatement>) -> ConversionResult {
     let grouped: Vec<GroupedStatement> = statements
@@ -385,10 +375,6 @@ pub fn from_json(statements: Vec<JsonStatement>) -> ConversionResult {
         grouped_statements: grouped,
     }
 }
-
-// =============================================================================
-// Individual Convertors
-// =============================================================================
 
 fn convert_create_table(st: &CreateTableStatement) -> String {
     create_table_sql(&st.table)
@@ -445,7 +431,6 @@ fn convert_rename_column(st: &RenameColumnStatement) -> String {
 }
 
 fn convert_recreate_column(st: &RecreateColumnStatement) -> Vec<String> {
-    // Drop and re-add the column
     let drop = format!(
         "ALTER TABLE {} DROP COLUMN {};",
         quote_ident(&st.column.table),
@@ -517,13 +502,10 @@ fn convert_recreate_table(st: &RecreateTableStatement) -> Vec<String> {
         statements.push(format!("DROP TABLE {};", quote_ident(&guard)));
     }
 
-    // 1. Disable foreign keys
     statements.push("PRAGMA foreign_keys=OFF;".to_string());
 
-    // 2. Create new table with temp name
     let mut tmp_table = st.to.clone();
     tmp_table.name.clone_from(&new_table_name);
-    // Update check constraint table references
     for check in &mut tmp_table.checks {
         check.table = new_table_name.clone().into();
     }
@@ -531,9 +513,9 @@ fn convert_recreate_table(st: &RecreateTableStatement) -> Vec<String> {
         table: tmp_table,
     }));
 
-    // 3. Copy data. If the new table has NOT NULL columns without a default
+    // If the new table has NOT NULL columns without a default
     // that the old table can't provide, the copy will fail on non-empty
-    // tables — keep generating (matching drizzle-kit) but flag it.
+    // tables. Like drizzle-kit, generate it, but warn.
     let missing_not_null: Vec<&str> = st
         .to
         .columns
@@ -582,17 +564,14 @@ fn convert_recreate_table(st: &RecreateTableStatement) -> Vec<String> {
         ));
     }
 
-    // 4. Drop old table
     statements.push(format!("DROP TABLE {};", quote_ident(name)));
 
-    // 5. Rename new table
     statements.push(format!(
         "ALTER TABLE {} RENAME TO {};",
         quote_ident(&new_table_name),
         quote_ident(name)
     ));
 
-    // 6. Re-enable foreign keys
     statements.push("PRAGMA foreign_keys=ON;".to_string());
 
     statements
@@ -660,31 +639,22 @@ fn convert_drop_view(st: &DropViewStatement) -> String {
 
 fn convert_rename_view(st: &RenameViewStatement) -> Vec<String> {
     // SQLite doesn't support RENAME VIEW, so we drop and recreate.
-    // Two separate statements: executors run one statement per string.
     vec![
         format!("DROP VIEW {};", quote_ident(&st.from.name)),
         st.to.create_view_sql(),
     ]
 }
 
-// =============================================================================
-// Statement Preparation Helpers
-// =============================================================================
-
-// =============================================================================
-// Topological Sorting for Table Dependencies
-// =============================================================================
-
 use crate::sqlite::SchemaDiff;
 use crate::sqlite::collection::{DiffType, EntityDiff};
 use crate::traits::EntityKind;
 use std::collections::{HashMap, HashSet};
 
-/// Result of topological sorting with circular dependency detection
+/// Tables in the order to create or drop them.
 pub struct TopologicalSortResult<'a> {
-    /// Sorted tables
     pub tables: Vec<&'a EntityDiff>,
-    /// Whether circular dependencies were detected
+    /// Whether tables reference each other in a circle. No order satisfies
+    /// every foreign key then.
     pub has_circular_deps: bool,
 }
 
@@ -700,7 +670,6 @@ fn topological_sort_tables_for_create<'a>(
         };
     }
 
-    // Build a map of table name -> entity diff
     let mut table_map: HashMap<String, &EntityDiff> = HashMap::new();
     for t in tables {
         if let Some(name) = t.name.split(':').next_back() {
@@ -708,20 +677,17 @@ fn topological_sort_tables_for_create<'a>(
         }
     }
 
-    // Build dependency graph: table -> tables it depends on (via FKs)
     let mut dependencies: HashMap<String, HashSet<String>> = HashMap::new();
     for table_name in table_map.keys() {
         dependencies.insert(table_name.clone(), HashSet::new());
     }
 
-    // Find FK dependencies
     for fk_diff in diff.by_kind(EntityKind::ForeignKey) {
         if fk_diff.diff_type == DiffType::Create
             && let Some(crate::sqlite::ddl::SqliteEntity::ForeignKey(fk)) = fk_diff.right.as_ref()
         {
             let from_table = fk.table.to_string();
             let to_table = fk.table_to.to_string();
-            // from_table depends on to_table (to_table must be created first)
             if table_map.contains_key(&from_table)
                 && table_map.contains_key(&to_table)
                 && let Some(deps) = dependencies.get_mut(&from_table)
@@ -740,7 +706,6 @@ fn topological_sort_tables_for_create<'a>(
     let mut has_circular_deps = false;
 
     while !remaining.is_empty() {
-        // Find tables whose dependencies are all satisfied
         let mut ready: Vec<String> = remaining
             .iter()
             .filter(|t| {
@@ -753,7 +718,6 @@ fn topological_sort_tables_for_create<'a>(
         ready.sort_unstable();
 
         if ready.is_empty() {
-            // Circular dependency detected - add remaining in sorted order
             has_circular_deps = true;
             let mut leftover: Vec<&String> = remaining.iter().collect();
             leftover.sort_unstable();
@@ -785,7 +749,6 @@ fn topological_sort_tables_for_drop<'a>(
     tables: &[&'a EntityDiff],
     diff: &SchemaDiff,
 ) -> TopologicalSortResult<'a> {
-    // For drops, reverse the create order: tables that reference others drop first
     let create_result = topological_sort_tables_for_create(tables, diff);
     TopologicalSortResult {
         tables: create_result.tables.into_iter().rev().collect(),
@@ -908,7 +871,6 @@ fn append_create_table_stmts(statements: &mut Vec<String>, diff: &SchemaDiff) {
         }
     }
 
-    // Re-enable foreign keys if we disabled them for circular dependencies
     if create_result.has_circular_deps && !create_result.tables.is_empty() {
         statements.push("PRAGMA foreign_keys=ON;".to_string());
     }
@@ -953,7 +915,6 @@ fn append_index_stmts(statements: &mut Vec<String>, diff: &SchemaDiff) {
                 }
             }
             DiffType::Alter => {
-                // For index alter: drop old, create new
                 if let (
                     Some(crate::sqlite::ddl::SqliteEntity::Index(old)),
                     Some(crate::sqlite::ddl::SqliteEntity::Index(new)),
@@ -971,13 +932,9 @@ fn append_index_stmts(statements: &mut Vec<String>, diff: &SchemaDiff) {
     }
 }
 
-// =============================================================================
-// SQLite SQL Generator
-// =============================================================================
-
-/// `SQLite` SQL generator for migration diffs
+/// Renders part of a [`SchemaDiff`] as SQL.
 ///
-/// Generates SQL statements from schema diffs with proper ordering:
+/// The statements come in this order:
 /// 1. Table drops (reverse dependency order)
 /// 2. Table creates (dependency order - referenced tables first)
 /// 3. Column additions for existing tables
@@ -987,7 +944,8 @@ fn append_index_stmts(statements: &mut Vec<String>, diff: &SchemaDiff) {
 /// and views are left out. To turn two snapshots into a complete migration,
 /// use [`diff`](crate::diff).
 pub struct Generator {
-    /// Whether to include statement breakpoints
+    /// Whether [`statements_to_sql`](Self::statements_to_sql) writes
+    /// `--> statement-breakpoint` lines.
     pub breakpoints: bool,
 }
 

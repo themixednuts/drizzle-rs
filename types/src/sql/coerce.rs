@@ -135,7 +135,7 @@ macro_rules! impl_reflexive {
     };
 }
 
-/// Generate mutual (bidirectional) `Compatible` impls for all unique cross-pairs in a group.
+/// Generates mutual (bidirectional) `Compatible` impls for all unique cross-pairs in a group.
 /// Does NOT generate reflexive impls (those come from `impl_reflexive!`).
 ///
 /// `mutual_compat!(A, B, C)` expands to:
@@ -143,13 +143,10 @@ macro_rules! impl_reflexive {
 ///   Compatible<C> for A, Compatible<A> for C,
 ///   Compatible<C> for B, Compatible<B> for C
 macro_rules! mutual_compat {
-    // Entry: dispatch to pair generation
     ($($ty:ty),+ $(,)?) => {
         mutual_compat!(@pairs [] $($ty),+);
     };
-    // Base case: no more types to process
     (@pairs [$($done:ty),*]) => {};
-    // Recursive case: take first type, pair it with all remaining
     (@pairs [$($done:ty),*] $first:ty $(, $rest:ty)*) => {
         $(
             impl Compatible<$rest> for $first {}
@@ -159,7 +156,7 @@ macro_rules! mutual_compat {
     };
 }
 
-/// Generate bidirectional `Compatible` impls between an "any" type and a list of types.
+/// Generates bidirectional `Compatible` impls between an "any" type and a list of types.
 macro_rules! any_compat {
     ($any:ty; $($ty:ty),+ $(,)?) => {
         $(
@@ -178,7 +175,7 @@ macro_rules! impl_placeholder_compat {
     };
 }
 
-/// Generate directional `Assignable` impls: each source can be assigned to the target.
+/// Generates directional `Assignable` impls: each source can be assigned to the target.
 /// `assign_to!(Target; Src1, Src2)` → `Assignable<Src1> for Target`, `Assignable<Src2> for Target`
 macro_rules! assign_to {
     ($target:ty; $($src:ty),+ $(,)?) => {
@@ -186,7 +183,7 @@ macro_rules! assign_to {
     };
 }
 
-/// Generate bidirectional `Assignable` for all cross-pairs in a group (mutual assignment).
+/// Generates bidirectional `Assignable` for all cross-pairs in a group (mutual assignment).
 /// Does NOT generate reflexive impls (those come from `impl_reflexive!`).
 macro_rules! mutual_assign {
     ($($ty:ty),+ $(,)?) => {
@@ -202,7 +199,7 @@ macro_rules! mutual_assign {
     };
 }
 
-/// Generate `Assignable` from every source to a single "any" target.
+/// Generates `Assignable` from every source to a single "any" target.
 macro_rules! any_assign {
     ($any:ty; $($ty:ty),+ $(,)?) => {
         $(impl Assignable<$ty> for $any {})+
@@ -354,19 +351,16 @@ mutual_compat!(
 
 // Cross-numeric: all integers ↔ all floats
 // (Int2, Int4, Int8) × (Float4, Float8)
-/// Generate cross-product `Compatible` impls between two groups of types.
+/// Generates cross-product `Compatible` impls between two groups of types.
 /// Every type in group A becomes compatible with every type in group B (bidirectional).
 macro_rules! cross_compat {
     ([$first_a:ty $(, $rest_a:ty)* $(,)?], [$($b:ty),+ $(,)?]) => {
-        // Expand first_a × all B
         $(
             impl Compatible<$b> for $first_a {}
             impl Compatible<$first_a> for $b {}
         )+
-        // Recurse for remaining A types
         cross_compat!([$($rest_a),*], [$($b),+]);
     };
-    // Base case: empty A list
     ([], [$($b:ty),+ $(,)?]) => {};
 }
 

@@ -14,10 +14,6 @@ use crate::types::{BooleanLike, Compatible, DataType};
 use super::{AggregateKind, Expr, Null, Nullability, SQLExpr};
 use crate::scope::ScopeOnly;
 
-// =============================================================================
-// Entry Point
-// =============================================================================
-
 /// Starts a searched `CASE` expression.
 ///
 /// Add at least one branch with [`when`](CaseInit::when), then finish with
@@ -75,10 +71,6 @@ pub fn case<'a, V: SQLParam>() -> CaseInit<'a, V> {
     }
 }
 
-// =============================================================================
-// CaseInit — before the first WHEN (no type established yet)
-// =============================================================================
-
 /// A `CASE` builder before its first branch; created by [`case`].
 ///
 /// The result type is set by the first [`when`](Self::when).
@@ -122,10 +114,6 @@ impl<'a, V: SQLParam + 'a> CaseInit<'a, V> {
         }
     }
 }
-
-// =============================================================================
-// CaseBuilder — after at least one WHEN (type T established)
-// =============================================================================
 
 /// A `CASE` builder with at least one branch.
 ///

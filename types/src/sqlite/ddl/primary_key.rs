@@ -3,11 +3,7 @@
 
 use crate::alloc_prelude::*;
 
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
-
-/// A table's primary key, buildable in a `const`.
+/// A table's primary key that can be built in a `const`.
 ///
 /// [`TableSql`](super::TableSql) writes a single-column key without an
 /// explicit name inline on the column, and any other key as a table
@@ -84,10 +80,6 @@ impl Default for PrimaryKeyDef {
     }
 }
 
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
-
 /// A table's primary key, as stored in migration snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrimaryKey {
@@ -158,10 +150,6 @@ impl From<PrimaryKeyDef> for PrimaryKey {
     }
 }
 
-// =============================================================================
-// Serde Implementation
-// =============================================================================
-
 #[cfg(feature = "serde")]
 mod serde_impl {
     use super::{Cow, PrimaryKey, String, Vec};
@@ -176,7 +164,6 @@ mod serde_impl {
             let mut state = serializer.serialize_struct("PrimaryKey", 4)?;
             state.serialize_field("table", &*self.table)?;
             state.serialize_field("name", &*self.name)?;
-            // Serialize columns as Vec<&str>
             let cols: Vec<&str> = self.columns.iter().map(AsRef::as_ref).collect();
             state.serialize_field("columns", &cols)?;
             state.serialize_field("nameExplicit", &self.name_explicit)?;

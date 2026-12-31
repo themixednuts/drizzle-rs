@@ -4,7 +4,7 @@ use crate::values::MySQLValue;
 
 /// A generated column belonging to a MySQL table.
 pub trait MySQLColumn<'a>: SQLColumn<'a, MySQLValue<'a>> {
-    /// Whether the column uses MySQL's `AUTO_INCREMENT` behavior.
+    /// Whether the column is `AUTO_INCREMENT`.
     const AUTO_INCREMENT: bool = false;
 
     /// The character set of a text column, if it or its table declares one.
@@ -14,11 +14,10 @@ pub trait MySQLColumn<'a>: SQLColumn<'a, MySQLValue<'a>> {
     const COLLATE: Option<&'static str> = None;
 }
 
-/// Marker for a column that MySQL can index directly.
+/// A column whose whole values MySQL can index.
 ///
-/// `TEXT` and `BLOB` families require a prefix length, while `JSON` requires an
-/// indexed generated scalar column. Those capabilities are intentionally kept
-/// out of this marker.
+/// The `TEXT` and `BLOB` types are not, because their index needs a prefix
+/// length, nor is `JSON`, of which only a generated column can be indexed.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be used directly in a MySQL index",
     note = "use a bounded character/binary column, or index a generated scalar column for JSON"

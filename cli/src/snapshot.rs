@@ -44,10 +44,8 @@ pub fn parse_schema_files(
 
 /// Prints parser warnings and fails on parser errors.
 ///
-/// The parser emits entities best-effort even for source it could not fully
-/// interpret; generating migrations from a half-understood schema turns
-/// parser confusion into destructive DDL, so hard errors must stop the
-/// command.
+/// The parser returns what it could read even when it reports errors. A diff
+/// against such a schema would drop what is missing from it.
 ///
 /// # Errors
 ///

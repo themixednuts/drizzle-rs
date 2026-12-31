@@ -2,10 +2,6 @@
 
 use crate::alloc_prelude::*;
 
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
-
 /// An enum definition that can be built in a `const`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct EnumDef {
@@ -42,10 +38,6 @@ impl EnumDef {
         }
     }
 }
-
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
 
 /// An enum, as stored in migration snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,10 +104,6 @@ impl From<EnumDef> for Enum {
     }
 }
 
-// =============================================================================
-// Serde Implementation
-// =============================================================================
-
 #[cfg(feature = "serde")]
 mod serde_impl {
     use super::{Cow, Enum, String, Vec};
@@ -130,7 +118,6 @@ mod serde_impl {
             let mut state = serializer.serialize_struct("Enum", 3)?;
             state.serialize_field("schema", &*self.schema)?;
             state.serialize_field("name", &*self.name)?;
-            // Serialize values as Vec<&str>
             let vals: Vec<&str> = self.values.iter().map(AsRef::as_ref).collect();
             state.serialize_field("values", &vals)?;
             state.end()

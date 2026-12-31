@@ -287,10 +287,6 @@ impl ExprSources for OutputAlias {
     type Sources = ();
 }
 
-// =============================================================================
-// What each query can be ordered by
-// =============================================================================
-
 /// The ORDER BY of a simple SELECT, which can sort by any expression over its
 /// sources.
 #[doc(hidden)]

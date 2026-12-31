@@ -73,7 +73,6 @@ impl<'a, V: SQLParam> RenderRelations<'a, V> for () {
     fn render_into(self, _out: &mut Vec<RenderedRelation<'a, V>>) {}
 }
 
-// AllColumns: use all columns from QueryTable
 impl<'a, V, R, Nested, Rest, Cl> RenderRelations<'a, V>
     for (RelationHandle<'a, V, R, Nested, AllColumns, Cl>, Rest)
 where
@@ -105,7 +104,6 @@ where
     }
 }
 
-// PartialColumns: use filtered columns from the handle
 impl<'a, V, R, Nested, Rest, Cl> RenderRelations<'a, V>
     for (RelationHandle<'a, V, R, Nested, PartialColumns, Cl>, Rest)
 where
@@ -136,10 +134,6 @@ where
         rest.render_into(out);
     }
 }
-
-// =============================================================================
-// SQL Generation
-// =============================================================================
 
 /// Generates the full SQL for a query with relations.
 ///
@@ -195,11 +189,9 @@ pub fn build_query_sql<'a, V: SQLParam>(
         Vec::new()
     };
 
-    // SELECT base columns
     sql.push_str("SELECT ");
 
     if wrap_base_json {
-        // Wrap base columns in json_object/json_build_object as "__base"
         write_json_object_start(dialect, column_names.len(), sql.buf_mut());
         for (i, c) in column_names.iter().enumerate() {
             write_json_pair_separator(dialect, i, sql.buf_mut());
@@ -229,7 +221,6 @@ pub fn build_query_sql<'a, V: SQLParam>(
         }
     }
 
-    // Add relation subqueries as additional SELECT columns.
     let mut alias_counter = 1usize;
     for rel in relations {
         let rel_name = rel.rel_name;
@@ -245,7 +236,6 @@ pub fn build_query_sql<'a, V: SQLParam>(
         write_dialect_quoted_ident(dialect, sql.buf_mut(), &relation_alias);
     }
 
-    // FROM
     if paginate_first {
         // Derived table: base scan with WHERE/ORDER BY/LIMIT/OFFSET applied
         // inside, re-exposed under the same alias for the outer projection.
@@ -534,7 +524,6 @@ fn write_json_object_body<'a, V: SQLParam>(
         );
     }
 
-    // Nested relation subqueries as additional json_object args.
     for (index, nested_rel) in nested.into_iter().enumerate() {
         write_json_pair_separator(dialect, target_columns.len() + index, ctx.sql.buf_mut());
         write_json_key(dialect, nested_rel.rel_name, ctx.sql.buf_mut());
@@ -616,7 +605,6 @@ fn write_where_order_limit_offset<'a, V: SQLParam>(
         }
     }
 
-    // LIMIT
     match cardinality {
         RelCardinality::One | RelCardinality::OptionalOne => {
             ctx.sql.push_str(" LIMIT 1");
@@ -820,7 +808,6 @@ fn write_relation_subquery<'a, V: SQLParam>(
     let alias_buf = alloc_alias(alias_counter);
     let alias = &alias_buf;
 
-    // Allocate junction alias if this is a many-to-many relation.
     let junction_alias = junction.as_ref().map(|_| alloc_alias(alias_counter));
 
     let dialect = V::DIALECT;
@@ -862,7 +849,6 @@ fn write_relation_subquery<'a, V: SQLParam>(
         sql.push_str("(SELECT ");
     }
 
-    // json_group_array( / COALESCE(json_agg( wrapper for Many
     if cardinality == RelCardinality::Many {
         if mysql_ordered_many {
             sql.push_str("JSON_ARRAYAGG(");
@@ -892,7 +878,6 @@ fn write_relation_subquery<'a, V: SQLParam>(
         write_qualified_column(dialect, alias, &order_column, sql.buf_mut());
     }
 
-    // close json_group_array / json_agg for Many
     if cardinality == RelCardinality::Many {
         if mysql_ordered_many {
             sql.push_str(") OVER (ORDER BY ");
@@ -903,7 +888,6 @@ fn write_relation_subquery<'a, V: SQLParam>(
         }
     }
 
-    // FROM
     sql.push_str(" FROM ");
 
     if needs_inner_subquery {
@@ -975,10 +959,6 @@ fn write_relation_subquery<'a, V: SQLParam>(
         sql.push(')'); // close outer (SELECT ...)
     }
 }
-
-// =============================================================================
-// Dialect-specific helpers
-// =============================================================================
 
 /// Writes a dialect-quoted `alias.column` reference into the buffer.
 fn write_qualified_column(dialect: Dialect, alias: &str, column: &str, sql: &mut String) {
@@ -1115,7 +1095,6 @@ fn write_json_column(
     write_qualified_column(dialect, alias, column, sql);
 }
 
-/// Opens a JSON object constructor.
 /// The most key/value pairs one `PostgreSQL` `json_build_object` call takes:
 /// a function takes at most 100 arguments.
 const PG_JSON_OBJECT_PAIRS: usize = 50;

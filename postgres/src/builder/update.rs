@@ -9,17 +9,9 @@
 use crate::common::PostgresSchemaType;
 use crate::values::PostgresValue;
 
-//------------------------------------------------------------------------------
-// Type State Markers
-//------------------------------------------------------------------------------
-
 pub use drizzle_core::builder::{
     UpdateFromSet, UpdateInitial, UpdateReturningSet, UpdateSetClauseSet, UpdateWhereSet,
 };
-
-//------------------------------------------------------------------------------
-// UpdateBuilder Definition
-//------------------------------------------------------------------------------
 
 /// A `PostgreSQL` `UPDATE` being built: a [`QueryBuilder`](super::QueryBuilder)
 /// in one of the `Update*` states.

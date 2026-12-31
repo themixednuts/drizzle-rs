@@ -142,9 +142,8 @@ pub trait DrizzleSQLiteColumn: Sized {
     /// The affinity as written in DDL. Defaults to the affinity of
     /// [`SQLType`](Self::SQLType).
     ///
-    /// Kept for source compatibility. Schema generation reads the affinity
-    /// from `SQLType`, so overriding this constant does not change the
-    /// column type.
+    /// The schema reads the affinity from `SQLType`, so overriding this
+    /// constant does not change the column type.
     const SQL_TYPE: &'static str = <Self::SQLType as SQLiteAffinity>::SQL_TYPE;
 
     /// Whether the type is an SQL expression by itself, as the enums are that
@@ -477,10 +476,6 @@ pub trait DrizzleRowByName: DrizzleRowByIndex {
     /// column value cannot be converted to `T`.
     fn get_column_by_name<T: FromSQLiteValue>(&self, name: &str) -> Result<T, DrizzleError>;
 }
-
-// =============================================================================
-// Primitive implementations
-// =============================================================================
 
 /// Macro to implement `FromSQLiteValue` for integer types (handles narrowing conversion from i64)
 macro_rules! impl_from_sqlite_value_int {
@@ -974,10 +969,6 @@ impl<T: FromSQLiteValue> FromSQLiteValue for Option<T> {
     }
 }
 
-// =============================================================================
-// Driver-specific DrizzleRow implementations
-// =============================================================================
-
 #[cfg(feature = "rusqlite")]
 impl DrizzleRowByIndex for rusqlite::Row<'_> {
     fn get_column<T: FromSQLiteValue>(&self, idx: usize) -> Result<T, DrizzleError> {
@@ -1060,10 +1051,6 @@ impl DrizzleRowByIndex for turso::Row {
     }
 }
 
-// =============================================================================
-// UUID support (when feature enabled)
-// =============================================================================
-
 #[cfg(feature = "uuid")]
 impl FromSQLiteValue for uuid::Uuid {
     fn from_sqlite_integer(_value: i64) -> Result<Self, DrizzleError> {
@@ -1089,10 +1076,6 @@ impl FromSQLiteValue for uuid::Uuid {
             .map_err(|e| DrizzleError::ConversionError(format!("invalid UUID bytes: {e}").into()))
     }
 }
-
-// =============================================================================
-// Chrono date/time types (parse from ISO-8601 text)
-// =============================================================================
 
 #[cfg(feature = "chrono")]
 impl FromSQLiteValue for chrono::NaiveDate {
@@ -1238,10 +1221,6 @@ impl FromSQLiteValue for chrono::DateTime<chrono::Utc> {
         ))
     }
 }
-
-// =============================================================================
-// Text parsers for chrono and time, and the time crate's date/time types
-// =============================================================================
 
 /// Parsers for the text chrono values are stored as.
 ///
@@ -1443,10 +1422,6 @@ impl FromSQLiteValue for time::OffsetDateTime {
     }
 }
 
-// =============================================================================
-// jiff (parse from ISO 8601 text)
-// =============================================================================
-
 /// Parses SQLite text as the jiff value named `name`.
 #[cfg(feature = "jiff")]
 fn parse_jiff<T: core::str::FromStr<Err = jiff::Error>>(
@@ -1510,10 +1485,6 @@ impl_from_sqlite_value_jiff! {
     };
 }
 
-// =============================================================================
-// Decimal (parse from text)
-// =============================================================================
-
 #[cfg(feature = "rust-decimal")]
 impl FromSQLiteValue for rust_decimal::Decimal {
     fn from_sqlite_integer(value: i64) -> Result<Self, DrizzleError> {
@@ -1540,10 +1511,6 @@ impl FromSQLiteValue for rust_decimal::Decimal {
         ))
     }
 }
-
-// =============================================================================
-// Duration types
-// =============================================================================
 
 #[cfg(feature = "chrono")]
 impl FromSQLiteValue for chrono::Duration {
@@ -1609,10 +1576,6 @@ impl FromSQLiteValue for time::Duration {
     }
 }
 
-// =============================================================================
-// JSON support (serde_json::Value)
-// =============================================================================
-
 #[cfg(feature = "serde")]
 impl FromSQLiteValue for serde_json::Value {
     fn from_sqlite_integer(value: i64) -> Result<Self, DrizzleError> {
@@ -1641,10 +1604,6 @@ impl FromSQLiteValue for serde_json::Value {
         })
     }
 }
-
-// =============================================================================
-// ArrayVec/ArrayString support
-// =============================================================================
 
 #[cfg(feature = "arrayvec")]
 impl<const N: usize> FromSQLiteValue for arrayvec::ArrayString<N> {

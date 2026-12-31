@@ -37,12 +37,8 @@ struct Cli {
 
 /// CLI subcommands.
 ///
-/// Each variant carries the `Options` struct that lives next to the command
-/// implementation in `drizzle_cli::commands::*`. The struct itself derives
-/// `clap::Args`, so adding/renaming flags happens in exactly one place — the
-/// dispatcher below is just `Command::X(opts) => commands::x::run(...)`.
-///
-/// These commands match drizzle-kit for TypeScript compatibility.
+/// The options of each command are defined next to its implementation, in
+/// `drizzle_cli::commands`.
 #[derive(Subcommand, Debug)]
 enum Command {
     /// Generate a new migration from schema changes
@@ -101,7 +97,7 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    // Load .env file if present (silently ignore if not found)
+    // A missing `.env` file is fine.
     let _ = dotenvy::dotenv();
 
     let cli = Cli::parse();
@@ -161,7 +157,7 @@ fn run(cli: Cli) -> Result<(), CliError> {
     }
 }
 
-/// Load configuration with fallback to default path
+/// Loads the config at `custom_path`, or the default one.
 fn load_config(custom_path: Option<&std::path::Path>) -> Result<Config, CliError> {
     custom_path.map_or_else(
         || Config::load().map_err(Into::into),

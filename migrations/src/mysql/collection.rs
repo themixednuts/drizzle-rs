@@ -147,9 +147,8 @@ pub enum ValidationError {
     },
     #[error("MySQL foreign key `{name}` references another database")]
     CrossDatabaseForeignKey { name: String },
-    /// No longer produced: like drizzle-kit, a foreign key may reference a
-    /// table the schema does not declare (drizzle-orm#6534). Kept so code
-    /// that matches on it still compiles.
+    /// Never returned: a foreign key may reference a table that the schema
+    /// does not declare, as in drizzle-kit.
     #[error("MySQL foreign key `{name}` references missing table `{table}`")]
     MissingReferencedTable { name: String, table: String },
     #[error("MySQL {kind} `{name}` must reference at least one column")]
@@ -237,13 +236,9 @@ impl MySQLDDL {
         Ok(ddl)
     }
 
-    /// Resolve unqualified entities into the one explicitly selected database.
-    ///
-    /// A schema may omit the database on some declarations for ergonomic
-    /// parity with `MySQLTable`; once any declaration selects a database, the
-    /// complete snapshot is qualified to that same scope. This prevents a
-    /// migration from accidentally mixing `app.table` with a connection's
-    /// unrelated default database.
+    /// Once any entity names a database, gives the unqualified ones the same
+    /// one. Otherwise a migration could mix `app.table` with tables of the
+    /// connection's default database.
     fn resolve_database_scope(&mut self) -> Result<(), ValidationError> {
         for view in self.views.list_mut() {
             view.algorithm.get_or_insert(ViewAlgorithm::Undefined);
@@ -681,7 +676,7 @@ impl MySQLDDL {
                 });
             }
             // Like drizzle-kit, a foreign key may reference a table the
-            // schema does not declare (drizzle-orm#6534).
+            // schema does not declare.
             if table_keys.contains(&(foreign_database, foreign_key.foreign_table.as_ref())) {
                 require_columns(
                     "foreign key",

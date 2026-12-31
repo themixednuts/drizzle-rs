@@ -3,10 +3,6 @@
 
 use crate::alloc_prelude::*;
 
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
-
 /// A primary key definition that can be built in a `const`.
 ///
 /// # Examples
@@ -27,7 +23,7 @@ pub struct PrimaryKeyDef {
     pub table: &'static str,
     /// Constraint name
     pub name: &'static str,
-    /// Whether the constraint name was explicitly specified
+    /// Whether the user gave the constraint name (rather than it being generated)
     pub name_explicit: bool,
     /// Columns in the primary key
     pub columns: &'static [Cow<'static, str>],
@@ -46,7 +42,7 @@ impl PrimaryKeyDef {
         }
     }
 
-    /// Set the columns in the primary key
+    /// Sets the columns.
     #[must_use]
     pub const fn columns(self, cols: &'static [Cow<'static, str>]) -> Self {
         Self {
@@ -55,7 +51,7 @@ impl PrimaryKeyDef {
         }
     }
 
-    /// Mark the name as explicitly specified
+    /// Marks the name as given by the user.
     #[must_use]
     pub const fn explicit_name(self) -> Self {
         Self {
@@ -83,10 +79,6 @@ impl Default for PrimaryKeyDef {
     }
 }
 
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
-
 /// A primary key, as stored in migration snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrimaryKey {
@@ -99,7 +91,7 @@ pub struct PrimaryKey {
     /// Constraint name
     pub name: Cow<'static, str>,
 
-    /// Whether the constraint name was explicitly specified
+    /// Whether the user gave the constraint name (rather than it being generated)
     pub name_explicit: bool,
 
     /// Columns in the primary key
@@ -157,7 +149,7 @@ impl PrimaryKey {
         &self.table
     }
 
-    /// Mark the name as explicitly specified
+    /// Marks the name as given by the user.
     #[must_use]
     pub const fn explicit_name(mut self) -> Self {
         self.name_explicit = true;
@@ -177,10 +169,6 @@ impl From<PrimaryKeyDef> for PrimaryKey {
     }
 }
 
-// =============================================================================
-// Serde Implementation
-// =============================================================================
-
 #[cfg(feature = "serde")]
 mod serde_impl {
     use super::{Cow, PrimaryKey, String, Vec};
@@ -196,7 +184,6 @@ mod serde_impl {
             state.serialize_field("schema", &*self.schema)?;
             state.serialize_field("table", &*self.table)?;
             state.serialize_field("name", &*self.name)?;
-            // Serialize columns as Vec<&str>
             let cols: Vec<&str> = self.columns.iter().map(AsRef::as_ref).collect();
             state.serialize_field("columns", &cols)?;
             state.serialize_field("nameExplicit", &self.name_explicit)?;

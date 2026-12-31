@@ -19,6 +19,9 @@ cargo test --features "rusqlite,uuid"
 just test::pg             # starts container automatically, runs tests
 just test::pg-matrix      # full PostgreSQL feature matrix
 
+# Test MySQL (requires Docker)
+just test::mysql-matrix   # both drivers
+
 # Test with libsql (requires single-threaded execution)
 cargo test --features "rusqlite,libsql,uuid" -- --test-threads=1
 
@@ -39,23 +42,27 @@ cargo bench --features "rusqlite,uuid"
 
 - **drizzle** (root) - Main library with driver implementations in `src/builder/` and re-exports
 - **drizzle-core** - SQL generation engine, type-safe expression system (`expr/`), no_std compatible
-- **drizzle-macros** - Procedural macros: `#[SQLiteTable]`, `#[PostgresTable]`, `#[SQLiteSchema]`, `#[PostgresSchema]`, `#[SQLiteEnum]`, `#[PostgresEnum]`, `#[SQLiteIndex]`, `#[PostgresIndex]`, `#[SQLiteFromRow]`, `#[PostgresFromRow]`
+- **drizzle-macros** - Procedural macros. Attributes: `#[SQLiteTable]`, `#[SQLiteView]`, `#[SQLiteIndex]` and the same for `Postgres` and `MySQL`, plus `#[PostgresPolicy]`. Derives: `SQLiteSchema`, `SQLiteEnum`, `SQLiteFromRow` and the same for `Postgres` and `MySQL`
 - **drizzle-sqlite** - SQLite query builder implementation
 - **drizzle-postgres** - PostgreSQL query builder implementation
 - **drizzle-mysql** - MySQL query builder implementation
-- **drizzle-migrations** - Migration infrastructure and DDL types
+- **drizzle-migrations** - Snapshots, diffs, SQL generation, introspection, and `src/attributes/`, the parser of the schema attributes that the macros and the CLI share
+- **drizzle-seed** - Deterministic test data
 - **drizzle-types** - SQL type markers (`Int`, `Text`, `Bool`, etc.)
 - **drizzle-cli** - CLI tool (`drizzle` binary) for migrations
 
 ### Key Architectural Patterns
+
+Crate `drizzle-x` is in folder `x/`, except `drizzle-macros`, which is in `procmacros/`.
 
 **Type-Safe Expressions** (`core/src/expr/`): The `Expr<'a, V>` trait enforces compile-time type checking with associated types for `SQLType`, `Nullable` (NonNull/Null), and `Aggregate` (Scalar/Agg).
 
 **Sealed Trait Pattern**: Internal traits use `private::Sealed` to prevent external implementations.
 
 **Feature-Gated Drivers**: Each database driver is optional:
-- SQLite: `rusqlite` (sync), `libsql` (async), `turso` (async)
-- PostgreSQL: `postgres-sync`, `tokio-postgres`
+- SQLite: `rusqlite` (sync), `libsql` (async), `turso` (async), and on `wasm32` `d1` (async) and `durable` (sync)
+- PostgreSQL: `postgres-sync`, `tokio-postgres`, `aws-data-api` (async), and on `wasm32` `hyperdrive` (async)
+- MySQL: `mysql-sync`, `mysql-async`
 
 **Macro Code Generation**: Procedural macros generate column accessors, Select/Insert/Update models, and schema metadata. Common code is in `procmacros/src/common/`.
 
@@ -63,7 +70,9 @@ cargo bench --features "rusqlite,uuid"
 
 - `tests/sqlite/` - SQLite integration tests
 - `tests/postgres/` - PostgreSQL integration tests
-- `tests/compile_fail/` - Compile-time type safety verification via `trybuild`
+- `tests/mysql/` - MySQL integration tests
+- `tests/common/` - tests that several dialects or drivers share
+- `tests/ui/` - Compile-time type safety, run by `tests/compile_fail.rs` with `trybuild`
 
 ## Configuration
 

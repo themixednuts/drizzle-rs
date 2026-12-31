@@ -8,7 +8,6 @@ use quote::quote;
 use syn::ext::IdentExt;
 use syn::{Attribute, DataEnum, Ident};
 
-// Generate implementation for text-based enum representation
 pub fn generate_enum_impl(
     name: &Ident,
     data: &DataEnum,
@@ -68,7 +67,6 @@ pub fn generate_enum_impl(
         })
         .collect();
 
-    // Resolve discriminants with uniqueness validation
     let resolved = resolve_discriminants(data)?;
 
     let to_integer_variants: Box<[_]> = resolved
@@ -92,7 +90,6 @@ pub fn generate_enum_impl(
         })
         .collect();
 
-    // Detect storage format: INTEGER if has explicit discriminants or #[repr(iN)]
     let is_integer_storage = has_explicit_discriminants(data) || has_integer_repr(attrs);
     let enum_sql_type = if is_integer_storage {
         quote! { drizzle::sqlite::types::Integer }
@@ -141,7 +138,6 @@ pub fn generate_enum_impl(
             }
         }
 
-        // Generic Option implementation - works for any type that converts to the enum
         impl<__T> ::core::convert::TryFrom<::core::option::Option<__T>> for #name
         where
             __T: ::core::convert::TryInto<#name>,
@@ -156,11 +152,8 @@ pub fn generate_enum_impl(
                 }
             }
         }
-        // Integer type conversions - all delegate to i64 conversion
-        // Using macro-generated implementations for cleaner code
         drizzle::core::impl_try_from_int!(#name => isize, usize, i32, u32, i16, u16, i8, u8);
 
-        // Implement Display for the enum
         impl ::core::fmt::Display for #name {
             fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
                 match self {
@@ -220,8 +213,6 @@ pub fn generate_enum_impl(
             }
         }
 
-
-        // Implement FromStr for the enum with String as the error type
         impl ::core::str::FromStr for #name {
             type Err = drizzle::error::DrizzleError;
 
@@ -235,7 +226,6 @@ pub fn generate_enum_impl(
 
     };
 
-    // Add rusqlite FromSql/ToSql implementations when the feature is enabled
     #[cfg(feature = "rusqlite")]
     let rusqlite_from_sql = if is_integer_storage {
         quote! {
@@ -479,7 +469,6 @@ pub fn generate_enum_impl(
         // FromSQLiteValue is provided by the blanket DrizzleSQLiteColumn impl.
         #drizzle_sqlite_column_impl
 
-        // ToSQL implementation (delegates to From)
         impl<'a> drizzle::core::ToSQL<'a, drizzle::sqlite::values::SQLiteValue<'a>> for #name {
             fn to_sql(&self) -> drizzle::core::SQL<'a, drizzle::sqlite::values::SQLiteValue<'a>> {
                 let owned = <#name as drizzle::sqlite::traits::DrizzleSQLiteColumn>::encode(self).into_owned();
@@ -494,7 +483,6 @@ pub fn generate_enum_impl(
             type Aggregate = drizzle::core::expr::Scalar;
         }
 
-        // Implement ValueTypeForDialect so enums can be used as bind parameters
         impl drizzle::core::ValueTypeForDialect<drizzle::core::dialect::SQLiteDialect> for #name {
             type SQLType = #enum_sql_type;
         }
@@ -503,7 +491,6 @@ pub fn generate_enum_impl(
             type SQLType = #enum_sql_type;
         }
 
-        // TryFrom<SQLiteValue> for the enum (read path via Drizzle value layer)
         impl<'a> ::core::convert::TryFrom<drizzle::sqlite::values::SQLiteValue<'a>> for #name {
             type Error = drizzle::error::DrizzleError;
 

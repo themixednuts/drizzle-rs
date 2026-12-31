@@ -1,9 +1,8 @@
 //! Typed MySQL migration operations and SQL rendering.
 //!
-//! A rendered operation is one MySQL DDL step. Some operations, such as a
-//! generated-column storage transition, deliberately expand to more than one
-//! step. MySQL commits DDL implicitly, so this module never emits transaction
-//! control or describes a group of statements as atomic.
+//! Most operations render to one statement; some, such as recreating a column,
+//! to several. MySQL commits after each DDL statement, so a group of them is not
+//! atomic, and this module emits no transaction control.
 
 use std::fmt::Write as _;
 
@@ -84,7 +83,9 @@ pub struct ColumnDefinition {
     pub auto_increment: bool,
     pub primary_key: bool,
     pub unique: bool,
+    /// SQL of the default.
     pub default: Option<String>,
+    /// SQL after `ON UPDATE`.
     pub on_update: Option<String>,
     pub charset: Option<String>,
     pub collation: Option<String>,
@@ -106,6 +107,7 @@ pub enum SortOrder {
 pub enum IndexColumnDefinition {
     Column {
         name: String,
+        /// Indexed prefix length.
         length: Option<u32>,
         order: Option<SortOrder>,
     },
@@ -215,6 +217,8 @@ pub struct ViewDefinition {
 }
 
 /// Every DDL operation emitted by the MySQL schema diff.
+///
+/// `database` is `None` for the connection's current database.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MySQLStatement {
@@ -1026,8 +1030,7 @@ pub fn render_statements(statements: &[MySQLStatement]) -> Result<Vec<String>, R
 
 /// Renders MySQL operations and joins them into `migration.sql` text.
 ///
-/// Note that `Generator::default()` has breakpoints off, while
-/// [`Generator::new`] turns them on.
+/// `Generator::default()` has breakpoints off; [`Generator::new`] has them on.
 #[derive(Debug, Clone, Default)]
 pub struct Generator {
     /// Join statements with `--> statement-breakpoint` lines.

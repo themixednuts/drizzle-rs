@@ -5,10 +5,6 @@ use crate::alloc_prelude::*;
 #[cfg(feature = "serde")]
 use crate::serde_helpers::cow_from_string;
 
-// =============================================================================
-// Const-friendly Definition Type
-// =============================================================================
-
 /// A schema definition that can be built in a `const`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SchemaDef {
@@ -37,10 +33,6 @@ impl Default for SchemaDef {
         Self::new("public")
     }
 }
-
-// =============================================================================
-// Runtime Type for Serde
-// =============================================================================
 
 /// A schema, as stored in migration snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]

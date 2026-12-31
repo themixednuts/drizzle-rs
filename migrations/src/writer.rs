@@ -70,10 +70,6 @@ pub fn publish_migration_directory(
     }
 }
 
-// =============================================================================
-// Migration Writer V3 (folder-based, matches drizzle-kit)
-// =============================================================================
-
 /// Writes migration folders in the V3 layout.
 ///
 /// Diff-based writes ([`write_sqlite_migration`](Self::write_sqlite_migration),
@@ -91,15 +87,10 @@ pub fn publish_migration_directory(
 ///     snapshot.json
 /// ```
 pub struct Writer {
-    /// Output directory for migrations
     out: PathBuf,
-    /// Database dialect
     dialect: Dialect,
-    /// Enable SQL statement breakpoints
     breakpoints: bool,
-    /// Prefix mode for migration tags
     prefix_mode: PrefixMode,
-    /// Optional custom name for migrations
     custom_name: Option<String>,
 }
 
@@ -111,7 +102,7 @@ impl Writer {
             out: out.into(),
             dialect,
             breakpoints: true,
-            prefix_mode: PrefixMode::Timestamp, // V3 default
+            prefix_mode: PrefixMode::Timestamp,
             custom_name: None,
         }
     }
@@ -153,8 +144,7 @@ impl Writer {
     ///
     /// # Errors
     ///
-    /// Returns an error if the migrations directory cannot be created (e.g.
-    /// insufficient permissions or a conflicting non-directory file exists).
+    /// Returns an error if the folder cannot be created.
     pub fn ensure_dirs(&self) -> io::Result<()> {
         fs::create_dir_all(self.migrations_dir())?;
         Ok(())
@@ -248,17 +238,14 @@ impl Writer {
         diff: &SqliteSchemaDiff,
         current_snapshot: &SQLiteSnapshot,
     ) -> Result<String, MigrationError> {
-        // Ensure base directory exists
         self.ensure_dirs()
             .map_err(|e| MigrationError::IoError(e.to_string()))?;
 
-        // Discover existing migrations for indexing
         let existing = self
             .discover_migrations()
             .map_err(|e| MigrationError::IoError(e.to_string()))?;
         let idx = u32::try_from(existing.len()).unwrap_or(u32::MAX);
 
-        // Generate tag
         let tag = match self.prefix_mode {
             PrefixMode::Timestamp => generate_migration_tag(self.custom_name.as_deref()),
             _ => crate::naming::generate_migration_tag_with_mode(
@@ -297,12 +284,10 @@ impl Writer {
             .with_breakpoints(self.breakpoints)
             .statements_to_sql(&statements);
 
-        // Create snapshot with proper chain
         let mut snapshot = current_snapshot.clone();
         let prev_ids = if existing.is_empty() {
             vec![ORIGIN_UUID.to_string()]
         } else {
-            // Load previous snapshot to get its ID
             let prev_snapshot = self
                 .load_previous_snapshot()
                 .map_err(|e| MigrationError::IoError(e.to_string()))?;
@@ -327,8 +312,8 @@ impl Writer {
     ///
     /// # Errors
     ///
-    /// Returns [`MigrationError::NoChanges`] if the snapshots diff is empty,
-    /// or any error produced by [`Self::write_sqlite_migration`].
+    /// The same as for
+    /// [`write_sqlite_migration`](Self::write_sqlite_migration).
     pub fn generate_migration_from_snapshots(
         &self,
         prev: &SQLiteSnapshot,
@@ -354,17 +339,14 @@ impl Writer {
     /// [`MigrationError::IoError`] / [`MigrationError::SnapshotError`] if a
     /// filesystem operation fails.
     pub fn write_custom_migration(&self) -> Result<String, MigrationError> {
-        // Ensure base directory exists
         self.ensure_dirs()
             .map_err(|e| MigrationError::IoError(e.to_string()))?;
 
-        // Discover existing migrations for indexing
         let existing = self
             .discover_migrations()
             .map_err(|e| MigrationError::IoError(e.to_string()))?;
         let idx = u32::try_from(existing.len()).unwrap_or(u32::MAX);
 
-        // Generate tag
         let tag = match self.prefix_mode {
             PrefixMode::Timestamp => generate_migration_tag(self.custom_name.as_deref()),
             _ => crate::naming::generate_migration_tag_with_mode(
@@ -399,10 +381,6 @@ impl Writer {
         Ok(tag)
     }
 }
-
-// =============================================================================
-// Migration Errors
-// =============================================================================
 
 /// Errors from diffing snapshots and writing migration folders.
 #[derive(Debug, thiserror::Error)]

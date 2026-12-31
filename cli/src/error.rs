@@ -55,10 +55,10 @@ pub enum CliError {
         feature: &'static str,
     },
 
-    /// Operation not supported for this driver.
+    /// The CLI cannot do this with the configured driver.
     ///
-    /// Used for drivers the CLI cannot drive for this operation, such as
-    /// `aws-data-api` (not wired up yet) and MySQL migration repair.
+    /// For example any database work with `aws-data-api`, or `migrate --repair`
+    /// on MySQL.
     #[error("{operation} is not supported for driver '{driver}'. {hint}")]
     UnsupportedForDriver {
         /// What was attempted.

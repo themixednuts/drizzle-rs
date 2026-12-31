@@ -62,8 +62,8 @@
 //!
 //! # Savepoints
 //!
-//! Savepoints nest inside transactions — a failed savepoint rolls back
-//! without aborting the outer transaction.
+//! A savepoint nests inside a transaction. When it fails, only its own changes
+//! roll back.
 //!
 //! ```
 //! # use drizzle::sqlite::rusqlite::Drizzle;
@@ -81,7 +81,7 @@
 //!     // This savepoint fails and rolls back, but Alice is still inserted
 //!     let _: Result<(), _> = tx.savepoint(|stx| {
 //!         stx.insert(user).values([InsertUser::new("Bad")]).execute()?;
-//!         Err(drizzle::error::DrizzleError::Other("rollback this".into()))
+//!         Err(drizzle::error::DrizzleError::Other("roll this back".into()))
 //!     });
 //!
 //!     tx.insert(user).values([InsertUser::new("Bob")]).execute()?;
@@ -564,7 +564,7 @@ fn verify_sqlite_foreign_keys(conn: &rusqlite::Connection) -> drizzle_core::erro
     Ok(())
 }
 
-/// Read `sqlite_master` into a repair [`Catalog`](drizzle_migrations::repair::Catalog).
+/// Reads `sqlite_master` into a repair [`Catalog`](drizzle_migrations::repair::Catalog).
 fn introspect_catalog(
     conn: &rusqlite::Connection,
 ) -> drizzle_core::error::Result<drizzle_migrations::repair::Catalog> {
@@ -581,7 +581,8 @@ fn introspect_catalog(
     Ok(drizzle_migrations::repair::sqlite::catalog(&rows))
 }
 
-/// Reject or reconcile interrupted migrations. Returns the repaired tags.
+/// Finishes interrupted migrations, or fails when there are some and `repair`
+/// is off. Returns the repaired tags.
 fn repair_dirty_migrations(
     conn: &rusqlite::Connection,
     set: &drizzle_migrations::Migrations,

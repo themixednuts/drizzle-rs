@@ -91,11 +91,13 @@ pub struct RawColumnInfo {
     pub column_type: String,
     pub nullable: bool,
     pub default_value: Option<String>,
+    /// `EXTRA` of the catalog, such as `auto_increment`.
     pub extra: String,
     pub generation_expression: Option<String>,
     pub charset: Option<String>,
     pub collation: Option<String>,
     pub comment: Option<String>,
+    /// From 1.
     pub ordinal_position: u32,
 }
 
@@ -107,10 +109,14 @@ pub struct RawIndexPart {
     pub table: String,
     pub name: String,
     pub non_unique: bool,
+    /// Position in the index, from 1.
     pub sequence: u32,
+    /// `None` for an expression.
     pub column_name: Option<String>,
     pub expression: Option<String>,
+    /// Indexed length of a prefix index; `None` for the whole column.
     pub prefix_length: Option<u32>,
+    /// Sort direction, not a collation: `A` ascending, `D` descending.
     pub collation: Option<String>,
     pub index_type: Option<String>,
     pub comment: Option<String>,
@@ -149,6 +155,7 @@ pub struct RawCheckInfo {
     pub table: String,
     pub name: String,
     pub expression: String,
+    /// `None` when the server does not report it.
     pub enforced: Option<bool>,
 }
 
@@ -376,8 +383,8 @@ pub fn assemble_ddl(mut raw: RawIntrospection) -> Result<MySQLDDL, IntrospectErr
             ViewAlgorithm::from_sql,
         )?;
         // DEFINER names the account whose privileges MySQL uses at runtime.
-        // It is server-owned catalog metadata, not part of the MySQLView
-        // source model, and retaining it would recreate every pulled view.
+        // A schema does not declare it, so keeping it would recreate every
+        // pulled view.
         entity.definer = None;
         entity.sql_security = keyword(
             view.sql_security.as_deref(),
@@ -401,14 +408,10 @@ pub fn assemble_ddl(mut raw: RawIntrospection) -> Result<MySQLDDL, IntrospectErr
     Ok(normalize_selected_database_scope(ddl))
 }
 
-/// Remove the connection-selected database from a validated catalog snapshot.
+/// Removes the selected database's name from every entity.
 ///
-/// The catalog queries and validation above prove that every object belongs to
-/// `DATABASE()`. That selected database is the execution context for a MySQL
-/// push or pull, rather than an explicit schema declaration. Keeping the
-/// snapshot unqualified makes it agree with ordinary `#[MySQLTable]` schemas
-/// while explicit `DATABASE` attributes remain available for user-authored
-/// qualified DDL.
+/// The model then compares equal to one from `#[MySQLTable]` structs that name
+/// no database.
 fn normalize_selected_database_scope(mut ddl: MySQLDDL) -> MySQLDDL {
     ddl.set_database(None);
     ddl

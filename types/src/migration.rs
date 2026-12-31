@@ -16,9 +16,9 @@ use crate::alloc_prelude::*;
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MigrationTracking {
-    /// Migrations tracking table name.
+    /// Table name.
     pub table: Cow<'static, str>,
-    /// Schema of the tracking table (used by `PostgreSQL`; `None` elsewhere).
+    /// Schema of the table. Only `PostgreSQL` uses it.
     pub schema: Option<Cow<'static, str>>,
 }
 
@@ -199,7 +199,6 @@ impl schemars::JsonSchema for ConfigValue {
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         use schemars::json_schema;
 
-        // ConfigValue accepts either a plain string or { env: "VAR_NAME" }
         json_schema!({
             "oneOf": [
                 generator.subschema_for::<String>(),

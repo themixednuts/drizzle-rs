@@ -63,7 +63,7 @@ macro_rules! tag {
     };
 }
 
-/// A value of type `T` labelled with the [`Tag`] `Name` at the type level.
+/// A value of type `T` labeled with the [`Tag`] `Name` at the type level.
 ///
 /// Dereferences to `T`.
 #[derive(Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]

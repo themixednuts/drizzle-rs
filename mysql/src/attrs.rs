@@ -1,10 +1,9 @@
 //! Names accepted inside `#[MySQLTable(...)]`, `#[column(...)]`,
 //! `#[MySQLView(...)]` and `#[MySQLIndex(...)]`.
 //!
-//! The macros read these attributes by name before type checking. The
-//! constants here exist so your editor can resolve each attribute and show
-//! its documentation on hover; import them through the prelude. They carry
-//! no runtime state.
+//! The macros read these attributes by name, in any letter case; the
+//! constants here exist so your editor can show their documentation on
+//! hover. Import them through the prelude.
 
 /// The type of every attribute constant in this module.
 #[derive(Debug, Clone, Copy)]
@@ -26,7 +25,8 @@ macro_rules! markers {
 /// are written as SQL expressions.
 pub const DEFAULT: AttributeMarker = AttributeMarker;
 
-/// Generates a value in Rust for each insert that leaves the column unset.
+/// Fills the field by calling a Rust function when an insert model is created.
+/// A value set on the model afterwards replaces it.
 ///
 /// This does not add a database `DEFAULT` clause.
 pub const DEFAULT_FN: AttributeMarker = AttributeMarker;
@@ -54,11 +54,10 @@ pub const REFERENCES: AttributeMarker = AttributeMarker;
 /// `Option` (`profile` for a `Profile` table). A column named for a role
 /// rather than the table it references starts the name with the role:
 /// `author_id` gives `users.author_posts()`, while `user_id` gives
-/// `users.posts()`. The name depends on this column alone, so `RELATION` is needed
-/// only to choose another one.
+/// `users.posts()`.
 ///
-/// The forward relation (on this table) is unchanged; only the reverse
-/// accessor on the referenced table is renamed.
+/// `RELATION` names only this reverse accessor, not the forward one on this
+/// table.
 ///
 /// # Examples
 /// ```rust
@@ -75,17 +74,18 @@ pub const RELATION: AttributeMarker = AttributeMarker;
 /// Names the many-to-many accessor the referenced table gets through this
 /// link table.
 ///
-/// A table is a link table when it has exactly two foreign keys and its rows
-/// are that pair: the pair is the primary key or a `UNIQUE` constraint, or
-/// the table has no other column besides a single-column primary key, and
-/// neither key is unique on its own. Each referenced table then gets an
-/// accessor to the other one, named after the other column: `post_id` and
-/// `tag_id` in `PostTags` give `posts.tags()` and `tags.posts()`. A link whose
-/// name adds to what it links appends it, so `PostLikes` gives
-/// `users.posts_via_likes()` and never clashes with another link.
+/// A table is a link table when it has exactly two foreign keys, both to other
+/// tables, and its rows are that pair. The pair is the primary key or a unique
+/// constraint, or the only other column is a single-column primary key; neither
+/// key is unique on its own.
 ///
-/// `MANY_TO_MANY` chooses another name, and makes any table with two foreign keys a
-/// link table.
+/// Each referenced table then gets an accessor to the other one, named after
+/// the other column: `post_id` and `tag_id` in `PostTags` give `posts.tags()`
+/// and `tags.posts()`. A link whose name adds to what it links appends it:
+/// `PostLikes` gives `users.posts_via_likes()`.
+///
+/// `MANY_TO_MANY` chooses another name, and makes any table with two
+/// foreign keys to other tables a link table.
 ///
 /// # Examples
 /// ```rust

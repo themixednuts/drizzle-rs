@@ -241,12 +241,8 @@ impl StatementCache {
 
     /// Resolves a statement for a query running inside a transaction.
     ///
-    /// Shares the connection's cache rather than keeping a per-transaction one:
-    /// a `Statement` is bound to the *session*, not the transaction, and
-    /// PostgreSQL does not roll back the prepared-statement catalog. A statement
-    /// first prepared inside a transaction therefore stays valid after that
-    /// transaction commits, rolls back, or rolls back to a savepoint, so later
-    /// transactions and the connection runner reuse the same Parse.
+    /// It shares the connection's cache. A statement belongs to the session, not to
+    /// the transaction that prepared it: rolling back does not remove it.
     pub(crate) fn transaction_statement(
         &self,
         client_id: u64,
@@ -368,8 +364,7 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
         let rows = result.with_query(context)?;
 
         let mut results = Vec::with_capacity(rows.len());
-        // Consume rows by value so each decoded row can be dropped immediately.
-        // Iterating by reference keeps the full row buffer live for the entire decode pass.
+        // Take the rows by value, so that each is freed once decoded.
         for row in rows {
             results.push(<Marker as drizzle_core::row::DecodeSelectedRef<&Row, T>>::decode(&row)?);
         }
@@ -383,8 +378,7 @@ impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grou
     ///
     /// Returns [`DrizzleError::ParameterError`] when `params` do not match the
     /// statement's placeholders (missing, duplicated, or extra), an error
-    /// when the query fails, or
-    /// a decode error when the row does not fit `T`.
+    /// when the query fails, or a decode error when the row does not fit `T`.
     ///
     /// [`DrizzleError::ParameterError`]: drizzle_core::error::DrizzleError::ParameterError
     ///

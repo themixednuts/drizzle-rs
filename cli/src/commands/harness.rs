@@ -1,9 +1,4 @@
-//! Shared command preamble helpers.
-//!
-//! Every database-touching command opens with the same multi-db header
-//! ("Database: foo" when the config has multiple `[databases.*]` blocks).
-//! Concentrating that here removes the repeated five-line block from each
-//! command body — they call [`print_db_header`] and move on.
+//! What the commands print first.
 
 use crate::config::Config;
 use crate::output;

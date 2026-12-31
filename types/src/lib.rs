@@ -1,7 +1,7 @@
 //! SQL type definitions shared by the drizzle crates.
 //!
-//! - [`sql`]: compile-time SQL type markers' capabilities ([`DataType`],
-//!   [`Compatible`], [`Assignable`], [`Numeric`], [`Textual`], ...), also
+//! - [`sql`]: what the SQL type markers can do at compile time ([`DataType`],
+//!   [`Compatible`], [`Assignable`], [`Numeric`], [`Textual`], ...). Also
 //!   re-exported at the crate root.
 //! - [`sqlite`], [`postgres`], [`mysql`]: each dialect's type markers, column
 //!   types and DDL definitions.
@@ -13,19 +13,18 @@
 //! - `std` (default): standard library support.
 //! - `alloc`: `no_std` with an allocator. Without `std` or `alloc`, only
 //!   [`Dialect`] is available.
-//! - `serde`, `schemars`: serialization and JSON Schema for the DDL types.
-//! - `uuid`, `chrono`, `geo-types`, `cidr`, `bit-vec`: add the column types
-//!   and Rust type mappings for those crates. `time` is accepted but
-//!   currently adds nothing.
+//! - `serde`: serialization for the DDL types, and `Deserialize` for
+//!   [`ConfigValue`].
+//! - `schemars`: JSON Schema for [`ConfigValue`].
 //! - `col16`, `col32`, `col64`, `col128`, `col200`: allow row-value tuples of
-//!   up to that many columns (8 by default).
+//!   up to that many columns. Without them the limit is 8.
 
 #![cfg_attr(not(feature = "std"), no_std)]
 
 #[cfg(all(feature = "alloc", not(feature = "std")))]
 extern crate alloc;
 
-// Internal prelude for std/alloc compatibility
+// The same names from `std` or, without it, from `alloc`.
 #[allow(unused_imports)]
 pub(crate) mod alloc_prelude {
     #[cfg(feature = "std")]

@@ -11,30 +11,29 @@ use super::statements::{
 use crate::traits::EntityKind;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-// Re-export diff types from collection
 pub use super::collection::{DiffType as SchemaDiffType, EntityDiff as SchemaEntityDiff};
 
-/// Complete schema diff between two snapshots
+/// Entity-level differences between two SQLite schemas.
 #[derive(Debug, Clone, Default)]
 pub struct SchemaDiff {
-    /// All entity diffs
+    /// One entry per created, dropped, or altered entity.
     pub diffs: Vec<EntityDiff>,
 }
 
 impl SchemaDiff {
-    /// Check if there are any changes
+    /// Returns `true` if anything differs.
     #[must_use]
     pub const fn has_changes(&self) -> bool {
         !self.diffs.is_empty()
     }
 
-    /// Check if this diff is empty (no changes)
+    /// Returns `true` if nothing differs.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.diffs.is_empty()
     }
 
-    /// Get created entities
+    /// The created entities.
     #[must_use]
     pub fn created(&self) -> Vec<&EntityDiff> {
         self.diffs
@@ -43,7 +42,7 @@ impl SchemaDiff {
             .collect()
     }
 
-    /// Get dropped entities
+    /// The dropped entities.
     #[must_use]
     pub fn dropped(&self) -> Vec<&EntityDiff> {
         self.diffs
@@ -52,7 +51,7 @@ impl SchemaDiff {
             .collect()
     }
 
-    /// Get altered entities
+    /// The altered entities.
     #[must_use]
     pub fn altered(&self) -> Vec<&EntityDiff> {
         self.diffs
@@ -61,13 +60,13 @@ impl SchemaDiff {
             .collect()
     }
 
-    /// Get diffs filtered by entity kind
+    /// The differences of one entity kind.
     #[must_use]
     pub fn by_kind(&self, kind: EntityKind) -> Vec<&EntityDiff> {
         self.diffs.iter().filter(|d| d.kind == kind).collect()
     }
 
-    /// Get created tables
+    /// The created tables.
     #[must_use]
     pub fn created_tables(&self) -> Vec<&EntityDiff> {
         self.diffs
@@ -76,7 +75,7 @@ impl SchemaDiff {
             .collect()
     }
 
-    /// Get dropped tables
+    /// The dropped tables.
     #[must_use]
     pub fn dropped_tables(&self) -> Vec<&EntityDiff> {
         self.diffs
@@ -97,7 +96,7 @@ pub fn diff_snapshots(prev: &SQLiteSnapshot, cur: &SQLiteSnapshot) -> SchemaDiff
     }
 }
 
-/// Compare two DDL collections directly
+/// Returns the entity-level differences between two DDL collections.
 #[must_use]
 pub fn diff_collections(prev: &SQLiteDDL, cur: &SQLiteDDL) -> SchemaDiff {
     SchemaDiff {
@@ -105,18 +104,14 @@ pub fn diff_collections(prev: &SQLiteDDL, cur: &SQLiteDDL) -> SchemaDiff {
     }
 }
 
-// =============================================================================
-// Migration Diff Result
-// =============================================================================
-
-/// A table rename operation
+/// A table renamed from `from` to `to`.
 #[derive(Debug, Clone)]
 pub struct TableRename {
     pub from: String,
     pub to: String,
 }
 
-/// A column rename operation
+/// A column of `table` renamed from `from` to `to`.
 #[derive(Debug, Clone)]
 pub struct ColumnRename {
     pub table: String,
@@ -124,25 +119,25 @@ pub struct ColumnRename {
     pub to: String,
 }
 
-/// Result of computing a migration diff
+/// A migration's statements, with its warnings and renames.
 #[derive(Debug, Clone, Default)]
 pub struct MigrationDiff {
-    /// JSON statements for the migration
+    /// The operations, in execution order.
     pub statements: Vec<JsonStatement>,
-    /// Generated SQL statements
+    /// The migration's SQL statements.
     pub sql_statements: Vec<String>,
-    /// Renames that occurred (for tracking in snapshot)
+    /// The renames, as [`prepare_migration_renames`] encodes them.
     pub renames: Vec<String>,
-    /// Warning messages
     pub warnings: Vec<String>,
 }
 
-/// Build a `TableFull` from DDL for a given table name
+/// Collects the table `table_name` with its columns, keys and constraints.
+///
+/// A table that `ddl` does not have gives one without columns.
 #[must_use]
 pub fn table_from_ddl(table_name: &str, ddl: &SQLiteDDL) -> TableFull {
     let entities = ddl.table_entities(table_name);
 
-    // Get table-level options (strict, without_rowid)
     let (strict, without_rowid) = ddl
         .tables
         .one(table_name)
@@ -220,8 +215,7 @@ fn collect_tables_to_recreate(
         }
     }
 
-    // New STORED generated columns - SQLite doesn't allow ALTER TABLE ADD COLUMN for STORED
-    // See: https://www.sqlite.org/gencol.html
+    // `ALTER TABLE ... ADD COLUMN` cannot add a STORED generated column.
     for col_diff in schema_diff.by_kind(EntityKind::Column) {
         if col_diff.diff_type == DiffType::Create
             && let Some(SqliteEntity::Column(col)) = &col_diff.right
@@ -280,9 +274,9 @@ fn is_non_constant_default(default: &str) -> bool {
 
 /// Computes the migration (diff plus SQL) between two SQLite DDL states.
 ///
-/// A non-interactive port of drizzle-kit's `ddlDiff`: renames are detected
-/// heuristically, never by prompting. Use rename hints
-/// ([`DiffOptions`](crate::DiffOptions)) for renames it cannot infer.
+/// This guesses renames: a dropped and a created table or column that are
+/// otherwise identical count as one renamed. [`diff_with`](crate::diff_with)
+/// never guesses.
 #[must_use]
 pub fn compute_migration(prev: &SQLiteDDL, cur: &SQLiteDDL) -> MigrationDiff {
     compute_migration_with_inference(prev, cur, true)
@@ -299,9 +293,6 @@ pub fn compute_migration_with_inference(
     cur: &SQLiteDDL,
     infer_renames: bool,
 ) -> MigrationDiff {
-    // Heuristic rename detection (non-interactive):
-    // - detect exact table renames (same schema, identical entities)
-    // - detect exact column renames (same table, identical column properties)
     let mut prev_normalized = prev.clone();
     // Older snapshots have the space around a check that the attribute has.
     for check in prev_normalized.checks.list_mut() {
@@ -337,7 +328,6 @@ pub fn compute_migration_with_inference(
     // Emit rename statements first so subsequent diffs apply to the renamed schema.
     statements.extend(rename_statements);
 
-    // Track created/dropped table names
     let created_table_names: HashSet<String> = schema_diff
         .created_tables()
         .iter()
@@ -350,8 +340,6 @@ pub fn compute_migration_with_inference(
         .map(|d| d.name.clone())
         .collect();
 
-    // Collect tables that need recreation due to column alterations
-    // SQLite doesn't support ALTER COLUMN, so we need to recreate the table
     let tables_to_recreate =
         collect_tables_to_recreate(&schema_diff, &created_table_names, &dropped_table_names);
 
@@ -415,7 +403,6 @@ pub fn compute_migration_with_inference(
     );
     collect_stored_generated_warnings(&mut warnings, &schema_diff);
 
-    // Convert to SQL
     let result = from_json(statements.clone());
 
     MigrationDiff {
@@ -466,12 +453,9 @@ fn append_add_column_stmts(
     for col_diff in schema_diff.by_kind(EntityKind::Column) {
         if col_diff.diff_type == DiffType::Create
             && let Some(SqliteEntity::Column(col)) = &col_diff.right
-            // Skip columns for newly created tables
             && !created_table_names.contains(col.table.as_ref())
-            // Skip columns for tables being recreated
             && !tables_to_recreate.contains(col.table.as_ref())
         {
-            // Find associated FK if any
             let fk = cur
                 .fks
                 .for_table(&col.table)
@@ -518,7 +502,7 @@ fn append_index_stmts(
     }
 
     // 5b. Recreate indexes for tables that were recreated
-    // When a table is recreated, all its indexes are dropped, so we need to recreate them
+    // Dropping the old table dropped its indexes.
     for table_name in tables_to_recreate {
         for idx in cur.indexes.for_table(table_name) {
             statements.push(JsonStatement::CreateIndex(CreateIndexStatement {
@@ -710,7 +694,6 @@ fn append_drop_table_stmts(
 }
 
 fn collect_stored_generated_warnings(warnings: &mut Vec<String>, schema_diff: &SchemaDiff) {
-    // Add warnings for STORED generated columns
     for col_diff in schema_diff.by_kind(EntityKind::Column) {
         if col_diff.diff_type == DiffType::Alter
             && let Some(SqliteEntity::Column(col)) = &col_diff.right
@@ -912,7 +895,6 @@ fn detect_and_apply_renames(
 
 fn apply_table_rename(ddl: &mut SQLiteDDL, from: &str, to: &str) {
     let to = to.to_string();
-    // Tables
     if let Some(t) = ddl
         .tables
         .list_mut()
@@ -921,7 +903,6 @@ fn apply_table_rename(ddl: &mut SQLiteDDL, from: &str, to: &str) {
     {
         t.name = to.clone().into();
     }
-    // Columns
     for c in ddl
         .columns
         .list_mut()
@@ -930,7 +911,6 @@ fn apply_table_rename(ddl: &mut SQLiteDDL, from: &str, to: &str) {
     {
         c.table = to.clone().into();
     }
-    // PKs
     for pk in ddl
         .pks
         .list_mut()
@@ -939,7 +919,6 @@ fn apply_table_rename(ddl: &mut SQLiteDDL, from: &str, to: &str) {
     {
         pk.table = to.clone().into();
     }
-    // Uniques
     for u in ddl
         .uniques
         .list_mut()
@@ -948,7 +927,6 @@ fn apply_table_rename(ddl: &mut SQLiteDDL, from: &str, to: &str) {
     {
         u.table = to.clone().into();
     }
-    // FKs (table side and referenced side)
     for fk in ddl.fks.list_mut().iter_mut() {
         if fk.table.as_ref() == from {
             fk.table = to.clone().into();
@@ -957,7 +935,6 @@ fn apply_table_rename(ddl: &mut SQLiteDDL, from: &str, to: &str) {
             fk.table_to = to.clone().into();
         }
     }
-    // Indexes
     for idx in ddl
         .indexes
         .list_mut()
@@ -966,7 +943,6 @@ fn apply_table_rename(ddl: &mut SQLiteDDL, from: &str, to: &str) {
     {
         idx.table = to.clone().into();
     }
-    // Checks
     for chk in ddl
         .checks
         .list_mut()
@@ -979,7 +955,6 @@ fn apply_table_rename(ddl: &mut SQLiteDDL, from: &str, to: &str) {
 
 fn apply_column_rename(ddl: &mut SQLiteDDL, table: &str, from: &str, to: &str) {
     let to = to.to_string();
-    // Columns
     if let Some(c) = ddl
         .columns
         .list_mut()
@@ -988,7 +963,6 @@ fn apply_column_rename(ddl: &mut SQLiteDDL, table: &str, from: &str, to: &str) {
     {
         c.name = to.clone().into();
     }
-    // PK columns
     for pk in ddl
         .pks
         .list_mut()
@@ -1001,7 +975,6 @@ fn apply_column_rename(ddl: &mut SQLiteDDL, table: &str, from: &str, to: &str) {
             }
         }
     }
-    // Unique columns
     for u in ddl
         .uniques
         .list_mut()
@@ -1014,7 +987,6 @@ fn apply_column_rename(ddl: &mut SQLiteDDL, table: &str, from: &str, to: &str) {
             }
         }
     }
-    // FK columns
     for fk in ddl.fks.list_mut().iter_mut() {
         if fk.table.as_ref() == table {
             for col in fk.columns.to_mut().iter_mut() {
@@ -1031,7 +1003,6 @@ fn apply_column_rename(ddl: &mut SQLiteDDL, table: &str, from: &str, to: &str) {
             }
         }
     }
-    // Index columns (only non-expression)
     for idx in ddl
         .indexes
         .list_mut()
@@ -1046,7 +1017,7 @@ fn apply_column_rename(ddl: &mut SQLiteDDL, table: &str, from: &str, to: &str) {
     }
 }
 
-/// Prepare rename tracking strings for snapshot storage
+/// Encodes renames as strings for a snapshot's `renames` list.
 #[must_use]
 pub fn prepare_migration_renames(
     table_renames: &[TableRename],
