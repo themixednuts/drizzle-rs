@@ -197,6 +197,15 @@ pub enum ParamStyle {
     ColonNumbered,
 }
 
+/// Writes `number` in decimal, without the options that make
+/// `write!` slow.
+pub(crate) fn write_number(buf: &mut impl core::fmt::Write, number: usize) {
+    if number >= 10 {
+        write_number(buf, number / 10);
+    }
+    let _ = buf.write_char(char::from(b'0' + (number % 10) as u8));
+}
+
 impl ParamStyle {
     /// The default style for `dialect`: `DollarNumbered` for PostgreSQL,
     /// `Question` for SQLite and MySQL.
@@ -215,11 +224,11 @@ impl ParamStyle {
         match self {
             Self::DollarNumbered => {
                 let _ = buf.write_char('$');
-                let _ = write!(buf, "{index}");
+                write_number(buf, index);
             }
             Self::ColonNumbered => {
                 let _ = buf.write_char(':');
-                let _ = write!(buf, "{index}");
+                write_number(buf, index);
             }
             Self::Question => {
                 let _ = buf.write_char('?');

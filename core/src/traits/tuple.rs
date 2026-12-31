@@ -66,6 +66,21 @@ macro_rules! impl_tosql_tuple {
                 )+
                 sql
             }
+
+            fn into_sql(self) -> SQL<'a, V> {
+                let mut sql = SQL::with_capacity_chunks(0 $(+ { _ = $idx; 2 })+ - 1);
+                self.append_to(&mut sql);
+                sql
+            }
+
+            fn append_to(self, sql: &mut SQL<'a, V>) {
+                $(
+                    if $idx > 0 {
+                        sql.push_mut(Token::COMMA);
+                    }
+                    sql.append_item(self.$idx);
+                )+
+            }
         }
     };
 }

@@ -202,7 +202,7 @@ where
         Rels::Store: drizzle_core::query::DeserializeStore,
     {
         let base = T::Select::from_row(row)?;
-        crate::builder::relational::assemble::<Rels, _, _>(base, row, T::COLUMN_NAMES.len())
+        crate::builder::relational::assemble::<Rels, _, _>(base, row, T::TABLE.column_names.len())
     }
 }
 

@@ -2,7 +2,7 @@
 
 use crate::prelude::*;
 use crate::{
-    sql::{ColumnRef, SQL, TableRef, Token},
+    sql::{SQL, Token},
     traits::SQLParam,
 };
 
@@ -63,6 +63,17 @@ pub trait ToSQL<'a, V: SQLParam> {
         Self: Sized,
     {
         self.to_sql()
+    }
+
+    /// Appends this value to `sql`, consuming it.
+    ///
+    /// The same as `sql.append(value.into_sql())`. Columns and tuples override
+    /// it to write their chunks in place.
+    fn append_to(self, sql: &mut SQL<'a, V>)
+    where
+        Self: Sized,
+    {
+        sql.append_mut(self.into_sql());
     }
 }
 
@@ -153,6 +164,10 @@ where
     fn to_sql(&self) -> SQL<'a, V> {
         SQL::join(self.iter().map(ToSQL::to_sql), Token::COMMA)
     }
+
+    fn into_sql(self) -> SQL<'a, V> {
+        SQL::join(self, Token::COMMA)
+    }
 }
 
 impl<'a, V, T> ToSQL<'a, V> for &'a [T]
@@ -173,17 +188,9 @@ where
     fn to_sql(&self) -> SQL<'a, V> {
         SQL::join(self.iter().map(ToSQL::to_sql), Token::COMMA)
     }
-}
 
-impl<'a, V: SQLParam + 'a> ToSQL<'a, V> for TableRef {
-    fn to_sql(&self) -> SQL<'a, V> {
-        SQL::table(*self)
-    }
-}
-
-impl<'a, V: SQLParam + 'a> ToSQL<'a, V> for ColumnRef {
-    fn to_sql(&self) -> SQL<'a, V> {
-        SQL::column(*self)
+    fn into_sql(self) -> SQL<'a, V> {
+        SQL::join(self, Token::COMMA)
     }
 }
 
@@ -237,6 +244,10 @@ where
 {
     fn to_sql(&self) -> SQL<'a, V> {
         (**self).to_sql()
+    }
+
+    fn into_sql(self) -> SQL<'a, V> {
+        (*self).into_sql()
     }
 }
 

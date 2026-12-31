@@ -46,7 +46,7 @@ impl<T: QueryTable> RootColumns<T> for AllColumns {
     const WRAP_BASE_JSON: bool = false;
 
     fn names(&self) -> &[&'static str] {
-        T::COLUMN_NAMES
+        T::TABLE.column_names
     }
 }
 
@@ -90,7 +90,7 @@ where
         Rels::Store: DeserializeStore,
     {
         let base = T::Select::try_from(row).map_err(Into::into)?;
-        assemble::<Rels, _, _>(base, row, T::COLUMN_NAMES.len())
+        assemble::<Rels, _, _>(base, row, T::TABLE.column_names.len())
     }
 }
 

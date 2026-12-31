@@ -181,7 +181,7 @@ pub struct OptionalOne;
 #[derive(Debug, Clone, Copy)]
 pub struct JunctionMeta {
     /// The junction table.
-    pub table: crate::TableSqlRef,
+    pub table: &'static crate::TableRef,
     /// `(junction_col, source_col)` pairs that tie a junction row to the
     /// parent row.
     pub source_fk: &'static [(&'static str, &'static str)],

@@ -289,7 +289,8 @@ impl<'a, V: SQLParam, T: QueryTable, Rels, Cl> QueryBuilder<'a, V, T, Rels, AllC
         selector: S,
     ) -> QueryBuilder<'a, V, T, Rels, PartialColumns, Cl> {
         let omitted = selector.into_column_names();
-        let columns = T::COLUMN_NAMES
+        let columns = T::TABLE
+            .column_names
             .iter()
             .copied()
             .filter(|c| !omitted.contains(c))
@@ -431,22 +432,8 @@ pub trait QueryTable {
     type PartialSelect;
     /// The argument of `.columns(...)`, with a method for each column.
     type ColumnSelector: IntoColumnSelection + Default;
-    /// The unqualified SQL table name.
-    const TABLE_NAME: &'static str;
-    /// The optional schema/database namespace.
-    const TABLE_SCHEMA: Option<&'static str> = None;
-    /// All column names in SELECT order.
-    const COLUMN_NAMES: &'static [&'static str];
-    /// Structured SQL table identity and all columns in SELECT order.
-    ///
-    /// Keeping the namespace separate from the name lets renderers quote each
-    /// identifier independently instead of treating `schema.table` as one
-    /// identifier.
-    const TABLE: crate::TableSqlRef = crate::TableSqlRef {
-        schema: Self::TABLE_SCHEMA,
-        name: Self::TABLE_NAME,
-        column_names: Self::COLUMN_NAMES,
-    };
+    /// The table, with all columns in SELECT order.
+    const TABLE: &'static crate::TableRef;
     /// Column names that store or may store BLOB data (for example UUID bytes
     /// and columns backed by a type-owned SQLite codec).
     ///

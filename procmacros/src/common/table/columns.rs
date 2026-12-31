@@ -112,9 +112,18 @@ fn column_impls<D: TableDialect>(table: &Table<D>, field: &FieldInfo<D>) -> Toke
         impl<'a, #source> drizzle::core::IntoGroupBy<'a, #value<'a>> for #column {
             type Grouped = #grouped;
         }
+        impl<#source> drizzle::core::ColumnNames for #column {
+            type Value = #value<'static>;
+            const TABLE: &'static str = __Source::NAME;
+            const NAME: &'static str = #name;
+        }
         impl<'a, #source> drizzle::core::ToSQL<'a, #value<'a>> for #column {
             fn to_sql(&self) -> drizzle::core::SQL<'a, #value<'a>> {
-                drizzle::core::SQL::column(drizzle::core::ColumnRef::sql(__Source::NAME, #name))
+                drizzle::core::SQL::column(<Self as drizzle::core::ColumnNames>::REF)
+            }
+
+            fn append_to(self, sql: &mut drizzle::core::SQL<'a, #value<'a>>) {
+                sql.push_mut(<Self as drizzle::core::ColumnNames>::REF);
             }
         }
         impl<'a, #source> drizzle::core::expr::Expr<'a, #value<'a>> for #column {

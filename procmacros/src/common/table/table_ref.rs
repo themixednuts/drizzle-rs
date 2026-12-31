@@ -1,10 +1,21 @@
 //! The table's metadata: `DrizzleTable` with its `TABLE_REF`.
 
 use drizzle_migrations::attributes::UniqueConstraint;
+use drizzle_types::Dialect;
 use proc_macro2::TokenStream;
 use quote::quote;
 
-use super::{Table, TableDialect, columns, option};
+use super::{Table, TableDialect, columns, dialect, option};
+
+/// `name` as statements write it.
+fn quoted<D: TableDialect>(name: &str) -> String {
+    let quote = match dialect::<D>() {
+        Dialect::MySQL => '`',
+        Dialect::SQLite | Dialect::PostgreSQL => '"',
+    };
+    let name = name.replace(quote, &format!("{quote}{quote}"));
+    format!("{quote}{name}{quote}")
+}
 
 /// Implements `DrizzleTable` for a table.
 pub fn table_impl<D: TableDialect>(table: &Table<D>) -> TokenStream {
@@ -50,26 +61,42 @@ fn metadata_impl<D: TableDialect>(table: &Table<D>, constraints: &TokenStream) -
         .as_ref()
         .map_or_else(|| name.clone(), |schema| format!("{schema}.{name}"));
     let schema = option(schema);
+    let quoted_name = table.other_schema().map_or_else(
+        || quoted::<D>(name),
+        |schema| format!("{}.{}", quoted::<D>(&schema), quoted::<D>(name)),
+    );
+    let quoted_columns: Vec<_> = table
+        .fields
+        .iter()
+        .map(|field| format!("{quoted_name}.{}", quoted::<D>(&field.column_name)))
+        .collect();
+    let quoted_list = quoted_columns.join(", ");
     let column_names = table.fields.iter().map(|field| &field.column_name);
-    let columns = table.fields.iter().map(|field| {
-        let column = &field.column_name;
-        let sql_type = D::sql_type(field);
-        let dialect = D::column_metadata(table, field);
-        // The bits of `ColumnFlags`.
-        let flags = u8::from(!field.is_nullable)
-            | u8::from(field.is_primary()) << 1
-            | u8::from(field.is_unique()) << 2
-            | u8::from(D::has_default(field)) << 3;
-        quote! {
-            drizzle::core::ColumnRef {
-                table: #name,
-                name: #column,
-                sql_type: #sql_type,
-                flags: drizzle::core::ColumnFlags::from_bits(#flags),
-                dialect: drizzle::core::ColumnDialect::#dialect,
+    let columns = table
+        .fields
+        .iter()
+        .zip(&quoted_columns)
+        .map(|(field, quoted)| {
+            let column = &field.column_name;
+            let sql_type = D::sql_type(field);
+            let dialect = D::column_metadata(table, field);
+            // The bits of `ColumnFlags`.
+            let flags = u8::from(!field.is_nullable)
+                | u8::from(field.is_primary()) << 1
+                | u8::from(field.is_unique()) << 2
+                | u8::from(D::has_default(field)) << 3;
+            quote! {
+                drizzle::core::ColumnRef {
+                    table: #name,
+                    name: #column,
+                    quoted: ::core::option::Option::None,
+                    sql_type: #sql_type,
+                    flags: drizzle::core::ColumnFlags::from_bits(#flags),
+                    dialect: drizzle::core::ColumnDialect::#dialect,
+                }
+                .with_quoted(#quoted)
             }
-        }
-    });
+        });
     let dialect = D::table_metadata(table);
     quote! {
         impl drizzle::core::DrizzleTable for #ident {
@@ -78,15 +105,18 @@ fn metadata_impl<D: TableDialect>(table: &Table<D>, constraints: &TokenStream) -
             const SCHEMA: ::core::option::Option<&'static str> = #schema;
             const DEPENDENCY_NAMES: &'static [&'static str] =
                 <Self as drizzle::core::DrizzleTable>::TABLE_REF.dependency_names;
-            const TABLE_REF: drizzle::core::TableRef = drizzle::core::TableRef {
+            // The inner constant keeps what the fields borrow.
+            const TABLE_REF: drizzle::core::TableRef = const { drizzle::core::TableRef {
                 name: #name,
                 column_names: &[#(#column_names),*],
+                quoted: ::core::option::Option::None,
                 schema: #schema,
                 qualified_name: #qualified_name,
                 columns: &[#(#columns),*],
                 #constraints
                 dialect: drizzle::core::TableDialect::#dialect,
-            };
+            } }
+            .with_quoted(#quoted_name, #quoted_list);
         }
     }
 }

@@ -119,8 +119,8 @@ fn test_sql_builder_pattern_no_std() {
 }
 
 fn joined_star_sql<V: SQLParam>() -> alloc::string::String {
-    let users = TableRef::sql("users", &["id", "name"]);
-    let posts = TableRef::sql("posts", &["id", "user_id"]);
+    let users = const { &TableRef::sql("users", &["id", "name"]) };
+    let posts = const { &TableRef::sql("posts", &["id", "user_id"]) };
     let sql: SQL<'_, V> = SQL::from(Token::SELECT)
         .push(Token::FROM)
         .append(SQL::table(users))
@@ -149,8 +149,8 @@ fn test_select_star_expands_joined_tables_for_every_dialect() {
 }
 
 fn set_operation_star_sql<V: SQLParam>() -> alloc::string::String {
-    let users = TableRef::sql("users", &["id", "name"]);
-    let posts = TableRef::sql("posts", &["id", "user_id"]);
+    let users = const { &TableRef::sql("users", &["id", "name"]) };
+    let posts = const { &TableRef::sql("posts", &["id", "user_id"]) };
     let sql: SQL<'_, V> = SQL::from(Token::SELECT)
         .push(Token::FROM)
         .append(SQL::table(users))
@@ -175,6 +175,33 @@ fn test_select_star_stops_at_set_operation_for_every_dialect() {
     assert_eq!(
         set_operation_star_sql::<MySQLTestValue>(),
         "SELECT `users`.`id`, `users`.`name` FROM `users` UNION SELECT `posts`.`id`, `posts`.`user_id` FROM `posts`"
+    );
+}
+
+fn returning_table_sql<V: SQLParam>(table: &'static TableRef) -> alloc::string::String {
+    let deleted = SQL::<V>::raw("DELETE FROM").append(SQL::table(table));
+    deleted
+        .push(Token::RETURNING)
+        .append(SQL::table(table))
+        .sql()
+}
+
+#[test]
+fn returning_a_table_lists_its_columns_for_every_dialect() {
+    let users = const { &TableRef::sql("users", &["id", "name"]) };
+    assert_eq!(
+        returning_table_sql::<TestValue>(users),
+        r#"DELETE FROM "users" RETURNING "users"."id", "users"."name""#
+    );
+    let unknown = const { &TableRef::sql("users", &[]) };
+    // SQLite takes no `table.*` here.
+    assert_eq!(
+        returning_table_sql::<TestValue>(unknown),
+        r#"DELETE FROM "users" RETURNING *"#
+    );
+    assert_eq!(
+        returning_table_sql::<PostgresTestValue>(unknown),
+        r#"DELETE FROM "users" RETURNING "users".*"#
     );
 }
 

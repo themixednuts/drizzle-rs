@@ -10,7 +10,7 @@ use crate::SQLParam;
 use crate::dialect::Dialect;
 use crate::prelude::*;
 use crate::relation::{CardWrap, JunctionMeta, RelationDef};
-use crate::sql::{SQLChunk, TableSqlRef, Token, write_dialect_quoted_ident};
+use crate::sql::{SQLChunk, TableRef, Token, write_dialect_quoted_ident, write_table_name};
 
 use super::builder::{
     AllColumns, JsonColumnProjection, JsonProjectionKind, PartialColumns, QueryTable,
@@ -33,7 +33,7 @@ pub enum RelCardinality {
 /// Produced by `RenderRelations::render_into()` at query execution time.
 pub struct RenderedRelation<'a, V: SQLParam> {
     /// Structured target table identity.
-    pub table: TableSqlRef,
+    pub table: &'static TableRef,
     /// Target table columns for SELECT (e.g., `["id", "content", "author_id"]`).
     pub column_names: Vec<&'static str>,
     /// Column names that store or may store BLOB data and need tagged,
@@ -87,7 +87,7 @@ where
         handle.nested.render_into(&mut nested);
         out.push(RenderedRelation {
             table: <R::Target as QueryTable>::TABLE,
-            column_names: <R::Target as QueryTable>::COLUMN_NAMES.to_vec(),
+            column_names: <R::Target as QueryTable>::TABLE.column_names.to_vec(),
             blob_columns: <R::Target as QueryTable>::BLOB_COLUMNS,
             json_projections: <R::Target as QueryTable>::JSON_PROJECTIONS,
             fk_columns: R::fk_columns(),
@@ -144,7 +144,7 @@ where
 /// Uses `V::DIALECT` to select the correct JSON functions and placeholder style.
 #[allow(clippy::too_many_arguments)]
 pub fn build_query_sql<'a, V: SQLParam>(
-    table: TableSqlRef,
+    table: &'static TableRef,
     column_names: &[&str],
     blob_columns: &[&str],
     json_projections: &[JsonColumnProjection],
@@ -251,7 +251,7 @@ pub fn build_query_sql<'a, V: SQLParam>(
             write_qualified_column(dialect, alias, c, sql.buf_mut());
         }
         sql.push_str(" FROM ");
-        write_qualified_table(dialect, table, sql.buf_mut());
+        write_table_name(dialect, sql.buf_mut(), table);
         sql.push_str(" AS ");
         write_dialect_quoted_ident(dialect, sql.buf_mut(), alias);
 
@@ -291,7 +291,7 @@ pub fn build_query_sql<'a, V: SQLParam>(
     }
 
     sql.push_str(" FROM ");
-    write_qualified_table(dialect, table, sql.buf_mut());
+    write_table_name(dialect, sql.buf_mut(), table);
     sql.push_str(" AS ");
     write_dialect_quoted_ident(dialect, sql.buf_mut(), alias);
 
@@ -667,14 +667,14 @@ fn write_fk_join_conditions(
 /// [AND (<where>)] [ORDER BY ..] [LIMIT ..] [OFFSET ..]`.
 ///
 /// The target is written under `r_<relation>`, and the parent side of the
-/// join stays a column reference to `parent_table`, so a relational query
+/// join stays a column reference to `parent`, so a relational query
 /// that aliases the parent rewrites it like any other reference, even for a
 /// relation from a table to itself.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn relation_subquery_sql<'a, V: SQLParam>(
     select: SQL<'a, V>,
-    target: TableSqlRef,
-    parent_table: &'static str,
+    target: &'static TableRef,
+    parent: &'static TableRef,
     relation: &str,
     junction: Option<JunctionMeta>,
     fk_columns: &'static [(&'static str, &'static str)],
@@ -699,7 +699,7 @@ pub(crate) fn relation_subquery_sql<'a, V: SQLParam>(
     sql.push_str("SELECT ");
     sql.push_fragment(select, target.name, alias);
     sql.push_str(" FROM ");
-    write_qualified_table(dialect, target, sql.buf_mut());
+    write_table_name(dialect, sql.buf_mut(), target);
     sql.push_str(" AS ");
     write_dialect_quoted_ident(dialect, sql.buf_mut(), alias);
 
@@ -721,11 +721,8 @@ pub(crate) fn relation_subquery_sql<'a, V: SQLParam>(
         }
         write_qualified_column(dialect, inner_alias, inner_column, sql.buf_mut());
         sql.push_str(" = ");
-        sql.push_fragment(
-            SQL::column(crate::ColumnRef::sql(parent_table, parent_column)),
-            "",
-            "",
-        );
+        let column = parent.column(parent_column);
+        sql.push_fragment(SQL::column(column), "", "");
     }
 
     if !where_sql.chunks.is_empty() {
@@ -908,9 +905,9 @@ fn write_relation_subquery<'a, V: SQLParam>(
             write_dialect_quoted_ident(dialect, sql.buf_mut(), &order_column);
         }
         sql.push_str(" FROM ");
-        write_qualified_table(dialect, target, sql.buf_mut());
+        write_table_name(dialect, sql.buf_mut(), target);
     } else {
-        write_qualified_table(dialect, target, sql.buf_mut());
+        write_table_name(dialect, sql.buf_mut(), target);
     }
     sql.push_str(" AS ");
     write_dialect_quoted_ident(dialect, sql.buf_mut(), alias);
@@ -967,15 +964,6 @@ fn write_qualified_column(dialect: Dialect, alias: &str, column: &str, sql: &mut
     write_dialect_quoted_ident(dialect, sql, column);
 }
 
-/// Writes an independently quoted `[schema.]table` reference.
-fn write_qualified_table(dialect: Dialect, table: TableSqlRef, sql: &mut String) {
-    if let Some(schema) = table.schema {
-        write_dialect_quoted_ident(dialect, sql, schema);
-        sql.push('.');
-    }
-    write_dialect_quoted_ident(dialect, sql, table.name);
-}
-
 /// Writes a JSON object key without depending on MySQL's backslash SQL mode.
 fn write_json_key(dialect: Dialect, value: &str, sql: &mut String) {
     if dialect == Dialect::MySQL {
@@ -1009,7 +997,7 @@ fn write_junction_join(
     sql: &mut String,
 ) {
     sql.push_str(" INNER JOIN ");
-    write_qualified_table(dialect, junction.table, sql);
+    write_table_name(dialect, sql, junction.table);
     sql.push_str(" AS ");
     write_dialect_quoted_ident(dialect, sql, junc_alias);
     sql.push_str(" ON ");
@@ -1169,16 +1157,15 @@ mod tests {
         }
     }
 
-    const fn table(
+    fn table(
         schema: Option<&'static str>,
         name: &'static str,
         column_names: &'static [&'static str],
-    ) -> TableSqlRef {
-        TableSqlRef {
+    ) -> &'static TableRef {
+        Box::leak(Box::new(TableRef {
             schema,
-            name,
-            column_names,
-        }
+            ..TableRef::sql(name, column_names)
+        }))
     }
 
     /// Builds a JSON object of `pairs` numbered pairs as the renderers do.

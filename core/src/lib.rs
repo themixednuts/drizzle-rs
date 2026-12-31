@@ -186,9 +186,9 @@ pub use scope::{
     SetOperand, Src,
 };
 pub use sql::{
-    ColumnDialect, ColumnFlags, ColumnRef, ColumnSqlRef, ConstraintRef, EnumVariantRef,
-    ForeignKeyRef, MySQLValues, PrimaryKeyRef, SQL, SQLChunk, SQLEnumVariants, TableDialect,
-    TableRef, TableSqlRef, Token, enum_default_literal, str_eq,
+    ColumnDialect, ColumnFlags, ColumnNames, ColumnRef, ConstraintRef, EnumVariantRef,
+    ForeignKeyRef, MySQLValues, PrimaryKeyRef, QuotedColumn, QuotedTable, SQL, SQLChunk,
+    SQLEnumVariants, TableDialect, TableRef, Token, enum_default_literal, str_eq,
 };
 pub use traits::*;
 

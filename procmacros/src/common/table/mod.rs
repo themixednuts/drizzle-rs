@@ -545,19 +545,6 @@ impl<D: TableDialect> Table<D> {
         })
     }
 
-    /// The `TableRef` a statement names the table by, without the schema it is
-    /// found in anyway.
-    fn statement_ref(&self) -> TokenStream {
-        let ident = &self.ident;
-        let table_ref = quote!(<#ident as drizzle::core::DrizzleTable>::TABLE_REF);
-        if D::schema(self).is_none() || self.other_schema().is_some() {
-            return table_ref;
-        }
-        quote! {
-            drizzle::core::TableRef { schema: ::core::option::Option::None, ..#table_ref }
-        }
-    }
-
     /// `ToSQL` and `SQLTable`, which tables and views implement alike.
     pub fn sql_table_impls(&self) -> TokenStream {
         let ident = &self.ident;
@@ -569,7 +556,6 @@ impl<D: TableDialect> Table<D> {
         let table_trait = format_ident!("{}Table", D::PREFIX);
         let module = D::module();
         let consts = D::table_consts(self);
-        let table_ref = self.statement_ref();
         quote! {
             impl<'a> drizzle::core::SQLTable<'a, #schema_type, #value<'a>> for #ident {
                 type Select = #select;
@@ -586,7 +572,9 @@ impl<D: TableDialect> Table<D> {
             }
             impl<'a> drizzle::core::ToSQL<'a, #value<'a>> for #ident {
                 fn to_sql(&self) -> drizzle::core::SQL<'a, #value<'a>> {
-                    drizzle::core::SQL::table(#table_ref)
+                    drizzle::core::SQL::table(
+                        const { &<#ident as drizzle::core::DrizzleTable>::TABLE_REF },
+                    )
                 }
             }
             impl<'a> drizzle::core::SQLTableInfo for &'a #ident {

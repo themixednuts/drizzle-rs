@@ -53,12 +53,15 @@ pub const MYSQL_UNBOUNDED_LIMIT: &str = "9223372036854775807";
 /// When `columns` is empty and a table follows in `FROM`, rendering expands
 /// the projection into that table's columns. A table as `columns` is written as
 /// its columns too.
+#[inline]
 pub fn select<'a, Value, T>(columns: T) -> SQL<'a, Value>
 where
     Value: SQLParam,
     T: ToSQL<'a, Value>,
 {
-    SQL::from(Token::SELECT).append(columns.into_sql())
+    let mut sql = SQL::token(Token::SELECT);
+    columns.append_to(&mut sql);
+    sql
 }
 
 /// Renders `SELECT DISTINCT <columns>`, like [`select`].
@@ -308,9 +311,9 @@ where
     }
 
     // Per row: its values, the commas between them, two parentheses and the
-    // comma after it.
+    // comma after it. A `RETURNING table` may follow.
     let chunks = (rows.len() + 1).saturating_mul(2 * width + 2);
-    statement.chunks.reserve_exact(chunks);
+    statement.chunks.reserve_exact(chunks.saturating_add(2));
     statement.push_mut(Token::LPAREN);
     for (index, column) in columns_in(Row::COLUMNS, &set).enumerate() {
         if index > 0 {
@@ -388,6 +391,7 @@ fn insert_default_rows<'a, V: SQLParam + 'a>(count: usize) -> SQL<'a, V> {
 /// empty when the query has none.
 #[doc(hidden)]
 #[must_use]
+#[inline]
 pub fn start_statement<'a, V: SQLParam>(with: &SQL<'a, V>, statement: SQL<'a, V>) -> SQL<'a, V> {
     if with.chunks.is_empty() {
         statement
@@ -410,18 +414,22 @@ pub fn with<'a, V: SQLParam>(with: &SQL<'a, V>, cte: SQL<'a, V>) -> SQL<'a, V> {
 }
 
 /// Appends `FROM <source>`.
-pub fn from<'a, T, Value>(statement: SQL<'a, Value>, query: T) -> SQL<'a, Value>
+#[inline]
+pub fn from<'a, T, Value>(mut statement: SQL<'a, Value>, query: T) -> SQL<'a, Value>
 where
     T: ToSQL<'a, Value>,
     Value: SQLParam,
 {
-    statement.push(Token::FROM).append(query.into_sql())
+    statement.push_mut(Token::FROM);
+    query.append_to(&mut statement);
+    statement
 }
 
 /// Renders a boolean condition.
 ///
 /// A `None` condition renders `TRUE`, as a condition list whose elements are
 /// all `None` does.
+#[inline]
 pub fn condition<'a, V, E>(condition: E) -> SQL<'a, V>
 where
     V: SQLParam + 'a,
@@ -437,43 +445,50 @@ where
 ///
 /// A `None` condition renders `WHERE TRUE`, as a condition list whose
 /// elements are all `None` does.
-pub fn r#where<'a, V, E>(statement: SQL<'a, V>, condition: E) -> SQL<'a, V>
+#[inline]
+pub fn r#where<'a, V, E>(mut statement: SQL<'a, V>, condition: E) -> SQL<'a, V>
 where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
     E::SQLType: BooleanLike,
 {
+    statement.push_mut(Token::WHERE);
+    statement.append_mut(self::condition(condition));
     statement
-        .push(Token::WHERE)
-        .append(self::condition(condition))
 }
 
 /// Appends `GROUP BY <expr>`: a column, or a tuple of them.
-pub fn group_by<'a, V, T>(statement: SQL<'a, V>, expr: T) -> SQL<'a, V>
+#[inline]
+pub fn group_by<'a, V, T>(mut statement: SQL<'a, V>, expr: T) -> SQL<'a, V>
 where
     V: SQLParam + 'a,
     T: ToSQL<'a, V>,
 {
     let list = expr.into_sql().without_aliases().by_position_in(&statement);
-    statement.push(Token::GROUP).push(Token::BY).append(list)
+    statement.push_mut(Token::GROUP);
+    statement.push_mut(Token::BY);
+    statement.append_mut(list);
+    statement
 }
 
 /// Appends `HAVING <condition>`. The condition must be boolean.
 ///
 /// A `None` condition renders `HAVING TRUE`, as `r#where` does.
-pub fn having<'a, V, E>(statement: SQL<'a, V>, condition: E) -> SQL<'a, V>
+#[inline]
+pub fn having<'a, V, E>(mut statement: SQL<'a, V>, condition: E) -> SQL<'a, V>
 where
     V: SQLParam + 'a,
     E: Expr<'a, V>,
     E::SQLType: BooleanLike,
 {
+    statement.push_mut(Token::HAVING);
+    statement.append_mut(self::condition(condition));
     statement
-        .push(Token::HAVING)
-        .append(self::condition(condition))
 }
 
 /// Appends `ORDER BY <expressions>`.
-pub fn order_by<'a, T, V>(statement: SQL<'a, V>, expressions: T) -> SQL<'a, V>
+#[inline]
+pub fn order_by<'a, T, V>(mut statement: SQL<'a, V>, expressions: T) -> SQL<'a, V>
 where
     T: ToSQL<'a, V>,
     V: SQLParam + 'a,
@@ -482,19 +497,23 @@ where
         .into_sql()
         .without_aliases()
         .by_position_in(&statement);
-    statement.push(Token::ORDER).push(Token::BY).append(list)
+    statement.push_mut(Token::ORDER);
+    statement.push_mut(Token::BY);
+    statement.append_mut(list);
+    statement
 }
 
 /// Appends `LIMIT <value>` (see [`PaginationArg`]).
 #[must_use]
-pub fn limit<'a, V, P>(statement: SQL<'a, V>, value: P) -> SQL<'a, V>
+#[inline]
+pub fn limit<'a, V, P>(mut statement: SQL<'a, V>, value: P) -> SQL<'a, V>
 where
     V: SQLParam + 'a,
     P: PaginationArg<'a, V>,
 {
+    statement.push_mut(Token::LIMIT);
+    statement.append_mut(value.into_pagination_sql());
     statement
-        .push(Token::LIMIT)
-        .append(value.into_pagination_sql())
 }
 
 /// Appends `OFFSET <value>` (see [`PaginationArg`]) for a query in builder
@@ -503,6 +522,7 @@ where
 /// SQLite and MySQL only take OFFSET as part of a LIMIT clause. When the query
 /// has none, they get one that no result reaches.
 #[must_use]
+#[inline]
 pub fn offset<'a, V, State, P>(mut statement: SQL<'a, V>, value: P) -> SQL<'a, V>
 where
     V: SQLParam + 'a,
@@ -520,15 +540,16 @@ where
         statement.push_mut(Token::LIMIT);
         statement.push_mut(SQLChunk::raw_static(unlimited));
     }
+    statement.push_mut(Token::OFFSET);
+    statement.append_mut(value.into_pagination_sql());
     statement
-        .push(Token::OFFSET)
-        .append(value.into_pagination_sql())
 }
 
 /// Appends `RETURNING <columns>`. An empty list, like the table itself, is
 /// every column of the changed table, by name.
 #[must_use]
-pub fn returning<'a, V, T>(statement: SQL<'a, V>, columns: T) -> SQL<'a, V>
+#[inline]
+pub fn returning<'a, V, T>(mut statement: SQL<'a, V>, columns: T) -> SQL<'a, V>
 where
     V: SQLParam,
     T: ToSQL<'a, V>,
@@ -540,7 +561,9 @@ where
     if V::DIALECT == crate::Dialect::SQLite {
         forget_alias(&statement, &mut columns);
     }
-    statement.push(Token::RETURNING).append(columns)
+    statement.push_mut(Token::RETURNING);
+    statement.append_mut(columns);
+    statement
 }
 
 /// Writes `columns` without the alias of the table that `statement` changes,
@@ -619,8 +642,9 @@ where
 }
 
 /// Appends `SET <assignments>` from a table's update model.
+#[inline]
 pub fn set<'a, Table, Type, Value>(
-    statement: SQL<'a, Value>,
+    mut statement: SQL<'a, Value>,
     assignments: Table::Update,
 ) -> SQL<'a, Value>
 where
@@ -628,7 +652,9 @@ where
     Table: SQLTable<'a, Type, Value>,
     Type: SQLSchemaType,
 {
-    statement.push(Token::SET).append(assignments.into_sql())
+    statement.push_mut(Token::SET);
+    assignments.append_to(&mut statement);
+    statement
 }
 
 /// Renders `DELETE FROM <table>`.

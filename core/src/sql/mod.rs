@@ -242,18 +242,18 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     /// renderer expand an empty projection into the table's columns.
     #[inline]
     #[must_use]
-    pub fn table(table: TableRef) -> Self {
+    pub fn table(table: &'static TableRef) -> Self {
         Self {
-            chunks: smallvec::smallvec![SQLChunk::Table(TableSqlRef::from_table_ref(table))],
+            chunks: smallvec::smallvec![SQLChunk::Table(table)],
         }
     }
 
     /// Creates a reference to a column, rendered as `"table"."column"`.
     #[inline]
     #[must_use]
-    pub fn column(column: ColumnRef) -> Self {
+    pub fn column(column: &'static ColumnRef) -> Self {
         Self {
-            chunks: smallvec::smallvec![SQLChunk::Column(ColumnSqlRef::from_column_ref(column))],
+            chunks: smallvec::smallvec![SQLChunk::Column(column)],
         }
     }
 
@@ -283,10 +283,11 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     #[inline]
     pub fn func(name: &'static str, args: Self) -> Self {
         let args = args.parens_if_subquery();
-        SQL::raw(name)
-            .push(Token::LPAREN)
-            .append(args)
-            .push(Token::RPAREN)
+        let mut sql = SQL::raw(name);
+        sql.push_mut(Token::LPAREN);
+        sql.append_mut(args);
+        sql.push_mut(Token::RPAREN);
+        sql
     }
 
     // ==================== builder methods ====================
@@ -304,20 +305,36 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     pub fn append_mut(&mut self, other: impl Into<Self>) {
         #[cfg(feature = "profiling")]
         profile_sql!("append");
-        let mut other = other.into();
+        self.take_chunks(&mut other.into());
+    }
+
+    /// Moves the chunks of `other` to the end of this fragment.
+    fn take_chunks(&mut self, other: &mut Self) {
         if self.chunks.is_empty() && self.chunks.capacity() <= other.chunks.capacity() {
-            *self = other;
+            core::mem::swap(self, other);
             return;
         }
         self.make_room(other.chunks.len());
-        self.chunks.append(&mut other.chunks);
+        // Most fragments are a column or a value, which need no loop.
+        if other.chunks.len() == 1 {
+            self.chunks.extend(other.chunks.pop());
+        } else {
+            self.chunks.extend(other.chunks.drain(..));
+        }
     }
 
-    /// Makes room for `additional` chunks. A fragment that outgrows its inline
-    /// storage gets [`FIRST_ALLOCATION`], so that growing it step by step
-    /// moves it seldom.
+    /// Appends one item of a list, in parentheses when it is a subquery.
+    pub(crate) fn append_item(&mut self, item: impl ToSQL<'a, V>) {
+        let start = self.chunks.len();
+        item.append_to(self);
+        if is_subquery(&self.chunks[start..]) {
+            self.chunks.insert(start, SQLChunk::Token(Token::LPAREN));
+            self.push_mut(Token::RPAREN);
+        }
+    }
+
     #[inline]
-    fn make_room(&mut self, additional: usize) {
+    pub(crate) fn make_room(&mut self, additional: usize) {
         if self.chunks.capacity() - self.chunks.len() < additional {
             self.grow(additional);
         }
@@ -441,31 +458,45 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     /// Wraps the fragment in parentheses: `(self)`.
     #[inline]
     #[must_use]
-    pub fn parens(self) -> Self {
-        SQL::token(Token::LPAREN).append(self).push(Token::RPAREN)
+    pub fn parens(mut self) -> Self {
+        self.wrap_in_parens();
+        self
+    }
+
+    /// Wraps the fragment in parentheses in place, which moves its chunks one
+    /// further instead of all of them into another fragment.
+    #[cold]
+    pub(crate) fn wrap_in_parens(&mut self) {
+        self.make_room(2);
+        self.chunks.insert(0, SQLChunk::Token(Token::LPAREN));
+        self.push_mut(Token::RPAREN);
     }
 
     /// Wraps the fragment in parentheses only when it is a subquery (see
     /// [`SQL::is_subquery`]).
-    #[inline]
+    #[inline(always)]
     #[must_use]
-    pub fn parens_if_subquery(self) -> Self {
+    pub fn parens_if_subquery(mut self) -> Self {
         if self.is_subquery() {
-            self.parens()
-        } else {
-            self
+            self.wrap_in_parens();
         }
+        self
+    }
+
+    /// Whether this is one value or name, which never needs parentheses.
+    #[inline]
+    pub(crate) fn is_term(&self) -> bool {
+        matches!(
+            self.chunks.as_slice(),
+            [SQLChunk::Column(_) | SQLChunk::Param(_) | SQLChunk::Ident(_) | SQLChunk::Number(_)]
+        )
     }
 
     /// Returns `true` if the fragment starts with a `SELECT` or `WITH` token,
     /// after any comments.
     #[inline]
     pub fn is_subquery(&self) -> bool {
-        let first = self
-            .chunks
-            .iter()
-            .find(|chunk| !matches!(chunk, SQLChunk::Raw(text) if text.starts_with("/*")));
-        matches!(first, Some(SQLChunk::Token(Token::SELECT | Token::WITH)))
+        is_subquery(&self.chunks)
     }
 
     /// Appends an alias: `self AS "name"`.
@@ -477,7 +508,13 @@ impl<'a, V: SQLParam> SQL<'a, V> {
 
     /// Leaves out the names that a select list gives its expressions, which no
     /// other clause can: `"id" AS "key"` becomes `"id"`.
+    #[inline(always)]
     pub(crate) fn without_aliases(mut self) -> Self {
+        self.drop_aliases();
+        self
+    }
+
+    fn drop_aliases(&mut self) {
         let mut depth = 0_i32;
         let mut index = 0;
         while index < self.chunks.len() {
@@ -492,7 +529,6 @@ impl<'a, V: SQLParam> SQL<'a, V> {
             }
             index += 1;
         }
-        self
     }
 
     // ==================== output methods ====================
@@ -660,30 +696,41 @@ impl<'a, V: SQLParam> SQL<'a, V> {
         mut write_param: impl FnMut(&mut W, &'s Param<'a, V>) -> bool,
     ) -> bool {
         let mut index = 0;
+        let mut previous = Spacing::START;
         while let Some(chunk) = self.chunks.get(index) {
-            // The last chunk this step wrote: a table written as its columns
-            // also takes the `AS alias` after it.
-            let mut last = index;
+            let spacing = chunk.spacing();
+            let is_spaced = previous.needs_space_before(spacing);
+            previous = spacing;
+            if let SQLChunk::Token(token) = chunk {
+                if matches!(token, Token::FROM)
+                    && let Some(head) = index.checked_sub(1)
+                    && self.ends_select_head(head)
+                {
+                    self.write_select_columns(buf, head);
+                }
+                let _ = buf.write_str(if is_spaced {
+                    token.as_spaced_str()
+                } else {
+                    token.as_str()
+                });
+                index += 1;
+                continue;
+            }
+            if is_spaced {
+                let _ = buf.write_char(' ');
+            }
             match chunk {
                 SQLChunk::Param(param) => {
                     if !write_param(buf, param) {
                         return false;
                     }
                 }
-                SQLChunk::Table(table) => last = self.write_table(buf, index, table),
+                // A table written as its columns also takes the `AS alias`
+                // after it, whose spacing is that of the table.
+                SQLChunk::Table(table) => index = self.write_table(buf, index, table),
                 _ => chunk.write(buf),
             }
-
-            let Some(next) = self.chunks.get(last + 1) else {
-                break;
-            };
-            if matches!(next, SQLChunk::Token(Token::FROM)) && self.ends_select_head(last) {
-                self.write_select_columns(buf, last);
-            }
-            if chunk_needs_space(&self.chunks[last], next) {
-                let _ = buf.write_char(' ');
-            }
-            index = last + 1;
+            index += 1;
         }
         true
     }
@@ -699,24 +746,38 @@ impl<'a, V: SQLParam> SQL<'a, V> {
         &self,
         buf: &mut impl core::fmt::Write,
         index: usize,
-        table: &TableSqlRef,
+        table: &TableRef,
     ) -> usize {
+        // Most tables follow FROM or JOIN, which starts no list.
+        let head = match self.chunks[..index].last() {
+            Some(SQLChunk::Token(
+                head @ (Token::SELECT | Token::DISTINCT | Token::RPAREN | Token::RETURNING),
+            )) => head,
+            _ => {
+                chunk::write_table_name(V::DIALECT, buf, table);
+                return index;
+            }
+        };
         let alias = self.alias_after(index);
         let last = if alias.is_some() { index + 2 } else { index };
-        let is_list = index.checked_sub(1).is_some_and(|head| {
-            // Most tables follow FROM or JOIN: what comes next rules them out
-            // before the search for the head, which may go far back.
-            matches!(self.chunks[head], SQLChunk::Token(Token::RETURNING))
-                || matches!(
-                    self.chunks.get(last + 1),
-                    None | Some(SQLChunk::Token(Token::FROM))
-                ) && self.ends_select_head(head)
-        });
+        let is_list = matches!(head, Token::RETURNING)
+            || matches!(
+                self.chunks.get(last + 1),
+                None | Some(SQLChunk::Token(Token::FROM))
+            ) && self.ends_select_head(index - 1);
         if !is_list {
-            self.chunks[index].write(buf);
+            chunk::write_table_name(V::DIALECT, buf, table);
             return index;
         }
-        Self::write_qualified_columns_as(buf, table, alias);
+        // SQLite takes no `table.*` in RETURNING.
+        if table.column_names.is_empty()
+            && matches!(head, Token::RETURNING)
+            && V::DIALECT == crate::Dialect::SQLite
+        {
+            let _ = buf.write_char('*');
+        } else {
+            Self::write_qualified_columns_as(buf, table, alias);
+        }
         last
     }
 
@@ -767,18 +828,12 @@ impl<'a, V: SQLParam> SQL<'a, V> {
         }
     }
 
-    /// Writes the projection of a `SELECT` head that ends at `head_end` and
-    /// has no explicit column list: every column of each table, CTE and
+    /// Writes the projection of a `SELECT` head that ends at `head_end`, right
+    /// in front of a `FROM`: every column of each table, CTE and
     /// derived table in the following `FROM` clause, or `*` when it starts
     /// with anything else.
     #[inline]
     pub(crate) fn write_select_columns(&self, buf: &mut impl core::fmt::Write, head_end: usize) {
-        if !matches!(
-            self.chunks.get(head_end + 1),
-            Some(SQLChunk::Token(Token::FROM))
-        ) {
-            return;
-        }
         let _ = buf.write_char(' ');
         match self.chunks.get(self.first_source_name(head_end + 2)) {
             Some(SQLChunk::Table(_)) => {
@@ -840,73 +895,58 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     #[inline]
     fn write_qualified_columns_as(
         buf: &mut impl core::fmt::Write,
-        table: &TableSqlRef,
+        table: &TableRef,
         alias: Option<&str>,
     ) {
-        if table.column_names.is_empty() {
-            if let Some(alias) = alias {
-                chunk::write_dialect_quoted_ident(V::DIALECT, buf, alias);
-            } else {
-                if let Some(schema) = table.schema {
-                    chunk::write_dialect_quoted_ident(V::DIALECT, buf, schema);
-                    let _ = buf.write_char('.');
-                }
-                chunk::write_dialect_quoted_ident(V::DIALECT, buf, table.name);
-            }
-            let _ = buf.write_str(".*");
+        if alias.is_none()
+            && let Some(columns) = table.quoted_columns()
+        {
+            let _ = buf.write_str(columns);
             return;
         }
-
-        for (i, col_name) in table.column_names.iter().enumerate() {
-            if i > 0 {
+        let write_source = |buf: &mut _| match alias {
+            Some(alias) => chunk::write_dialect_quoted_ident(V::DIALECT, buf, alias),
+            None => chunk::write_table_name(V::DIALECT, buf, table),
+        };
+        if table.column_names.is_empty() {
+            write_source(buf);
+            let _ = buf.write_str(".*");
+        }
+        for (index, column) in table.column_names.iter().enumerate() {
+            if index > 0 {
                 let _ = buf.write_str(", ");
             }
-            if let Some(alias) = alias {
-                chunk::write_dialect_quoted_ident(V::DIALECT, buf, alias);
-            } else {
-                if let Some(schema) = table.schema {
-                    chunk::write_dialect_quoted_ident(V::DIALECT, buf, schema);
-                    let _ = buf.write_char('.');
-                }
-                chunk::write_dialect_quoted_ident(V::DIALECT, buf, table.name);
-            }
+            write_source(buf);
             let _ = buf.write_char('.');
-            chunk::write_dialect_quoted_ident(V::DIALECT, buf, col_name);
+            chunk::write_dialect_quoted_ident(V::DIALECT, buf, column);
         }
     }
 
     #[inline]
     fn render_capacity_estimate(&self) -> (usize, usize) {
-        let mut sql_cap = 0usize;
-        let mut param_cap = 0usize;
-
-        let mut previous: Option<&SQLChunk<'a, V>> = None;
+        let mut sql_cap = 0;
+        let mut param_cap = 0;
         for chunk in &self.chunks {
-            sql_cap = sql_cap.saturating_add(match chunk {
-                SQLChunk::Ident(_) | SQLChunk::Raw(_) => 20,
-                SQLChunk::Column(_) => 30,
-                // A table after a SELECT head or RETURNING may be written as
-                // its columns (see `write_table`).
-                SQLChunk::Table(table)
-                    if matches!(
-                        previous,
-                        Some(SQLChunk::Token(
-                            Token::SELECT | Token::DISTINCT | Token::RPAREN | Token::RETURNING
-                        ))
-                    ) =>
-                {
-                    15 + 24 * table.column_names.len()
+            // One more for the space.
+            sql_cap += 1 + match chunk {
+                SQLChunk::Token(token) => token.as_str().len(),
+                SQLChunk::Ident(name) => name.len() + 2,
+                SQLChunk::Raw(text) => text.len(),
+                SQLChunk::Column(column) => column.quoted.map_or(30, |quoted| quoted.text_len()),
+                SQLChunk::Table(table) => table.quoted.map_or(30, |quoted| quoted.text_len()),
+                SQLChunk::Number(_) => 4,
+                SQLChunk::Param(_) => {
+                    param_cap += 1;
+                    4
                 }
-                SQLChunk::Table(_) => 15,
-                SQLChunk::Token(_) => 8,
-                SQLChunk::Number(_) | SQLChunk::Param(_) => 4,
-            });
-            if matches!(chunk, SQLChunk::Param(_)) {
-                param_cap = param_cap.saturating_add(1);
-            }
-            previous = Some(chunk);
+            };
         }
-
+        // The 4 bytes are enough up to `$999`.
+        let mut more = param_cap / 1000;
+        while more > 0 {
+            sql_cap += param_cap;
+            more /= 10;
+        }
         (sql_cap.max(128), param_cap)
     }
 
@@ -1049,41 +1089,13 @@ impl SQLiteNamedParams {
     }
 }
 
-/// Whether a space goes between two adjacent chunks when rendering.
+/// Whether `chunks` start with a `SELECT` or `WITH` token, after any comments.
 #[inline]
-pub(crate) fn chunk_needs_space<V: SQLParam>(
-    current: &SQLChunk<'_, V>,
-    next: &SQLChunk<'_, V>,
-) -> bool {
-    match (current, next) {
-        // No space before closing/separator punctuation
-        // or after opening punctuation
-        (_, SQLChunk::Token(Token::RPAREN | Token::COMMA | Token::SEMI | Token::DOT))
-        | (SQLChunk::Token(Token::LPAREN | Token::DOT), _) => false,
-        // Raw text may bring its own spaces or punctuation.
-        (SQLChunk::Raw(text), _) if text.ends_with([' ', '\n', '(', '[']) => false,
-        (_, SQLChunk::Raw(text))
-            if text.starts_with([' ', '\n', ',', ')', ']', ';']) || text.starts_with("::") =>
-        {
-            false
-        }
-        // A function name touches its `(`: MySQL reads a built-in function
-        // with a space there as a stored function.
-        (SQLChunk::Raw(text), SQLChunk::Token(Token::LPAREN))
-            if text.ends_with(|c: char| c.is_alphanumeric() || c == '_') =>
-        {
-            false
-        }
-        // Space after a comma and around operators
-        (SQLChunk::Token(Token::COMMA), _) => true,
-        (SQLChunk::Token(token), _) | (_, SQLChunk::Token(token)) if token.is_operator() => true,
-        // Space after closing paren if next is word-like (e.g., ") FROM")
-        (SQLChunk::Token(Token::RPAREN), next) => next.is_word_like(),
-        // Space before opening paren if preceded by word-like (e.g., "AS (")
-        (current, SQLChunk::Token(Token::LPAREN)) => current.is_word_like(),
-        // Space between all word-like chunks
-        _ => current.is_word_like() && next.is_word_like(),
-    }
+fn is_subquery<V: SQLParam>(chunks: &[SQLChunk<'_, V>]) -> bool {
+    let first = chunks
+        .iter()
+        .find(|chunk| !matches!(chunk, SQLChunk::Raw(text) if text.starts_with("/*")));
+    matches!(first, Some(SQLChunk::Token(Token::SELECT | Token::WITH)))
 }
 
 impl<V: SQLParam> Default for SQL<'_, V> {
@@ -1227,7 +1239,7 @@ mod tests {
 
     #[test]
     fn select_star_uses_the_table_alias_to_qualify_columns() {
-        let table = TableRef::sql("users", &["id", "name"]);
+        let table = const { &TableRef::sql("users", &["id", "name"]) };
         let query = SQL::<TestParam>::from(Token::SELECT)
             .push(Token::FROM)
             .append(SQL::table(table).alias("u"));
@@ -1242,13 +1254,15 @@ mod tests {
     fn nested_select_star_keeps_derived_alias_in_outer_projection() {
         let source = SQL::<TestParam>::from(Token::SELECT)
             .push(Token::FROM)
-            .append(SQL::table(TableRef::sql("posts", &["id", "name"])))
+            .append(SQL::table(
+                const { &TableRef::sql("posts", &["id", "name"]) },
+            ))
             .parens()
             .push(Token::AS)
-            .append(SQL::table(TableRef::sql("post_rows", &[])));
+            .append(SQL::table(const { &TableRef::sql("post_rows", &[]) }));
         let query = SQL::<TestParam>::from(Token::SELECT)
             .push(Token::FROM)
-            .append(SQL::table(TableRef::sql("users", &["id"])))
+            .append(SQL::table(const { &TableRef::sql("users", &["id"]) }))
             .append(SQL::raw(" INNER JOIN LATERAL "))
             .append(source)
             .push(Token::ON)
