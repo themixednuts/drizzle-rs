@@ -164,7 +164,7 @@ enum Backend<'a> {
     #[cfg(feature = "rusqlite")]
     Rusqlite(&'a str),
     #[cfg(any(feature = "libsql", feature = "turso"))]
-    Libsql(LibsqlTarget<'a>),
+    LibSQL(LibSQLTarget<'a>),
     /// Both `postgres-sync` and `tokio-postgres`: the CLI drives
     /// `tokio-postgres` for either, which is what `postgres` itself wraps.
     #[cfg(feature = "tokio-postgres")]
@@ -201,15 +201,15 @@ impl<'a> Backend<'a> {
             (Credentials::SQLite { .. }, Driver::Rusqlite) => missing("SQLite"),
 
             #[cfg(feature = "libsql")]
-            (Credentials::Turso { url, .. }, Driver::Libsql) => {
-                Ok(Self::Libsql(LibsqlTarget::Local(url)))
+            (Credentials::Turso { url, .. }, Driver::LibSQL) => {
+                Ok(Self::LibSQL(LibSQLTarget::Local(url)))
             }
             #[cfg(not(feature = "libsql"))]
-            (Credentials::Turso { .. }, Driver::Libsql) => missing("LibSQL (local)"),
+            (Credentials::Turso { .. }, Driver::LibSQL) => missing("LibSQL (local)"),
 
             #[cfg(feature = "turso")]
             (Credentials::Turso { url, auth_token }, Driver::Turso) => {
-                Ok(Self::Libsql(LibsqlTarget::Remote {
+                Ok(Self::LibSQL(LibSQLTarget::Remote {
                     url,
                     auth_token: auth_token.as_deref().unwrap_or(""),
                 }))
@@ -253,7 +253,7 @@ impl<'a> Backend<'a> {
 /// A database the `libsql` client opens: a local file or a remote Turso URL.
 #[cfg(any(feature = "libsql", feature = "turso"))]
 #[derive(Clone, Copy)]
-enum LibsqlTarget<'a> {
+enum LibSQLTarget<'a> {
     #[cfg(feature = "libsql")]
     Local(&'a str),
     #[cfg(feature = "turso")]
@@ -261,7 +261,7 @@ enum LibsqlTarget<'a> {
 }
 
 #[cfg(any(feature = "libsql", feature = "turso"))]
-impl LibsqlTarget<'_> {
+impl LibSQLTarget<'_> {
     /// How the introspected schema's module doc names the database.
     fn source(self) -> String {
         match self {
@@ -274,14 +274,14 @@ impl LibsqlTarget<'_> {
 }
 
 #[cfg(any(feature = "libsql", feature = "turso"))]
-async fn connect_libsql(target: LibsqlTarget<'_>) -> Result<libsql::Connection, CliError> {
+async fn connect_libsql(target: LibSQLTarget<'_>) -> Result<libsql::Connection, CliError> {
     let db = match target {
         #[cfg(feature = "libsql")]
-        LibsqlTarget::Local(path) => libsql::Builder::new_local(path).build().await.map_err(|e| {
+        LibSQLTarget::Local(path) => libsql::Builder::new_local(path).build().await.map_err(|e| {
             CliError::ConnectionError(format!("Failed to open LibSQL database '{path}': {e}"))
         }),
         #[cfg(feature = "turso")]
-        LibsqlTarget::Remote { url, auth_token } => {
+        LibSQLTarget::Remote { url, auth_token } => {
             libsql::Builder::new_remote(url.to_string(), auth_token.to_string())
                 .build()
                 .await
@@ -533,7 +533,7 @@ pub fn plan_migrations(
         #[cfg(feature = "rusqlite")]
         Backend::Rusqlite(path) => inspect_sqlite_migrations(&set, path),
         #[cfg(any(feature = "libsql", feature = "turso"))]
-        Backend::Libsql(target) => block_on(inspect_libsql_migrations(&set, target)),
+        Backend::LibSQL(target) => block_on(inspect_libsql_migrations(&set, target)),
         #[cfg(feature = "tokio-postgres")]
         Backend::Postgres(creds) => block_on(inspect_postgres_migrations(&set, creds)),
         Backend::MySQL(creds) => mysql::plan_migrations(connection.driver, creds, &set),
@@ -585,7 +585,7 @@ pub fn run_migrations(
         #[cfg(feature = "rusqlite")]
         Backend::Rusqlite(path) => run_sqlite_migrations(&set, path, repair),
         #[cfg(any(feature = "libsql", feature = "turso"))]
-        Backend::Libsql(target) => block_on(run_libsql_migrations(&set, target, repair)),
+        Backend::LibSQL(target) => block_on(run_libsql_migrations(&set, target, repair)),
         #[cfg(feature = "tokio-postgres")]
         Backend::Postgres(creds) => block_on(run_postgres_migrations(&set, creds, repair)),
         Backend::MySQL(creds) => mysql::run_migrations(connection.driver, creds, &set, repair),
@@ -1564,7 +1564,7 @@ fn execute_statements(
         #[cfg(feature = "rusqlite")]
         Backend::Rusqlite(path) => execute_sqlite_statements(path, statements),
         #[cfg(any(feature = "libsql", feature = "turso"))]
-        Backend::Libsql(target) => block_on(execute_libsql_statements(target, statements)),
+        Backend::LibSQL(target) => block_on(execute_libsql_statements(target, statements)),
         #[cfg(feature = "tokio-postgres")]
         Backend::Postgres(creds) => block_on(execute_postgres_statements(creds, statements)),
         Backend::MySQL(creds) => mysql::execute_statements(connection.driver, creds, statements),
@@ -1597,7 +1597,7 @@ fn query_counts(
         #[cfg(feature = "rusqlite")]
         Backend::Rusqlite(path) => query_sqlite_counts(path, queries).map(Some),
         #[cfg(any(feature = "libsql", feature = "turso"))]
-        Backend::Libsql(target) => block_on(query_libsql_counts(target, queries)).map(Some),
+        Backend::LibSQL(target) => block_on(query_libsql_counts(target, queries)).map(Some),
         #[cfg(feature = "tokio-postgres")]
         Backend::Postgres(creds) => block_on(query_postgres_counts(creds, queries)).map(Some),
         Backend::MySQL(creds) => mysql::query_counts(connection.driver, creds, queries).map(Some),
@@ -2263,7 +2263,7 @@ async fn run_postgres_migration(
 
 #[cfg(any(feature = "libsql", feature = "turso"))]
 async fn query_libsql_counts(
-    target: LibsqlTarget<'_>,
+    target: LibSQLTarget<'_>,
     queries: &[String],
 ) -> Result<Vec<i64>, CliError> {
     let conn = connect_libsql(target).await?;
@@ -2288,7 +2288,7 @@ async fn query_libsql_counts(
 
 #[cfg(any(feature = "libsql", feature = "turso"))]
 async fn execute_libsql_statements(
-    target: LibsqlTarget<'_>,
+    target: LibSQLTarget<'_>,
     statements: &[String],
 ) -> Result<(), CliError> {
     let conn = connect_libsql(target).await?;
@@ -2409,10 +2409,10 @@ async fn execute_libsql_sqlite_statements_on_connection(
 #[cfg(any(feature = "libsql", feature = "turso"))]
 async fn inspect_libsql_migrations(
     set: &Migrations,
-    target: LibsqlTarget<'_>,
+    target: LibSQLTarget<'_>,
 ) -> Result<MigrationPlan, CliError> {
     #[cfg(feature = "libsql")]
-    if let LibsqlTarget::Local(path) = target
+    if let LibSQLTarget::Local(path) = target
         && !sqlite_database_exists(path)
     {
         return build_migration_plan(set, &[]);
@@ -2430,7 +2430,7 @@ async fn inspect_libsql_migrations(
 #[cfg(any(feature = "libsql", feature = "turso"))]
 async fn run_libsql_migrations(
     set: &Migrations,
-    target: LibsqlTarget<'_>,
+    target: LibSQLTarget<'_>,
     repair: bool,
 ) -> Result<MigrationResult, CliError> {
     let conn = connect_libsql(target).await?;
@@ -2816,7 +2816,7 @@ fn apply_init_metadata(
         #[cfg(feature = "rusqlite")]
         Backend::Rusqlite(path) => init_sqlite_metadata(path, &set),
         #[cfg(any(feature = "libsql", feature = "turso"))]
-        Backend::Libsql(target) => block_on(init_libsql_metadata(target, &set)),
+        Backend::LibSQL(target) => block_on(init_libsql_metadata(target, &set)),
         #[cfg(feature = "tokio-postgres")]
         Backend::Postgres(creds) => block_on(init_postgres_metadata(creds, &set)),
         Backend::MySQL(creds) => mysql::init_metadata(connection.driver, creds, &set),
@@ -2886,7 +2886,7 @@ fn init_sqlite_metadata(path: &str, set: &Migrations) -> Result<(), CliError> {
 }
 
 #[cfg(any(feature = "libsql", feature = "turso"))]
-async fn init_libsql_metadata(target: LibsqlTarget<'_>, set: &Migrations) -> Result<(), CliError> {
+async fn init_libsql_metadata(target: LibSQLTarget<'_>, set: &Migrations) -> Result<(), CliError> {
     let conn = connect_libsql(target).await?;
 
     ensure_sqlite_tracking_table_libsql(&conn, set).await?;
@@ -2984,7 +2984,7 @@ fn introspect_database(connection: &ResolvedConnection) -> Result<IntrospectResu
         #[cfg(feature = "rusqlite")]
         Backend::Rusqlite(path) => introspect_rusqlite(path),
         #[cfg(any(feature = "libsql", feature = "turso"))]
-        Backend::Libsql(target) => block_on(introspect_libsql(target)),
+        Backend::LibSQL(target) => block_on(introspect_libsql(target)),
         #[cfg(feature = "tokio-postgres")]
         Backend::Postgres(creds) => block_on(introspect_postgres(creds)),
         Backend::MySQL(creds) => mysql::introspect(connection.driver, creds),
@@ -3504,7 +3504,7 @@ async fn query_libsql_raw(conn: &libsql::Connection) -> Result<SQLiteRawData, Cl
 }
 
 #[cfg(any(feature = "libsql", feature = "turso"))]
-async fn introspect_libsql(target: LibsqlTarget<'_>) -> Result<IntrospectResult, CliError> {
+async fn introspect_libsql(target: LibSQLTarget<'_>) -> Result<IntrospectResult, CliError> {
     let conn = connect_libsql(target).await?;
 
     let raw = query_libsql_raw(&conn).await?;

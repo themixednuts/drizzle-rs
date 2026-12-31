@@ -1591,7 +1591,7 @@ fn column_type(column: &model::Column) -> ColumnType {
         Some(model::InlineType::Set(values)) => ColumnType::InlineSet {
             values: values.values.iter().map(ToString::to_string).collect(),
         },
-        None => ColumnType::SQL {
+        None => ColumnType::Raw {
             sql: column.sql_type.to_string(),
         },
     }

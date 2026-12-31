@@ -171,7 +171,7 @@ pub enum SQLiteDataValidation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SQLiteAffinity {
+enum Affinity {
     Integer,
     Text,
     Blob,
@@ -350,9 +350,9 @@ fn validate_table_plan(
                     &plan.table,
                     &copy.target,
                     affinity(&source_column.sql_type),
-                    SQLiteAffinity::Text,
+                    Affinity::Text,
                     affinity(&target.sql_type),
-                    SQLiteAffinity::Blob,
+                    Affinity::Blob,
                 )?;
                 derived_validations.push(super::statements::RebuildDataValidation::HexText {
                     column: source.clone(),
@@ -368,9 +368,9 @@ fn validate_table_plan(
                     &plan.table,
                     &copy.target,
                     affinity(&source_column.sql_type),
-                    SQLiteAffinity::Integer,
+                    Affinity::Integer,
                     affinity(&target.sql_type),
-                    SQLiteAffinity::Integer,
+                    Affinity::Integer,
                 )?;
                 if cases.is_empty() {
                     return Err(format!(
@@ -421,7 +421,7 @@ fn validate_table_plan(
         let normalized = match validation {
             SQLiteDataValidation::JsonValid { column } => {
                 let source = source_column(&plan.table, column, &from_columns)?;
-                if affinity(&source.sql_type) != SQLiteAffinity::Text {
+                if affinity(&source.sql_type) != Affinity::Text {
                     return Err(format!(
                         "SQLite JsonValid validation requires TEXT source `{}.{column}`",
                         plan.table
@@ -431,7 +431,7 @@ fn validate_table_plan(
                     &plan.table,
                     column,
                     &to_columns,
-                    SQLiteAffinity::Text,
+                    Affinity::Text,
                     "JsonValid",
                 )?;
                 super::statements::RebuildDataValidation::JsonValid {
@@ -440,7 +440,7 @@ fn validate_table_plan(
             }
             SQLiteDataValidation::IntegerSet { column, allowed } => {
                 let source = source_column(&plan.table, column, &from_columns)?;
-                if affinity(&source.sql_type) != SQLiteAffinity::Integer {
+                if affinity(&source.sql_type) != Affinity::Integer {
                     return Err(format!(
                         "SQLite IntegerSet validation requires INTEGER source `{}.{column}`",
                         plan.table
@@ -450,7 +450,7 @@ fn validate_table_plan(
                     &plan.table,
                     column,
                     &to_columns,
-                    SQLiteAffinity::Integer,
+                    Affinity::Integer,
                     "IntegerSet",
                 )?;
                 let allowed = allowed.iter().copied().collect::<BTreeSet<_>>();
@@ -479,7 +479,7 @@ fn validation_target(
     table: &str,
     name: &str,
     columns: &BTreeMap<String, &Column>,
-    expected_affinity: SQLiteAffinity,
+    expected_affinity: Affinity,
     validation: &str,
 ) -> Result<(), String> {
     let column = columns.get(name).copied().ok_or_else(|| {
@@ -518,10 +518,10 @@ fn source_column<'a>(
 fn require_affinities(
     table: &str,
     target: &str,
-    actual_source: SQLiteAffinity,
-    expected_source: SQLiteAffinity,
-    actual_target: SQLiteAffinity,
-    expected_target: SQLiteAffinity,
+    actual_source: Affinity,
+    expected_source: Affinity,
+    actual_target: Affinity,
+    expected_target: Affinity,
 ) -> Result<(), String> {
     if actual_source != expected_source || actual_target != expected_target {
         return Err(format!(
@@ -553,18 +553,18 @@ fn changed_affinities(previous: &SQLiteDDL, current: &SQLiteDDL) -> BTreeSet<(St
     changed
 }
 
-fn affinity(sql_type: &str) -> SQLiteAffinity {
+fn affinity(sql_type: &str) -> Affinity {
     let sql_type = sql_type.to_ascii_uppercase();
     if sql_type.contains("INT") {
-        SQLiteAffinity::Integer
+        Affinity::Integer
     } else if sql_type.contains("CHAR") || sql_type.contains("CLOB") || sql_type.contains("TEXT") {
-        SQLiteAffinity::Text
+        Affinity::Text
     } else if sql_type.contains("BLOB") || sql_type.trim().is_empty() {
-        SQLiteAffinity::Blob
+        Affinity::Blob
     } else if sql_type.contains("REAL") || sql_type.contains("FLOA") || sql_type.contains("DOUB") {
-        SQLiteAffinity::Real
+        Affinity::Real
     } else {
-        SQLiteAffinity::Numeric
+        Affinity::Numeric
     }
 }
 

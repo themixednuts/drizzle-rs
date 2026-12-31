@@ -1,4 +1,4 @@
-use crate::builder::sqlite::rows::LibsqlRows as Rows;
+use crate::builder::sqlite::rows::LibSQLRows as Rows;
 use crate::transaction::savepoint::{AsyncSavepointState, async_savepoint};
 use drizzle_core::error::DrizzleError;
 #[cfg(feature = "sqlite")]
@@ -204,7 +204,7 @@ impl<Schema> run::Runner for Transaction<Schema> {
         Ok(&self.tx)
     }
 
-    fn cache(&self) -> Option<&crate::builder::sqlite::common::LibsqlStatementCache> {
+    fn cache(&self) -> Option<&crate::builder::sqlite::common::LibSQLStatementCache> {
         None
     }
 }

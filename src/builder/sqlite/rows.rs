@@ -104,7 +104,7 @@ async_rows! {
     ///
     /// Read them with [`next`](Self::next) or gather them with
     /// [`collect`](Self::collect).
-    LibsqlRows, libsql
+    LibSQLRows, libsql
 }
 
 #[cfg(feature = "turso")]

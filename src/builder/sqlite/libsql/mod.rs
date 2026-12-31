@@ -120,7 +120,7 @@ use drizzle_sqlite::{
 };
 
 use crate::builder::sqlite::common;
-use crate::builder::sqlite::rows::LibsqlRows as Rows;
+use crate::builder::sqlite::rows::LibSQLRows as Rows;
 use crate::transaction::sqlite::libsql::Transaction;
 
 /// The libsql database handle: a [`libsql::Connection`] plus the schema's table handles.
@@ -986,7 +986,7 @@ impl<T, Rels, Cols> common::DrizzlePreparedQuery<'_, Connection, T, Rels, Cols> 
     /// query fails, or when a row cannot be decoded.
     pub async fn find_many<'b, const N: usize>(
         &'b self,
-        conn: &impl prepared::LibsqlExecutor,
+        conn: &impl prepared::LibSQLExecutor,
         params: [drizzle_core::param::ParamBind<'b, SQLiteValue<'b>>; N],
     ) -> drizzle_core::error::Result<Vec<Loaded<T, Rels, Cols>>>
     where
@@ -1017,7 +1017,7 @@ impl<T, Rels, Cols> common::DrizzlePreparedQuery<'_, Connection, T, Rels, Cols> 
     /// query fails, or when a row cannot be decoded.
     pub async fn find_first<'b, const N: usize>(
         &'b self,
-        conn: &impl prepared::LibsqlExecutor,
+        conn: &impl prepared::LibSQLExecutor,
         params: [drizzle_core::param::ParamBind<'b, SQLiteValue<'b>>; N],
     ) -> drizzle_core::error::Result<Option<Loaded<T, Rels, Cols>>>
     where

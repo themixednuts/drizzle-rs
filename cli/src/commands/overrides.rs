@@ -360,7 +360,7 @@ fn driver_accepts_credentials(driver: Driver, credentials: &Credentials) -> bool
     matches!(
         (driver, credentials),
         (Driver::Rusqlite, Credentials::SQLite { .. })
-            | (Driver::Libsql | Driver::Turso, Credentials::Turso { .. })
+            | (Driver::LibSQL | Driver::Turso, Credentials::Turso { .. })
             | (
                 Driver::PostgresSync | Driver::TokioPostgres,
                 Credentials::Postgres(_)
@@ -381,7 +381,7 @@ fn default_driver(dialect: Dialect, credentials: &Credentials) -> Driver {
         (Dialect::SQLite, _) => Driver::Rusqlite,
         (Dialect::Turso, Credentials::Turso { url, .. }) => {
             if crate::db::is_local_libsql(url) {
-                Driver::Libsql
+                Driver::LibSQL
             } else {
                 Driver::Turso
             }

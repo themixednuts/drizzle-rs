@@ -51,7 +51,7 @@ fn bare_option<'a>(field: &'static str, value: &'a str) -> Result<&'a str, Rende
 pub enum ColumnType {
     /// A trusted MySQL type expression such as `varchar(255)` or `bigint unsigned`.
     #[serde(rename = "sql")]
-    SQL { sql: String },
+    Raw { sql: String },
     /// A MySQL inline enum. Values are escaped as SQL string literals.
     InlineEnum { values: Vec<String> },
     /// A MySQL inline set. Values are escaped as SQL string literals.
@@ -359,10 +359,10 @@ pub enum RenderError {
 
 pub(crate) fn render_column_type(column_type: &ColumnType) -> Result<String, RenderError> {
     match column_type {
-        ColumnType::SQL { sql } if sql.trim().is_empty() => Err(RenderError::EmptySQL {
+        ColumnType::Raw { sql } if sql.trim().is_empty() => Err(RenderError::EmptySQL {
             field: "column type",
         }),
-        ColumnType::SQL { sql } => Ok(sql.trim().to_string()),
+        ColumnType::Raw { sql } => Ok(sql.trim().to_string()),
         ColumnType::InlineEnum { values } | ColumnType::InlineSet { values }
             if values.is_empty() =>
         {
@@ -1080,7 +1080,7 @@ mod tests {
     fn column(name: &str) -> ColumnDefinition {
         ColumnDefinition {
             name: name.to_string(),
-            column_type: ColumnType::SQL {
+            column_type: ColumnType::Raw {
                 sql: "bigint unsigned".to_string(),
             },
             not_null: true,
@@ -1100,7 +1100,7 @@ mod tests {
     fn renders_expression_only_and_function_defaults_in_parentheses() {
         let render = |sql: &str, default: &str| {
             let mut definition = column("value");
-            definition.column_type = ColumnType::SQL {
+            definition.column_type = ColumnType::Raw {
                 sql: sql.to_string(),
             };
             definition.default = Some(default.to_string());
@@ -1156,7 +1156,7 @@ mod tests {
         let mut id = column("id");
         id.auto_increment = true;
         let mut slug = column("slug");
-        slug.column_type = ColumnType::SQL {
+        slug.column_type = ColumnType::Raw {
             sql: "varchar(255)".to_string(),
         };
         slug.generated = Some(GeneratedDefinition {

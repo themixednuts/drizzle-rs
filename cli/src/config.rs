@@ -339,7 +339,8 @@ pub enum Driver {
     /// `rusqlite`: SQLite, blocking.
     Rusqlite,
     /// `libsql`: a local libSQL database.
-    Libsql,
+    #[serde(rename = "libsql")]
+    LibSQL,
     /// `turso`: a remote Turso database.
     Turso,
     /// `postgres-sync`: PostgreSQL, blocking.
@@ -395,7 +396,7 @@ impl Driver {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Rusqlite => "rusqlite",
-            Self::Libsql => "libsql",
+            Self::LibSQL => "libsql",
             Self::Turso => "turso",
             Self::PostgresSync => "postgres-sync",
             Self::TokioPostgres => "tokio-postgres",
@@ -412,7 +413,7 @@ impl Driver {
     pub const fn valid_for(dialect: Dialect) -> &'static [Self] {
         match dialect {
             Dialect::SQLite => &[Self::Rusqlite, Self::D1Http, Self::DurableSQLite],
-            Dialect::Turso => &[Self::Libsql, Self::Turso],
+            Dialect::Turso => &[Self::LibSQL, Self::Turso],
             Dialect::PostgreSQL => &[Self::PostgresSync, Self::TokioPostgres, Self::AwsDataApi],
             Dialect::MySQL => &[Self::MySQLSync, Self::MySQLAsync],
         }
@@ -427,7 +428,7 @@ impl Driver {
             (
                 Self::Rusqlite | Self::D1Http | Self::DurableSQLite,
                 Dialect::SQLite
-            ) | (Self::Libsql | Self::Turso, Dialect::Turso)
+            ) | (Self::LibSQL | Self::Turso, Dialect::Turso)
                 | (
                     Self::PostgresSync | Self::TokioPostgres | Self::AwsDataApi,
                     Dialect::PostgreSQL
@@ -458,7 +459,7 @@ impl std::str::FromStr for Driver {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "rusqlite" => Ok(Self::Rusqlite),
-            "libsql" => Ok(Self::Libsql),
+            "libsql" => Ok(Self::LibSQL),
             "turso" => Ok(Self::Turso),
             "postgres-sync" => Ok(Self::PostgresSync),
             "tokio-postgres" => Ok(Self::TokioPostgres),
