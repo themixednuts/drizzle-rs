@@ -19,7 +19,7 @@ use drizzle_core::query::{
 use drizzle_core::scope::SourcesIn;
 use drizzle_core::{Cons, Nil, PaginationArg, SQL, SQLParam, ToSQL};
 
-use crate::builder::prepared::Prepares;
+use crate::builder::prepared::{PreparedDriver, Prepares};
 
 /// How a driver encodes the root row's base columns when a query selects every
 /// column.
@@ -227,7 +227,7 @@ pub struct DrizzlePreparedQuery<'a, V: SQLParam, Driver, T, Rels, Cols> {
 }
 
 impl<V: SQLParam, Driver, T, Rels, Cols> DrizzlePreparedQuery<'_, V, Driver, T, Rels, Cols> {
-    /// Returns the rendered SQL, with the dialect's placeholders.
+    /// Returns the rendered SQL, with the placeholders the driver sends.
     #[must_use]
     pub fn sql(&self) -> &str {
         self.inner.sql()
@@ -317,7 +317,10 @@ impl<'db, 'a, V: SQLParam, Runner, Schema, T, Rels, Cols, Cl>
     {
         let query = render::<Runner, _, _, _, _, _>(self.builder);
         DrizzlePreparedQuery {
-            inner: drizzle_core::prepared::prepare_render(&query),
+            inner: drizzle_core::prepared::prepare_render_with(
+                &query,
+                <Runner::PreparedDriver as PreparedDriver>::PARAM_STYLE,
+            ),
             marker: PhantomData,
         }
     }

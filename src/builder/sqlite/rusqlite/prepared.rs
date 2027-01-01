@@ -1,3 +1,4 @@
+use drizzle_core::dialect::ParamStyle;
 use drizzle_core::error::{QueryContext, Result, ResultExt};
 use drizzle_core::param::ParamBind;
 use drizzle_sqlite::values::SQLiteValue;
@@ -17,6 +18,7 @@ pub type PreparedStatement<'a, Marker = (), DecodedRow = (), Grouped = ()> =
 
 impl PreparedDriver for Connection {
     type Cache = ();
+    const PARAM_STYLE: ParamStyle = ParamStyle::Named;
 }
 
 impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grouped> {

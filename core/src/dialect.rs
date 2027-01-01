@@ -188,8 +188,14 @@ impl DialectTypes for MySQLDialect {
 pub enum ParamStyle {
     /// `$1, $2, ...`: PostgreSQL.
     DollarNumbered,
-    /// `?`: SQLite and MySQL, positional.
+    /// `?`: MySQL, and the SQLite drivers that bind by position only. On SQLite
+    /// a named placeholder that repeats is written `?1`, with the position of
+    /// the first one.
     Question,
+    /// `:name` for a named placeholder, else `?`: SQLite. A name that has
+    /// other characters than ASCII letters, digits and `_`, or starts with a
+    /// digit, is written as in [`Question`](Self::Question).
+    Named,
     /// `:1, :2, ...`: AWS Aurora Data API.
     ///
     /// The names are 1-based positions, matching the
@@ -208,17 +214,19 @@ pub(crate) fn write_number(buf: &mut impl core::fmt::Write, number: usize) {
 
 impl ParamStyle {
     /// The default style for `dialect`: `DollarNumbered` for PostgreSQL,
-    /// `Question` for SQLite and MySQL.
+    /// `Named` for SQLite and `Question` for MySQL.
     #[inline]
     #[must_use]
     pub const fn for_dialect(dialect: Dialect) -> Self {
         match dialect {
             Dialect::PostgreSQL => Self::DollarNumbered,
-            Dialect::SQLite | Dialect::MySQL => Self::Question,
+            Dialect::SQLite => Self::Named,
+            Dialect::MySQL => Self::Question,
         }
     }
 
-    /// Writes the placeholder for the parameter at 1-based position `index`.
+    /// Writes the placeholder for the unnamed parameter at 1-based position
+    /// `index`.
     #[inline]
     pub fn write(self, index: usize, buf: &mut impl core::fmt::Write) {
         match self {
@@ -230,7 +238,7 @@ impl ParamStyle {
                 let _ = buf.write_char(':');
                 write_number(buf, index);
             }
-            Self::Question => {
+            Self::Question | Self::Named => {
                 let _ = buf.write_char('?');
             }
         }

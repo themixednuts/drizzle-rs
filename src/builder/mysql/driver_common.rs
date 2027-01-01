@@ -4,6 +4,7 @@
 use drizzle_core::row::FromDrizzleRow;
 use drizzle_core::{
     SQL,
+    dialect::ParamStyle,
     error::{DrizzleError, QueryContext, Result, ResultExt},
 };
 use drizzle_mysql::{MySQLRow, values::MySQLValue};
@@ -68,10 +69,12 @@ pub struct TokioPreparedAdapter;
 
 impl PreparedDriver for BlockingPreparedAdapter {
     type Cache = ();
+    const PARAM_STYLE: ParamStyle = ParamStyle::Question;
 }
 
 impl PreparedDriver for TokioPreparedAdapter {
     type Cache = ();
+    const PARAM_STYLE: ParamStyle = ParamStyle::Question;
 }
 
 #[cfg(feature = "query")]

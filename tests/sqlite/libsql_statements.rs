@@ -294,3 +294,20 @@ async fn a_placeholder_without_a_value_is_an_error() -> drizzle::Result<()> {
     assert!(unbound.is_err());
     Ok(())
 }
+
+#[cfg(feature = "query")]
+#[tokio::test]
+async fn prepared_statements_send_positions() {
+    let (db, SimpleSchema { simple }) = setup_db::<SimpleSchema>().await;
+    let name = simple.name.placeholder("name");
+
+    let select = db
+        .select(simple.id)
+        .from(simple)
+        .r#where(eq(simple.name, name))
+        .prepare();
+    assert!(select.sql().ends_with(r#""name" = ?"#), "{}", select.sql());
+
+    let query = db.query(simple).r#where(eq(simple.name, name)).prepare();
+    assert!(!query.sql().contains(":name"), "{}", query.sql());
+}

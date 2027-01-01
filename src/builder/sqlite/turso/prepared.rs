@@ -1,3 +1,4 @@
+use drizzle_core::dialect::ParamStyle;
 use drizzle_sqlite::values::SQLiteValue;
 use turso::{Connection, Row};
 
@@ -82,6 +83,7 @@ pub type PreparedStatement<'a, Marker = (), DecodedRow = (), Grouped = ()> =
 
 impl PreparedDriver for Connection {
     type Cache = ();
+    const PARAM_STYLE: ParamStyle = ParamStyle::Named;
 }
 
 sqlite_async_prepared_impl!(TursoExecutor, Row, TursoExecutor::fetch, drop);

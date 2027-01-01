@@ -6,6 +6,7 @@ use ::worker::wasm_bindgen_futures::JsFuture;
 use ::worker::{D1Database, D1PreparedStatement, D1Result, SqlStorageValue};
 use drizzle_core::{
     SQL,
+    dialect::ParamStyle,
     error::{DrizzleError, QueryContext, Result, ResultExt},
 };
 use drizzle_sqlite::{row::SQLiteRow, values::SQLiteValue};
@@ -17,6 +18,9 @@ use crate::builder::sqlite::{
     js::{bind_values, js_error, js_message, owned_value},
     rows::Rows,
 };
+
+/// How statements write placeholders: D1 has no named parameters.
+pub(crate) const PARAM_STYLE: ParamStyle = ParamStyle::Question;
 
 #[wasm_bindgen]
 extern "C" {
@@ -124,7 +128,7 @@ pub(crate) async fn execute<Schema>(
     runner: &Drizzle<Schema>,
     query: &SQL<'_, SQLiteValue<'_>>,
 ) -> Result<u64> {
-    let (sql, params) = query.build();
+    let (sql, params) = query.build_with(PARAM_STYLE);
     run(&runner.conn, &sql, &params).await
 }
 
@@ -134,7 +138,7 @@ pub(crate) async fn all<Schema, R>(
     query: &SQL<'_, SQLiteValue<'_>>,
     decode: impl FnMut(&SQLiteRow) -> Result<R>,
 ) -> Result<Vec<R>> {
-    let (sql, params) = query.build();
+    let (sql, params) = query.build_with(PARAM_STYLE);
     fetch(&runner.conn, &sql, &params)
         .await?
         .iter()
@@ -157,7 +161,7 @@ pub(crate) async fn get<Schema, R>(
     query: &SQL<'_, SQLiteValue<'_>>,
     decode: impl FnOnce(&SQLiteRow) -> Result<R>,
 ) -> Result<Option<R>> {
-    let (sql, params) = query.build();
+    let (sql, params) = query.build_with(PARAM_STYLE);
     let rows = fetch(&runner.conn, &sql, &params).await?;
     rows.first().map(decode).transpose()
 }

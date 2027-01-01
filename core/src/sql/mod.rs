@@ -5,6 +5,7 @@ mod tokens;
 
 use crate::prelude::*;
 use crate::{
+    dialect::ParamStyle,
     param::{Param, ParamBind},
     placeholder::Placeholder,
     traits::{BorrowedParam, SQLParam, ToSQL},
@@ -553,8 +554,7 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     /// Renders the SQL text.
     ///
     /// Placeholders follow the dialect of `V`: `$1, $2, ...` for PostgreSQL,
-    /// and `?` for SQLite and MySQL. On SQLite a named placeholder that
-    /// repeats is written `?1`, with the position of the first one. Use
+    /// `:name` (named) or `?` for SQLite, and `?` for MySQL. Use
     /// [`SQL::build`] to get the parameters in the same pass.
     ///
     /// An empty projection, and a table that is all a `SELECT` or `RETURNING`
@@ -607,10 +607,13 @@ impl<'a, V: SQLParam> SQL<'a, V> {
 
     /// Renders the SQL text and collects the bound values in one pass.
     ///
-    /// Drivers use this to execute a statement. Placeholders without a bound
-    /// value are rendered but not collected. For SQLite, a named placeholder
-    /// that appears more than once is collected once, and read again by its
-    /// position.
+    /// Run the text with the parameters, in order. A libsql server, Cloudflare
+    /// D1 and Durable Objects refuse `:name`: render for them with
+    /// [`build_with`](Self::build_with) and [`ParamStyle::Question`].
+    ///
+    /// Placeholders without a bound value are rendered but not collected. For SQLite, a named placeholder
+    /// that appears more than once is collected once, since SQLite gives each
+    /// distinct `:name` a single slot.
     ///
     /// # Examples
     ///
@@ -634,7 +637,7 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     /// assert_eq!(params.as_slice(), [&Value(1)]);
     /// ```
     pub fn build(&self) -> (String, SmallVec<[&V; 8]>) {
-        self.build_with(crate::dialect::ParamStyle::for_dialect(V::DIALECT))
+        self.build_with(ParamStyle::for_dialect(V::DIALECT))
     }
 
     /// Like [`build`](Self::build), but with a caller-chosen placeholder
@@ -642,8 +645,9 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     ///
     /// For drivers that speak the dialect but bind parameters differently,
     /// such as the AWS Data API on PostgreSQL, which needs `:1, :2, ...`
-    /// instead of `$1, $2, ...`.
-    pub fn build_with(&self, style: crate::dialect::ParamStyle) -> (String, SmallVec<[&V; 8]>) {
+    /// instead of `$1, $2, ...`, and Cloudflare D1 on SQLite, which has no
+    /// named parameters.
+    pub fn build_with(&self, style: ParamStyle) -> (String, SmallVec<[&V; 8]>) {
         #[cfg(feature = "profiling")]
         crate::drizzle_profile_scope!("sql_render", "build");
         let (sql_cap, param_cap) = self.render_capacity_estimate();
@@ -669,16 +673,12 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     /// new string.
     #[inline]
     pub fn write_to(&self, buf: &mut impl core::fmt::Write) {
-        self.write_to_with(buf, crate::dialect::ParamStyle::for_dialect(V::DIALECT));
+        self.write_to_with(buf, ParamStyle::for_dialect(V::DIALECT));
     }
 
     /// Like [`write_to`](Self::write_to), but with a caller-chosen
     /// placeholder style.
-    pub fn write_to_with(
-        &self,
-        buf: &mut impl core::fmt::Write,
-        style: crate::dialect::ParamStyle,
-    ) {
+    pub fn write_to_with(&self, buf: &mut impl core::fmt::Write, style: ParamStyle) {
         #[cfg(feature = "profiling")]
         crate::drizzle_profile_scope!("sql_render", "write_to");
         let mut slots = ParamSlots::default();
@@ -996,7 +996,7 @@ impl<'a, V: SQLParam> SQL<'a, V> {
     /// assert_eq!(sql.params().count(), 0);
     ///
     /// let bound = sql.bind([ParamBind::new("id", Value(3))]);
-    /// assert_eq!(bound.sql(), r#""id" = ?"#);
+    /// assert_eq!(bound.sql(), r#""id" = :id"#);
     /// assert_eq!(bound.params().collect::<Vec<_>>(), [&Value(3)]);
     /// ```
     #[must_use]
@@ -1036,52 +1036,75 @@ pub(crate) struct ParamSlots {
     named: SmallVec<[(&'static str, usize); 4]>,
 }
 
-/// The 1-based slot of a parameter.
+/// The slot of a parameter.
 #[derive(Clone, Copy)]
-pub(crate) enum ParamSlot {
-    /// No earlier parameter reads it, so it needs a value.
-    New(usize),
-    /// An earlier parameter of the same name reads it too.
-    Repeated(usize),
+pub(crate) struct ParamSlot {
+    /// Its 1-based position.
+    index: usize,
+    /// The parameter's name, on SQLite. Other dialects have no named
+    /// parameters.
+    name: Option<&'static str>,
+    /// Whether an earlier parameter of the same name reads it too.
+    repeated: bool,
 }
 
 impl ParamSlots {
     /// The slot of `param`, the next parameter of the statement.
     pub(crate) fn next<V: SQLParam>(&mut self, param: &Param<'_, V>) -> ParamSlot {
-        // Only SQLite can read one value in two places.
         let name = param
             .placeholder
             .name
             .filter(|name| matches!(V::DIALECT, crate::Dialect::SQLite) && !name.is_empty());
-        if let Some(name) = name
-            && let Some((_, slot)) = self.named.iter().find(|(taken, _)| *taken == name)
+        if let Some(new) = name
+            && let Some((_, index)) = self.named.iter().find(|(taken, _)| *taken == new)
         {
-            return ParamSlot::Repeated(*slot);
+            return ParamSlot {
+                index: *index,
+                name,
+                repeated: true,
+            };
         }
         self.taken += 1;
         if let Some(name) = name {
             self.named.push((name, self.taken));
         }
-        ParamSlot::New(self.taken)
+        ParamSlot {
+            index: self.taken,
+            name,
+            repeated: false,
+        }
     }
 }
 
 impl ParamSlot {
+    /// Whether no earlier parameter reads it, so that it needs a value.
     pub(crate) const fn is_new(self) -> bool {
-        matches!(self, Self::New(_))
+        !self.repeated
     }
 
     /// Writes the placeholder that reads this slot.
-    pub(crate) fn write(self, style: crate::dialect::ParamStyle, buf: &mut impl core::fmt::Write) {
-        match self {
-            // A plain `?` would take the next slot.
-            Self::Repeated(slot) if matches!(style, crate::dialect::ParamStyle::Question) => {
-                let _ = buf.write_char('?');
-                crate::dialect::write_number(buf, slot);
+    pub(crate) fn write(self, style: ParamStyle, buf: &mut impl core::fmt::Write) {
+        match (style, self.name) {
+            (ParamStyle::Named, Some(name)) if is_parameter_name(name) => {
+                let _ = buf.write_char(':');
+                let _ = buf.write_str(name);
             }
-            Self::New(slot) | Self::Repeated(slot) => style.write(slot, buf),
+            // A plain `?` would take the next slot.
+            (ParamStyle::Named | ParamStyle::Question, _) if self.repeated => {
+                let _ = buf.write_char('?');
+                crate::dialect::write_number(buf, self.index);
+            }
+            _ => style.write(self.index, buf),
         }
     }
+}
+
+/// Whether `:name` is one SQL token: `:user-id` would subtract `id` from
+/// `:user`.
+fn is_parameter_name(name: &str) -> bool {
+    name.bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        && !name.starts_with(|first: char| first.is_ascii_digit())
 }
 
 /// Whether `chunks` start with a `SELECT` or `WITH` token, after any comments.

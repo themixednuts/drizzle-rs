@@ -1,6 +1,7 @@
 //! D1 prepared statements.
 
 use ::worker::D1Database;
+use drizzle_core::dialect::ParamStyle;
 use drizzle_sqlite::row::SQLiteRow;
 use drizzle_sqlite::values::SQLiteValue;
 
@@ -18,6 +19,7 @@ pub type PreparedStatement<'a, Marker = (), DecodedRow = (), Grouped = ()> =
 
 impl PreparedDriver for D1Database {
     type Cache = ();
+    const PARAM_STYLE: ParamStyle = super::run::PARAM_STYLE;
 }
 
 impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grouped> {

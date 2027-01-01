@@ -179,7 +179,7 @@ impl<Schema> common::Drizzle<D1Database, Schema> {
             .into_iter()
             .map(|query| {
                 let sql = query.to_sql();
-                let (sql, params) = sql.build();
+                let (sql, params) = sql.build_with(run::PARAM_STYLE);
                 prepare(&self.conn, &sql, &params).with_query(|| QueryContext::new(&sql, &params))
             })
             .collect::<drizzle_core::error::Result<_>>()?;

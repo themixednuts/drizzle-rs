@@ -2,6 +2,7 @@
 
 use drizzle_core::{
     SQL,
+    dialect::ParamStyle,
     error::{QueryContext, Result, ResultExt},
 };
 use drizzle_sqlite::values::SQLiteValue;
@@ -12,6 +13,10 @@ use super::{
     cache::{CachedStatement, LibSQLStatementCache},
 };
 use crate::builder::sqlite::rows::LibSQLRows as Rows;
+
+/// How statements write placeholders. A libsql server gets the values by
+/// position, and refuses that for `:name`.
+pub(crate) const PARAM_STYLE: ParamStyle = ParamStyle::Question;
 
 pub(crate) trait Runner {
     /// The connection with its compiled statements, unless the transaction can
@@ -154,7 +159,7 @@ fn driver_values(params: &[&SQLiteValue<'_>]) -> Vec<libsql::Value> {
 /// Runs a statement and returns the number of rows it changed.
 pub(crate) async fn execute(runner: &impl Runner, query: &SQL<'_, SQLiteValue<'_>>) -> Result<u64> {
     let statements = runner.statements()?;
-    let (sql, params) = query.build();
+    let (sql, params) = query.build_with(PARAM_STYLE);
     drizzle_core::drizzle_trace_query!(&sql, params.len());
 
     statements
@@ -170,7 +175,7 @@ pub(crate) async fn all<R>(
     mut decode: impl FnMut(&Row) -> Result<R>,
 ) -> Result<Vec<R>> {
     let statements = runner.statements()?;
-    let (sql, params) = query.build();
+    let (sql, params) = query.build_with(PARAM_STYLE);
     drizzle_core::drizzle_trace_query!(&sql, params.len());
     let context = || QueryContext::new(&sql, &params);
 
@@ -193,7 +198,7 @@ pub(crate) async fn rows<R>(
     decode: fn(&Row) -> Result<R>,
 ) -> Result<Rows<R>> {
     let Statements { conn, .. } = runner.statements()?;
-    let (sql, params) = query.build();
+    let (sql, params) = query.build_with(PARAM_STYLE);
     drizzle_core::drizzle_trace_query!(&sql, params.len());
 
     // The rows can outlive the next query, so they never share its statement.
@@ -215,7 +220,7 @@ pub(crate) async fn get<R>(
     decode: impl FnOnce(&Row) -> Result<R>,
 ) -> Result<Option<R>> {
     let statements = runner.statements()?;
-    let (sql, params) = query.build();
+    let (sql, params) = query.build_with(PARAM_STYLE);
     drizzle_core::drizzle_trace_query!(&sql, params.len());
     let context = || QueryContext::new(&sql, &params);
 

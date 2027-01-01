@@ -15,6 +15,8 @@ use drizzle::core::SQLColumn;
 use drizzle::core::expr::{eq, gte, or};
 use drizzle::sqlite::connection::SQLiteTransactionType;
 use drizzle::sqlite::libsql::Drizzle;
+use drizzle::sqlite::prelude::{SQL, SQLiteValue};
+use drizzle_core::param::ParamBind;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -162,10 +164,39 @@ async fn placeholders_reach_a_server_by_name() -> drizzle::Result<()> {
             or(eq(simple.id, id), eq(simple.name, name)),
         ))
         .prepare();
+    // The server takes no names, so the driver sends positions.
+    assert!(
+        find.sql()
+            .ends_with(r#"("simple"."name" = ? OR ("simple"."id" = ? OR "simple"."name" = ?1))"#)
+    );
     let found: Vec<i32> = find.all(&db, [id.bind(3), name.bind("one")]).await?;
     assert_eq!(found, [1, 3]);
     let found: Vec<i32> = find.all(db.conn(), [name.bind("two"), id.bind(3)]).await?;
     assert_eq!(found, [2, 3]);
+
+    // Values bound before the query runs keep their names too.
+    let bound = |query: SQL<'static, SQLiteValue<'static>>| {
+        let two: ParamBind<'static, SQLiteValue<'static>> = name.bind("two");
+        query.bind([two])
+    };
+    let find = || {
+        bound(drizzle::sql!(
+            "SELECT id FROM simple WHERE name = {name} OR name = {name}"
+        ))
+    };
+    let found: Vec<(i32,)> = db.all(find()).await?;
+    assert_eq!(found, [(2,)]);
+    let found: Option<(i32,)> = db.get(find()).await?;
+    assert_eq!(found, Some((2,)));
+    let mut rows = db.rows::<_, (i32,)>(find()).await?;
+    assert_eq!(rows.next().await?, Some((2,)));
+    drop(rows);
+    let changed = db
+        .execute(bound(drizzle::sql!(
+            "UPDATE simple SET name = {name} WHERE name = {name}"
+        )))
+        .await?;
+    assert_eq!(changed, 1);
     Ok(())
 }
 

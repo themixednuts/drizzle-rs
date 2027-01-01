@@ -1,3 +1,4 @@
+use drizzle_core::dialect::ParamStyle;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering},
@@ -27,6 +28,7 @@ pub type PreparedStatement<'a, Marker = (), DecodedRow = (), Grouped = ()> =
 
 impl PreparedDriver for Client {
     type Cache = StatementCache;
+    const PARAM_STYLE: ParamStyle = ParamStyle::DollarNumbered;
 }
 
 const STATEMENT_CACHE_CAP: usize = 32;

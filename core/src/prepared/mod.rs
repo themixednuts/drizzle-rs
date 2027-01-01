@@ -43,11 +43,11 @@ use smallvec::SmallVec;
 /// let sql: SQL<'_, Value> = SQL::raw("SELECT * FROM users WHERE id =")
 ///     .append(Placeholder::named("id").to_sql());
 /// let prepared = prepare_render(&sql);
-/// assert_eq!(prepared.sql(), "SELECT * FROM users WHERE id = ?");
+/// assert_eq!(prepared.sql(), "SELECT * FROM users WHERE id = :id");
 /// assert_eq!(prepared.external_param_count(), 1);
 ///
 /// let (text, values) = prepared.bind([ParamBind::new("id", Value(5))])?;
-/// assert_eq!(text, "SELECT * FROM users WHERE id = ?");
+/// assert_eq!(text, "SELECT * FROM users WHERE id = :id");
 /// assert_eq!(values.as_slice(), [Value(5)]);
 /// # Ok::<(), drizzle_core::error::DrizzleError>(())
 /// ```
@@ -55,7 +55,7 @@ use smallvec::SmallVec;
 pub struct PreparedStatement<'a, V: SQLParam> {
     /// The parameters, in order.
     pub params: Box<[Param<'a, V>]>,
-    /// The full SQL text, with the dialect's placeholders.
+    /// The full SQL text.
     pub sql: CompactString,
     /// Where `sql` has the placeholder of each parameter.
     placeholders: Box<[Range<usize>]>,
@@ -270,19 +270,29 @@ impl<'a, V: SQLParam> ToSQL<'a, V> for PreparedStatement<'a, V> {
             chunks.push(SQLChunk::Param(param.clone()));
             end = placeholder.end;
         }
-        chunks.push(SQLChunk::Raw(self.sql[end..].to_string().into()));
+        if end < self.sql.len() {
+            chunks.push(SQLChunk::Raw(self.sql[end..].to_string().into()));
+        }
         SQL { chunks }
     }
 }
 
 /// Renders `sql` into a [`PreparedStatement`].
 pub fn prepare_render<'a, V: SQLParam>(sql: &SQL<'a, V>) -> PreparedStatement<'a, V> {
+    prepare_render_with(sql, ParamStyle::for_dialect(V::DIALECT))
+}
+
+/// Like [`prepare_render`], but with a caller-chosen placeholder style, as in
+/// [`SQL::build_with`].
+pub fn prepare_render_with<'a, V: SQLParam>(
+    sql: &SQL<'a, V>,
+    style: ParamStyle,
+) -> PreparedStatement<'a, V> {
     #[cfg(feature = "profiling")]
     crate::drizzle_profile_scope!("prepared", "prepare_render");
     let mut text = String::with_capacity(sql.chunks.len().saturating_mul(12));
     let mut params = Vec::new();
     let mut spans = Vec::new();
-    let style = ParamStyle::for_dialect(V::DIALECT);
     let mut slots = ParamSlots::default();
     sql.render(&mut text, |text, param| {
         let start = text.len();
