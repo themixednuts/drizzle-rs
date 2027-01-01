@@ -5,7 +5,7 @@
 
 use core::marker::PhantomData;
 
-use drizzle_core::{BorrowedParam, SQL, SQLParam, ToSQL, param::ParamBind};
+use drizzle_core::{BorrowedParam, SQL, SQLParam, ToSQL, dialect::ParamStyle, param::ParamBind};
 use smallvec::SmallVec;
 
 /// A driver that runs prepared statements.
@@ -13,6 +13,9 @@ use smallvec::SmallVec;
 pub trait PreparedDriver {
     /// What the driver keeps with each statement between runs.
     type Cache: Clone + Default;
+
+    /// How the driver's statements write placeholders.
+    const PARAM_STYLE: ParamStyle;
 }
 
 /// A database handle or transaction whose queries can be prepared.
@@ -65,7 +68,7 @@ impl<'a, V: SQLParam, Driver: PreparedDriver, Marker, DecodedRow, Grouped>
         }
     }
 
-    /// Returns the rendered SQL, with the dialect's placeholders.
+    /// Returns the rendered SQL, with the placeholders the driver sends.
     #[must_use]
     pub fn sql(&self) -> &str {
         self.inner.sql()

@@ -5,6 +5,7 @@ use alloc::sync::Arc;
 use ::worker::{SqlCursor, SqlStorage};
 use drizzle_core::{
     SQL,
+    dialect::ParamStyle,
     error::{DrizzleError, QueryContext, Result, ResultExt},
 };
 use drizzle_sqlite::{row::SQLiteRow, values::SQLiteValue};
@@ -14,6 +15,9 @@ use crate::builder::sqlite::{
     js::{bind_values, js_error, owned_value},
     rows::Rows,
 };
+
+/// How statements write placeholders: the storage takes values by position only.
+pub(crate) const PARAM_STYLE: ParamStyle = ParamStyle::Question;
 
 pub(crate) trait Runner {
     fn storage(&self) -> &SqlStorage;
@@ -65,7 +69,7 @@ pub(crate) fn fetch(
 
 /// Runs a statement and returns the number of rows it changed.
 pub(crate) fn execute(runner: &impl Runner, query: &SQL<'_, SQLiteValue<'_>>) -> Result<u64> {
-    let (sql, params) = query.build();
+    let (sql, params) = query.build_with(PARAM_STYLE);
     run(runner.storage(), &sql, &params)
 }
 
@@ -75,7 +79,7 @@ pub(crate) fn all<R>(
     query: &SQL<'_, SQLiteValue<'_>>,
     decode: impl FnMut(&SQLiteRow) -> Result<R>,
 ) -> Result<Vec<R>> {
-    let (sql, params) = query.build();
+    let (sql, params) = query.build_with(PARAM_STYLE);
     fetch(runner.storage(), &sql, &params)?
         .iter()
         .map(decode)
@@ -97,7 +101,7 @@ pub(crate) fn get<R>(
     query: &SQL<'_, SQLiteValue<'_>>,
     decode: impl FnOnce(&SQLiteRow) -> Result<R>,
 ) -> Result<Option<R>> {
-    let (sql, params) = query.build();
+    let (sql, params) = query.build_with(PARAM_STYLE);
     let rows = fetch(runner.storage(), &sql, &params)?;
     rows.first().map(decode).transpose()
 }

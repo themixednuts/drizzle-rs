@@ -165,7 +165,10 @@ macro_rules! attached_builder {
                 State: drizzle_core::builder::ExecutableState,
             {
                 crate::builder::prepared::PreparedStatement::new(
-                    drizzle_core::prepared::prepare_render(&self.builder.sql),
+                    drizzle_core::prepared::prepare_render_with(
+                        &self.builder.sql,
+                        <Runner::PreparedDriver as crate::builder::prepared::PreparedDriver>::PARAM_STYLE,
+                    ),
                 )
             }
         }

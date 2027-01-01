@@ -1,3 +1,4 @@
+use drizzle_core::dialect::ParamStyle;
 use drizzle_sqlite::values::SQLiteValue;
 use libsql::{Connection, Row};
 
@@ -109,6 +110,7 @@ pub type PreparedStatement<'a, Marker = (), DecodedRow = (), Grouped = ()> =
 
 impl PreparedDriver for Connection {
     type Cache = ();
+    const PARAM_STYLE: ParamStyle = super::run::PARAM_STYLE;
 }
 
 sqlite_async_prepared_impl!(LibSQLExecutor, Row, query, Running::finish);

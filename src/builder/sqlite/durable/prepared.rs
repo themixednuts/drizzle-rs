@@ -1,5 +1,6 @@
 //! Prepared statements for the Durable Objects SQL driver.
 
+use drizzle_core::dialect::ParamStyle;
 use drizzle_sqlite::row::SQLiteRow;
 use drizzle_sqlite::values::SQLiteValue;
 
@@ -20,6 +21,7 @@ pub type PreparedStatement<'a, Marker = (), DecodedRow = (), Grouped = ()> =
 
 impl PreparedDriver for DurableStorage {
     type Cache = ();
+    const PARAM_STYLE: ParamStyle = super::run::PARAM_STYLE;
 }
 
 impl<Marker, DecodedRow, Grouped> PreparedStatement<'_, Marker, DecodedRow, Grouped> {
