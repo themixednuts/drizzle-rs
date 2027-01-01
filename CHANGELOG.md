@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2](https://github.com/themixednuts/drizzle-rs/compare/v0.6.1...v0.6.2) - 2027-01-01
+
+### Added
+
+- *(core)* write SQLite's named placeholders by name where the driver can
+
+### Fixed
+
+- *(postgres)* compile the AWS Data API driver without a date crate
+- *(core)* write SQLite's named placeholders as positions
+
+### Performance
+
+- *(libsql)* reuse compiled statements in transactions and prepared statements
+
 ## [0.6.1](https://github.com/themixednuts/drizzle-rs/compare/v0.6.0...v0.6.1) - 2026-12-31
 
 ### Fixed
